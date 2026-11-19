@@ -225,11 +225,11 @@ class PlexClient:
         self,
         library_name: str,
         include_smart: bool = False,
-    ) -> List[Dict[str, Any]]:
+    ) -> Optional[List[Dict[str, Any]]]:
         """
         Retrieves all collections (optionally including smart) from the specified library,
         with a progress bar.
-        Returns a list of dicts (one per collection).
+        Returns a list of dicts (one per collection), or None for a library not found.
         """
         try:
             library = self.plex.library.section(library_name)
@@ -237,7 +237,7 @@ class PlexClient:
             self.logger.error(
                 f"Error: Library '{library_name}' not found, check your settings and try again."
             )
-            return []
+            return None
         return self.section_collections(library, library_name, include_smart)
 
     def section_collections(

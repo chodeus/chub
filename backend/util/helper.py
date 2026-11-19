@@ -680,7 +680,7 @@ def generate_title_variants(title: str) -> Dict[str, List[str]]:
     "The", "A") and/or a trailing suffix such as "Collection" based on
     project-wide lists (``prefixes``/``suffixes``). The function then appends a
     "<title> Collection" variant **unless** the original title already ends
-    with "Collection". Normalized variants are created with
+    with "Collection" or "Collections". Normalized variants are created with
     :func:`util.normalization.normalize_titles`.
 
     Deduplication preserves the first occurrence of each variant while keeping
@@ -724,7 +724,7 @@ def generate_title_variants(title: str) -> Dict[str, List[str]]:
 
     alternate_titles = [stripped_prefix, stripped_suffix, stripped_both]
 
-    if not title.lower().endswith("collection"):
+    if not title.lower().endswith(("collection", "collections")):
         alternate_titles.append(f"{title} Collection")
 
     normalized_alternate_titles = [normalize_titles(alt) for alt in alternate_titles]

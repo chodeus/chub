@@ -806,12 +806,13 @@ class Connector:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
-
-                        if collections:
-                            self.db.collection.sync_collections_cache(
-                                instance_config.name, library_name, collections, logger
-                            )
-                            total_collections += len(collections)
+                        if collections is None:
+                            continue  # gone since listed: its rows stay
+                        # Even empty: a deleted last collection leaves the cache.
+                        self.db.collection.sync_collections_cache(
+                            instance_config.name, library_name, collections, logger
+                        )
+                        total_collections += len(collections)
 
                     except Exception as e:
                         logger.warning(
