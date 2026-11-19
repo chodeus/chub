@@ -20,6 +20,7 @@ from backend.util.database import ChubDB
 from backend.util.helper import as_list
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
+from backend.util.plex_index import warn_title_only
 from backend.util.public_error import PublicError, failure_text, public_reason
 
 
@@ -724,6 +725,8 @@ class Connector:
                                 logger=logger,
                             )
                             total_items += len(fresh_media)
+                            where = f"Plex '{instance_config.name}' '{library_name}'"
+                            warn_title_only(fresh_media, where, logger)
 
                     except Exception as e:
                         logger.warning(f"Failed to sync library '{library_name}': {e}")

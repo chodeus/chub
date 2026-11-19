@@ -66,6 +66,46 @@ def _coerce_guids(value: Any) -> Dict[str, Any]:
     return {}
 
 
+# The ids that find a film or a series without its title, from the key lists above.
+_ID_KEYS = {
+    "movie": tuple(key for key in MOVIE_PRIORITY_KEYS if key != "title"),
+    "show": tuple(SHOW_GUID_KEYS),
+    "tvshow": tuple(SHOW_GUID_KEYS),
+}
+_ID_NAMES = {"tmdb": "TMDB", "imdb": "IMDb", "tvdb": "TVDB"}
+IDLESS_NAMED = 15
+
+
+def _title_only(row: Dict) -> bool:
+    keys = _ID_KEYS.get(row.get("asset_type"))
+    if not keys:
+        return False
+    guids = _coerce_guids(row.get("guids"))
+    return not any(guids.get(key) for key in keys)
+
+
+def _label(row: Dict) -> str:
+    year = row.get("year")
+    return f"{row.get('title')} ({year})" if year else str(row.get("title"))
+
+
+def warn_title_only(rows: List[Dict], where: str, logger: Any) -> None:
+    """Warn about the films and series in ``rows`` that no id reaches, naming a few."""
+    found = [row for row in rows if _title_only(row)]
+    if not found or not logger:
+        return
+    ids = "/".join(_ID_NAMES[key] for key in _ID_KEYS[found[0]["asset_type"]])
+    names = list(dict.fromkeys(map(_label, found)))  # seasons share their series' name
+    more = len(names) - IDLESS_NAMED
+    logger.warning(
+        f"{where}: {len(names)} item(s) have no {ids} id, so posters reach them "
+        f"by title only: {'; '.join(names[:IDLESS_NAMED])}"
+        + (f" and {more} more (debug log lists them all)" if more > 0 else "")
+    )
+    if more > 0:
+        logger.debug(f"{where}: every item with no id: {'; '.join(names)}")
+
+
 class PlexMediaIndex:
     """Type-separated, guid-first index over plex_media_cache rows.
 
