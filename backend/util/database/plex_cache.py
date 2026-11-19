@@ -181,9 +181,9 @@ class PlexCache(DatabaseBase):
     def clear_library(self, instance_name: str, library_name: str) -> int:
         """Delete all rows for one (instance, library) from plex_media_cache.
 
-        Called when a library is opted OUT so its stale rows stop surfacing in
-        stats/search/matching (sync_for_library only ever runs for libraries it
-        is told to walk, so it never removes a de-selected library on its own).
+        Called when a library is opted OUT, and by the sync once Plex no longer
+        lists it, so its stale rows stop surfacing in stats/search/matching
+        (sync_for_library only ever runs for libraries it is told to walk).
         Returns the number of rows deleted.
         """
         return self.execute_query(

@@ -681,6 +681,9 @@ class Connector:
                     all_libraries = client.get_libraries()
                 except Exception as e:
                     raise ConnectionPoolError(f"Failed to fetch libraries: {e}")
+                self._drop_gone_libraries(
+                    self.db.plex, instance_config.name, all_libraries, logger
+                )
 
                 # Apply the instance-level opt-in allow-list BEFORE any per-caller
                 # (plex_scope) selection, so a non-opted library is invisible to
@@ -794,6 +797,9 @@ class Connector:
         try:
             with self.connection_manager.get_plex_client(instance_config) as client:
                 all_libraries = client.get_libraries()
+                self._drop_gone_libraries(
+                    self.db.collection, instance_config.name, all_libraries, logger
+                )
                 allowed_libraries = self._apply_instance_opt_in(
                     instance_config.name, all_libraries, logger
                 )
@@ -853,6 +859,23 @@ class Connector:
                         {**row, "instance_name": instance_config.name} for row in found
                     ]
         return rows
+
+    @staticmethod
+    def _drop_gone_libraries(cache, instance: str, live: List[str], logger) -> None:
+        """Clear ``cache`` rows of each library Plex no longer lists, with a warning."""
+        if not live:
+            return  # no library listed at all: keep the cache (errors raise first)
+        warn = logger.warning if logger else lambda _msg: None
+        try:
+            cached = cache.get_library_names_for_instance(instance)
+            for lib in sorted(set(cached) - set(live)):
+                cleared = cache.clear_library(instance, lib) or 0
+                warn(
+                    f"Plex '{instance}' no longer lists '{lib}': cleared {cleared} "
+                    "cached row(s). If it was renamed, opt in its new name"
+                )
+        except Exception as e:
+            warn(f"Could not clear Plex '{instance}' libraries it no longer lists: {e}")
 
     def _apply_instance_opt_in(
         self, instance_name: str, all_libraries: List[str], logger=None
