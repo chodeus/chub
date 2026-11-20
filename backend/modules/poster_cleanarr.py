@@ -30,6 +30,7 @@ from backend.util.notification import NotificationManager
 from backend.util.normalization import normalize_titles, parse_asset_filename
 from backend.util.poster_cleanarr_settings import VALID_MODES
 from backend.util.path_safety import containing_root, resolve_confined
+from backend.util.public_error import PublicError
 from backend.util.paths import get_config_dir
 
 # EXIF tag id Kometa writes onto its generated overlay images. Used by the
@@ -206,6 +207,46 @@ def _unused_path(path: str, is_dir: bool) -> str:
     return path
 
 
+class CleanupFailed(PublicError):
+    """The run could not do what its mode asks, so its job must not report success."""
+
+    public = "the cleanup could not finish"
+    retryable = False  # a retry repeats the run's work and its failure
+
+    def __init__(self) -> None:
+        super().__init__(self.public)  # job and CLI logs print str(e)
+
+
+class UnknownMode(CleanupFailed):
+    """The mode is none of VALID_MODES."""
+
+    public = "unknown mode"
+
+
+class PlexPathMissing(CleanupFailed):
+    """plex_path is unset, missing, or lacks the folders the mode needs."""
+
+    public = "the Plex path is not set or not a Plex data folder"
+
+
+class PlexUnreadable(CleanupFailed):
+    """No Plex server or database to read, so the bloat pass could not run."""
+
+    public = "Plex data could not be read"
+
+
+class RestoreDirPending(CleanupFailed):
+    """Report, Move and Remove wait until the restore directory is emptied."""
+
+    public = "the restore directory holds moved images: run Restore or Clear first"
+
+
+class FilesLeft(CleanupFailed):
+    """Some files the mode acts on were left as they were; raised after the report."""
+
+    public = "some files could not be moved, restored or removed"
+
+
 class PosterCleanarr(ChubModule):
     # Per-pass refusal tally behind _refuse/_report_refusals. Class level because
     # shim callers build the module with object.__new__, skipping __init__.
@@ -230,32 +271,15 @@ class PosterCleanarr(ChubModule):
     def run(self) -> None:
         try:
             start_time = time.time()
-
-            # Validate mode
-            if self.mode not in VALID_MODES:
-                self.logger.error(
-                    f"Invalid mode '{self.mode}'. Must be one of: {', '.join(sorted(VALID_MODES))}"
-                )
-                return
-
-            # Validate plex_path for modes that need it
-            if self.mode not in ("nothing",) and not self._validate_plex_path():
-                return
-
             metadata_dir = (
                 os.path.join(self.plex_path, "Metadata") if self.plex_path else ""
             )
             restore_dir = (
                 os.path.join(self.plex_path, RESTORE_DIR_NAME) if self.plex_path else ""
             )
-
-            # Check restore dir conflict
-            if self.mode in ("move", "remove", "report") and os.path.isdir(restore_dir):
-                self.logger.error(
-                    f"Cannot run in '{self.mode}' mode while '{RESTORE_DIR_NAME}' directory exists. "
-                    f"Run in 'restore' mode to recover files or 'clear' mode to delete them first."
-                )
-                return
+            self._check_runnable(restore_dir)
+            # Raised once the asset passes and the report have run.
+            shortfall: Optional[CleanupFailed] = None
 
             # Banner
             label = MODE_LABELS.get(self.mode, {})
@@ -279,7 +303,7 @@ class PosterCleanarr(ChubModule):
                 plex_server = self._get_plex_server()
                 if plex_server is None:
                     self.logger.error("Failed to connect to Plex server. Aborting.")
-                    return
+                    raise PlexUnreadable()
 
             # === Bloat image operations ===
             bloat_stats = {"count": 0, "total_size": 0, "files": []}
@@ -291,6 +315,7 @@ class PosterCleanarr(ChubModule):
                     self.logger.error(
                         "Failed to retrieve Plex database. Aborting image scan."
                     )
+                    shortfall = PlexUnreadable()
                 else:
                     # Query in-use images
                     db_start = time.time()
@@ -366,7 +391,7 @@ class PosterCleanarr(ChubModule):
 
                     # Empty in-use set = failed DB read (best-effort), not an
                     # empty library — every mode would flag all artwork as bloat.
-                    if not in_use:
+                    if not in_use and bloat_list:
                         self.logger.error(
                             "Plex reported 0 in-use images while "
                             f"{len(bloat_list)} on-disk images were flagged as "
@@ -375,6 +400,7 @@ class PosterCleanarr(ChubModule):
                             "custom artwork is reported or removed as bloat. "
                             "Verify the Plex database is readable and re-run."
                         )
+                        shortfall = PlexUnreadable()
                     else:
                         # Execute mode
                         bloat_stats = self._execute_mode(
@@ -386,6 +412,8 @@ class PosterCleanarr(ChubModule):
 
             elif self.mode == "clear":
                 bloat_stats = self._execute_clear(restore_dir)
+            if bloat_stats.get("incomplete"):
+                shortfall = FilesLeft()
 
             # === Orphan + stale-duplicate asset cleanup ===
             orphan_stats, stale_stats = self._run_asset_passes()
@@ -416,14 +444,35 @@ class PosterCleanarr(ChubModule):
                     manager.send_notification(output)
                 except Exception as e:
                     self.logger.error(f"Failed to send notification: {e}")
+            if shortfall is not None:
+                raise shortfall
 
         except KeyboardInterrupt:
             self.logger.info("Keyboard Interrupt detected. Exiting...")
             return
+        except CleanupFailed:
+            raise  # logged where it was found
         except Exception:
             self.logger.error("\n\nAn error occurred:\n", exc_info=True)
+            raise
         finally:
             self.logger.log_outro()
+
+    def _check_runnable(self, restore_dir: str) -> None:
+        """Raise unless the mode is known, Plex is set up and no restore is pending."""
+        if self.mode not in VALID_MODES:
+            self.logger.error(
+                f"Invalid mode '{self.mode}'. Must be one of: {', '.join(sorted(VALID_MODES))}"
+            )
+            raise UnknownMode()
+        if self.mode != "nothing" and not self._validate_plex_path():
+            raise PlexPathMissing()
+        if self.mode in ("move", "remove", "report") and os.path.isdir(restore_dir):
+            self.logger.error(
+                f"Cannot run in '{self.mode}' mode while '{RESTORE_DIR_NAME}' directory exists. "
+                f"Run in 'restore' mode to recover files or 'clear' mode to delete them first."
+            )
+            raise RestoreDirPending()
 
     # =========================================================================
     # Plex path validation
@@ -739,6 +788,7 @@ class PosterCleanarr(ChubModule):
         label = MODE_LABELS.get(mode, {})
         overlays_only = bool(getattr(self.config, "overlays_only", False))
         ignored_non_overlay = 0
+        failed = 0
 
         if not bloat_list:
             self.logger.info("No bloat images found. Plex metadata is clean!")
@@ -784,7 +834,7 @@ class PosterCleanarr(ChubModule):
                     count += 1
                     total_size += size
                 except Exception as e:
-                    self.logger.error(f"Failed to move {filepath}: {e}")
+                    failed += self._left_in_place(filepath, "move", e)
 
             elif mode == "remove":
                 try:
@@ -793,7 +843,7 @@ class PosterCleanarr(ChubModule):
                     count += 1
                     total_size += size
                 except Exception as e:
-                    self.logger.error(f"Failed to remove {filepath}: {e}")
+                    failed += self._left_in_place(filepath, "remove", e)
 
         if overlays_only and ignored_non_overlay:
             self.logger.info(
@@ -808,7 +858,17 @@ class PosterCleanarr(ChubModule):
             "total_size": total_size,
             "mode": mode,
             "ignored_non_overlay": ignored_non_overlay,
+            "incomplete": failed > 0,
         }
+
+    def _left_in_place(self, filepath: str, verb: str, e: Exception) -> bool:
+        """Log a failed move or remove; False when the file was already deleted."""
+        if not os.path.lexists(filepath):
+            name = os.path.basename(filepath)
+            self.logger.info(f"  [GONE] {name} was already deleted")
+            return False
+        self.logger.error(f"Failed to {verb} {filepath}: {e}")
+        return True
 
     def _execute_restore(self, restore_dir: str, metadata_dir: str) -> Dict[str, Any]:
         """Restore previously moved files from restore directory."""
@@ -828,10 +888,6 @@ class PosterCleanarr(ChubModule):
         total_size = 0
         restore_files = _held_files(restore_dir)
 
-        if not restore_files:
-            self.logger.info("Restore directory is empty. Nothing to restore.")
-            return {"count": 0, "total_size": 0, "mode": "restore"}
-
         self.logger.info(f"Restoring {len(restore_files)} files...")
 
         failed = 0
@@ -846,21 +902,32 @@ class PosterCleanarr(ChubModule):
                 failed += 1
                 self.logger.error(f"Failed to restore {filepath}: {e}")
 
-        # Remove restore directory only if all restores succeeded
-        if failed == 0:
-            try:
-                shutil.rmtree(restore_dir)
-                self.logger.info(f"Removed '{RESTORE_DIR_NAME}' directory.")
-            except Exception as e:
-                self.logger.error(f"Failed to remove restore directory: {e}")
-        else:
-            self.logger.warning(
+        self.logger.info(f"Restored {count} files ({format_bytes(total_size)})")
+        if failed:
+            self.logger.error(
                 f"{failed} file(s) failed to restore. "
                 f"Keeping '{RESTORE_DIR_NAME}' directory for retry."
             )
+            removed = False
+        else:
+            removed = self._remove_restore_dir(restore_dir)
+        if removed:
+            self.logger.info(f"Removed '{RESTORE_DIR_NAME}' directory.")
+        return {
+            "count": count,
+            "total_size": total_size,
+            "mode": "restore",
+            "incomplete": not removed,
+        }
 
-        self.logger.info(f"Restored {count} files ({format_bytes(total_size)})")
-        return {"count": count, "total_size": total_size, "mode": "restore"}
+    def _remove_restore_dir(self, restore_dir: str) -> bool:
+        """Delete the restore directory; False, logged, when any of it stays."""
+        try:
+            shutil.rmtree(restore_dir)
+        except OSError as e:
+            self.logger.error(f"Failed to remove restore directory: {e}")
+            return False
+        return True
 
     def _execute_clear(self, restore_dir: str) -> Dict[str, Any]:
         """Permanently delete the restore directory."""
@@ -883,16 +950,18 @@ class PosterCleanarr(ChubModule):
                 except OSError:
                     count += 1
 
-        try:
-            shutil.rmtree(restore_dir)
+        removed = self._remove_restore_dir(restore_dir)
+        if removed:
             self.logger.info(
                 f"Cleared '{RESTORE_DIR_NAME}' directory: "
                 f"{count} files ({format_bytes(total_size)})"
             )
-        except Exception as e:
-            self.logger.error(f"Failed to clear restore directory: {e}")
-
-        return {"count": count, "total_size": total_size, "mode": "clear"}
+        return {
+            "count": count,
+            "total_size": total_size,
+            "mode": "clear",
+            "incomplete": not removed,
+        }
 
     # =========================================================================
     # File operations

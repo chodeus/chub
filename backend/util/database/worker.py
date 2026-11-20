@@ -15,6 +15,10 @@ from .db_base import DatabaseBase
 class JobFailed(Exception):
     """A job that returned a failure; its message is already safe for the browser."""
 
+    def __init__(self, message: str, retryable: bool = True) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class JobStatus(Enum):
     PENDING = "pending"
@@ -150,8 +154,12 @@ class DBWorker(DatabaseBase):
                     elif isinstance(result, dict) and result.get("success"):
                         self._finish(table_name, job_id, result, duration, log)
                     else:
+                        retryable = not isinstance(result, dict) or result.get(
+                            "retryable", True
+                        )
                         raise JobFailed(
-                            f"Job failed: {result.get('message', 'Unknown error') if isinstance(result, dict) else 'no result'}"
+                            f"Job failed: {result.get('message', 'Unknown error') if isinstance(result, dict) else 'no result'}",
+                            retryable,
                         )
 
                 except Exception as ex:
@@ -187,7 +195,7 @@ class DBWorker(DatabaseBase):
             attempts = row["attempts"]
             max_attempts = row["max_attempts"]
 
-            if attempts < max_attempts:
+            if attempts < max_attempts and getattr(error, "retryable", True):
                 delay = self._calculate_retry_delay(attempts)
                 scheduled_at = (
                     datetime.datetime.now(datetime.timezone.utc)

@@ -242,9 +242,15 @@ async def run_plex_metadata_cleanup(
         body = await read_json_object(request)
         if body is BODY_TOO_LARGE:
             return body_too_large_error()
-        from backend.util.config import load_config
+        from backend.util.config import load_config, module_is_disabled
 
         config = load_config()
+        if module_is_disabled("poster_cleanarr", config):
+            return error(
+                "Poster Cleanarr is disabled: enable it under Settings → Modules",
+                code="MODULE_DISABLED",
+                status_code=409,
+            )
         try:
             overrides = build_cleanup_overrides(body, config)
         except ValueError as ve:

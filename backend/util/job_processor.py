@@ -1110,6 +1110,7 @@ def _process_module_run_job(
                     "success": False,
                     "message": public,
                     "error_code": "MODULE_EXECUTION_FAILED",
+                    "retryable": getattr(e, "retryable", True),
                     "data": {
                         "module": module_name,
                         "duration": duration,

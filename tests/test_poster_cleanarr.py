@@ -17,6 +17,7 @@ from backend.modules.poster_cleanarr import (
     KOMETA_OVERLAY_EXIF_TAG,
     KOMETA_OVERLAY_EXIF_VALUE,
     RESTORE_DIR_NAME,
+    PlexUnreadable,
     PosterCleanarr,
 )
 
@@ -135,7 +136,7 @@ def test_scan_bloat_images_skips_uploaded_themes(tmp_path):
 
 
 def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch):
-    """A DB without user_art_url reads as 0 in-use, so report mode must not list live artwork."""
+    """A DB without user_art_url reads 0 in-use: nothing listed, run fails."""
     plex = tmp_path / "plex"
     live = plex / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads" / "posters" / "live_thumb"
     live.parent.mkdir(parents=True)
@@ -160,11 +161,13 @@ def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch):
     )
     executed = []
     monkeypatch.setattr(m, "_execute_mode", lambda *a, **k: executed.append(a) or {"count": 0})
-    monkeypatch.setattr(m, "_run_asset_passes", lambda: ({}, {}))
+    passes = []
+    monkeypatch.setattr(m, "_run_asset_passes", lambda: passes.append(1) or ({}, {}))
 
-    m.run()
+    with pytest.raises(PlexUnreadable):
+        m.run()
 
-    assert executed == []
+    assert (executed, passes) == ([], [1])
     assert [e for e in errors if "0 in-use images" in e]
     assert not [e for e in errors if "An error occurred" in e]
 

@@ -867,6 +867,22 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
     });
 
     it.each([
+        ['error', 'error', 'Move failed (job #1): see the Jobs page'],
+        ['cancelled', 'warning', 'Move was cancelled (job #1)'],
+    ])('a Move that ends %s says so and hides nothing', async (status, level, text) => {
+        const user = userEvent.setup();
+        mockJobsAPI.tailJobLog.mockResolvedValue({ data: { status, lines: '', next_offset: 0 } });
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('(unknown)'));
+        await user.click(await screen.findByRole('button', { name: 'Select variant' }));
+        await chooseMode(user, 'move');
+        await user.click(screen.getByRole('button', { name: 'Move bloat to restore' }));
+
+        await waitFor(() => expect(toast[level]).toHaveBeenCalledWith(text));
+        expect(screen.getByAltText('only_a')).toBeInTheDocument();
+    });
+
+    it.each([
         ['move', 'Move bloat to restore'],
         ['remove', 'Delete bloat permanently'],
     ])('%s cannot run before any Plex scan', async (mode, action) => {
@@ -977,6 +993,61 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
         await waitFor(() => expect(mockJobsAPI.tailJobLog).toHaveBeenCalled());
         await new Promise(r => setTimeout(r, 100));
         expect(mockPostersAPI.enqueuePlexMetadataScan).not.toHaveBeenCalled();
+    });
+
+    it('a cleanup the server refuses says why', async () => {
+        const user = userEvent.setup();
+        const why = 'Poster Cleanarr is disabled: enable it under Settings → Modules';
+        mockPostersAPI.runPlexMetadataCleanup.mockRejectedValue(new Error(why));
+        render(<PosterCleanarrPage />);
+        await chooseMode(user, 'move');
+        await user.click(await screen.findByRole('button', { name: 'Move bloat to restore' }));
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith(why));
+    });
+
+    it('a Move clicked again while it runs, then failing, says so once', async () => {
+        const user = userEvent.setup();
+        let status = 'running';
+        mockJobsAPI.tailJobLog.mockImplementation(() =>
+            Promise.resolve({ data: { status, lines: '', next_offset: 0 } })
+        );
+        mockPostersAPI.runPlexMetadataCleanup
+            .mockResolvedValueOnce({ data: { job_id: 1 } })
+            .mockResolvedValueOnce({ data: { job_id: 1, deduped: true } });
+        render(<PosterCleanarrPage />);
+        await chooseMode(user, 'move');
+        const run = await screen.findByRole('button', { name: 'Move bloat to restore' });
+        await user.click(run);
+        await waitFor(() => expect(toast.success).toHaveBeenCalled());
+        await user.click(run);
+        await waitFor(() => expect(toast.warning).toHaveBeenCalled());
+
+        status = 'error';
+        await waitFor(() => expect(toast.error).toHaveBeenCalled(), { timeout: 4000 });
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const failures = toast.error.mock.calls.filter(([text]) => text.includes('(job #1)'));
+        expect(failures).toEqual([['Move failed (job #1): see the Jobs page']]);
+    }, 10000);
+
+    it('a Restore that fails part-way still rescans, shows what came back and says so', async () => {
+        const user = userEvent.setup();
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('(unknown)'));
+        await user.click(await screen.findByRole('button', { name: 'Select variant' }));
+        await chooseMode(user, 'move');
+        await user.click(screen.getByRole('button', { name: 'Move bloat to restore' }));
+        await waitFor(() => expect(screen.queryByAltText('only_a')).not.toBeInTheDocument());
+
+        mockJobsAPI.tailJobLog.mockResolvedValue({
+            data: { status: 'error', lines: '', next_offset: 0 },
+        });
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        await chooseMode(user, 'restore');
+        await user.click(screen.getByRole('button', { name: 'Restore files' }));
+        expect(await screen.findByAltText('only_a')).toBeInTheDocument();
+        expect(mockPostersAPI.enqueuePlexMetadataScan).toHaveBeenCalledTimes(1);
+        expect(toast.error).toHaveBeenCalledWith('Restore failed (job #1): see the Jobs page');
     });
 
     it.each([
