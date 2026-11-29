@@ -2,6 +2,17 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.57.1](https://github.com/chodeus/chub/compare/v2.57.0...v2.57.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([15b260c](https://github.com/chodeus/chub/commit/15b260c2df7e746d876b3827496b6130cb75ac5a))
+* **deps:** update all non-major dependencies ([962c4a7](https://github.com/chodeus/chub/commit/962c4a79c5e4eeafa50c56bf16ace1f50d5b2c21))
+* **deps:** update all non-major dependencies (minor) ([#831](https://github.com/chodeus/chub/issues/831)) ([15b260c](https://github.com/chodeus/chub/commit/15b260c2df7e746d876b3827496b6130cb75ac5a))
+* **deps:** update all non-major dependencies (patch) ([#828](https://github.com/chodeus/chub/issues/828)) ([962c4a7](https://github.com/chodeus/chub/commit/962c4a79c5e4eeafa50c56bf16ace1f50d5b2c21))
+* **deps:** update dependency @tanstack/react-virtual to ^3.14.29 ([#832](https://github.com/chodeus/chub/issues/832)) ([6bb37a9](https://github.com/chodeus/chub/commit/6bb37a91fa1635f8081165895edccc69806a1fe2))
+
 ## [2.57.0](https://github.com/chodeus/chub/compare/v2.56.0...v2.57.0) (2026-11-27)
 
 
