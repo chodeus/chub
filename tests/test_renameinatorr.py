@@ -132,6 +132,7 @@ def test_untagged_chunks_batches_when_size_set():
 
 class FakeApp:
     instance_name = "radarr_main"
+    PREVIEW_FILE_ID = "movieFileId"
 
     def __init__(self, media, tags):
         self._media = media
@@ -239,6 +240,7 @@ class ResetFakeApp:
     """
 
     instance_name = "radarr_main"
+    PREVIEW_FILE_ID = "movieFileId"
 
     def __init__(self, media, tags):
         self._media = media
@@ -270,8 +272,8 @@ class ResetFakeApp:
     def add_tags(self, ids, tag_id):
         self.tagged_ids.extend(ids)
 
-    def rename_media(self, ids):
-        pass
+    def rename_files(self, media_id, file_ids):
+        return {"id": 1}
 
     def refresh_items(self, ids):
         return {"id": 1}
