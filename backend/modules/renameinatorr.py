@@ -650,8 +650,6 @@ class Renameinatorr(ChubModule):
     ) -> bool:
         """Rename each item's previewed files and wait; False when the renames didn't finish."""
         renaming = [change for change in changes if change.renames]
-        if not renaming:
-            return True
         for change in renaming:
             ids = [change.file_ids[old] for old in change.renames]
             if app.rename_files(change.item["media_id"], ids) is None:
