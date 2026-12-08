@@ -156,16 +156,18 @@ def test_each_client_names_its_own_bulk_move(cls, command):
     assert cls.FOLDER_MOVE_COMMAND == command
 
 
-@pytest.mark.parametrize("cls", [SonarrClient, RadarrClient, LidarrClient])
-def test_each_client_waits_for_the_rename_command_it_posts(monkeypatch, cls):
+@pytest.mark.parametrize(
+    "cls, item_field",
+    [(SonarrClient, "seriesId"), (RadarrClient, "movieId"), (LidarrClient, "artistId")],
+)
+def test_each_client_renames_files_by_id(monkeypatch, cls, item_field):
     client, _ = _client([[]], monkeypatch, cls)
     posted = []
-    client.get_rename_list = lambda media_id, threadsafe=False: [{"trackFileId": 1}]
     client.make_post_request = lambda endpoint, json=None: posted.append(json) or {"id": 2}
 
-    client.rename_media([13])
+    client.rename_files(13, [101, 102])
 
-    assert [p["name"] for p in posted] == [cls.RENAME_COMMAND]
+    assert posted == [{"name": "RenameFiles", item_field: 13, "files": [101, 102]}]
 
 
 def test_waiting_for_idle_ignores_how_other_commands_ended(monkeypatch):

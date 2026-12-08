@@ -200,12 +200,14 @@ def database_transaction(db_connection):
 
 
 class BaseARRClient:
-    # The commands rename_media and rename_folders queue; each client names its own
-    RENAME_COMMAND: Optional[str] = None
+    # The command rename_folders queues; each client names its own
     FOLDER_MOVE_COMMAND: Optional[str] = None
+    # The command rename_files queues, and the key a rename preview entry gives its file id under
+    RENAME_FILES_COMMAND = "RenameFiles"
+    PREVIEW_FILE_ID: Optional[str] = None
     # Commands that save an item's path or file records without waiting for disk access
     REFRESH_COMMANDS: Sequence[str] = ()
-    # The endpoint and query field that list one item's file records
+    # The endpoint and query field that list one item's file records; RenameFiles names the item in that field too
     FILE_RECORDS: Optional[Tuple[str, str]] = None
     # The bulk editor endpoint and its id field, for tag changes
     TAG_EDITOR: Optional[Tuple[str, str]] = None
@@ -480,6 +482,16 @@ class BaseARRClient:
             and "id" in response
             and self.wait_for_command(response["id"])
         )
+
+    def rename_files(self, media_id: int, file_ids: List[int]) -> Any:
+        """Queue RenameFiles for one item's `file_ids`."""
+        payload = {
+            "name": self.RENAME_FILES_COMMAND,
+            self.FILE_RECORDS[1]: media_id,
+            "files": file_ids,
+        }
+        self.logger.debug(f"Rename payload: {payload}")
+        return self.make_post_request(f"{self.api_base}/command", json=payload)
 
     def _read_or_none(
         self,
@@ -1052,7 +1064,7 @@ class BaseARRClient:
 class RadarrClient(BaseARRClient):
     """Client for interacting with Radarr API."""
 
-    RENAME_COMMAND = "RenameMovie"
+    PREVIEW_FILE_ID = "movieFileId"
     TAG_EDITOR = ("movie/editor", "movieIds")
     FOLDER_MOVE_COMMAND = "BulkMoveMovie"
     REFRESH_COMMANDS = ("RefreshMovie", "RescanMovie")
@@ -1351,7 +1363,7 @@ class RadarrClient(BaseARRClient):
 class SonarrClient(BaseARRClient):
     """Client for interacting with Sonarr API."""
 
-    RENAME_COMMAND = "RenameSeries"
+    PREVIEW_FILE_ID = "episodeFileId"
     TAG_EDITOR = ("series/editor", "seriesIds")
     FOLDER_MOVE_COMMAND = "BulkMoveSeries"
     REFRESH_COMMANDS = ("RefreshSeries", "RescanSeries")
@@ -1841,7 +1853,7 @@ class SonarrClient(BaseARRClient):
 class LidarrClient(BaseARRClient):
     """Client for interacting with Lidarr API (uses API v1)."""
 
-    RENAME_COMMAND = "RenameArtist"
+    PREVIEW_FILE_ID = "trackFileId"
     TAG_EDITOR = ("artist/editor", "artistIds")
     FOLDER_MOVE_COMMAND = "BulkMoveArtist"
     # RescanFolders takes disk access, so the queue already keeps it off renames and moves

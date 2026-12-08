@@ -108,8 +108,14 @@ class _FakeSonarr:
             return list(self.tags)
         if path == "/rename":
             sid = int(q["seriesId"])
+            ids = {r: i for i, r in self.records[sid].items()}
             return [
-                {"seriesId": sid, "existingPath": o, "newPath": n}
+                {
+                    "seriesId": sid,
+                    "episodeFileId": ids[o],
+                    "existingPath": o,
+                    "newPath": n,
+                }
                 for o, n in self.previews[sid].items()
             ]
         if path.startswith("/series/") and path.endswith("/folder"):
@@ -149,16 +155,19 @@ class _FakeSonarr:
 
     def _post_command(self, body):
         name = body["name"]
-        if name == "RenameSeries":
-            for sid in body["seriesIds"]:
-                files = self.disk[self.series[sid]["path"]]
-                for old, new in self.previews[sid].items():
+        if name == "RenameFiles":
+            sid = body["seriesId"]
+            # Sonarr loads every listed file first and fails the whole command if one is gone
+            if not set(body["files"]) <= set(self.records[sid]):
+                return self._command(name, status="failed")
+            files = self.disk[self.series[sid]["path"]]
+            for file_id in body["files"]:
+                old = self.records[sid][file_id]
+                new = self.previews[sid].pop(old, None)
+                if new is not None:
                     files.discard(old)
                     files.add(new)
-                    self.records[sid] = {
-                        k: new if v == old else v for k, v in self.records[sid].items()
-                    }
-                self.previews[sid] = {}
+                    self.records[sid][file_id] = new
         return self._command(name)
 
     def _editor(self, body):
@@ -240,6 +249,12 @@ def test_control_renames_files_and_moves_folder_through_the_real_client(sonarr):
     report, stopped = _run(client)
 
     assert stopped is None
+    renames = [
+        body
+        for method, path, body in fake.log
+        if method == "POST" and path == "/command" and body["name"] == "RenameFiles"
+    ]
+    assert renames == [{"name": "RenameFiles", "seriesId": 1, "files": [1000]}]
     assert fake.series[1]["path"] == "/tv/Show (2011)"
     assert fake.disk["/tv/Show (2011)"] == {"Season 01/Show - S01E01.mkv"}
     assert report["Show 1"]["new_path_name"] == "Show (2011)"
@@ -390,7 +405,7 @@ def test_verify_read_failure_after_rename_stops_and_flags(sonarr):
 
     def then_go_down(body):
         result = original(body)
-        if body["name"] == "RenameSeries":
+        if body["name"] == "RenameFiles":
             fake.down.add("/series")
         return result
 
@@ -413,7 +428,7 @@ def test_a_series_deleted_after_its_rename_is_a_problem_not_a_crash(sonarr):
 
     def delete_two(body):
         result = original(body)
-        if body["name"] == "RenameSeries":
+        if body["name"] == "RenameFiles":
             fake.gone.add(("/episodefile", "2"))
         return result
 
@@ -517,8 +532,8 @@ def test_a_persistently_failing_item_does_not_starve_the_tag_rotation(sonarr):
     original = fake._post_command
 
     def never_rename_one(body):
-        if body["name"] == "RenameSeries":
-            body = dict(body, seriesIds=[s for s in body["seriesIds"] if s != 1])
+        if body["name"] == "RenameFiles" and body["seriesId"] == 1:
+            body = dict(body, files=[])
         return original(body)
 
     fake._post_command = never_rename_one
@@ -629,7 +644,7 @@ def test_a_failed_rename_request_is_retried_next_run(sonarr):
     fake.add(2, "Two")
     _fail_requests(
         fake,
-        lambda m, p, b: m == "POST" and (b or {}).get("name") == "RenameSeries",
+        lambda m, p, b: m == "POST" and (b or {}).get("name") == "RenameFiles",
         503,
         times=1,
     )
@@ -642,6 +657,48 @@ def test_a_failed_rename_request_is_retried_next_run(sonarr):
         f"rename POST got 503 (first run stopped={first_stop!r}); item 1 tagged "
         f"{fake.series[1]['tags']} and never retried: {files}"
     )
+
+
+@pytest.mark.parametrize("status", ["failed", "started"])
+def test_a_rename_command_from_before_this_run_does_not_hold_it_up(
+    sonarr, monkeypatch, status
+):
+    fake, client = sonarr
+    fake.add(1, "One", renames=RENAME)
+    fake._command("RenameFiles", status=status)
+    monkeypatch.setattr(arr_mod, "COMMAND_RUN_TIMEOUT_SECONDS", 0)
+
+    report, stopped = _run(client)
+
+    assert stopped is None
+    assert fake.disk["/tv/One"] == {"Season 01/b.mkv"}
+    assert report["Show 1"]["problems"] == []
+
+
+def test_a_rename_the_arr_fails_is_reported_on_its_own_item(sonarr):
+    fake, client = sonarr
+    fake.add(1, "One", renames=RENAME)
+    fake.add(2, "Two", renames={"Season 01/a.mkv": "Season 01/c.mkv"})
+    original = fake._get
+
+    def replace_ones_record_after_its_preview(path, q):
+        result = original(path, q)
+        if path == "/rename" and str(q.get("seriesId")) == "1":
+            fake.records[1] = {1005: "Season 01/a.mkv"}
+        return result
+
+    fake._get = replace_ones_record_after_its_preview
+
+    report, stopped = _run(client)
+
+    assert stopped is None
+    assert fake.disk["/tv/One"] == {"Season 01/a.mkv"}
+    assert fake.disk["/tv/Two"] == {"Season 01/c.mkv"}
+    assert report["Show 1"]["problems"] == [
+        "1 file(s) weren't renamed (see the arr's logs)"
+    ]
+    assert report["Show 2"]["file_info"] == {"a.mkv": "c.mkv"}
+    assert report["Show 2"]["problems"] == []
 
 
 def test_a_transient_folder_name_failure_on_one_item_is_retried_next_run(sonarr):

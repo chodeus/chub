@@ -50,6 +50,7 @@ class _Change:
     item: Dict[str, Any]
     renames: Dict[str, str]
     target: Optional[str] = None
+    file_ids: Dict[str, int] = field(default_factory=dict)
     disk: Set[str] = field(default_factory=set)
     records: Dict[int, str] = field(default_factory=dict)
     sent: bool = True
@@ -448,13 +449,15 @@ class Renameinatorr(ChubModule):
             return "a root folder couldn't be listed, so this batch wasn't renamed", []
         changes: List[_Change] = []
         for item in chunk:
-            renames = self._renames(item, previews.get(item["media_id"]))
+            renames, file_ids = self._renames(
+                item, previews.get(item["media_id"]), app.PREVIEW_FILE_ID
+            )
             target = targets.get(item["media_id"])
             item["file_info"] = self._display(renames)
             if dry_run:
                 item["new_path_name"] = target
             if renames or target:
-                changes.append(_Change(item, renames, target))
+                changes.append(_Change(item, renames, target, file_ids=file_ids))
         return None, changes
 
     def _apply_changes(
@@ -570,18 +573,23 @@ class Renameinatorr(ChubModule):
         return targets
 
     @staticmethod
-    def _renames(item: Dict[str, Any], preview: Any) -> Dict[str, str]:
-        """The item's previewed renames as {old: new}, relative to its folder."""
+    def _renames(
+        item: Dict[str, Any], preview: Any, id_key: Optional[str]
+    ) -> Tuple[Dict[str, str], Dict[str, int]]:
+        """The item's previewed renames as {old: new}, relative to its folder, and each old name's file id."""
         if not isinstance(preview, list):
-            return {}
+            return {}, {}
         folder = item.get("path") or ""
         renames: Dict[str, str] = {}
+        file_ids: Dict[str, int] = {}
         for entry in preview:
             old = entry.get("existingPath") if isinstance(entry, dict) else None
             new = entry.get("newPath") if isinstance(entry, dict) else None
             if isinstance(old, str) and isinstance(new, str):
-                renames[relative_to(old, folder)] = relative_to(new, folder)
-        return renames
+                old = relative_to(old, folder)
+                renames[old] = relative_to(new, folder)
+                file_ids[old] = entry.get(id_key)
+        return renames, file_ids
 
     @staticmethod
     def _display(renames: Dict[str, str]) -> Dict[str, str]:
@@ -640,16 +648,18 @@ class Renameinatorr(ChubModule):
     def _rename_files(
         self, app: BaseARRClient, changes: List[_Change], logger: Logger
     ) -> bool:
-        """Rename the previewed files and wait; False when the renames didn't finish."""
-        ids = [change.item["media_id"] for change in changes if change.renames]
-        if not ids:
+        """Rename each item's previewed files and wait; False when the renames didn't finish."""
+        renaming = [change for change in changes if change.renames]
+        if not renaming:
             return True
-        earlier_renames = app.command_ids(app.RENAME_COMMAND)
-        if app.rename_media(ids) is None:
-            logger.warning(f"The rename request to {app.instance_name} failed.")
-            for change in changes:
-                if change.renames:
-                    change.sent = False
+        earlier_renames = app.command_ids(app.RENAME_FILES_COMMAND)
+        for change in renaming:
+            ids = [change.file_ids[old] for old in change.renames]
+            if app.rename_files(change.item["media_id"], ids) is None:
+                logger.warning(
+                    f"The rename request for {change.item['title']} on {app.instance_name} failed."
+                )
+                change.sent = False
         if self._wait_for_renames(app, logger, earlier_renames):
             return True
         for change in changes:
@@ -660,10 +670,14 @@ class Renameinatorr(ChubModule):
     def _wait_for_renames(
         app: BaseARRClient, logger: Logger, earlier_renames: Optional[set]
     ) -> bool:
-        """Wait for the file renames this run queued; False, with a warning, when they didn't finish."""
+        """Wait for the file renames this run queued, however each ended; False, with a warning, when they didn't finish."""
         # Checking or refreshing beside the renames reads files mid-rename
+        # A failed RenameFiles (a file id gone since the preview) shows in _check as that item's files not renamed
         if app.wait_for_commands_to_finish(
-            [app.RENAME_COMMAND], "rename files", ignore_ids=earlier_renames or set()
+            [app.RENAME_FILES_COMMAND],
+            "rename files",
+            ignore_ids=earlier_renames or set(),
+            require_success=False,
         ):
             return True
         logger.warning(

@@ -31,7 +31,8 @@ class _FakeArr:
     """Items with folders and files on a fake disk; renames and moves apply when their wait runs."""
 
     instance_name = "sonarr_main"
-    RENAME_COMMAND = "RenameSeries"
+    RENAME_FILES_COMMAND = "RenameFiles"
+    PREVIEW_FILE_ID = "episodeFileId"
     FOLDER_MOVE_COMMAND = "BulkMoveSeries"
 
     def __init__(
@@ -48,6 +49,8 @@ class _FakeArr:
         absolute_previews=False,
         unreadable=(),
         case_insensitive=False,
+        late_renames=None,
+        rename_fails=(),
     ):
         self.calls = []
         self.paths, self.expected, self.previews = {}, {}, {}
@@ -70,7 +73,9 @@ class _FakeArr:
         self.unreadable = set(unreadable)
         self.case_insensitive = case_insensitive
         self.move_request_fails = False
-        self._renaming, self._moving = [], []
+        self.late_renames = dict(late_renames or {})
+        self.rename_fails = set(rename_fails)
+        self._renaming, self._moving = {}, []
 
     def get_all_media(self):
         return [
@@ -95,10 +100,18 @@ class _FakeArr:
     def get_rename_list(self, media_id, threadsafe=False):
         _shared_session_check(threadsafe)
         prefix = self.paths[media_id] + "/" if self.absolute_previews else ""
-        return [
-            {"existingPath": prefix + old, "newPath": prefix + new}
+        ids = {name: file_id for file_id, name in self.records[media_id].items()}
+        preview = [
+            {
+                "existingPath": prefix + old,
+                "newPath": prefix + new,
+                "episodeFileId": ids[old],
+            }
             for old, new in self.previews[media_id].items()
         ]
+        # A rename the arr only starts wanting after this preview was read
+        self.previews[media_id].update(self.late_renames.pop(media_id, {}))
+        return preview
 
     def get_expected_folder(self, item, threadsafe=False):
         _shared_session_check(threadsafe)
@@ -127,9 +140,11 @@ class _FakeArr:
         self.calls.append("wait for refreshes")
         return self._idle.pop(0) if self._idle else True
 
-    def rename_media(self, ids):
-        self.calls.append(("rename", sorted(ids)))
-        self._renaming = list(ids)
+    def rename_files(self, media_id, file_ids):
+        self.calls.append(("rename", media_id))
+        if media_id in self.rename_fails:
+            return None
+        self._renaming[media_id] = set(file_ids)
         return {"id": 2}
 
     def rename_folders(self, ids, root_folder):
@@ -139,10 +154,12 @@ class _FakeArr:
         self._moving += list(ids)
         return []
 
-    def wait_for_commands_to_finish(self, names, label="", ignore_ids=None):
+    def wait_for_commands_to_finish(
+        self, names, label="", ignore_ids=None, require_success=True
+    ):
         (name,) = names
         self.calls.append(f"wait for {name}")
-        if name == self.RENAME_COMMAND:
+        if name == self.RENAME_FILES_COMMAND:
             if self.renames_apply:
                 self._apply_renames()
             return self.renames_finish
@@ -150,17 +167,18 @@ class _FakeArr:
         return self.moves_finish
 
     def _apply_renames(self):
-        for media_id in self._renaming:
-            files = self.disk[self.paths[media_id]]
-            for old, new in self.previews[media_id].items():
+        for media_id, file_ids in self._renaming.items():
+            files, records = self.disk[self.paths[media_id]], self.records[media_id]
+            for file_id in file_ids:
+                old = records[file_id]
+                new = self.previews[media_id].pop(old, None)
+                if new is None:
+                    continue
                 files.discard(old)
                 files.add(new)
                 if media_id not in self.stale_records:
-                    self.records[media_id] = {
-                        k: new if v == old else v
-                        for k, v in self.records[media_id].items()
-                    }
-            self.previews[media_id] = {}
+                    records[file_id] = new
+        self._renaming = {}
 
     def _apply_moves(self):
         for media_id in self._moving:
@@ -261,8 +279,41 @@ def test_renames_only_the_items_whose_preview_lists_files():
 
     report, _ = _run(app, rename_folders=False)
 
-    assert _sent(app, "rename") == [[1]]
+    assert _sent(app, "rename") == [1]
     assert report["Show 1"]["file_info"] == {"a.mkv": "A.mkv"}
+
+
+def test_renames_only_the_files_the_preview_listed():
+    app = _FakeArr(
+        {1: _show("One", files=("a.mkv", "b.mkv"), renames={"a.mkv": "A.mkv"})},
+        late_renames={1: {"b.mkv": "B.mkv"}},
+    )
+
+    report, stopped = _run(app, rename_folders=False)
+
+    assert app.disk[f"{ROOT}/One"] == {"A.mkv", "b.mkv"}
+    assert report["Show 1"]["file_info"] == {"a.mkv": "A.mkv"}
+    assert report["Show 1"]["problems"] == []
+    assert stopped is None
+
+
+def test_a_failed_rename_request_marks_only_its_own_item():
+    app = _FakeArr(
+        {
+            1: _show("One", renames={"a.mkv": "A.mkv"}),
+            2: _show("Two", renames={"a.mkv": "A.mkv"}),
+        },
+        rename_fails={1},
+    )
+
+    report, stopped = _run(app, rename_folders=False)
+
+    assert report["Show 1"]["problems"] == [
+        "1 file(s) weren't renamed: the rename request failed"
+    ]
+    assert report["Show 2"]["file_info"] == {"a.mkv": "A.mkv"}
+    assert report["Show 2"]["problems"] == []
+    assert "a rename or move request to the arr failed" in stopped
 
 
 def test_does_nothing_when_nothing_needs_renaming():
@@ -281,15 +332,15 @@ def test_waits_for_running_refreshes_before_renaming_and_before_moving():
 
     assert [c for c in app.calls if c != "read files"][:6] == [
         "wait for refreshes",
-        ("rename", [1]),
-        "wait for RenameSeries",
+        ("rename", 1),
+        "wait for RenameFiles",
         "wait for refreshes",
         ("move", [1]),
         "wait for BulkMoveSeries",
     ]
 
 
-def test_the_rename_is_sent_straight_after_the_refresh_wait():
+def test_the_renames_are_sent_straight_after_the_refresh_wait():
     app = _FakeArr(
         {n: _show(f"Show {n}", renames={"a.mkv": "A.mkv"}) for n in range(1, 4)}
     )
@@ -297,7 +348,11 @@ def test_the_rename_is_sent_straight_after_the_refresh_wait():
     _run(app, rename_folders=False)
 
     wait = app.calls.index("wait for refreshes")
-    assert app.calls[wait + 1] == ("rename", [1, 2, 3])
+    assert app.calls[wait + 1 : wait + 4] == [
+        ("rename", 1),
+        ("rename", 2),
+        ("rename", 3),
+    ]
     assert "read files" in app.calls[:wait]
 
 
@@ -457,7 +512,7 @@ def test_an_item_whose_files_cannot_be_read_is_left_alone():
 
     report, stopped = _run(app)
 
-    assert _sent(app, "rename") == [[2]]
+    assert _sent(app, "rename") == [2]
     assert _sent(app, "move") == []
     assert report["Show 1"]["file_info"] == {}
     assert "couldn't be read, so it was left alone" in report["Show 1"]["problems"][0]
