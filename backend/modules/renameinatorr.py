@@ -648,15 +648,18 @@ class Renameinatorr(ChubModule):
     def _rename_files(
         self, app: BaseARRClient, changes: List[_Change], logger: Logger
     ) -> bool:
-        """Rename each item's previewed files and wait; False when the renames didn't finish."""
+        """Send each item's rename until a request fails, then wait; False when the renames didn't finish."""
         renaming = [change for change in changes if change.renames]
-        for change in renaming:
+        for index, change in enumerate(renaming):
             ids = [change.file_ids[old] for old in change.renames]
             if app.rename_files(change.item["media_id"], ids) is None:
                 logger.debug(
                     f"The rename request for {change.item['title']} on {app.instance_name} failed."
                 )
-                change.sent = False
+                # The rest wait for the next run, so an arr that's down gets one failed request, not one per item
+                for unsent in renaming[index:]:
+                    unsent.sent = False
+                break
         if self._wait_for_renames(app, logger):
             return True
         for change in changes:
@@ -790,7 +793,7 @@ class Renameinatorr(ChubModule):
             item["problems"].append(
                 f"{count} file(s) weren't renamed (see the arr's logs)"
                 if change.sent
-                else f"{count} file(s) weren't renamed: the rename request failed"
+                else f"{count} file(s) weren't renamed: a rename request to the arr failed"
             )
         for files, what in (
             (outcome.missing, "went missing"),

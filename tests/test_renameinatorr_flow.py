@@ -297,23 +297,28 @@ def test_renames_only_the_files_the_preview_listed():
     assert stopped is None
 
 
-def test_a_failed_rename_request_marks_only_its_own_item():
+def test_a_failed_rename_request_stops_sending_the_rest_of_the_batch():
     app = _FakeArr(
         {
-            1: _show("One", renames={"a.mkv": "A.mkv"}),
-            2: _show("Two", renames={"a.mkv": "A.mkv"}),
+            1: _show("First", renames={"a.mkv": "A.mkv"}),
+            2: _show("Second", renames={"a.mkv": "A.mkv"}),
+            3: _show("Third", renames={"a.mkv": "A.mkv"}),
         },
-        rename_fails={1},
+        rename_fails={2},
     )
 
     report, stopped = _run(app, rename_folders=False)
 
-    assert report["Show 1"]["problems"] == [
-        "1 file(s) weren't renamed: the rename request failed"
-    ]
-    assert report["Show 2"]["file_info"] == {"a.mkv": "A.mkv"}
-    assert report["Show 2"]["problems"] == []
-    assert "a rename or move request to the arr failed" in stopped
+    assert _sent(app, "rename") == [1, 2]
+    assert report["Show 1"]["file_info"] == {"a.mkv": "A.mkv"}
+    assert report["Show 1"]["problems"] == []
+    for title in ("Show 2", "Show 3"):
+        assert report[title]["problems"] == [
+            "1 file(s) weren't renamed: a rename request to the arr failed"
+        ]
+    assert stopped == (
+        "a rename or move request to the arr failed, so this batch will be tried again"
+    )
 
 
 def test_does_nothing_when_nothing_needs_renaming():

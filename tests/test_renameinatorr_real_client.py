@@ -659,6 +659,32 @@ def test_a_failed_rename_request_is_retried_next_run(sonarr):
     )
 
 
+def test_an_arr_refusing_renames_is_sent_one_rename_request_per_batch(sonarr):
+    fake, client = sonarr
+    for sid, folder in ((1, "First"), (2, "Second"), (3, "Third")):
+        fake.add(sid, folder, renames=RENAME)
+    posted = []
+
+    def rename_post(method, path, body):
+        if method == "POST" and (body or {}).get("name") == "RenameFiles":
+            posted.append(body["seriesId"])
+            return True
+        return False
+
+    _fail_requests(fake, rename_post, 503)
+
+    report, stopped = _run(client)
+
+    assert len(set(posted)) == 1, f"an arr answering 503 got renames for {posted}"
+    for title in ("Show 1", "Show 2", "Show 3"):
+        assert report[title]["problems"] == [
+            "1 file(s) weren't renamed: a rename request to the arr failed"
+        ]
+    assert stopped == (
+        "a rename or move request to the arr failed, so this batch will be tried again"
+    )
+
+
 def test_a_rename_that_failed_before_this_run_does_not_stop_it(sonarr, monkeypatch):
     fake, client = sonarr
     fake.add(1, "One", renames=RENAME)
