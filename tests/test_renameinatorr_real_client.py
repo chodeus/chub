@@ -659,13 +659,10 @@ def test_a_failed_rename_request_is_retried_next_run(sonarr):
     )
 
 
-@pytest.mark.parametrize("status", ["failed", "started"])
-def test_a_rename_command_from_before_this_run_does_not_hold_it_up(
-    sonarr, monkeypatch, status
-):
+def test_a_rename_that_failed_before_this_run_does_not_stop_it(sonarr, monkeypatch):
     fake, client = sonarr
     fake.add(1, "One", renames=RENAME)
-    fake._command("RenameFiles", status=status)
+    fake._command("RenameFiles", status="failed")
     monkeypatch.setattr(arr_mod, "COMMAND_RUN_TIMEOUT_SECONDS", 0)
 
     report, stopped = _run(client)
@@ -673,6 +670,20 @@ def test_a_rename_command_from_before_this_run_does_not_hold_it_up(
     assert stopped is None
     assert fake.disk["/tv/One"] == {"Season 01/b.mkv"}
     assert report["Show 1"]["problems"] == []
+
+
+def test_a_rename_still_running_from_before_this_run_holds_the_check(
+    sonarr, monkeypatch
+):
+    fake, client = sonarr
+    fake.add(1, "One", renames=RENAME)
+    fake._command("RenameFiles", status="started")
+    monkeypatch.setattr(arr_mod, "COMMAND_RUN_TIMEOUT_SECONDS", 0)
+
+    report, stopped = _run(client)
+
+    assert stopped == "the file renames didn't finish, so this batch wasn't checked"
+    assert report["Show 1"]["file_info"] == {}
 
 
 def test_a_rename_the_arr_fails_is_reported_on_its_own_item(sonarr):
