@@ -675,7 +675,7 @@ def test_an_arr_refusing_renames_is_sent_one_rename_request_per_batch(sonarr):
 
     report, stopped = _run(client)
 
-    assert len(set(posted)) == 1, f"an arr answering 503 got renames for {posted}"
+    assert posted == [1], f"an arr answering 503 got rename requests for {posted}"
     for title in ("Show 1", "Show 2", "Show 3"):
         assert report[title]["problems"] == [
             "1 file(s) weren't renamed: a rename request to the arr failed"

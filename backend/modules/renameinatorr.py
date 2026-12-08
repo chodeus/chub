@@ -670,7 +670,7 @@ class Renameinatorr(ChubModule):
     def _wait_for_renames(app: BaseARRClient, logger: Logger) -> bool:
         """Wait until no RenameFiles is queued or running, however each ended; False, with a warning, when they didn't finish."""
         # Checking or refreshing beside any RenameFiles, not only this run's, reads files mid-rename
-        # A RenameFiles that fails before renaming (a file id gone since the preview) shows in _check as that item's files not renamed
+        # A RenameFiles that fails before renaming (a file id gone since the preview) shows in _check as not renamed for the item's files still on disk
         if app.wait_for_commands_to_finish(
             [app.RENAME_FILES_COMMAND], "rename files", require_success=False
         ):
