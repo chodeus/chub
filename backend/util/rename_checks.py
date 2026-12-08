@@ -1,4 +1,4 @@
-"""Checks renameinatorr makes before it moves a folder and after it renames or moves files."""
+"""Checks for renameinatorr's file renames and folder moves."""
 
 import posixpath
 import re
@@ -211,3 +211,148 @@ def untracked(
     return sorted(
         rel for rel in set(expected.values()) if rel in disk and rel not in tracked
     )
+
+
+# The words a name shows each parsed source by (source casefolded); the arr guesses a
+# source for a name without one, so a source counts only when the name shows it
+SOURCE_WORDS = {
+    "television": {"hdtv", "sdtv", "pdtv", "dsr", "tvrip"},
+    "tv": {"hdtv", "sdtv", "pdtv", "dsr", "tvrip", "rawhd"},
+    "televisionraw": {"rawhd"},
+    "web": {"web", "webdl"},
+    "webdl": {"web", "webdl"},
+    "webrip": {"webrip"},
+    "dvd": {"dvd", "dvdrip", "dvdscr", "screener"},
+    "bluray": {"bluray", "bdrip", "brrip", "remux"},
+    "blurayraw": {"bluray", "remux"},
+    "cam": {"cam"},
+    "telesync": {"telesync"},
+    "telecine": {"telecine"},
+    "workprint": {"workprint"},
+}
+
+
+def _text(value: Any) -> Optional[str]:
+    """`value` when it's a non-empty string, else None."""
+    return value if isinstance(value, str) and value else None
+
+
+def _numbers(value: Any) -> List[int]:
+    """The ints in `value` when it's a list."""
+    return [n for n in value if isinstance(n, int)] if isinstance(value, list) else []
+
+
+def _words(name: str) -> Set[str]:
+    """`name`'s lower-case words, with blu-ray and raw-hd also joined up."""
+    low = name.lower()
+    joined = {w.replace("-", "") for w in ("blu-ray", "raw-hd") if w in low}
+    return set(re.split(r"[^a-z0-9]+", low)) | joined
+
+
+def _resolution(quality: Dict[str, Any], words: Set[str]) -> Optional[str]:
+    """The parsed resolution, as 1080p, when the name has it (2160p may be written 4k or uhd)."""
+    res = quality.get("resolution")
+    if not isinstance(res, int):
+        return None
+    if f"{res}p" in words or (res == 2160 and words & {"4k", "uhd"}):
+        return f"{res}p"
+    return None
+
+
+def _source(quality: Dict[str, Any], words: Set[str]) -> Optional[str]:
+    """The parsed source, and Radarr's modifier unless none, when the name has a word for it."""
+    source = _text(quality.get("source"))
+    if source is None or not words & SOURCE_WORDS.get(source.casefold(), set()):
+        return None
+    modifier = _text(quality.get("modifier"))
+    return f"{source}/{modifier}" if modifier and modifier != "none" else source
+
+
+def _group(info: Dict[str, Any], stem: str) -> Optional[str]:
+    """The parsed group where the name shows it: [GROUP] first, or -GROUP last after a tag (], 1080p)."""
+    group = _text(info.get("releaseGroup"))
+    if group is None:
+        return None
+    g = re.escape(group)
+    # The arr reads a title's last word (Spider-Man) and a last [x265] as groups too
+    tag = r"(?:[\])]|\d[a-z]*|\b(?:proper|repack|real))"
+    found = re.search(rf"^\[{g}\]|{tag}-{g}$", stem, re.IGNORECASE)
+    return group if found else None
+
+
+def _episodes(info: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """The episode as S01E04 (S01E04E05 for two), its absolute numbers (5-6) and its air date."""
+    numbers = _numbers(info.get("episodeNumbers"))
+    season = info.get("seasonNumber")
+    season = season if isinstance(season, int) else 0
+    episode = f"S{season:02d}" + "".join(f"E{n:02d}" for n in numbers)
+    absolute = "-".join(str(n) for n in _numbers(info.get("absoluteEpisodeNumbers")))
+    return {
+        "episode": episode if numbers else None,
+        "absolute episode": absolute or None,
+        "air date": _text(info.get("airDate")),
+    }
+
+
+def _languages(info: Dict[str, Any]) -> Optional[str]:
+    """The parsed languages but Unknown, sorted and joined; None when there are none."""
+    languages = info.get("languages")
+    names = {
+        _text(lang.get("name"))
+        for lang in (languages if isinstance(languages, list) else [])
+        if isinstance(lang, dict)
+    }
+    return ", ".join(sorted(n for n in names if n and n != "Unknown")) or None
+
+
+def parsed_parts(info: Dict[str, Any], name: str) -> Optional[Dict[str, Optional[str]]]:
+    """The parts the arr parsed from `name`; resolution, source and group only where it shows them."""
+    if not info:
+        return None
+    words = _words(name)
+    quality = info.get("quality")
+    quality = quality.get("quality") if isinstance(quality, dict) else None
+    quality = quality if isinstance(quality, dict) else {}
+    return {
+        "quality": _text(quality.get("name")),
+        "resolution": _resolution(quality, words),
+        "source": _source(quality, words),
+        "group": _group(info, posixpath.splitext(name)[0]),
+        **_episodes(info),
+        "edition": _text(info.get("edition")),
+        "language": _languages(info),
+    }
+
+
+def _changed(old: Optional[str], new: Optional[str]) -> bool:
+    """Both names have the part and it differs, case and Unicode form aside."""
+    return bool(old and new) and fold(old) != fold(new)
+
+
+def _languages_changed(old: Optional[str], new: Optional[str]) -> bool:
+    """Both names show languages and neither name's set includes the other's."""
+    if not (old and new):
+        return False
+    # Splits what _languages joined
+    old_set, new_set = (set(fold(names).split(", ")) for names in (old, new))
+    return not (old_set <= new_set or new_set <= old_set)
+
+
+def file_changes(
+    old: Optional[Dict[str, Optional[str]]], new: Optional[Dict[str, Optional[str]]]
+) -> Tuple[str, ...]:
+    """What a rename changes besides the title; a part only one name's parsed_parts has doesn't count."""
+    if not (old and new):
+        return ()
+    quality = [key for key in ("resolution", "source") if _changed(old[key], new[key])]
+    # The arr guesses what a name doesn't show: full quality names only when both show both
+    if quality and all(parts["resolution"] and parts["source"] for parts in (old, new)):
+        changes = [f"quality {old['quality']} -> {new['quality']}"]
+    else:
+        changes = [f"{key} {old[key]} -> {new[key]}" for key in quality]
+    for key in ("group", "episode", "absolute episode", "air date", "edition"):
+        if _changed(old[key], new[key]):
+            changes.append(f"{key} {old[key]} -> {new[key]}")
+    if _languages_changed(old["language"], new["language"]):
+        changes.append(f"language {old['language']} -> {new['language']}")
+    return tuple(changes)

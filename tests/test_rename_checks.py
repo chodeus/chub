@@ -9,8 +9,10 @@ from backend.util.rename_checks import (
     KEEP,
     MOVE,
     check_files,
+    file_changes,
     fold,
     irregular_reasons,
+    parsed_parts,
     plan_folder,
     plan_folders,
     records_drifted,
@@ -252,3 +254,347 @@ def test_windows_hosted_arr_block_reason_is_not_a_false_subfolder_claim():
     verdict = plan_folder(item, "Show (2011)", set(), {"Show"})
     assert verdict.action == BLOCKED
     assert verdict.reason == "folder renames don't support Windows paths"
+
+
+# Quality ids, sources and resolutions as Sonarr and Radarr define them
+SONARR_QUALITY = {
+    "HDTV-720p": (4, "television", 720),
+    "HDTV-1080p": (9, "television", 1080),
+    "WEBDL-720p": (5, "web", 720),
+    "WEBDL-1080p": (3, "web", 1080),
+    "WEBRip-1080p": (15, "webRip", 1080),
+    "Bluray-1080p": (7, "bluray", 1080),
+    "Raw-HD": (10, "televisionRaw", 1080),
+    "Unknown": (0, "unknown", 0),
+}
+RADARR_QUALITY = {
+    "Bluray-1080p": (7, "bluray", 1080, "none"),
+    "Bluray-2160p": (19, "bluray", 2160, "none"),
+    "Remux-1080p": (30, "bluray", 1080, "remux"),
+}
+LANGUAGE_ID = {"Unknown": 0, "English": 1, "Japanese": 8}
+
+
+def _quality(table, name):
+    quality_id, source, resolution, *modifier = table[name]
+    quality = {"id": quality_id, "name": name, "source": source, "resolution": resolution}
+    if modifier:
+        quality["modifier"] = modifier[0]
+    return {"quality": quality, "revision": {"version": 1, "real": 0, "isRepack": False}}
+
+
+def _episode(quality="HDTV-1080p", language="Unknown", **fields):
+    """A Sonarr parsedEpisodeInfo as /api/v3/parse gives it (nulls left out), with `fields` set."""
+    info = {
+        "seriesTitle": "Made Up Show",
+        "quality": _quality(SONARR_QUALITY, quality),
+        "seasonNumber": 1,
+        "episodeNumbers": [4],
+        "absoluteEpisodeNumbers": [],
+        "languages": [{"id": LANGUAGE_ID[language], "name": language}],
+    }
+    return {**info, **fields}
+
+
+def _langs(*names):
+    return [{"id": LANGUAGE_ID[name], "name": name} for name in names]
+
+
+def _movie(quality="Bluray-1080p", **fields):
+    """A Radarr parsedMovieInfo as /api/v3/parse gives it (nulls left out), with `fields` set."""
+    info = {
+        "movieTitles": ["Made Up Film"],
+        "quality": _quality(RADARR_QUALITY, quality),
+        "languages": [{"id": 1, "name": "English"}],
+        "year": 2001,
+    }
+    return {**info, **fields}
+
+
+# An anime or daily name has no season or episode numbers
+NO_SEASON = {"seasonNumber": 0, "episodeNumbers": []}
+
+
+SHOW = "Made Up Show - S01E04 - Pilot"
+FILM = "Made Up Film (2001)"
+
+
+@pytest.mark.parametrize(
+    "old, old_info, new, new_info, changes",
+    [
+        (
+            f"{SHOW} [HDTV-1080p].mkv",
+            _episode("HDTV-1080p"),
+            f"{SHOW} [HDTV-720p].mkv",
+            _episode("HDTV-720p"),
+            ("quality HDTV-1080p -> HDTV-720p",),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p].mkv",
+            _episode("HDTV-1080p"),
+            f"{SHOW} [WEBRip-1080p].mkv",
+            _episode("WEBRip-1080p"),
+            ("quality HDTV-1080p -> WEBRip-1080p",),
+        ),
+        (
+            f"{FILM} [Remux-1080p].mkv",
+            _movie("Remux-1080p"),
+            f"{FILM} [Bluray-1080p].mkv",
+            _movie("Bluray-1080p"),
+            ("quality Remux-1080p -> Bluray-1080p",),
+        ),
+        (
+            f"{FILM} 4K Bluray.mkv",
+            _movie("Bluray-2160p"),
+            f"{FILM} [Bluray-1080p].mkv",
+            _movie("Bluray-1080p"),
+            ("quality Bluray-2160p -> Bluray-1080p",),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p]-ASW.mkv",
+            _episode(releaseGroup="ASW"),
+            f"{SHOW} [HDTV-1080p]-Kitsune.mkv",
+            _episode(releaseGroup="Kitsune"),
+            ("group ASW -> Kitsune",),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p][Japanese].mkv",
+            _episode(language="Japanese"),
+            f"{SHOW} [HDTV-1080p][English].mkv",
+            _episode(language="English"),
+            ("language Japanese -> English",),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p].mkv",
+            _episode(),
+            "Made Up Show - S01E05 - Pilot [HDTV-1080p].mkv",
+            _episode(episodeNumbers=[5]),
+            ("episode S01E04 -> S01E05",),
+        ),
+        (
+            "[ASW] Made Up Show - 05 [1080p].mkv",
+            _episode(absoluteEpisodeNumbers=[5], releaseGroup="ASW", **NO_SEASON),
+            "[ASW] Made Up Show - 06 [1080p].mkv",
+            _episode(absoluteEpisodeNumbers=[6], releaseGroup="ASW", **NO_SEASON),
+            ("absolute episode 5 -> 6",),
+        ),
+        (
+            "Made Up Show - 2024-01-05 - Pilot [HDTV-1080p].mkv",
+            _episode(airDate="2024-01-05", **NO_SEASON),
+            "Made Up Show - 2024-01-06 - Pilot [HDTV-1080p].mkv",
+            _episode(airDate="2024-01-06", **NO_SEASON),
+            ("air date 2024-01-05 -> 2024-01-06",),
+        ),
+        (
+            f"{FILM} {{edition-Extended}} [Bluray-1080p].mkv",
+            _movie(edition="Extended"),
+            f"{FILM} {{edition-Director's Cut}} [Bluray-1080p].mkv",
+            _movie(edition="Director's Cut"),
+            ("edition Extended -> Director's Cut",),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p]-ASW.mkv",
+            _episode("HDTV-1080p", releaseGroup="ASW"),
+            f"{SHOW} [HDTV-720p]-Kitsune.mkv",
+            _episode("HDTV-720p", releaseGroup="Kitsune"),
+            ("quality HDTV-1080p -> HDTV-720p", "group ASW -> Kitsune"),
+        ),
+        (
+            f"{SHOW} [Raw-HD].mkv",
+            _episode("Raw-HD"),
+            f"{SHOW} [HDTV-1080p].mkv",
+            _episode("HDTV-1080p"),
+            ("source televisionRaw -> television",),
+        ),
+        (
+            "Made.Up.Show.S01E04.1080p.Blu-ray.x264-ASW.mkv",
+            _episode("Bluray-1080p", releaseGroup="ASW"),
+            f"{SHOW} [WEBDL-1080p]-ASW.mkv",
+            _episode("WEBDL-1080p", releaseGroup="ASW"),
+            ("quality Bluray-1080p -> WEBDL-1080p",),
+        ),
+        # The old name doesn't show the source the arr guessed, so the message leaves it out
+        (
+            f"{SHOW} [1080p].mkv",
+            _episode("HDTV-1080p"),
+            f"{SHOW} [WEBDL-720p].mkv",
+            _episode("WEBDL-720p"),
+            ("resolution 1080p -> 720p",),
+        ),
+    ],
+)
+def test_a_rename_that_changes_more_than_the_title_says_what(
+    old, old_info, new, new_info, changes
+):
+    got = file_changes(parsed_parts(old_info, old), parsed_parts(new_info, new))
+
+    assert got == changes
+
+
+@pytest.mark.parametrize(
+    "old, old_info, new, new_info",
+    [
+        # A plain name gets HDTV-720p guessed and Unknown language: a format adding parts isn't held
+        (
+            "Made Up Show - S01E04.mkv",
+            _episode("HDTV-720p"),
+            f"{SHOW} [WEBDL-1080p][English]-Kitsune.mkv",
+            _episode("WEBDL-1080p", "English", releaseGroup="Kitsune"),
+        ),
+        (
+            f"{SHOW} [WEBDL-1080p][English]-Kitsune.mkv",
+            _episode("WEBDL-1080p", "English", releaseGroup="Kitsune"),
+            "Made Up Show - S01E04.mkv",
+            _episode("HDTV-720p"),
+        ),
+        # Only the group's case differs, then only its Unicode form
+        (
+            f"{SHOW} [HDTV-1080p]-asw.mkv",
+            _episode(releaseGroup="asw"),
+            f"{SHOW} [HDTV-1080p]-ASW.mkv",
+            _episode(releaseGroup="ASW"),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p]-Cafe\u0301.mkv",
+            _episode(releaseGroup="Cafe\u0301"),
+            f"{SHOW} [HDTV-1080p]-Caf\u00e9.mkv",
+            _episode(releaseGroup="Caf\u00e9"),
+        ),
+        # A source word in a title doesn't make the guessed quality of a plain name count
+        (
+            "Made Up Show - S01E04 - Web of Lies.mkv",
+            _episode("HDTV-720p"),
+            "Made Up Show - S01E04 - Web of Lies [WEBDL-1080p].mkv",
+            _episode("WEBDL-1080p"),
+        ),
+        # An absolute-only anime name renamed to a format that adds SxxEyy
+        (
+            "[ASW] Made Up Show - 05 [1080p].mkv",
+            _episode(absoluteEpisodeNumbers=[5], releaseGroup="ASW", **NO_SEASON),
+            "Made Up Show - S01E05 - 005 - Pilot [WEBDL-1080p].mkv",
+            _episode("WEBDL-1080p", episodeNumbers=[5], absoluteEpisodeNumbers=[5]),
+        ),
+        # Sonarr reads a title ending in a hyphenated word as a release group
+        (
+            "Made Up Show - S01E04 - Walk-In.mkv",
+            _episode("HDTV-720p", releaseGroup="In"),
+            "Made Up Show - S01E04 - Walk-In [HDTV-720p]-Kitsune.mkv",
+            _episode("HDTV-720p", releaseGroup="Kitsune"),
+        ),
+        # A format that adds a language, then one that drops it
+        (
+            f"{SHOW} [HDTV-1080p][Japanese].mkv",
+            _episode(languages=_langs("Japanese")),
+            f"{SHOW} [HDTV-1080p][Japanese][English].mkv",
+            _episode(languages=_langs("Japanese", "English")),
+        ),
+        (
+            f"{SHOW} [HDTV-1080p][Japanese][English].mkv",
+            _episode(languages=_langs("Japanese", "English")),
+            f"{SHOW} [HDTV-1080p][Japanese].mkv",
+            _episode(languages=_langs("Japanese")),
+        ),
+        # The arr reads a last [tag], or a title's last word after the quality, as a group
+        (
+            f"{SHOW} [x265].mkv",
+            _episode(releaseGroup="x265"),
+            f"{SHOW} [HDTV-1080p]-Kitsune.mkv",
+            _episode(releaseGroup="Kitsune"),
+        ),
+        (
+            "Made Up Show - S01E04 [HDTV-1080p] - Walk-In.mkv",
+            _episode(releaseGroup="In"),
+            f"{SHOW} [HDTV-1080p]-Kitsune.mkv",
+            _episode(releaseGroup="Kitsune"),
+        ),
+    ],
+)
+def test_a_part_one_name_lacks_or_spells_differently_is_not_a_change(
+    old, old_info, new, new_info
+):
+    got = file_changes(parsed_parts(old_info, old), parsed_parts(new_info, new))
+
+    assert got == ()
+
+
+@pytest.mark.parametrize(
+    "name, group",
+    [
+        ("[ASW] Made Up Show - 05.mkv", "ASW"),
+        ("[asw] Made Up Show - 05.mkv", "ASW"),
+        ("Made Up Show - S01E04 [HDTV-1080p]-ASW.mkv", "ASW"),
+        ("Made Up Show - S01E04 [HDTV-1080p]-asw.mkv", "ASW"),
+        ("Made Up Show - S01E04 - Pilot HDTV-1080p-ASW.mkv", "ASW"),
+        ("Made Up Show - S01E04 - Pilot HDTV-1080p Proper-ASW.mkv", "ASW"),
+        ("Made.Up.Show.S01E04.1080p.WEB.h264-ASW.mkv", "ASW"),
+        ("Made Up Show - S01E04-ASW.mkv", "ASW"),
+        ("Made Up Film (2001)-ASW.mkv", "ASW"),
+        ("Made Up Show - S01E04 [ASW].mkv", None),
+        ("Made Up Show - S01E04 - Pilot-ASW.mkv", None),
+        ("Made Up Show - S01E04 [HDTV-1080p] - Pilot-ASW.mkv", None),
+        ("Made Up Show - S01E04 - Unreal-ASW.mkv", None),
+        ("Made Up Show - ASW - S01E04.mkv", None),
+    ],
+)
+def test_a_group_counts_first_in_brackets_or_last_after_a_tag(name, group):
+    parts = parsed_parts(_episode(releaseGroup="ASW"), name)
+
+    assert parts["group"] == group
+
+
+def test_a_radarr_source_leaves_out_a_none_modifier():
+    plain = parsed_parts(_movie("Bluray-1080p"), f"{FILM} [Bluray-1080p].mkv")
+    remux = parsed_parts(_movie("Remux-1080p"), f"{FILM} [Remux-1080p].mkv")
+
+    assert (plain["source"], remux["source"]) == ("bluray", "bluray/remux")
+
+
+def test_an_unknown_quality_shows_no_resolution_or_source():
+    parts = parsed_parts(_episode("Unknown"), f"{SHOW} [Unknown].mkv")
+
+    assert (parts["resolution"], parts["source"]) == (None, None)
+
+
+def test_a_name_the_arr_could_not_parse_changes_nothing():
+    unparsed = parsed_parts({}, "notes.txt")
+    parsed = parsed_parts(_episode(), f"{SHOW} [HDTV-1080p].mkv")
+    from_unparsed = file_changes(unparsed, parsed)
+    to_unparsed = file_changes(parsed, unparsed)
+
+    assert unparsed is None
+    assert from_unparsed == to_unparsed == ()
+
+
+def test_odd_shapes_in_a_parse_count_as_not_given():
+    odd = {
+        "quality": ["HDTV-1080p"],
+        "languages": {"name": "English"},
+        "episodeNumbers": "4",
+        "absoluteEpisodeNumbers": 5,
+        "releaseGroup": 7,
+        "edition": ["Extended"],
+        "airDate": 20240105,
+    }
+
+    parts = parsed_parts(odd, "Made Up Show - S01E04 [HDTV-1080p]-7.mkv")
+    no_season = parsed_parts({"episodeNumbers": [4]}, "Made Up Show - E04.mkv")
+    text_quality = parsed_parts(
+        {"quality": {"quality": {"source": 7, "resolution": "1080"}}},
+        "Made Up Show - S01E04 [HDTV-1080p].mkv",
+    )
+
+    assert parts == dict.fromkeys(
+        [
+            "quality",
+            "resolution",
+            "source",
+            "group",
+            "episode",
+            "absolute episode",
+            "air date",
+            "edition",
+            "language",
+        ]
+    )
+    assert no_season["episode"] == "S00E04"
+    assert (text_quality["resolution"], text_quality["source"]) == (None, None)

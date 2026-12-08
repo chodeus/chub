@@ -44,6 +44,7 @@ class _FakeSonarr:
         self.disk = {}
         self.records = {}
         self.previews = {}
+        self.parses = {}
         self.tags = []
         self.commands = []
         self.down = set()
@@ -151,6 +152,10 @@ class _FakeSonarr:
             return list(self.commands)
         if path.startswith("/command/"):
             return self.commands[int(path.split("/")[2]) - 1]
+        if path == "/parse":
+            # Sonarr leaves parsedEpisodeInfo out for a name it can't parse
+            info = self.parses.get(q["title"])
+            return {"title": q["title"], **({"parsedEpisodeInfo": info} if info else {})}
         raise AssertionError(f"unexpected GET {path}")
 
     def _post_command(self, body):
@@ -753,3 +758,21 @@ def test_a_transient_folder_name_failure_on_one_item_is_retried_next_run(sonarr)
         f"a 503 blip (first run stopped={first_stop!r}) left item 1 at {path}, "
         f"tagged {fake.series[1]['tags']} until the next cycle"
     )
+
+
+def test_parse_name_reads_the_parser_through_the_real_request_layer(sonarr):
+    fake, client = sonarr
+    name = "Show 1 - S01E04 - Pilot [HDTV-1080p]-Kitsune.mkv"
+    info = {"seasonNumber": 1, "episodeNumbers": [4], "releaseGroup": "Kitsune"}
+    fake.parses[name] = info
+
+    parsed = client.parse_name(name, threadsafe=True)
+    assert parsed == info
+    assert fake.log[-1] == ("GET", "/parse", {"title": name})
+
+    unparsed = client.parse_name("notes.txt")
+    assert unparsed == {}
+
+    fake.down.add("/parse")
+    failed = client.parse_name(name, threadsafe=True)
+    assert failed is None
