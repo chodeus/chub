@@ -394,6 +394,16 @@ def test_renames_that_do_not_finish_stop_before_the_moves():
     assert "file renames didn't finish" in stopped
 
 
+def test_a_batch_that_renames_no_files_skips_the_rename_wait():
+    app = _FakeArr({1: _show("One", "One (2011)")}, renames_finish=False)
+
+    report, stopped = _run(app)
+
+    assert stopped is None
+    assert report["Show 1"]["new_path_name"] == "One (2011)"
+    assert report["Show 1"]["problems"] == []
+
+
 def test_moves_that_do_not_finish_are_not_checked_or_refreshed():
     app = _FakeArr(
         {1: _show("One", "One (2011)", renames={"a.mkv": "A.mkv"})},

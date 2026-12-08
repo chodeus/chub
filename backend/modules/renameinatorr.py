@@ -655,7 +655,7 @@ class Renameinatorr(ChubModule):
         for change in renaming:
             ids = [change.file_ids[old] for old in change.renames]
             if app.rename_files(change.item["media_id"], ids) is None:
-                logger.warning(
+                logger.debug(
                     f"The rename request for {change.item['title']} on {app.instance_name} failed."
                 )
                 change.sent = False
@@ -667,9 +667,9 @@ class Renameinatorr(ChubModule):
 
     @staticmethod
     def _wait_for_renames(app: BaseARRClient, logger: Logger) -> bool:
-        """Wait until no file rename is queued or running, however each ended; False, with a warning, when they didn't finish."""
-        # Checking or refreshing beside any rename, this run's or an earlier one, reads files mid-rename
-        # A failed RenameFiles (a file id gone since the preview) shows in _check as that item's files not renamed
+        """Wait until no RenameFiles is queued or running, however each ended; False, with a warning, when they didn't finish."""
+        # Checking or refreshing beside any RenameFiles, not only this run's, reads files mid-rename
+        # A RenameFiles that fails before renaming (a file id gone since the preview) shows in _check as that item's files not renamed
         if app.wait_for_commands_to_finish(
             [app.RENAME_FILES_COMMAND], "rename files", require_success=False
         ):
