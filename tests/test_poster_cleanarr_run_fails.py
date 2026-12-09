@@ -198,6 +198,63 @@ def test_a_restore_keeps_what_an_earlier_move_left_in_a_hidden_folder(
     ]
 
 
+def _held(tmp_path, *names):
+    """Images an earlier Move left in the restore directory, one bundle's posters."""
+    posters = tmp_path / "plex" / RESTORE_DIR_NAME / "Movies" / "a" / "x.bundle"
+    posters = posters / "Uploads" / "posters"
+    posters.mkdir(parents=True)
+    for name in names:
+        (posters / f"{name}.jpg").write_bytes(name.encode())
+    return posters
+
+
+def test_a_restore_that_cannot_list_its_folder_keeps_it(tmp_path, monkeypatch):
+    """A listing that fails once is not an empty restore folder: nothing is deleted."""
+    m, _passes = _module(tmp_path, monkeypatch, "restore")
+    posters = _held(tmp_path, "q")
+    restore = tmp_path / "plex" / RESTORE_DIR_NAME
+    real_scandir = os.scandir
+    failed = []
+
+    def scandir_failing_once(path="."):
+        if isinstance(path, str) and path == str(restore) and not failed:
+            failed.append(path)
+            raise PermissionError(13, "Permission denied", path)
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir_failing_once)
+
+    with pytest.raises(FilesLeft):
+        m.run()
+
+    assert (posters / "q.jpg").read_bytes() == b"q"
+    assert m.logger.messages["error"] == [
+        f"Could not list 1 folder(s) in '{RESTORE_DIR_NAME}', such as {restore} "
+        "(Permission denied). Keeping the directory: run Restore again once it can "
+        "be read."
+    ]
+
+
+def test_a_cancelled_restore_stops_and_keeps_the_rest_held(tmp_path, monkeypatch):
+    m, _passes = _module(tmp_path, monkeypatch, "restore")
+    posters = _held(tmp_path, "p", "q")
+    m._cancel_event = threading.Event()
+    restore_file = PosterCleanarr._restore_file
+
+    def cancel_after_one(self, *args):
+        restore_file(self, *args)
+        self._cancel_event.set()
+
+    monkeypatch.setattr(PosterCleanarr, "_restore_file", cancel_after_one)
+
+    m.run()
+
+    back = tmp_path / "plex" / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads"
+    assert len(os.listdir(back / "posters")) == 1
+    assert len(os.listdir(posters)) == 1
+    assert m.logger.messages["error"] == []
+
+
 class _LockedDB:
     """The media cache the asset passes open, locked by another writer."""
 
@@ -446,8 +503,9 @@ def test_an_unexpected_error_fails_the_run(tmp_path, monkeypatch):
     assert [e for e in m.logger.messages["error"] if "An error occurred" in e]
 
 
+@pytest.mark.parametrize("hidden", [False, True], ids=["alone", "and-a-hidden-image"])
 def test_a_restore_that_cannot_put_a_file_back_keeps_the_dir_and_fails(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, hidden
 ):
     m, passes = _module(tmp_path, monkeypatch, "restore")
     plex = tmp_path / "plex"
@@ -456,6 +514,10 @@ def test_a_restore_that_cannot_put_a_file_back_keeps_the_dir_and_fails(
         (restore / rel).parent.mkdir(parents=True, exist_ok=True)
         (restore / rel).write_bytes(b"x")
     (plex / "Metadata" / "Shows").write_bytes(b"a file where a folder goes")
+    saved = restore / "Movies" / "a" / ".saved" / "h.jpg"
+    if hidden:
+        saved.parent.mkdir()
+        saved.write_bytes(b"h")
 
     with pytest.raises(FilesLeft):
         m.run()
@@ -474,7 +536,16 @@ def test_a_restore_that_cannot_put_a_file_back_keeps_the_dir_and_fails(
         [
             "2 file(s) failed to restore; per-file detail at debug level. "
             "Keeping 'Poster Cleanarr Restore' directory for retry."
-        ],
+        ]
+        + (
+            [
+                f"'{RESTORE_DIR_NAME}' holds 1 image(s) in hidden folders, which "
+                f"Restore does not put back, such as {saved}. Keeping the directory: "
+                "move out any you want, then run Clear."
+            ]
+            if hidden
+            else []
+        ),
     )
 
 

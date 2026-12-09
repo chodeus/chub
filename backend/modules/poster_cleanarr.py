@@ -77,12 +77,13 @@ def _normalize_lib(name: str) -> str:
     return name.strip().lower() if isinstance(name, str) else ""
 
 
-def _held_files(restore_dir: str) -> Tuple[List[str], List[str]]:
-    """Undotted .jpg names under ``restore_dir``: outside hidden folders, and in one."""
+def _held_files(restore_dir: str) -> Tuple[List[str], List[str], List[OSError]]:
+    """Restorable .jpgs, .jpgs in hidden folders, and folders it could not list."""
     held: List[str] = []
     hidden: List[str] = []
+    unlisted: List[OSError] = []
     # os.walk, not glob: glob '**' follows a folder link out of the restore folder.
-    for root, _dirs, files in os.walk(restore_dir):
+    for root, _dirs, files in os.walk(restore_dir, onerror=unlisted.append):
         parts = os.path.relpath(root, restore_dir).split(os.sep)
         in_hidden = any(p.startswith(".") and p != os.curdir for p in parts)
         (hidden if in_hidden else held).extend(
@@ -90,7 +91,7 @@ def _held_files(restore_dir: str) -> Tuple[List[str], List[str]]:
             for name in files
             if name.endswith(".jpg") and not name.startswith(".")
         )
-    return held, hidden
+    return held, hidden, unlisted
 
 
 def _tally_files(folder: str) -> Tuple[int, int]:
@@ -274,15 +275,11 @@ class AssetsLeft(CleanupFailed):
     public = "the orphan or stale-duplicate pass could not finish"
 
 
-def _assets_left(*stats: Dict[str, Any]) -> Optional[AssetsLeft]:
-    """AssetsLeft when a pass's stats say it left work undone, else None."""
-    return AssetsLeft() if any(s.get("incomplete") for s in stats) else None
-
-
 class PosterCleanarr(ChubModule):
     # Per-pass refusal tally behind _refuse/_report_refusals. Class level because
     # shim callers build the module with object.__new__, skipping __init__.
     _refused_paths = 0
+    _dirs_refused = False  # an asset dir refused, or the live config unreadable
 
     def __init__(self, logger: Optional[Logger] = None) -> None:
         super().__init__(logger=logger)
@@ -450,7 +447,7 @@ class PosterCleanarr(ChubModule):
 
             # === Orphan + stale-duplicate asset cleanup ===
             orphan_stats, stale_stats = self._run_asset_passes()
-            shortfall = shortfall or _assets_left(orphan_stats, stale_stats)
+            shortfall = shortfall or self._assets_left(orphan_stats, stale_stats)
 
             # === Clean empty directories ===
             empty_dirs = 0
@@ -929,12 +926,14 @@ class PosterCleanarr(ChubModule):
 
         count = 0
         total_size = 0
-        restore_files, hidden = _held_files(restore_dir)
+        restore_files, hidden, unlisted = _held_files(restore_dir)
 
         self.logger.info(f"Restoring {len(restore_files)} files...")
 
         failed = 0
         for filepath in restore_files:
+            if self.is_cancelled():  # the rest stay held for the next Restore
+                break
             try:
                 size = os.path.getsize(filepath)
                 self._restore_file(filepath, restore_dir, metadata_dir)
@@ -946,30 +945,41 @@ class PosterCleanarr(ChubModule):
                 self.logger.debug(f"Failed to restore {filepath}: {e}")
 
         self.logger.info(f"Restored {count} files ({format_bytes(total_size)})")
-        if failed:
-            self.logger.error(
-                f"{failed} file(s) failed to restore; "
-                "per-file detail at debug level. "
-                f"Keeping '{RESTORE_DIR_NAME}' directory for retry."
-            )
-            removed = False
-        elif hidden:
-            self.logger.error(
-                f"'{RESTORE_DIR_NAME}' holds {len(hidden)} image(s) in hidden folders, "
-                f"which Restore does not put back, such as {hidden[0]}. Keeping the "
-                "directory: move out any you want, then run Clear."
-            )
-            removed = False
-        else:
-            removed = self._remove_restore_dir(restore_dir)
+        cancelled = self.is_cancelled()
+        kept = self._report_held(failed, hidden, unlisted) or cancelled
+        removed = not kept and self._remove_restore_dir(restore_dir)
         if removed:
             self.logger.info(f"Removed '{RESTORE_DIR_NAME}' directory.")
         return {
             "count": count,
             "total_size": total_size,
             "mode": "restore",
-            "incomplete": not removed,
+            "incomplete": not (removed or cancelled),
         }
+
+    def _report_held(
+        self, failed: int, hidden: List[str], unlisted: List[OSError]
+    ) -> bool:
+        """One ERROR per problem that keeps the restore directory; True if any."""
+        if failed:
+            self.logger.error(
+                f"{failed} file(s) failed to restore; "
+                "per-file detail at debug level. "
+                f"Keeping '{RESTORE_DIR_NAME}' directory for retry."
+            )
+        if hidden:
+            self.logger.error(
+                f"'{RESTORE_DIR_NAME}' holds {len(hidden)} image(s) in hidden folders, "
+                f"which Restore does not put back, such as {hidden[0]}. Keeping the "
+                "directory: move out any you want, then run Clear."
+            )
+        if unlisted:
+            self.logger.error(
+                f"Could not list {len(unlisted)} folder(s) in '{RESTORE_DIR_NAME}', "
+                f"such as {unlisted[0].filename} ({unlisted[0].strerror}). Keeping "
+                "the directory: run Restore again once it can be read."
+            )
+        return bool(failed or hidden or unlisted)
 
     def _remove_restore_dir(self, restore_dir: str) -> bool:
         """Delete the restore directory; False, logged, when any of it stays."""
@@ -1031,14 +1041,24 @@ class PosterCleanarr(ChubModule):
     # Orphan asset cleanup
     # =========================================================================
 
+    def _assets_left(self, *stats: Dict[str, Any]) -> Optional[AssetsLeft]:
+        """AssetsLeft if a pass left work undone or could not authorize an asset dir."""
+        if self._dirs_refused or any(s.get("incomplete") for s in stats):
+            return AssetsLeft()
+        return None
+
     def _run_asset_passes(self) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Orphan and stale-duplicate passes, after refreshing the media they compare against."""
         orphan_stats: Dict[str, Any] = {"count": 0, "total_size": 0}
         stale_stats: Dict[str, Any] = {"count": 0, "total_size": 0}
         orphans_on = getattr(self.config, "orphan_assets_enabled", False)
         stale_on = getattr(self.config, "stale_duplicates_enabled", False)
-        # Restore and Clear run no orphan or stale pass, whatever is configured.
-        if self.mode in ("restore", "clear") or not (orphans_on or stale_on):
+        # Restore, Clear and a run already cancelled skip both passes, whatever is set.
+        if (
+            self.mode in ("restore", "clear")
+            or self.is_cancelled()
+            or not (orphans_on or stale_on)
+        ):
             return orphan_stats, stale_stats
         # Selection from this run's config, so per-run overrides survive
         scope = self._orphan_scope(self.config)
@@ -1311,6 +1331,7 @@ class PosterCleanarr(ChubModule):
         # acts later; an unloadable config returns [] so nothing is deleted.
         config = self._live_config(logger)
         if config is None:
+            self._dirs_refused = True
             return []
 
         authorized: List[str] = []
@@ -1324,6 +1345,7 @@ class PosterCleanarr(ChubModule):
                     f"asset_dir resolves outside the allowed roots, "
                     f"refusing to clean it: {d}"
                 )
+                self._dirs_refused = True
                 continue
             authorized.append(str(real))
         return authorized

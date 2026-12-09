@@ -774,6 +774,7 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
 
     m = object.__new__(PosterCleanarr)
     m.logger = _sched_logger()
+    m._cancel_event = None
     m.mode = "nothing"
     m.plex_path = ""
     m.full_config = ChubConfig()

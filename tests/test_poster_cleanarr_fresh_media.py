@@ -1,6 +1,8 @@
 """Poster Cleanarr re-syncs the media it compares against before deciding what to delete."""
 
+import contextlib
 import os
+import threading
 
 from types import SimpleNamespace
 
@@ -161,6 +163,7 @@ def test_scan_fails_when_the_refresh_fails(env):
 def _module(env, **flags):
     m = object.__new__(PosterCleanarr)
     m.logger = _logger()
+    m._cancel_event = None
     m.mode = "report"
     # Snapshot from before radarr_main was configured: the run must use the live config
     m.full_config = ChubConfig()
@@ -235,7 +238,7 @@ def test_an_asset_a_pass_cannot_remove_leaves_that_pass_incomplete(
 def test_a_run_whose_pass_cannot_remove_an_asset_fails(env, stuck, pass_, flags):
     left, locked = stuck(env)
     m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
-    m.mode, m.plex_path, m._cancel_event = "nothing", "", None
+    m.mode, m.plex_path = "nothing", ""
     locked.chmod(0o555)
     try:
         with pytest.raises(AssetsLeft, match="^the orphan or stale-duplicate pass"):
@@ -264,6 +267,56 @@ def test_restore_and_clear_run_no_pass_whatever_is_configured(env, mode):
     assert (orphan_stats["count"], stale_stats["count"]) == (0, 0)
     assert gone.exists()
     assert env.maps == []
+
+
+def test_a_run_already_cancelled_does_no_pass(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m.mode, m._cancel_event = "remove", threading.Event()
+    m._cancel_event.set()
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert orphan_stats == {"count": 0, "total_size": 0}
+    assert gone.exists()
+    assert env.maps == []
+
+
+def _root_gone(env, monkeypatch):
+    """The live config no longer allows the asset dir (a schedule's own dir list)."""
+    live = ChubConfig()
+    live.instances.radarr["radarr_main"] = env.cfg.instances.radarr["radarr_main"]
+    monkeypatch.setattr("backend.util.config.load_config", lambda: live)
+
+
+def _unreadable_after_the_refresh(env, monkeypatch):
+    def broken():
+        raise ConfigError("unreadable config")
+
+    env.sync = lambda db: monkeypatch.setattr("backend.util.config.load_config", broken)
+
+
+def _dir_missing(env, monkeypatch):
+    env.cfg.poster_cleanarr.asset_dirs = [str(env.assets / "gone")]
+
+
+@pytest.mark.parametrize(
+    "setup, fails",
+    [(_root_gone, True), (_unreadable_after_the_refresh, True), (_dir_missing, False)],
+    ids=["refused", "config-unreadable", "missing"],
+)
+def test_a_run_fails_when_its_asset_dir_is_refused_not_when_missing(
+    env, monkeypatch, setup, fails
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m.mode, m.plex_path = "nothing", ""
+    setup(env, monkeypatch)
+
+    with pytest.raises(AssetsLeft) if fails else contextlib.nullcontext():
+        m.run()
+
+    assert gone.exists()
 
 
 def test_run_skips_both_passes_when_the_refresh_fails(env):
