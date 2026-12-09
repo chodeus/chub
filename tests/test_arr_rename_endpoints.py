@@ -252,6 +252,7 @@ _READS = [
     (lambda c: c.get_file_records(13, "/tv/Show"), {}),
     (lambda c: c.get_expected_folder({"media_id": 13}), ""),
     (lambda c: c.get_rename_list(13, threadsafe=True), []),
+    (lambda c: c.parse_name("a.mkv", threadsafe=True), None),
 ]
 
 
@@ -278,3 +279,45 @@ def test_a_refused_key_reads_as_unreadable_not_a_crash(read, _missing):
     result = read(_refusing(ARRAuthenticationError("401")))
 
     assert result is None
+
+
+@pytest.mark.parametrize(
+    "cls, key, info",
+    [
+        (SonarrClient, "parsedEpisodeInfo", {"episodeNumbers": [4], "seasonNumber": 1}),
+        (RadarrClient, "parsedMovieInfo", {"edition": "Extended", "year": 2001}),
+    ],
+)
+def test_parse_name_gives_what_the_parser_read(cls, key, info):
+    client = _client(cls, {"/parse": {"title": "a.mkv", key: info}})
+
+    parsed = client.parse_name("a.mkv", threadsafe=True)
+
+    assert parsed == info
+    assert client.requests == [("/parse", {"title": "a.mkv"})]
+
+
+@pytest.mark.parametrize(
+    "response, expected",
+    [
+        ({"title": "notes.txt"}, {}),
+        (None, None),
+        ("<html>", None),
+        ({"title": "notes.txt", "parsedEpisodeInfo": ["S01E04"]}, None),
+    ],
+)
+def test_parse_name_tells_nothing_parsed_apart_from_a_failed_read(response, expected):
+    client = _client(SonarrClient, {"/parse": response})
+
+    parsed = client.parse_name("notes.txt")
+
+    assert parsed == expected
+
+
+def test_lidarr_parses_no_file_names():
+    client = _client(LidarrClient, {})
+
+    parsed = client.parse_name("01 - Track.flac")
+
+    assert parsed == {}
+    assert client.requests == []

@@ -205,6 +205,8 @@ class BaseARRClient:
     # The command rename_files queues, and the key a rename preview entry gives its file id under
     RENAME_FILES_COMMAND = "RenameFiles"
     PREVIEW_FILE_ID: Optional[str] = None
+    # The key /parse gives a parsed file name under; None where the parser reads only release titles (Lidarr)
+    PARSE_INFO: Optional[str] = None
     # Commands that save an item's path or file records without waiting for disk access
     REFRESH_COMMANDS: Sequence[str] = ()
     # The endpoint and query field that list one item's file records; RenameFiles names the item in that field too
@@ -561,6 +563,22 @@ class BaseARRClient:
             for r in response
             if isinstance(r, dict) and "id" in r
         }
+
+    def parse_name(
+        self, name: str, threadsafe: bool = False
+    ) -> Optional[Dict[str, Any]]:
+        """What the arr's parser reads from the file `name`: {} when nothing (always on Lidarr), None when unreadable."""
+        if not self.PARSE_INFO:
+            return {}
+        response = self._read_or_none(
+            f"{self.api_base}/parse", params={"title": name}, threadsafe=threadsafe
+        )
+        if not isinstance(response, dict):
+            return None
+        info = response.get(self.PARSE_INFO)
+        if info is None:
+            return {}
+        return info if isinstance(info, dict) else None
 
     def create_tag(self, tag: str) -> int:
         """
@@ -1065,6 +1083,7 @@ class RadarrClient(BaseARRClient):
     """Client for interacting with Radarr API."""
 
     PREVIEW_FILE_ID = "movieFileId"
+    PARSE_INFO = "parsedMovieInfo"
     TAG_EDITOR = ("movie/editor", "movieIds")
     FOLDER_MOVE_COMMAND = "BulkMoveMovie"
     REFRESH_COMMANDS = ("RefreshMovie", "RescanMovie")
@@ -1364,6 +1383,7 @@ class SonarrClient(BaseARRClient):
     """Client for interacting with Sonarr API."""
 
     PREVIEW_FILE_ID = "episodeFileId"
+    PARSE_INFO = "parsedEpisodeInfo"
     TAG_EDITOR = ("series/editor", "seriesIds")
     FOLDER_MOVE_COMMAND = "BulkMoveSeries"
     REFRESH_COMMANDS = ("RefreshSeries", "RescanSeries")

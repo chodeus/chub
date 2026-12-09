@@ -1,4 +1,4 @@
-"""Checks renameinatorr makes before it moves a folder and after it renames or moves files."""
+"""Checks for renameinatorr's file renames and folder moves."""
 
 import posixpath
 import re
@@ -211,3 +211,207 @@ def untracked(
     return sorted(
         rel for rel in set(expected.values()) if rel in disk and rel not in tracked
     )
+
+
+# How each arr's quality parser spells a resolution and a source (casefolded); it guesses a
+# part the name lacks (.mkv reads as HDTV-720p or WEBDL-720p), so a part counts only where spelled
+RESOLUTION_SPELLINGS = {
+    360: r"[a-z]{0,8}360p",
+    # The arr may file any SD name under 480
+    480: r"[a-z]{0,8}(?:480|360|540|576)p|480i|640x480|848x480",
+    540: r"[a-z]{0,8}540p",
+    576: r"[a-z]{0,8}576p",
+    720: r"[a-z]{0,8}720p|1280x720|960p",
+    1080: r"[a-z]{0,8}1080p|1080i|1920x1080|1440p|FHD|4kto1080p",
+    2160: (
+        r"[a-z]{0,8}2160p|3840x2160|UHD|\[4K\]"
+        r"|4k[-. ](?:UHD|HEVC|BD|H\.?26[56])|(?:UHD|HEVC|BD|H\.?26[56])[-. ]4k"
+    ),
+}
+_TV = r"HDTV|PDTV|SDTV|TVRip|(?:WS[-. ])?DSR|[HS]D[-. ]TV"
+_RAW_HD = r"Raw[-. ]?HD"
+# Neither arr's WEB$ form ever matches a file name: the parser sees the extension
+_WEB = (
+    r"(?:Amazon|iTunes|Maxdome|NetflixU?|Web|HBOMax|Disney)HD|AmazonSD|(?<=\s/\s)WEB(?=\s/\s)"
+    r"|(?<=\[)WEB(?=\])|(?<=[\[(])WEB(?=[ .])"
+)
+_BLURAY = r"BD(?:Mux|Rip|Light|(?:720|1080|2160)p?)?|BRRip|Bluray(?:720|1080|2160)p"
+_REMUX = r"(?:(?:BD|UHD)[-. ]?)?Remux"
+_WEBRIP = r"WebRip|Web-Rip|WEBMux"
+SONARR_SOURCES = {
+    "television": _TV,
+    "televisionraw": rf"{_RAW_HD}|MPEG[-. ]?2",
+    "web": (
+        rf"WEB[-. ]DL(?:mux)?|WEBDL|{_WEB}|(?:720|1080|2160)p[-. ]WEB(?=[-. ])"
+        r"|(?<=[-. ])WEB[-. ](?:720|1080|2160)p|(?:AMZN|ATVP|DP|NF)[. -]WEB(?=[. -](?!Rip))"
+        r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1))"
+    ),
+    "webrip": _WEBRIP,
+    "dvd": r"DVD(?:Rip)?|NTSC|PAL|xvidvd",
+    "bluray": rf"Blu-?Ray|HD-?DVD|{_BLURAY}",
+    "blurayraw": _REMUX,
+}
+RADARR_SOURCES = {
+    "tv": f"{_TV}|{_RAW_HD}",
+    "webdl": (
+        rf"WEB[-. ]?DL(?:mux)?|{_WEB}|\d{{3,4}}0p[-. ](?:Hybrid[-. ]?)?WEB(?=[-. ])"
+        r"|(?<=[-. ])WEB[-. ]\d{3,4}0p|(?:AMZN|NF|DP)[. -]WEB(?=[. -](?!Rip))"
+        r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|DDP?5[. ]1))"
+    ),
+    "webrip": _WEBRIP,
+    "dvd": r"\d?x?M?DVD-?[R59]|DVD(?:Rip|SCR(?:EENER)?)?|xvidvd|R\d|REGIONAL|SCR(?:EENER)?",
+    "bluray": (
+        r"M?Blu[-. ]?Ray|HD[-. ]?DVD(?:Rip)?|UHD2?BD|UHDBDRip|BD(?:ISO|25|50)|BR[-. ]?DISK"
+        rf"|{_BLURAY}|{_REMUX}"
+    ),
+    "cam": r"CAMRIP|(?:NEW)?CAM|HD-?CAM(?:Rip)?|HQCAM",
+    "telesync": r"TS(?=[-. ])|TELESYNCH?|HD-?TS|PDVD|TSRip|HDTSRip",
+    "telecine": r"TC|TELECINE|HD-?TC",
+    "workprint": r"WORKPRINT|WP",
+}
+# Release tags a last -GROUP may follow; the arr reads a title's last word (Spider-Man,
+# Chapter2) and a last [x265] as groups too
+_GROUP_TAG = (
+    r"(?:BD)?\d{3,4}[pi]|\d{3,4}x\d{3,4}|[48]K|UHD|FHD|S\d+(?:E\d+)+|\d{1,2}-?bit"
+    r"|[xh]\.?26[456]|HEVC|AVC|X-?vid(?:HD)?|DivX|AV1|VP9|VC-?1|MPEG-?2"
+    r"|WEB[-. ]?(?:DL|Rip)|WEBMux|(?<=\dp[-. ])WEB|HDTV|PDTV|SDTV|TVRip|Raw[-. ]?HD"
+    r"|M?Blu[-. ]?Ray|BD(?:Rip|Mux)|BRRip|Remux|DVD(?:Rip|SCR|-?[R59])?"
+    r"|HD-?CAM|CAMRip|TELESYNC|HD-?TS|TELECINE|HD-?TC"
+    r"|(?:DDP?|DD\+|E?AC-?3|AAC|DTS(?:-?HD)?(?:[-. ]?(?:MA|HRA|ES|X))?|TrueHD|FLAC|Opus|L?PCM|MP3)"
+    r"(?:[-. ]?\d\.\d)?|Atmos|HDR(?:10(?:\+|Plus)?)?|DV|DoVi|HLG"
+    r"|PROPER|REPACK\d?|RERIP\d?|(?-i:REAL)"
+)
+# Any script's letter or digit: a spelling glued to one is no word to the arrs' \b
+_ALNUM = r"[^\W_]"
+# A year as Radarr reads one
+_YEAR = r"(?:1[89]|20)\d\d"
+# Brackets a last -GROUP may follow when one holds a tag or a year: [WEBDL-1080p][English]-GROUP
+_BRACKETS = r"(?:[\[(][^\[\]()]*[\])] ?)+"
+
+
+def _text(value: Any) -> Optional[str]:
+    """`value` when it's a non-empty string, else None."""
+    return value if isinstance(value, str) and value else None
+
+
+def _numbers(value: Any) -> List[int]:
+    """The ints in `value` when it's a list."""
+    return [n for n in value if isinstance(n, int)] if isinstance(value, list) else []
+
+
+def _spelled(spellings: str, text: str) -> bool:
+    """Whether `text` has one of `spellings` as a whole word."""
+    found = re.search(rf"(?<!{_ALNUM})(?:{spellings})(?!{_ALNUM})", text, re.IGNORECASE)
+    return found is not None
+
+
+def _resolution(quality: Dict[str, Any], text: str) -> Optional[str]:
+    """The parsed resolution, as 1080p, when the name spells it."""
+    res = quality.get("resolution")
+    spellings = RESOLUTION_SPELLINGS.get(res) if isinstance(res, int) else None
+    return f"{res}p" if spellings and _spelled(spellings, text) else None
+
+
+def _source(quality: Dict[str, Any], text: str) -> Optional[str]:
+    """The parsed source, and Radarr's modifier unless none, when the name spells the source."""
+    source = _text(quality.get("source"))
+    # Only Radarr's quality has a modifier
+    table = RADARR_SOURCES if "modifier" in quality else SONARR_SOURCES
+    spellings = table.get(source.casefold()) if source else None
+    if not spellings or not _spelled(spellings, text):
+        return None
+    modifier = _text(quality.get("modifier"))
+    return f"{source}/{modifier}" if modifier and modifier != "none" else source
+
+
+def _group(info: Dict[str, Any], stem: str) -> Optional[str]:
+    """The parsed group where the name shows it: [GROUP] first, or -GROUP last after a tag or year."""
+    group = _text(info.get("releaseGroup"))
+    if group is None:
+        return None
+    g = re.escape(group)
+    if re.search(rf"^\[{g}\]|(?<!{_ALNUM})(?:{_GROUP_TAG})-{g}$", stem, re.IGNORECASE):
+        return group
+    brackets = re.search(rf"{_BRACKETS}(?=-{g}$)", stem, re.IGNORECASE)
+    tagged = brackets is not None and _spelled(rf"{_GROUP_TAG}|{_YEAR}", brackets.group())
+    return group if tagged else None
+
+
+def _episodes(info: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """The episode as S01E04 (S01E04E05 for two), its absolute numbers (5-6) and its air date."""
+    numbers = _numbers(info.get("episodeNumbers"))
+    season = info.get("seasonNumber")
+    season = season if isinstance(season, int) else 0
+    episode = f"S{season:02d}" + "".join(f"E{n:02d}" for n in numbers)
+    absolute = "-".join(str(n) for n in _numbers(info.get("absoluteEpisodeNumbers")))
+    return {
+        "episode": episode if numbers else None,
+        "absolute episode": absolute or None,
+        "air date": _text(info.get("airDate")),
+    }
+
+
+def _languages(info: Dict[str, Any]) -> Optional[str]:
+    """The parsed languages but Unknown, sorted and joined; None when there are none."""
+    languages = info.get("languages")
+    names = {
+        _text(lang.get("name"))
+        for lang in (languages if isinstance(languages, list) else [])
+        if isinstance(lang, dict)
+    }
+    return ", ".join(sorted(n for n in names if n and n != "Unknown")) or None
+
+
+def parsed_parts(info: Dict[str, Any], name: str) -> Optional[Dict[str, Optional[str]]]:
+    """The parts the arr parsed from `name`; resolution, source and group only where it shows them."""
+    if not info:
+        return None
+    stem = posixpath.splitext(name)[0]
+    # The arr's quality parser reads the whole name, _ as a space
+    text = name.replace("_", " ")
+    quality = info.get("quality")
+    quality = quality.get("quality") if isinstance(quality, dict) else None
+    quality = quality if isinstance(quality, dict) else {}
+    return {
+        "quality": _text(quality.get("name")),
+        "resolution": _resolution(quality, text),
+        "source": _source(quality, text),
+        "group": _group(info, stem),
+        **_episodes(info),
+        "edition": _text(info.get("edition")),
+        "language": _languages(info),
+    }
+
+
+def _changed(old: Optional[str], new: Optional[str]) -> bool:
+    """Both names have the part and it differs, case and Unicode form aside."""
+    return bool(old and new) and fold(old) != fold(new)
+
+
+def _languages_changed(old: Optional[str], new: Optional[str]) -> bool:
+    """Both names show languages and neither name's set includes the other's."""
+    if not (old and new):
+        return False
+    # Splits what _languages joined
+    old_set, new_set = (set(fold(names).split(", ")) for names in (old, new))
+    return not (old_set.issubset(new_set) or new_set.issubset(old_set))
+
+
+def file_changes(
+    old: Optional[Dict[str, Optional[str]]], new: Optional[Dict[str, Optional[str]]]
+) -> Tuple[str, ...]:
+    """What a rename changes besides the title; a part only one name's parsed_parts has doesn't count."""
+    if not (old and new):
+        return ()
+    quality = [key for key in ("resolution", "source") if _changed(old[key], new[key])]
+    # The arr guesses what a name doesn't show: full quality names only when both show both
+    if quality and all(parts["resolution"] and parts["source"] for parts in (old, new)):
+        changes = [f"quality {old['quality']} -> {new['quality']}"]
+    else:
+        changes = [f"{key} {old[key]} -> {new[key]}" for key in quality]
+    for key in ("group", "episode", "absolute episode", "air date", "edition"):
+        if _changed(old[key], new[key]):
+            changes.append(f"{key} {old[key]} -> {new[key]}")
+    if _languages_changed(old["language"], new["language"]):
+        changes.append(f"language {old['language']} -> {new['language']}")
+    return tuple(changes)
