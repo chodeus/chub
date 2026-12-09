@@ -19,6 +19,7 @@ from backend.modules.poster_cleanarr import (
     RESTORE_DIR_NAME,
     PlexUnreadable,
     PosterCleanarr,
+    RestoreDirLinked,
 )
 
 
@@ -231,15 +232,17 @@ def test_restore_leaves_files_behind_a_linked_folder_where_they_are(
 
 
 def test_restore_refuses_a_restore_folder_that_is_a_link(tmp_path, monkeypatch):
-    """A linked restore folder is left alone, and so is what it points at."""
+    """A linked restore folder fails the run and is left alone, with what it points at."""
     outside = tmp_path / "elsewhere"
     outside.mkdir()
-    (tmp_path / "plex").mkdir()
-    (tmp_path / "plex" / RESTORE_DIR_NAME).symlink_to(outside, target_is_directory=True)
+    plex = tmp_path / "plex"
+    plex.mkdir()
+    (plex / RESTORE_DIR_NAME).symlink_to(outside, target_is_directory=True)
     errors = []
 
     # The held file lands in `outside`, written through the link.
-    plex = _run_restore_dir_mode(tmp_path, monkeypatch, "restore", errors)
+    with pytest.raises(RestoreDirLinked):
+        _run_restore_dir_mode(tmp_path, monkeypatch, "restore", errors)
 
     assert (outside / HELD / "p.jpg").read_bytes() == b"x"
     assert not (plex / "Metadata" / HELD / "p").exists()
@@ -296,7 +299,8 @@ def test_move_and_remove_sweep_empty_metadata_folders(tmp_path, monkeypatch, mod
     monkeypatch.setattr(m, "_get_plex_database", lambda *a: None)
     monkeypatch.setattr(m, "_run_asset_passes", lambda: ({}, {}))
 
-    m.run()
+    with pytest.raises(PlexUnreadable):
+        m.run()
 
     assert not empty.exists()
 

@@ -77,20 +77,41 @@ def test_a_failed_cleanup_job_is_not_run_again(tmp_path, monkeypatch):
     assert (row["status"], row["attempts"]) == ("error", 1)
 
 
-def test_a_move_refused_for_a_pending_restore_fails_its_job(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "mode, linked, refusal",
+    [
+        (
+            "move",
+            False,
+            "the restore directory holds moved images: run Restore or Clear first",
+        ),
+        (
+            "restore",
+            True,
+            "the restore directory is a link, not a folder: nothing was restored",
+        ),
+    ],
+    ids=["move-while-a-restore-is-pending", "restore-from-a-linked-dir"],
+)
+def test_a_refused_run_fails_its_job(tmp_path, monkeypatch, mode, linked, refusal):
     plex = tmp_path / "plex"
     (plex / "Metadata").mkdir(parents=True)
-    (plex / RESTORE_DIR_NAME).mkdir()
+    held = tmp_path / "held" if linked else plex / RESTORE_DIR_NAME
+    (held / "Movies").mkdir(parents=True)
+    (held / "Movies" / "p.jpg").write_bytes(b"x")
+    if linked:
+        (plex / RESTORE_DIR_NAME).symlink_to(held, target_is_directory=True)
     _config_for(monkeypatch, plex)
-    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "move"}}
+    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": mode}}
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         res = jp._process_module_run_job(payload, StubLogger(), 0, db)
 
     assert (res["success"], res["message"]) == (
         False,
-        "Module poster_cleanarr failed: the restore directory holds moved images: "
-        "run Restore or Clear first — see the server log",
+        f"Module poster_cleanarr failed: {refusal} — see the server log",
     )
+    assert (held / "Movies" / "p.jpg").read_bytes() == b"x"
+    assert not (plex / "Metadata" / "Movies" / "p").exists()
 
 
 @pytest.mark.parametrize(

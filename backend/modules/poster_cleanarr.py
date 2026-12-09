@@ -241,6 +241,12 @@ class RestoreDirPending(CleanupFailed):
     public = "the restore directory holds moved images: run Restore or Clear first"
 
 
+class RestoreDirLinked(CleanupFailed):
+    """Restore refuses a restore directory that is a link."""
+
+    public = "the restore directory is a link, not a folder: nothing was restored"
+
+
 class FilesLeft(CleanupFailed):
     """Some files the mode acts on were left as they were; raised after the report."""
 
@@ -882,7 +888,7 @@ class PosterCleanarr(ChubModule):
                 f"'{RESTORE_DIR_NAME}' is a link, not the folder Move makes: nothing "
                 "restored. Replace it with the real folder to restore from it."
             )
-            return {"count": 0, "total_size": 0, "mode": "restore"}
+            raise RestoreDirLinked()
 
         count = 0
         total_size = 0

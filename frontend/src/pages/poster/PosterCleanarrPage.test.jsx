@@ -1043,6 +1043,7 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
             data: { status: 'error', lines: '', next_offset: 0 },
         });
         mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        refresh.mockResolvedValue(true);
         await chooseMode(user, 'restore');
         await user.click(screen.getByRole('button', { name: 'Restore files' }));
         expect(await screen.findByAltText('only_a')).toBeInTheDocument();
