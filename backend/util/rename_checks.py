@@ -213,23 +213,62 @@ def untracked(
     )
 
 
-# The words a name shows each parsed source by (source casefolded); the arr guesses a
-# source for a name without one, so a source counts only when the name shows it
-SOURCE_WORDS = {
-    "television": {"hdtv", "sdtv", "pdtv", "dsr", "tvrip"},
-    "tv": {"hdtv", "sdtv", "pdtv", "dsr", "tvrip", "rawhd"},
-    "televisionraw": {"rawhd"},
-    "web": {"web", "webdl"},
-    "webdl": {"web", "webdl"},
-    "webrip": {"webrip"},
-    "dvd": {"dvd", "dvdrip", "dvdscr", "screener"},
-    "bluray": {"bluray", "bdrip", "brrip", "remux"},
-    "blurayraw": {"bluray", "remux"},
-    "cam": {"cam"},
-    "telesync": {"telesync"},
-    "telecine": {"telecine"},
-    "workprint": {"workprint"},
+# How the arrs' quality parser spells each resolution and source (casefolded); it guesses
+# a part the name lacks (.mkv reads as HDTV-720p or WEBDL-720p), so it counts only where spelled
+RESOLUTION_SPELLINGS = {
+    360: r"[a-z]{0,8}360p",
+    # The arr may file any SD name under 480
+    480: r"[a-z]{0,8}(?:480|360|540|576)p|480i|640x480|848x480",
+    540: r"[a-z]{0,8}540p",
+    576: r"[a-z]{0,8}576p",
+    720: r"[a-z]{0,8}720p|1280x720|960p",
+    1080: r"[a-z]{0,8}1080p|1080i|1920x1080|1440p|FHD|4kto1080p",
+    2160: (
+        r"[a-z]{0,8}2160p|3840x2160|UHD|\[4K\]"
+        r"|4k[-. ](?:UHD|HEVC|BD|H\.?26[56])|(?:UHD|HEVC|BD|H\.?26[56])[-. ]4k"
+    ),
 }
+_TV = r"HDTV|PDTV|SDTV|TVRip|(?:WS[-. ])?DSR|[HS]D[-. ]TV"
+_RAW_HD = r"Raw[-. ]?HD"
+_WEB = (
+    r"WEB[-. ]?DL(?:mux)?|(?:Amazon|iTunes|Maxdome|NetflixU?|Web|HBOMax|Disney)HD|AmazonSD"
+    r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1))"
+    r"|(?<=[. ])(?-i:WEB)$|\d{3,4}0p[-. ](?:Hybrid[-. ]?)?WEB(?=[-. ])"
+    r"|(?<=[-. ])WEB[-. ]\d{3,4}0p|(?<=\s/\s)WEB(?=\s/\s)"
+    r"|(?:AMZN|ATVP|DP|NF)[. -]WEB(?=[. -](?!Rip))|(?<=\[)WEB(?=\])|(?<=[\[(])WEB(?=[ .])"
+)
+_REMUX = r"(?:(?:BD|UHD)[-. ]?)?Remux"
+SOURCE_SPELLINGS = {
+    "television": _TV,
+    "tv": f"{_TV}|{_RAW_HD}",
+    "televisionraw": rf"{_RAW_HD}|MPEG[-. ]?2",
+    "web": _WEB,
+    "webdl": _WEB,
+    "webrip": r"WebRip|Web-Rip|WEBMux",
+    "dvd": r"\d?x?M?DVD(?:-?[R59]|Rip|SCR(?:EENER)?)?|NTSC|PAL|xvidvd|R\d|REGIONAL|SCR(?:EENER)?",
+    "bluray": (
+        r"M?Blu[-. ]?Ray|Bluray(?:720|1080|2160)p|HD[-. ]?DVD(?:Rip)?|UHD2?BD(?:Rip)?|BRRip"
+        r"|(?:BD|UHD)[-. ]?(?:25|50|66|100|ISO)|BD(?:Mux|Rip|Light|(?:720|1080|2160)p?)?"
+        rf"|BR[-. ]?DISK|{_REMUX}"
+    ),
+    "blurayraw": _REMUX,
+    "cam": r"CAMRIP|(?:NEW)?CAM|HD-?CAM(?:Rip)?|HQCAM",
+    "telesync": r"TS|TELESYNCH?|HD-?TS|PDVD|TSRip|HDTSRip",
+    "telecine": r"TC|TELECINE|HD-?TC",
+    "workprint": r"WORKPRINT|WP",
+}
+# Release tags a last -GROUP may follow; the arr reads a title's last word (Spider-Man,
+# Chapter2) and a last [x265] as groups too
+_GROUP_TAG = (
+    r"(?:BD)?\d{3,4}[pi]|\d{3,4}x\d{3,4}|[48]K|UHD|FHD|S\d+(?:E\d+)+|\d{1,2}-?bit"
+    r"|[xh]\.?26[456]|HEVC|AVC|X-?vid(?:HD)?|DivX|AV1|VP9|VC-?1|MPEG-?2"
+    r"|WEB[-. ]?(?:DL|Rip)|WEBMux|(?<=\dp[-. ])WEB|HDTV|PDTV|SDTV|TVRip|Raw[-. ]?HD"
+    r"|M?Blu[-. ]?Ray|BD(?:Rip|Mux)|BRRip|Remux|DVD(?:Rip|SCR|-?[R59])?"
+    r"|HD-?CAM|CAMRip|TELESYNC|HD-?TS|TELECINE|HD-?TC"
+    r"|(?:DDP?|DD\+|E?AC-?3|AAC|DTS(?:-?HD)?(?:[-. ]?(?:MA|HRA|ES|X))?|TrueHD|FLAC|Opus|L?PCM|MP3)"
+    r"(?:[-. ]?\d\.\d)?|Atmos|HDR(?:10(?:\+|Plus)?)?|DV|DoVi|HLG"
+    r"|PROPER|REPACK\d?|RERIP\d?|(?-i:REAL)"
+)
 
 
 def _text(value: Any) -> Optional[str]:
@@ -242,42 +281,37 @@ def _numbers(value: Any) -> List[int]:
     return [n for n in value if isinstance(n, int)] if isinstance(value, list) else []
 
 
-def _words(name: str) -> Set[str]:
-    """`name`'s lower-case words, with blu-ray and raw-hd also joined up."""
-    low = name.lower()
-    joined = {w.replace("-", "") for w in ("blu-ray", "raw-hd") if w in low}
-    return set(re.split(r"[^a-z0-9]+", low)) | joined
+def _spelled(spellings: str, text: str) -> bool:
+    """Whether `text` has one of `spellings` as a whole word."""
+    found = re.search(rf"(?<![a-z0-9])(?:{spellings})(?![a-z0-9])", text, re.IGNORECASE)
+    return found is not None
 
 
-def _resolution(quality: Dict[str, Any], words: Set[str]) -> Optional[str]:
-    """The parsed resolution, as 1080p, when the name has it (2160p may be written 4k or uhd)."""
+def _resolution(quality: Dict[str, Any], text: str) -> Optional[str]:
+    """The parsed resolution, as 1080p, when the name spells it."""
     res = quality.get("resolution")
-    if not isinstance(res, int):
-        return None
-    if f"{res}p" in words or (res == 2160 and words & {"4k", "uhd"}):
-        return f"{res}p"
-    return None
+    spellings = RESOLUTION_SPELLINGS.get(res) if isinstance(res, int) else None
+    return f"{res}p" if spellings and _spelled(spellings, text) else None
 
 
-def _source(quality: Dict[str, Any], words: Set[str]) -> Optional[str]:
-    """The parsed source, and Radarr's modifier unless none, when the name has a word for it."""
+def _source(quality: Dict[str, Any], text: str) -> Optional[str]:
+    """The parsed source, and Radarr's modifier unless none, when the name spells the source."""
     source = _text(quality.get("source"))
-    if source is None or not words & SOURCE_WORDS.get(source.casefold(), set()):
+    spellings = SOURCE_SPELLINGS.get(source.casefold()) if source else None
+    if not spellings or not _spelled(spellings, text):
         return None
     modifier = _text(quality.get("modifier"))
     return f"{source}/{modifier}" if modifier and modifier != "none" else source
 
 
 def _group(info: Dict[str, Any], stem: str) -> Optional[str]:
-    """The parsed group where the name shows it: [GROUP] first, or -GROUP last after a tag (], 1080p)."""
+    """The parsed group where the name shows it: [GROUP] first, or -GROUP last after a release tag."""
     group = _text(info.get("releaseGroup"))
     if group is None:
         return None
     g = re.escape(group)
-    # The arr reads a title's last word (Spider-Man) and a last [x265] as groups too
-    tag = r"(?:[\])]|\d[a-z]*|\b(?:proper|repack|real))"
-    found = re.search(rf"^\[{g}\]|{tag}-{g}$", stem, re.IGNORECASE)
-    return group if found else None
+    last = rf"(?:[\])]|(?<![a-z0-9])(?:{_GROUP_TAG}))-{g}$"
+    return group if re.search(rf"^\[{g}\]|{last}", stem, re.IGNORECASE) else None
 
 
 def _episodes(info: Dict[str, Any]) -> Dict[str, Optional[str]]:
@@ -309,15 +343,17 @@ def parsed_parts(info: Dict[str, Any], name: str) -> Optional[Dict[str, Optional
     """The parts the arr parsed from `name`; resolution, source and group only where it shows them."""
     if not info:
         return None
-    words = _words(name)
+    stem = posixpath.splitext(name)[0]
+    # The arr's quality parser reads _ as a space
+    text = stem.replace("_", " ")
     quality = info.get("quality")
     quality = quality.get("quality") if isinstance(quality, dict) else None
     quality = quality if isinstance(quality, dict) else {}
     return {
         "quality": _text(quality.get("name")),
-        "resolution": _resolution(quality, words),
-        "source": _source(quality, words),
-        "group": _group(info, posixpath.splitext(name)[0]),
+        "resolution": _resolution(quality, text),
+        "source": _source(quality, text),
+        "group": _group(info, stem),
         **_episodes(info),
         "edition": _text(info.get("edition")),
         "language": _languages(info),
@@ -335,7 +371,7 @@ def _languages_changed(old: Optional[str], new: Optional[str]) -> bool:
         return False
     # Splits what _languages joined
     old_set, new_set = (set(fold(names).split(", ")) for names in (old, new))
-    return not (old_set <= new_set or new_set <= old_set)
+    return not (old_set.issubset(new_set) or new_set.issubset(old_set))
 
 
 def file_changes(
