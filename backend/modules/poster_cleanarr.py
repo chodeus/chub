@@ -1058,25 +1058,14 @@ class PosterCleanarr(ChubModule):
         # Selection from this run's config, so per-run overrides survive
         scope = self._orphan_scope(self.config)
         with ChubDB(logger=self.logger) as db:
-            scope, _ = _refresh_orphan_scope(
-                db,
-                self.logger,
-                scope,
-                include_collections=orphans_on and scope["include_collections"],
-                purpose="the asset check",
-            )
+            scope, _ = _refresh_libraries(db, self.logger, scope, "the asset check")
             if scope is None:  # why is logged where the refresh failed
                 return (
                     {**orphan_stats, "incomplete": orphans_on},
                     {**stale_stats, "incomplete": stale_on},
                 )
             if orphans_on and not self.is_cancelled():
-                orphan_stats = self._run_orphan_pass(
-                    db=db,
-                    mode=getattr(self.config, "orphan_assets_mode", "report"),
-                    logger=self.logger,
-                    **scope,
-                )
+                orphan_stats = self._orphan_pass_with_collections(db, scope)
             if stale_on and not self.is_cancelled():
                 stale_stats = self._run_stale_pass(
                     db=db,
@@ -1087,11 +1076,25 @@ class PosterCleanarr(ChubModule):
                 )
         return orphan_stats, stale_stats
 
+    def _orphan_pass_with_collections(
+        self, db: ChubDB, scope: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Orphan pass on freshly synced collections; incomplete if they can't be."""
+        mode = getattr(self.config, "orphan_assets_mode", "report")
+        scope, _ = _with_collections(db, self.logger, scope, "", "the asset check")
+        if scope is None:
+            skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+            return {**skipped, "incomplete": True}
+        if self.is_cancelled():  # cancelled during the collections re-sync
+            return {"count": 0, "total_size": 0}
+        return self._run_orphan_pass(db=db, mode=mode, logger=self.logger, **scope)
+
     @staticmethod
     def _orphan_scope(config: Any) -> Dict[str, Any]:
         """Orphan-pass inputs from a cleanarr config: the job, UI scan and UI delete must agree."""
         return {
             "instances": list(getattr(config, "orphan_instances", []) or []),
+            "plex_instances": list(getattr(config, "instances", []) or []),
             "asset_dirs": list(getattr(config, "asset_dirs", []) or []),
             "include_collections": bool(getattr(config, "include_collections", True)),
             "ignore_titles": list(getattr(config, "orphan_ignore_titles", []) or []),
@@ -2146,13 +2149,17 @@ def _stale_plex_match_map(db: ChubDB, ids: list) -> dict:
 
 
 def _refresh_orphan_scope(
-    db: ChubDB,
-    logger: Logger,
-    scope: Dict[str, Any],
-    include_collections: bool,
-    purpose: str,
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     """`scope` with instances resolved and re-synced, or (None, why not)."""
+    scope, why = _refresh_libraries(db, logger, scope, purpose)
+    return _with_collections(db, logger, scope, why, purpose)
+
+
+def _refresh_libraries(
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`scope` with its Library Instances resolved and re-synced, or (None, why not)."""
     names, refusal = (
         resolve_instance_names(db, logger, scope["instances"], purpose)
         if scope["instances"]
@@ -2166,14 +2173,47 @@ def _refresh_orphan_scope(
     if refusal:
         logger.error(refusal)
         return None, refusal
-    if not resync_media(
-        db, logger, names, include_collections=include_collections, purpose=purpose
-    ):
+    if not resync_media(db, logger, names, purpose=purpose):
         return None, (
             f"Could not refresh {', '.join(names)} for {purpose}; check that each "
             "instance is enabled and reachable."
         )
     return {**scope, "instances": names}, ""
+
+
+def _with_collections(
+    db: ChubDB,
+    logger: Logger,
+    scope: Optional[Dict[str, Any]],
+    why: str,
+    purpose: str,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`scope` plus the Plex instances whose collections it keeps, or (None, why)."""
+    if scope is None:
+        return None, why
+    scope = dict(scope)
+    plex = scope.pop("plex_instances")
+    if not scope["include_collections"]:
+        return scope, ""
+    names, refusal = (
+        resolve_instance_names(db, logger, plex, purpose)
+        if plex
+        else (
+            [],
+            f"Include Collections is on, but no Plex instance is selected for "
+            f"{purpose}: pick one under Plex Instance(s) in the Poster Cleanarr "
+            "settings, or turn Include Collections off.",
+        )
+    )
+    if refusal:
+        logger.error(refusal)
+        return None, refusal
+    if not resync_media(db, logger, [], collections_of=names, purpose=purpose):
+        return None, (
+            f"Could not refresh the collections of {', '.join(names)} for {purpose}; "
+            "check that each instance is enabled and reachable."
+        )
+    return {**scope, "instances": scope["instances"] + names}, ""
 
 
 def scan_kometa_assets(
@@ -2197,13 +2237,7 @@ def scan_kometa_assets(
         started_generation = _kometa_cache_generation
     scope = PosterCleanarr._orphan_scope(load_config().poster_cleanarr)
     # The page keeps its old lists on a failed scan; an empty one would read as "all cleaned up"
-    scope, why = _refresh_orphan_scope(
-        db,
-        logger,
-        scope,
-        include_collections=scope["include_collections"],
-        purpose="the Kometa scan",
-    )
+    scope, why = _refresh_orphan_scope(db, logger, scope, "the Kometa scan")
     if scope is None:
         raise RuntimeError(why)
     instances = scope["instances"]
@@ -2284,13 +2318,7 @@ def delete_orphan_asset(
     ca = PosterCleanarr.__new__(PosterCleanarr)
     ca.logger = logger
     scope = PosterCleanarr._orphan_scope(config.poster_cleanarr)
-    scope, _ = _refresh_orphan_scope(
-        db,
-        logger,
-        scope,
-        include_collections=scope["include_collections"],
-        purpose="the orphan delete",
-    )
+    scope, _ = _refresh_orphan_scope(db, logger, scope, "the orphan delete")
     if scope is None:
         return "unavailable", None
     orphans = ca._find_orphans(db, logger=logger, **scope)

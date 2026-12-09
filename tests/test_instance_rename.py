@@ -154,6 +154,7 @@ def test_rename_endpoint_end_to_end(db, monkeypatch):
     cfg.upgradinatorr.instances_list = [
         UpgradinatorrInstance(label="x", instance="sonarr")
     ]
+    cfg.poster_cleanarr.orphan_instances = ["sonarr"]
     db.media.upsert(_item("Show A", season_number=None), "show", "sonarr", "sonarr")
     db.sync_state.mark_synced("sonarr", "sonarr")
 
@@ -183,6 +184,7 @@ def test_rename_endpoint_end_to_end(db, monkeypatch):
     assert "Sonarr" in c.instances.sonarr
     assert "sonarr" not in c.instances.sonarr
     assert c.upgradinatorr.instances_list[0].instance == "Sonarr"
+    assert c.poster_cleanarr.orphan_instances == ["Sonarr"]
 
     rows = {
         (r["source"], r["instance_name"])

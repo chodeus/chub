@@ -6,6 +6,7 @@ import pytest
 
 from backend.modules.poster_self_heal import PosterSelfHeal
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
+from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
 
 
@@ -49,7 +50,7 @@ def heal(monkeypatch, tmp_path):
         def update_arr_database(self):
             if state.ok:
                 state.sync(self.db)
-            return [SimpleNamespace(instance_name="radarr_main", success=state.ok)]
+            return [SyncResult("radarr_main", "radarr", success=state.ok)]
 
     monkeypatch.setattr("backend.util.connector.Connector", _Connector)
     module = PosterSelfHeal.__new__(PosterSelfHeal)

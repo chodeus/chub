@@ -236,7 +236,9 @@ def test_orphan_delete_route_deletes_a_real_orphan(
     cfg.poster_renamerr.source_dirs = [str(tmp_path)]
     cfg.poster_cleanarr.asset_dirs = [str(assets)]
     cfg.poster_cleanarr.orphan_instances = ["radarr1"]
+    cfg.poster_cleanarr.instances = ["plex1"]
     cfg.instances.radarr["radarr1"] = InstanceDetail(url="http://radarr:7878", api="key")
+    cfg.instances.plex["plex1"] = InstanceDetail(url="http://plex:32400", api="token")
     monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
     invalidate_kometa_assets_cache()
     with ChubDB(_logger(), db_path=str(tmp_path / "chub.db")) as db:

@@ -6,7 +6,6 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -174,14 +173,21 @@ class _NoopConnector:
         return False
 
     def update_arr_database(self):
+        from backend.util.config import load_config  # the test's patched config
+        from backend.util.connector import ARR_KINDS, SyncResult
+
+        known = load_config().instances
+        kinds = {n: k for k in ARR_KINDS for n in getattr(known, k, None) or {}}
         return [
-            SimpleNamespace(instance_name=name, success=True)
+            SyncResult(name, kinds[name], success=True)
             for name in self.instance_map.get("arrs", [])
         ]
 
     def update_collections_database(self):
+        from backend.util.connector import SyncResult
+
         return [
-            SimpleNamespace(instance_name=name, success=True)
+            SyncResult(name, "plex_collections", success=True)
             for name in self.instance_map.get("plex", {})
         ]
 

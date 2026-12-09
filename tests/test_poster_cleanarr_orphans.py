@@ -47,17 +47,19 @@ def _make(*allowed_roots):
 
 
 def _live(monkeypatch, *allowed_roots):
-    """Point load_config at a config whose allowed roots are `allowed_roots`."""
+    """Point load_config at a config with radarr1, Plex plex1 and `allowed_roots`."""
     cfg = ChubConfig()
     cfg.poster_renamerr.source_dirs = [str(r) for r in allowed_roots]
     cfg.instances.radarr["radarr1"] = InstanceDetail(url="http://radarr:7878", api="key")
+    cfg.instances.plex["plex1"] = InstanceDetail(url="http://plex:32400", api="token")
+    cfg.poster_cleanarr.instances = ["plex1"]
     monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
     return cfg
 
 
 @pytest.fixture(autouse=True)
 def _media_resync_succeeds(noop_media_resync):
-    """delete_orphan_asset and scan_kometa_assets re-sync radarr1 before checking."""
+    """delete_orphan_asset and scan_kometa_assets re-sync radarr1 and plex1 first."""
 
 
 def _collecting_logger():

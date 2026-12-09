@@ -1,11 +1,14 @@
 """resync_media: re-sync exactly the named instances, and refuse anything it cannot re-sync."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
-from backend.util.connector import resync_media
+from backend.util.connector import ConnectionManager, SyncResult, resync_media
+from backend.util.database import ChubDB
+from backend.util.plex import PlexClient
 
 
 def _logger():
@@ -42,13 +45,13 @@ def apps(monkeypatch):
 
         def update_arr_database(self):
             return [
-                SimpleNamespace(instance_name=name, success=state.ok)
+                SyncResult(name, "radarr", success=state.ok)
                 for name in self.instance_map["arrs"]
             ]
 
         def update_collections_database(self):
             return [
-                SimpleNamespace(instance_name=name, success=True)
+                SyncResult(name, "plex_collections", success=True)
                 for name in self.instance_map["plex"]
             ]
 
@@ -57,10 +60,10 @@ def apps(monkeypatch):
 
 
 def test_resyncs_arr_instances_and_plex_only_for_collections(apps):
-    names = ["radarr_main", "plex_main"]
-
-    with_collections = resync_media(None, _logger(), names, include_collections=True)
-    without = resync_media(None, _logger(), names)
+    with_collections = resync_media(
+        None, _logger(), ["radarr_main"], collections_of=["plex_main"]
+    )
+    without = resync_media(None, _logger(), ["radarr_main", "plex_main"])
 
     assert (with_collections, without) == (True, True)
     assert apps.maps == [
@@ -77,19 +80,19 @@ def test_nothing_to_resync_is_not_a_failure(apps):
 
 
 @pytest.mark.parametrize(
-    "names, disable",
+    "names, plex, disable",
     [
-        (["radarr_main", "renamed_radarr"], None),
-        (["not_configured"], None),
-        (["radarr_main"], ("radarr", "radarr_main")),
-        (["radarr_main", "plex_main"], ("plex", "plex_main")),
+        (["radarr_main", "renamed_radarr"], [], None),
+        (["not_configured"], [], None),
+        (["radarr_main"], [], ("radarr", "radarr_main")),
+        (["radarr_main"], ["plex_main"], ("plex", "plex_main")),
     ],
 )
-def test_refuses_a_name_it_cannot_resync(apps, names, disable):
+def test_refuses_a_name_it_cannot_resync(apps, names, plex, disable):
     if disable:
         getattr(apps.cfg.instances, disable[0])[disable[1]].enabled = False
 
-    resynced = resync_media(None, _logger(), names, include_collections=True)
+    resynced = resync_media(None, _logger(), names, collections_of=plex)
 
     assert resynced is False
     assert apps.maps == []
@@ -114,3 +117,66 @@ def test_refuses_when_the_config_cannot_load(apps, monkeypatch):
 
     assert resynced is False
     assert apps.maps == []
+
+
+def _plex_server(sections):
+    """A plexapi server; `sections` maps each library to its collections or an error."""
+
+    def section(name):
+        held = sections[name]
+        if isinstance(held, Exception):
+            raise held
+        found = [SimpleNamespace(title=t, smart=False, minYear=None) for t in held]
+        return SimpleNamespace(search=lambda libtype: found)
+
+    listing = [SimpleNamespace(title=name) for name in sections]
+    return SimpleNamespace(
+        library=SimpleNamespace(sections=lambda: listing, section=section)
+    )
+
+
+@pytest.fixture
+def plex(monkeypatch, tmp_path):
+    """The real Connector and cache over plex_main; `plex.sections` is its server."""
+    cfg = ChubConfig()
+    cfg.instances.plex["plex_main"] = InstanceDetail(
+        url="http://plex:32400", api="token", enabled_libraries=["Movies", "TV Shows"]
+    )
+    monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
+    monkeypatch.setattr("backend.util.connector.load_config", lambda: cfg)
+    state = SimpleNamespace(sections={})
+
+    @contextmanager
+    def connect(self, instance_config):
+        client = object.__new__(PlexClient)
+        client.logger = _logger()
+        client.plex = _plex_server(state.sections)
+        yield client
+
+    monkeypatch.setattr(ConnectionManager, "get_plex_client", connect)
+    with ChubDB(_logger(), db_path=str(tmp_path / "chub.db"), quiet=True) as db:
+        state.db = db
+        yield state
+
+
+def _cached_titles(db):
+    return sorted(row["title"] for row in db.collection.get_all())
+
+
+def test_a_plex_library_whose_collections_fail_fails_the_refresh(plex):
+    plex.sections = {"Movies": ["Star Wars"], "TV Shows": RuntimeError("timed out")}
+
+    resynced = resync_media(plex.db, _logger(), [], collections_of=["plex_main"])
+
+    assert resynced is False
+    assert _cached_titles(plex.db) == ["Star Wars"]
+
+
+def test_a_library_with_no_collections_left_drops_its_cached_ones(plex):
+    plex.sections = {"Movies": ["Star Wars"], "TV Shows": []}
+    resync_media(plex.db, _logger(), [], collections_of=["plex_main"])
+    plex.sections = {"Movies": [], "TV Shows": []}
+
+    resynced = resync_media(plex.db, _logger(), [], collections_of=["plex_main"])
+
+    assert (resynced, _cached_titles(plex.db)) == (True, [])

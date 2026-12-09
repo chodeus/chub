@@ -17,8 +17,10 @@ from backend.modules.poster_cleanarr import (
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
+from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from backend.util.plex import PlexClient
 from backend.util.run_summary import _orphans_text
 
 
@@ -41,9 +43,24 @@ def _seed(db, key, title, tmdb=None, folder=None):
     )
 
 
+def _plex_holds(*titles):
+    """plex_main's Movies collection sync: the real get_collections and cache write."""
+    client = object.__new__(PlexClient)
+    client.logger = _logger()
+    found = [SimpleNamespace(title=t, smart=False, minYear=None) for t in titles]
+    movies = SimpleNamespace(search=lambda libtype: found)
+    client.plex = SimpleNamespace(library=SimpleNamespace(section=lambda name: movies))
+
+    def write(db):
+        rows = client.get_collections("Movies", include_smart=True)
+        db.collection.sync_collections_cache("plex_main", "Movies", rows, _logger())
+
+    return write
+
+
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    """Real DB + asset dir; `env.sync(db)` is what Radarr holds now, `env.ok` the sync result."""
+    """Real DB + assets; `sync`/`ok` play Radarr, `collections`/`plex_ok` play Plex."""
     invalidate_kometa_assets_cache()
     assets = tmp_path / "assets"
     assets.mkdir()
@@ -52,11 +69,22 @@ def env(monkeypatch, tmp_path):
     cfg.instances.radarr["radarr_main"] = InstanceDetail(
         url="http://radarr:7878", api="key"
     )
+    cfg.instances.plex["plex_main"] = InstanceDetail(
+        url="http://plex:32400", api="token"
+    )
+    cfg.poster_cleanarr.instances = ["plex_main"]
     cfg.poster_cleanarr.asset_dirs = [str(assets)]
     cfg.poster_cleanarr.orphan_instances = ["radarr_main"]
     monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
     state = SimpleNamespace(
-        cfg=cfg, assets=assets, maps=[], ok=True, broken=False, sync=lambda db: None
+        cfg=cfg,
+        assets=assets,
+        maps=[],
+        ok=True,
+        plex_ok=True,
+        broken=False,
+        sync=lambda db: None,
+        collections=lambda db: None,
     )
 
     class _Connector:
@@ -64,6 +92,7 @@ def env(monkeypatch, tmp_path):
             if state.broken:
                 raise RuntimeError("ARR instance 'radarr_main' missing URL or API key")
             self.db = db
+            self.plex = list(instance_map["plex"])
             state.maps.append(instance_map)
 
         def __enter__(self):
@@ -75,10 +104,15 @@ def env(monkeypatch, tmp_path):
         def update_arr_database(self):
             if state.ok:
                 state.sync(self.db)
-            return [SimpleNamespace(instance_name="radarr_main", success=state.ok)]
+            return [SyncResult("radarr_main", "radarr", success=state.ok)]
 
         def update_collections_database(self):
-            return []
+            if state.plex_ok:
+                state.collections(self.db)
+            return [
+                SyncResult(name, "plex_collections", success=state.plex_ok)
+                for name in self.plex
+            ]
 
     monkeypatch.setattr("backend.util.connector.Connector", _Connector)
 
@@ -120,7 +154,10 @@ def test_delete_spares_an_asset_whose_title_was_added_since_the_last_sync(env):
 
     assert outcome == "not_orphan"
     assert new.exists()
-    assert env.maps == [{"arrs": ["radarr_main"], "plex": {}}]
+    assert env.maps == [
+        {"arrs": ["radarr_main"], "plex": {}},
+        {"arrs": [], "plex": {"plex_main": []}},
+    ]
 
 
 def test_delete_refuses_when_the_refresh_fails(env):
@@ -408,14 +445,8 @@ def test_a_renamerr_orphan_pass_with_no_instance_reads_as_skipped(env):
 
 def _only_plex_selected(env):
     """No Library Instance: only Plex Bloat's Plex one, with a collection cached."""
-    env.cfg.instances.plex["plex_main"] = InstanceDetail(
-        url="http://plex:32400", api="token"
-    )
-    env.cfg.poster_cleanarr.instances = ["plex_main"]
     env.cfg.poster_cleanarr.orphan_instances = []
-    title = "Star Wars Collection"
-    collection = {"title": title, "normalized_title": normalize_titles(title)}
-    env.db.collection.upsert({**collection, "library_name": "Movies"}, "plex_main")
+    _plex_holds("Star Wars Collection")(env.db)
 
 
 def test_a_run_with_no_library_instance_removes_nothing_and_stops(env):
@@ -495,7 +526,7 @@ def test_delete_resolves_a_case_variant_before_refreshing_and_comparing(env):
     outcome, _ = delete_orphan_asset(env.db, str(new), env.cfg, _logger())
 
     assert outcome == "not_orphan"
-    assert env.maps == [{"arrs": ["radarr_main"], "plex": {}}]
+    assert env.maps[0] == {"arrs": ["radarr_main"], "plex": {}}
 
 
 def test_run_resolves_a_case_variant_before_refreshing_and_comparing(env):
@@ -509,3 +540,129 @@ def test_run_resolves_a_case_variant_before_refreshing_and_comparing(env):
 
     assert env.maps[0]["arrs"] == ["radarr_main"]
     assert (orphan_stats["count"], gone.exists(), new.exists()) == (1, False, True)
+
+
+def test_run_keeps_a_collection_poster_and_removes_the_orphan(env):
+    kept = _asset(env, "Star Wars Collection.jpg")
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    env.collections = _plex_holds("Star Wars Collection")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert (orphan_stats["count"], kept.exists(), gone.exists()) == (1, True, False)
+
+
+def test_scan_does_not_list_a_collection_poster(env):
+    _asset(env, "Star Wars Collection.jpg")
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    env.collections = _plex_holds("Star Wars Collection")
+
+    result = scan_kometa_assets(env.db, _logger(), force=True)
+
+    assert [o["path"] for o in result["orphans"]] == [str(gone)]
+
+
+def test_delete_keeps_a_collection_poster(env):
+    kept = _asset(env, "Star Wars Collection.jpg")
+    env.collections = _plex_holds("Star Wars Collection")
+
+    outcome, _ = delete_orphan_asset(env.db, str(kept), env.cfg, _logger())
+
+    assert (outcome, kept.exists()) == ("not_orphan", True)
+
+
+def _no_plex_selected(env):
+    env.cfg.poster_cleanarr.instances = []
+
+
+def _plex_refresh_fails(env):
+    env.plex_ok = False
+
+
+_NO_FRESH_COLLECTIONS = pytest.mark.parametrize(
+    "setup, why",
+    [
+        (_no_plex_selected, "no Plex instance is selected"),
+        (_plex_refresh_fails, "collections of plex_main"),
+    ],
+    ids=["no-plex-selected", "plex-refresh-fails"],
+)
+
+
+@_NO_FRESH_COLLECTIONS
+def test_a_run_without_fresh_collections_skips_only_the_orphan_pass(env, setup, why):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    stale, _ = _stuck_stale(env)
+    setup(env)
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+
+    orphan_stats, stale_stats = m._run_asset_passes()
+
+    assert (gone.exists(), stale.exists()) == (True, False)
+    assert (orphan_stats["incomplete"], stale_stats["incomplete"]) == (True, False)
+
+
+@_NO_FRESH_COLLECTIONS
+def test_the_page_scan_without_fresh_collections_stops_and_says_why(env, setup, why):
+    _asset(env, "Gone Movie (2019).jpg")
+    setup(env)
+
+    with pytest.raises(RuntimeError, match=why):
+        scan_kometa_assets(env.db, _logger(), force=True)
+
+
+@_NO_FRESH_COLLECTIONS
+def test_the_page_delete_without_fresh_collections_keeps_the_file(env, setup, why):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    setup(env)
+
+    outcome, _ = delete_orphan_asset(env.db, str(gone), env.cfg, _logger())
+
+    assert (outcome, gone.exists()) == ("unavailable", True)
+
+
+def test_with_include_collections_off_no_plex_instance_is_needed(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    _no_plex_selected(env)
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        include_collections=False,
+    )
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert (orphan_stats["count"], gone.exists()) == (1, False)
+    assert env.maps == [{"arrs": ["radarr_main"], "plex": {}}]
+
+
+def test_a_cancel_during_the_collections_refresh_starts_no_orphan_pass(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m._cancel_event = threading.Event()
+    env.collections = lambda db: m._cancel_event.set()
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert (orphan_stats, gone.exists()) == ({"count": 0, "total_size": 0}, True)
+
+
+def test_a_disabled_radarr_named_like_the_plex_instance_does_not_stop_the_pass(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    env.cfg.instances.radarr["plex_main"] = InstanceDetail(
+        url="http://radarr4k:7878", api="key", enabled=False
+    )
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert (orphan_stats["count"], gone.exists()) == (1, False)
+    assert env.maps[1] == {"arrs": [], "plex": {"plex_main": []}}

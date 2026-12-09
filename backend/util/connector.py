@@ -3,8 +3,8 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple, Union
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from backend.util.arr import (
     ARRAuthenticationError,
@@ -58,6 +58,8 @@ class SyncResult:
     items_processed: int = 0
     error_message: Optional[str] = None
     duration: float = 0.0
+    # Plex libraries whose collection sync failed; `success` covers the connection
+    failed_libraries: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -801,19 +803,20 @@ class Connector:
                     allowed_libraries, instance_config.libraries
                 )
 
+                failed_libraries = []
                 for library_name in target_libraries:
                     try:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
-
-                        if collections:
-                            self.db.collection.sync_collections_cache(
-                                instance_config.name, library_name, collections, logger
-                            )
-                            total_collections += len(collections)
+                        # [] syncs too: that drops rows of collections deleted in Plex
+                        self.db.collection.sync_collections_cache(
+                            instance_config.name, library_name, collections, logger
+                        )
+                        total_collections += len(collections)
 
                     except Exception as e:
+                        failed_libraries.append(library_name)
                         logger.warning(
                             f"Failed to sync collections for library '{library_name}': {e}"
                         )
@@ -824,6 +827,7 @@ class Connector:
                     success=True,
                     items_processed=total_collections,
                     duration=time.time() - start_time,
+                    failed_libraries=failed_libraries,
                 )
 
         except Exception as e:
@@ -1486,10 +1490,10 @@ def resync_media(
     db: ChubDB,
     logger: Any,
     names: List[str],
-    include_collections: bool = False,
+    collections_of: Sequence[str] = (),
     purpose: str = "this check",
 ) -> bool:
-    """Re-sync media_cache (and Plex collections) for `names` now; False = do not trust the cache."""
+    """Re-sync media of `names` and collections of `collections_of`; False = stale."""
     from backend.util.config import load_config  # call-time lookup, so tests can patch it
 
     try:
@@ -1504,17 +1508,13 @@ def resync_media(
     }
     plex_defs = known.plex or {}
     arrs = [name for name in names if name in arr_defs]
-    plex = (
-        {name: [] for name in names if name in plex_defs} if include_collections else {}
-    )
+    plex = {name: [] for name in collections_of if name in plex_defs}
     # Cached rows of a name that cannot be re-synced (renamed, removed or disabled
     # instance) stay stale, so a check built on them would act on old data
     stuck = [name for name in names if name not in arr_defs and name not in plex_defs]
-    stuck += [
-        name
-        for name in arrs + list(plex)
-        if not getattr(arr_defs.get(name) or plex_defs.get(name), "enabled", True)
-    ]
+    stuck += [name for name in collections_of if name not in plex_defs]
+    picked = [(n, arr_defs[n]) for n in arrs] + [(n, plex_defs[n]) for n in plex]
+    stuck += [name for name, detail in picked if not getattr(detail, "enabled", True)]
     if stuck:
         logger.error(
             f"Cannot refresh {', '.join(stuck)}: not a configured, enabled instance. "
@@ -1536,7 +1536,9 @@ def resync_media(
             "skipping it rather than using stale data."
         )
         return False
-    failed = sorted({r.instance_name for r in results if not r.success})
+    failed = sorted(
+        {r.instance_name for r in results if not r.success or r.failed_libraries}
+    )
     if failed:
         logger.error(
             f"Could not refresh {', '.join(failed)} for {purpose}; "
