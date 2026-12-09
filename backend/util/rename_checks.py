@@ -213,8 +213,8 @@ def untracked(
     )
 
 
-# How the arrs' quality parser spells each resolution and source (casefolded); it guesses
-# a part the name lacks (.mkv reads as HDTV-720p or WEBDL-720p), so it counts only where spelled
+# How each arr's quality parser spells a resolution and a source (casefolded); it guesses a
+# part the name lacks (.mkv reads as HDTV-720p or WEBDL-720p), so a part counts only where spelled
 RESOLUTION_SPELLINGS = {
     360: r"[a-z]{0,8}360p",
     # The arr may file any SD name under 480
@@ -230,30 +230,41 @@ RESOLUTION_SPELLINGS = {
 }
 _TV = r"HDTV|PDTV|SDTV|TVRip|(?:WS[-. ])?DSR|[HS]D[-. ]TV"
 _RAW_HD = r"Raw[-. ]?HD"
+# Neither arr's WEB$ form ever matches a file name: the parser sees the extension
 _WEB = (
-    r"WEB[-. ]?DL(?:mux)?|(?:Amazon|iTunes|Maxdome|NetflixU?|Web|HBOMax|Disney)HD|AmazonSD"
-    r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1))"
-    r"|(?<=[. ])(?-i:WEB)$|\d{3,4}0p[-. ](?:Hybrid[-. ]?)?WEB(?=[-. ])"
-    r"|(?<=[-. ])WEB[-. ]\d{3,4}0p|(?<=\s/\s)WEB(?=\s/\s)"
-    r"|(?:AMZN|ATVP|DP|NF)[. -]WEB(?=[. -](?!Rip))|(?<=\[)WEB(?=\])|(?<=[\[(])WEB(?=[ .])"
+    r"(?:Amazon|iTunes|Maxdome|NetflixU?|Web|HBOMax|Disney)HD|AmazonSD|(?<=\s/\s)WEB(?=\s/\s)"
+    r"|(?<=\[)WEB(?=\])|(?<=[\[(])WEB(?=[ .])"
 )
+_BLURAY = r"BD(?:Mux|Rip|Light|(?:720|1080|2160)p?)?|BRRip|Bluray(?:720|1080|2160)p"
 _REMUX = r"(?:(?:BD|UHD)[-. ]?)?Remux"
-SOURCE_SPELLINGS = {
+SONARR_SOURCES = {
     "television": _TV,
-    "tv": f"{_TV}|{_RAW_HD}",
     "televisionraw": rf"{_RAW_HD}|MPEG[-. ]?2",
-    "web": _WEB,
-    "webdl": _WEB,
-    "webrip": r"WebRip|Web-Rip|WEBMux",
-    "dvd": r"\d?x?M?DVD(?:-?[R59]|Rip|SCR(?:EENER)?)?|NTSC|PAL|xvidvd|R\d|REGIONAL|SCR(?:EENER)?",
-    "bluray": (
-        r"M?Blu[-. ]?Ray|Bluray(?:720|1080|2160)p|HD[-. ]?DVD(?:Rip)?|UHD2?BD(?:Rip)?|BRRip"
-        r"|(?:BD|UHD)[-. ]?(?:25|50|66|100|ISO)|BD(?:Mux|Rip|Light|(?:720|1080|2160)p?)?"
-        rf"|BR[-. ]?DISK|{_REMUX}"
+    "web": (
+        rf"WEB[-. ]DL(?:mux)?|WEBDL|{_WEB}|(?:720|1080|2160)p[-. ]WEB(?=[-. ])"
+        r"|(?<=[-. ])WEB[-. ](?:720|1080|2160)p|(?:AMZN|ATVP|DP|NF)[. -]WEB(?=[. -](?!Rip))"
+        r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1))"
     ),
+    "webrip": r"WebRip|Web-Rip|WEBMux",
+    "dvd": r"DVD(?:Rip)?|NTSC|PAL|xvidvd",
+    "bluray": rf"Blu-?Ray|HD-?DVD|{_BLURAY}",
     "blurayraw": _REMUX,
+}
+RADARR_SOURCES = {
+    "tv": f"{_TV}|{_RAW_HD}",
+    "webdl": (
+        rf"WEB[-. ]?DL(?:mux)?|{_WEB}|\d{{3,4}}0p[-. ](?:Hybrid[-. ]?)?WEB(?=[-. ])"
+        r"|(?<=[-. ])WEB[-. ]\d{3,4}0p|(?:AMZN|NF|DP)[. -]WEB(?=[. -](?!Rip))"
+        r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|DDP?5[. ]1))"
+    ),
+    "webrip": r"WebRip|Web-Rip|WEBMux",
+    "dvd": r"\d?x?M?DVD-?[R59]|DVD(?:Rip|SCR(?:EENER)?)?|xvidvd|R\d|REGIONAL|SCR(?:EENER)?",
+    "bluray": (
+        r"M?Blu[-. ]?Ray|HD[-. ]?DVD(?:Rip)?|UHD2?BD|UHDBDRip|BD(?:ISO|25|50)|BR[-. ]?DISK"
+        rf"|{_BLURAY}|{_REMUX}"
+    ),
     "cam": r"CAMRIP|(?:NEW)?CAM|HD-?CAM(?:Rip)?|HQCAM",
-    "telesync": r"TS|TELESYNCH?|HD-?TS|PDVD|TSRip|HDTSRip",
+    "telesync": r"TS(?=[-. ])|TELESYNCH?|HD-?TS|PDVD|TSRip|HDTSRip",
     "telecine": r"TC|TELECINE|HD-?TC",
     "workprint": r"WORKPRINT|WP",
 }
@@ -269,6 +280,8 @@ _GROUP_TAG = (
     r"(?:[-. ]?\d\.\d)?|Atmos|HDR(?:10(?:\+|Plus)?)?|DV|DoVi|HLG"
     r"|PROPER|REPACK\d?|RERIP\d?|(?-i:REAL)"
 )
+# Brackets a last -GROUP may follow when one holds a tag or a year: [WEBDL-1080p][English]-GROUP
+_BRACKETS = r"(?:[\[(][^\[\]()]*[\])] ?)+"
 
 
 def _text(value: Any) -> Optional[str]:
@@ -297,7 +310,9 @@ def _resolution(quality: Dict[str, Any], text: str) -> Optional[str]:
 def _source(quality: Dict[str, Any], text: str) -> Optional[str]:
     """The parsed source, and Radarr's modifier unless none, when the name spells the source."""
     source = _text(quality.get("source"))
-    spellings = SOURCE_SPELLINGS.get(source.casefold()) if source else None
+    # Only Radarr's quality has a modifier
+    table = RADARR_SOURCES if "modifier" in quality else SONARR_SOURCES
+    spellings = table.get(source.casefold()) if source else None
     if not spellings or not _spelled(spellings, text):
         return None
     modifier = _text(quality.get("modifier"))
@@ -305,13 +320,16 @@ def _source(quality: Dict[str, Any], text: str) -> Optional[str]:
 
 
 def _group(info: Dict[str, Any], stem: str) -> Optional[str]:
-    """The parsed group where the name shows it: [GROUP] first, or -GROUP last after a release tag."""
+    """The parsed group where the name shows it: [GROUP] first, or -GROUP last after a tag or year."""
     group = _text(info.get("releaseGroup"))
     if group is None:
         return None
     g = re.escape(group)
-    last = rf"(?:[\])]|(?<![a-z0-9])(?:{_GROUP_TAG}))-{g}$"
-    return group if re.search(rf"^\[{g}\]|{last}", stem, re.IGNORECASE) else None
+    if re.search(rf"^\[{g}\]|(?<![a-z0-9])(?:{_GROUP_TAG})-{g}$", stem, re.IGNORECASE):
+        return group
+    brackets = re.search(rf"{_BRACKETS}(?=-{g}$)", stem, re.IGNORECASE)
+    tagged = brackets is not None and _spelled(rf"{_GROUP_TAG}|(?:19|20)\d\d", brackets.group())
+    return group if tagged else None
 
 
 def _episodes(info: Dict[str, Any]) -> Dict[str, Optional[str]]:
@@ -344,8 +362,8 @@ def parsed_parts(info: Dict[str, Any], name: str) -> Optional[Dict[str, Optional
     if not info:
         return None
     stem = posixpath.splitext(name)[0]
-    # The arr's quality parser reads _ as a space
-    text = stem.replace("_", " ")
+    # The arr's quality parser reads the whole name, _ as a space
+    text = name.replace("_", " ")
     quality = info.get("quality")
     quality = quality.get("quality") if isinstance(quality, dict) else None
     quality = quality if isinstance(quality, dict) else {}

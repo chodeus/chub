@@ -280,6 +280,7 @@ RADARR_QUALITY = {
     "TELECINE": (27, "telecine", 0, "none"),
     "DVDSCR": (28, "dvd", 480, "screener"),
     "REGIONAL": (29, "dvd", 480, "regional"),
+    "DVD": (2, "dvd", 0, "none"),
     "DVD-R": (23, "dvd", 480, "remux"),
     "HDTV-1080p": (9, "tv", 1080, "none"),
     "Raw-HD": (10, "tv", 1080, "rawhd"),
@@ -586,6 +587,9 @@ GROUP_TAGS = (
         ("Made.Up.Show.S01E04.1080p.WEB.h264-ASW.mkv", "ASW"),
         ("Made Up Show - S01E04-ASW.mkv", "ASW"),
         ("Made Up Film (2001)-ASW.mkv", "ASW"),
+        ("Made Up Film [2001]-ASW.mkv", "ASW"),
+        ("Made Up Show - S01E04 [WEBDL-1080p][English]-ASW.mkv", "ASW"),
+        ("Made Up Film (2001) [Bluray-1080p] [English]-ASW.mkv", "ASW"),
         *[(f"Made.Up.Show.S01E04.{tag}-ASW.mkv", "ASW") for tag in GROUP_TAGS],
         ("Made Up Show - S01E04 [ASW].mkv", None),
         ("Made Up Show - S01E04 - Pilot-ASW.mkv", None),
@@ -596,6 +600,8 @@ GROUP_TAGS = (
         ("Made Up Show - S01E04 - Chapter2-ASW.mkv", None),
         ("Made Up Show - S01E04 - Part 2-ASW.mkv", None),
         ("Made Up Show - S01E04 - Spider Web-ASW.mkv", None),
+        ("Made Up Show - S01E04 - (Walk)-ASW.mkv", None),
+        ("Made Up Show - S01E04 - [Redacted] [English]-ASW.mkv", None),
         ("Made Up Show - ASW - S01E04.mkv", None),
     ],
 )
@@ -611,6 +617,9 @@ def _each(template, info, part, *spellings):
 
 SCENE_SHOW = "Made.Up.Show.S01E04.{}.x264-ASW.mkv"
 SCENE_FILM = "Made.Up.Film.2001.{}.x264-ASW.mkv"
+SCENE_SHOW_GROUP = "Made.Up.Show.S01E04.{}-ASW.mkv"
+# The spelling right before the extension, as the arr reads it
+SCENE_SHOW_BARE = "Made.Up.Show.S01E04.{}.mkv"
 
 
 @pytest.mark.parametrize(
@@ -656,10 +665,12 @@ def test_a_resolution_counts_in_each_spelling_the_arr_reads(name, info, resoluti
             "web",
             *("WEB-DL", "WEBDL", "WEB.DL", "WEB-DLMux", "AmazonHD", "AmazonSD", "iTunesHD"),
             *("MaxdomeHD", "NetflixUHD", "WebHD", "HBOMaxHD", "DisneyHD", "WEB.HEVC", "WEB"),
+            "WEB.EAC3",
         ),
-        *_each("Made.Up.Show.S01E04.{}.mkv", _episode("WEBDL-1080p"), "web", "WEB", "WEB.1080p"),
-        *_each("Made.Up.Show.S01E04.{}-ASW.mkv", _episode("WEBDL-1080p"), "web", "1080p.WEB"),
-        *_each("Made.Up.Show.S01E04.{}-ASW.mkv", _episode("WEBDL-1080p"), "web", "NF.WEB"),
+        *_each(SCENE_SHOW_GROUP, _episode("WEBDL-720p"), "web", "720p.WEB", "WEB.720p"),
+        *_each(SCENE_SHOW_BARE, _episode("WEBDL-720p"), "web", "720p.WEB"),
+        *_each(SCENE_SHOW_GROUP, _episode("WEBDL-1080p"), "web", "1080p.WEB", "NF.WEB", "ATVP.WEB"),
+        *_each(SCENE_SHOW_BARE, _episode("WEBDL-1080p"), "web", "WEB.1080p", "AMZN.WEB"),
         *_each("Made Up Show - S01E04 {} ASW.mkv", _episode("WEBDL-1080p"), "web", "/ WEB /"),
         *_each(
             "[ASW] Made Up Show - 04 {}.mkv",
@@ -685,8 +696,15 @@ def test_a_resolution_counts_in_each_spelling_the_arr_reads(name, info, resoluti
         ),
         *_each(SCENE_FILM, _movie("HDTV-1080p"), "tv", "HDTV"),
         *_each(SCENE_FILM, _movie("Raw-HD"), "tv/rawhd", "Raw-HD"),
-        *_each(SCENE_FILM, _movie("WEBDL-1080p"), "webdl", "WEB-DL"),
+        *_each(SCENE_FILM, _movie("WEBDL-1080p"), "webdl", "WEB-DL", "WEBDLMux", "WEB"),
+        *_each(
+            "Made.Up.Film.2001.{}-ASW.mkv",
+            _movie("WEBDL-1080p"),
+            "webdl",
+            *("1080p.WEB", "1440p.WEB", "1080p.Hybrid.WEB", "WEB.1080p", "AMZN.WEB"),
+        ),
         *_each(SCENE_FILM, _movie("WEBRip-1080p"), "webrip", "WEBRip"),
+        *_each(SCENE_FILM, _movie("DVD"), "dvd", "DVD", "DVDRip", "xvidvd"),
         *_each(SCENE_FILM, _movie("DVD-R"), "dvd/remux", "DVD-R", "DVDR", "DVD9", "2xDVD9"),
         *_each(SCENE_FILM, _movie("REGIONAL"), "dvd/regional", "R5", "REGIONAL"),
         *_each(
@@ -699,14 +717,13 @@ def test_a_resolution_counts_in_each_spelling_the_arr_reads(name, info, resoluti
             SCENE_FILM,
             _movie("Bluray-1080p"),
             "bluray",
-            *("Blu.Ray", "MBluRay", "UHDBD", "UHD2BD", "BDISO", "BD25", "BD50", "HD-DVDRip"),
-            "UHDBDRip",
+            *("Blu.Ray", "MBluRay", "HD.DVD", "UHDBD", "UHD2BD", "HD-DVDRip", "UHDBDRip"),
         ),
         *_each(
-            SCENE_FILM,
+            "Made.Up.Film.2001.{}.AVC-ASW.m2ts",
             _movie("BR-DISK"),
             "bluray/brdisk",
-            *("BR-DISK", "BRDISK", "BD66", "UHD.ISO"),
+            *("BR-DISK", "BRDISK", "BD25", "BD50", "BDISO"),
         ),
         *_each(
             SCENE_FILM,
@@ -735,11 +752,32 @@ def test_a_source_counts_in_each_spelling_the_arr_reads(name, info, source):
         ("Made Up Show - S01E04 - The Screener.mkv", _episode("HDTV-720p")),
         ("Made.Up.Show.S01E04.xHDTV.mkv", _episode("HDTV-720p")),
         ("Made.Up.Show.S01E04.HDTVx.mkv", _episode("HDTV-720p")),
+        ("Made.Up.Show.S01E04.MPEG2.mkv", _episode("HDTV-720p")),
         ("Made Up Web Film (2001).mkv", _movie("WEBDL-720p")),
+        ("Made.Up.Film.2001.WEB.mkv", _movie("WEBDL-720p")),
+        ("Made.Up.Film.2001.WEB.EAC3-ASW.mkv", _movie("WEBDL-720p")),
+        ("Made Up Show - S01E04 - The Screener.iso", _episode("DVD")),
+        ("Made Up Pal (2001).iso", _movie("DVD")),
     ],
 )
-def test_a_word_that_only_looks_like_a_source_does_not_count(name, info):
+def test_a_word_the_arr_does_not_read_as_the_source_does_not_count(name, info):
     assert parsed_parts(info, name)["source"] is None
+
+
+@pytest.mark.parametrize(
+    "info, name",
+    [
+        *[(_episode(q), f"{SHOW} [{q}].mkv") for q in SONARR_QUALITY if q != "Unknown"],
+        # Radarr reads no BR-DISK from a name holding MKV
+        *[(_movie(q), f"{FILM} [{q}].m2ts") for q in RADARR_QUALITY],
+    ],
+)
+def test_the_arrs_own_name_for_a_quality_shows_its_source(info, name):
+    quality = info["quality"]["quality"]
+    modifier = quality.get("modifier", "none")
+    source = quality["source"] + ("" if modifier == "none" else f"/{modifier}")
+
+    assert parsed_parts(info, name)["source"] == source
 
 
 def test_a_radarr_source_leaves_out_a_none_modifier():
