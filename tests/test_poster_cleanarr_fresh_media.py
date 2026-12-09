@@ -282,6 +282,42 @@ def test_a_run_already_cancelled_does_no_pass(env):
     assert env.maps == []
 
 
+@pytest.mark.parametrize(
+    "cancel_after, left",
+    [("refresh", (True, True)), ("orphan-pass", (False, True))],
+    ids=["refresh", "orphan-pass"],
+)
+def test_a_cancel_stops_the_passes_not_yet_started(
+    env, monkeypatch, cancel_after, left
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    stale, _ = _stuck_stale(env)
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+    m._cancel_event = threading.Event()
+    if cancel_after == "refresh":
+        env.sync = lambda db: m._cancel_event.set()
+    else:
+        orphan_pass = m._run_orphan_pass
+
+        def then_cancel(**kwargs):
+            stats = orphan_pass(**kwargs)
+            m._cancel_event.set()
+            return stats
+
+        monkeypatch.setattr(m, "_run_orphan_pass", then_cancel)
+
+    _, stale_stats = m._run_asset_passes()
+
+    assert (gone.exists(), stale.exists()) == left
+    assert stale_stats == {"count": 0, "total_size": 0}  # cancelled, not failed
+
+
 def _root_gone(env, monkeypatch):
     """The live config no longer allows the asset dir (a schedule's own dir list)."""
     live = ChubConfig()

@@ -358,14 +358,18 @@ def test_a_run_that_cannot_start_fails(tmp_path, monkeypatch, mode, plex_path, r
     )
 
 
-def test_a_run_that_cannot_reach_plex_fails(tmp_path, monkeypatch):
+def test_a_run_that_cannot_reach_plex_fails_after_the_asset_passes(
+    tmp_path, monkeypatch
+):
     m, passes = _module(tmp_path, monkeypatch, "remove")
     monkeypatch.setattr(m, "_get_plex_server", lambda: None)
+    fetched = []
+    monkeypatch.setattr(m, "_get_plex_database", fetched.append)
 
     with pytest.raises(PlexUnreadable):
         m.run()
 
-    assert passes == []
+    assert (fetched, passes, m.logger.messages["error"]) == ([], ["remove"], [])
 
 
 def test_a_run_whose_plex_database_cannot_be_read_fails_after_the_asset_passes(

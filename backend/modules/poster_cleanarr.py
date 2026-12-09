@@ -320,30 +320,12 @@ class PosterCleanarr(ChubModule):
             ]
             self.logger.info(create_table(table))
 
-            # Get Plex connection if needed (only for DB retrieval via API now;
-            # server-level maintenance tasks moved to the plex_maintenance module).
-            plex_server = None
-            needs_plex = not self.config.local_db and self.mode not in (
-                "restore",
-                "clear",
-                "nothing",
-            )
-            if needs_plex:
-                plex_server = self._get_plex_server()
-                if plex_server is None:
-                    self.logger.error("Failed to connect to Plex server. Aborting.")
-                    raise PlexUnreadable()
-
             # === Bloat image operations ===
             bloat_stats = {"count": 0, "total_size": 0, "files": []}
 
             if self.mode in ("report", "move", "remove"):
-                # Retrieve Plex database
-                db_path = self._get_plex_database(plex_server)
+                db_path = self._plex_db_path()
                 if db_path is None:
-                    self.logger.error(
-                        "Failed to retrieve Plex database. Aborting image scan."
-                    )
                     shortfall = PlexUnreadable()
                 else:
                     # Query in-use images
@@ -537,6 +519,18 @@ class PosterCleanarr(ChubModule):
     # =========================================================================
     # Plex connection
     # =========================================================================
+
+    def _plex_db_path(self) -> Optional[str]:
+        """The Plex database to scan, or None once the reason is logged."""
+        plex_server = None
+        if not self.config.local_db:  # downloaded through the Plex API
+            plex_server = self._get_plex_server()  # logs why it has none
+            if plex_server is None:
+                return None
+        db_path = self._get_plex_database(plex_server)
+        if db_path is None:
+            self.logger.error("Failed to retrieve Plex database. Aborting image scan.")
+        return db_path
 
     def _get_plex_server(self):
         """Select the configured Plex instance and connect (with retry).
@@ -1075,14 +1069,14 @@ class PosterCleanarr(ChubModule):
                     {**orphan_stats, "incomplete": orphans_on},
                     {**stale_stats, "incomplete": stale_on},
                 )
-            if orphans_on:
+            if orphans_on and not self.is_cancelled():
                 orphan_stats = self._run_orphan_pass(
                     db=db,
                     mode=getattr(self.config, "orphan_assets_mode", "report"),
                     logger=self.logger,
                     **scope,
                 )
-            if stale_on:
+            if stale_on and not self.is_cancelled():
                 stale_stats = self._run_stale_pass(
                     db=db,
                     instances=scope["instances"],
