@@ -1081,6 +1081,10 @@ class PosterCleanarr(ChubModule):
     ) -> Dict[str, Any]:
         """Orphan pass on freshly synced collections; incomplete if they can't be."""
         mode = getattr(self.config, "orphan_assets_mode", "report")
+        # First, so a pass that cannot run is skipped, not failed by the Plex re-sync
+        skip = self._orphan_pass_skip(mode, scope["asset_dirs"], self.logger)
+        if skip:
+            return skip
         scope, _ = _with_collections(db, self.logger, scope, "", "the asset check")
         if scope is None:
             skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
@@ -1347,18 +1351,9 @@ class PosterCleanarr(ChubModule):
         ignore_titles: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Report/move/remove assets matching no cached media of `instances`; callers refresh the cache first."""
-        if mode not in VALID_ORPHAN_MODES:
-            logger.error(
-                f"Invalid orphan_assets_mode '{mode}'. "
-                f"Must be one of: {', '.join(sorted(VALID_ORPHAN_MODES))}"
-            )
-            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
-
-        if not asset_dirs:
-            logger.warning(
-                "Orphan asset cleanup enabled but asset_dirs is empty; skipping."
-            )
-            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        skip = self._orphan_pass_skip(mode, asset_dirs, logger)
+        if skip:
+            return skip
 
         if not instances:
             logger.error(
@@ -1374,6 +1369,24 @@ class PosterCleanarr(ChubModule):
         if orphans is None:
             return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
         return self._execute_orphan_mode(orphans, mode, logger)
+
+    @staticmethod
+    def _orphan_pass_skip(
+        mode: str, asset_dirs: List[str], logger: Logger
+    ) -> Optional[Dict[str, Any]]:
+        """Skipped stats when the orphan pass cannot run as set, else None."""
+        if mode not in VALID_ORPHAN_MODES:
+            logger.error(
+                f"Invalid orphan_assets_mode '{mode}'. "
+                f"Must be one of: {', '.join(sorted(VALID_ORPHAN_MODES))}"
+            )
+            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        if not asset_dirs:
+            logger.warning(
+                "Orphan asset cleanup enabled but asset_dirs is empty; skipping."
+            )
+            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        return None
 
     def _find_orphans(
         self,
@@ -2237,7 +2250,7 @@ def scan_kometa_assets(
         started_generation = _kometa_cache_generation
     scope = PosterCleanarr._orphan_scope(load_config().poster_cleanarr)
     # The page keeps its old lists on a failed scan; an empty one would read as "all cleaned up"
-    scope, why = _refresh_orphan_scope(db, logger, scope, "the Kometa scan")
+    scope, why = _refresh_libraries(db, logger, scope, "the Kometa scan")
     if scope is None:
         raise RuntimeError(why)
     instances = scope["instances"]
@@ -2267,19 +2280,38 @@ def scan_kometa_assets(
         for d in stale_raw
     ]
 
-    # The UI deletes from this list, so it must be the job's own orphan set.
-    orphan_raw = ca._find_orphans(db, logger=logger, **scope) or []
-    orphans = _orphan_rows(orphan_raw)
-
+    orphans, orphan_error = _scan_orphans(ca, db, logger, scope)
     result = {
         "stale": stale,
         "orphans": orphans,
-        "stats": {"stale_count": len(stale), "orphan_count": len(orphans)},
+        "orphan_error": orphan_error,
+        "stats": {"stale_count": len(stale), "orphan_count": _count(orphans)},
     }
     with _kometa_cache_lock:
         if _kometa_cache_generation == started_generation:
             _kometa_cache["kometa"] = {"_ts": time.time(), "data": result}
     return result
+
+
+def _scan_orphans(
+    ca: "PosterCleanarr", db: ChubDB, logger: Logger, scope: Dict[str, Any]
+) -> Tuple[Optional[List[Dict[str, Any]]], str]:
+    """The job's orphan set, which the UI deletes from, or (None, why) without it."""
+    scope, why = _with_collections(db, logger, scope, "", "the Kometa scan")
+    if scope is None:
+        return None, why
+    orphans = ca._find_orphans(db, logger=logger, **scope)
+    if orphans is None:  # why is logged where the comparison set failed
+        return None, (
+            "Could not check the orphans: no asset directory could be read, or "
+            "there were no titles to compare against. See the server log."
+        )
+    return _orphan_rows(orphans), ""
+
+
+def _count(rows: Optional[List[Dict[str, Any]]]) -> Optional[int]:
+    """How many ``rows``; None when they could not be scanned."""
+    return None if rows is None else len(rows)
 
 
 def get_cached_kometa_assets() -> Optional[Dict[str, Any]]:

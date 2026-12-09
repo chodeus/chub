@@ -743,10 +743,8 @@ class PosterCleanarrConfig(BaseModel):
     orphan_assets_enabled: bool = False
     orphan_assets_mode: str = "report"  # report | move | remove
     asset_dirs: List[str] = Field(default_factory=list)
-    # Radarr/Sonarr instances whose libraries form the orphan comparison set;
-    # `instances` is the Plex side (bloat pass, and the collections
-    # include_collections keeps). Empty stops both passes; config_migrator
-    # moves pre-split ARR names here.
+    # Radarr/Sonarr libraries both asset passes compare against (empty stops both);
+    # the Plex `instances` supply the collections include_collections keeps.
     orphan_instances: List[str] = Field(default_factory=list)
     include_collections: bool = True
     # Titles that are never flagged as orphans, regardless of whether they

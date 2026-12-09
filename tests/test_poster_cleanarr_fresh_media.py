@@ -19,6 +19,7 @@ from backend.modules.poster_cleanarr import (
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
+from backend.util.job_processor import _process_kometa_assets_scan_job
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
 from backend.util.run_summary import _orphans_text
@@ -610,12 +611,71 @@ def test_a_run_without_fresh_collections_skips_only_the_orphan_pass(env, setup, 
 
 
 @_NO_FRESH_COLLECTIONS
-def test_the_page_scan_without_fresh_collections_stops_and_says_why(env, setup, why):
+def test_the_page_scan_without_fresh_collections_lists_only_the_stale(env, setup, why):
     _asset(env, "Gone Movie (2019).jpg")
+    _stuck_stale(env)
     setup(env)
 
-    with pytest.raises(RuntimeError, match=why):
-        scan_kometa_assets(env.db, _logger(), force=True)
+    result = scan_kometa_assets(env.db, _logger(), force=True)
+
+    assert [s["name"] for s in result["stale"]] == ["Old (2024) {tmdb-500}"]
+    assert (result["orphans"], result["stats"]["orphan_count"]) == (None, None)
+    assert why in result["orphan_error"]
+
+
+def test_the_page_scan_with_no_titles_to_compare_lists_no_orphans_and_says_why(env):
+    _asset(env, "Gone Movie (2019).jpg")
+    env.sync = lambda db: db.media.execute_query("DELETE FROM media_cache")
+
+    result = scan_kometa_assets(env.db, _logger(), force=True)
+
+    assert (result["orphans"], result["stats"]["orphan_count"]) == (None, None)
+    assert "no titles to compare against" in result["orphan_error"]
+
+
+@pytest.mark.parametrize(
+    "plex, orphans",
+    [(["plex_main"], "1 orphan"), ([], "orphans not scanned")],
+    ids=["scanned", "not-scanned"],
+)
+def test_the_scan_job_log_counts_the_orphans_it_could_scan(
+    env, monkeypatch, plex, orphans
+):
+    _asset(env, "Gone Movie (2019).jpg")
+    env.cfg.poster_cleanarr.instances = plex
+    lines = []
+    logger = _logger()
+    logger.get_adapter = lambda *a, **k: SimpleNamespace(info=lines.append)
+    monkeypatch.setattr(
+        "backend.util.job_processor.ChubDB", lambda **k: contextlib.nullcontext(env.db)
+    )
+
+    _process_kometa_assets_scan_job({}, logger, 7)
+
+    assert lines[-1] == f"[JOB:7] Kometa scan complete: 0 stale, {orphans}"
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [{"asset_dirs": []}, {"orphan_assets_mode": "purge"}],
+    ids=["no-asset-dir", "invalid-mode"],
+)
+def test_an_orphan_pass_that_cannot_run_is_skipped_before_the_plex_check(env, flags):
+    _no_plex_selected(env)
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    m = _module(
+        env, **{"orphan_assets_enabled": True, "orphan_assets_mode": "remove", **flags}
+    )
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert gone.exists()
+    assert orphan_stats == {
+        "count": 0,
+        "total_size": 0,
+        "mode": m.config.orphan_assets_mode,
+        "skipped": True,
+    }
 
 
 @_NO_FRESH_COLLECTIONS

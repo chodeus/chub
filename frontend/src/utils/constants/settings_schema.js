@@ -1541,7 +1541,8 @@ const CORE_SETTINGS_SCHEMA = [
                 instance_types: ['plex'],
                 valueFormat: 'string',
                 section: 'plex_conn',
-                description: 'Server whose metadata is scanned for bloat.',
+                description:
+                    'Scanned for bloat (the first one); supplies the collections Include Collections keeps.',
                 helpText:
                     'Plex instance(s) whose metadata directory is scanned for bloat images. The bloat pass uses the first Plex instance selected here. In-use artwork is protected server-wide; to skip a specific library use Exclude Libraries in the Bloat pass. With Include Collections on, the orphan pass also keeps the collection posters of every instance selected here.',
             },

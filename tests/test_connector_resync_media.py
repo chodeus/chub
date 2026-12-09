@@ -63,12 +63,15 @@ def test_resyncs_arr_instances_and_plex_only_for_collections(apps):
     with_collections = resync_media(
         None, _logger(), ["radarr_main"], collections_of=["plex_main"]
     )
-    without = resync_media(None, _logger(), ["radarr_main", "plex_main"])
+    without = resync_media(None, _logger(), ["radarr_main"])
+    # A Plex name among the libraries (a hand-edited Library Instances list)
+    listed = resync_media(None, _logger(), ["radarr_main", "plex_main"])
 
-    assert (with_collections, without) == (True, True)
+    assert (with_collections, without, listed) == (True, True, True)
     assert apps.maps == [
         {"arrs": ["radarr_main"], "plex": {"plex_main": []}},
         {"arrs": ["radarr_main"], "plex": {}},
+        {"arrs": ["radarr_main"], "plex": {"plex_main": []}},
     ]
 
 
@@ -86,6 +89,7 @@ def test_nothing_to_resync_is_not_a_failure(apps):
         (["not_configured"], [], None),
         (["radarr_main"], [], ("radarr", "radarr_main")),
         (["radarr_main"], ["plex_main"], ("plex", "plex_main")),
+        (["radarr_main", "plex_main"], [], ("plex", "plex_main")),
     ],
 )
 def test_refuses_a_name_it_cannot_resync(apps, names, plex, disable):

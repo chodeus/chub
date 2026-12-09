@@ -1493,7 +1493,7 @@ def resync_media(
     collections_of: Sequence[str] = (),
     purpose: str = "this check",
 ) -> bool:
-    """Re-sync media of `names` and collections of `collections_of`; False = stale."""
+    """Re-sync each of `names` and collections of `collections_of`; False = stale."""
     from backend.util.config import load_config  # call-time lookup, so tests can patch it
 
     try:
@@ -1508,11 +1508,14 @@ def resync_media(
     }
     plex_defs = known.plex or {}
     arrs = [name for name in names if name in arr_defs]
-    plex = {name: [] for name in collections_of if name in plex_defs}
+    # A Plex name in `names` has only its collections to re-sync
+    plex_names = dict.fromkeys(
+        [*collections_of, *(name for name in names if name not in arr_defs)]
+    )
+    plex = {name: [] for name in plex_names if name in plex_defs}
     # Cached rows of a name that cannot be re-synced (renamed, removed or disabled
     # instance) stay stale, so a check built on them would act on old data
-    stuck = [name for name in names if name not in arr_defs and name not in plex_defs]
-    stuck += [name for name in collections_of if name not in plex_defs]
+    stuck = [name for name in plex_names if name not in plex_defs]
     picked = [(n, arr_defs[n]) for n in arrs] + [(n, plex_defs[n]) for n in plex]
     stuck += [name for name, detail in picked if not getattr(detail, "enabled", True)]
     if stuck:
