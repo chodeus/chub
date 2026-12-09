@@ -103,7 +103,8 @@ def test_held_file_renames_are_counted_with_the_naming_format_hint():
     assert "3 file rename(s) held: they change more than the title" in summary
     assert (
         "If your naming format changed, they may be fine: "
-        "turn off Hold Changed Files to rename them."
+        "turn off Hold Changed Files, and Renameinatorr renames them when it next "
+        "reaches them."
     ) in summary
     assert "1 folder rename(s) held" in summary
     assert "or a file rename would change more than the title" in summary

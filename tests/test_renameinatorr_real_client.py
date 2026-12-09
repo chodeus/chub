@@ -798,3 +798,18 @@ def test_a_rename_that_changes_the_quality_is_held_through_the_real_client(sonar
         }
     }
     assert stopped is None
+
+
+def test_a_parser_that_is_down_stops_the_batch_after_one_check(sonarr):
+    fake, client = sonarr
+    for sid in (1, 2, 3):
+        fake.add(sid, f"Show{sid}", renames={"Season 01/a.mkv": "Season 01/A.mkv"})
+    fake.down.add("/parse")
+
+    report, stopped = _run(client, rename_folders=False, hold_changed_files=True)
+
+    assert stopped == "the arr's parser didn't answer, so this batch wasn't renamed"
+    asked = {query["title"] for _, path, query in fake.log if path == "/parse"}
+    assert asked == {"renameinatorr parser check"}
+    assert all(fake.disk[f"/tv/Show{sid}"] == {"Season 01/a.mkv"} for sid in (1, 2, 3))
+    assert all(item["file_info"] == {} for item in report.values())

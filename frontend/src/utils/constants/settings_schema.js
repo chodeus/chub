@@ -1074,7 +1074,7 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'check_box',
                 section: 'Rename behaviour',
                 description:
-                    "Ask the arr's parser to read each file's old and new name, and hold back renames that change more than the title (quality, release group, language, episode or edition). Radarr and Sonarr only. After a change to your naming format it can hold renames that are fine: turn it off to rename them. Slower: two parser reads for each file that is renamed.",
+                    "Ask the arr's parser to read each file's old and new name, and hold back renames that change more than the title (quality, release group, language, episode or edition). Radarr and Sonarr only. After a change to your naming format it can hold renames that are fine: turn it off, and Renameinatorr renames them when it next reaches them. Slower: two parser reads for each file that is renamed.",
             },
             {
                 key: 'enable_batching',

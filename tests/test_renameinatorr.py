@@ -483,7 +483,8 @@ def test_the_log_lists_held_files_with_what_they_change_and_the_hint():
     assert "File Renames Held: 1" in summary
     assert (
         "The held file renames change more than the title. If your naming format "
-        "changed, they may be fine: turn off Hold Changed Files to rename them."
+        "changed, they may be fine: turn off Hold Changed Files, and Renameinatorr "
+        "renames them when it next reaches them."
     ) in lines
 
 

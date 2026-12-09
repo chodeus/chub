@@ -418,4 +418,4 @@ def file_changes(
 
 
 # The log and the notification both give it with held file renames
-HELD_FILES_HINT = "If your naming format changed, they may be fine: turn off Hold Changed Files to rename them."
+HELD_FILES_HINT = "If your naming format changed, they may be fine: turn off Hold Changed Files, and Renameinatorr renames them when it next reaches them."

@@ -36,8 +36,9 @@ _SKIPPED = "skipped"
 _UNFINISHED = "unfinished"
 # Past 4 the *arr gets slower: each request's database queries wait on SQLite locks in the *arr
 _THREADS = 4
-# Sonarr's /parse fails a name whose title matches two series, so 3: such a pair doesn't look like a parser that's down
-_PROBES = 3
+# Sonarr and Radarr answer a title they can't parse before any library lookup, so only a parser that's down fails it
+_PARSER_CHECK = "renameinatorr parser check"
+_UNEXPECTED_ERROR = "an unexpected error (the server log has the details)"
 
 
 def _in_parallel(fn: Callable[[Any], Any], items: List[Any]) -> List[Any]:
@@ -373,7 +374,16 @@ class Renameinatorr(ChubModule):
             chunk_start_time: float = time.time()
             logger.debug(f"Processing {len(chunk)} media items in current chunk")
             logger.info("Processing data... This may take a while.")
-            stopped = self._process_chunk(app, chunk, config, logger, tag_id, taken)
+            try:
+                stopped = self._process_chunk(app, chunk, config, logger, tag_id, taken)
+            except Exception:
+                # The earlier batches stay in the report; this one's outcome is unknown
+                logger.error(
+                    f"Renaming on {app.instance_name} stopped on an error:",
+                    exc_info=True,
+                )
+                stopped = _UNEXPECTED_ERROR
+                break
             final_media_dict.extend(chunk)
             total_renamed = sum(
                 len(i["file_info"]) for i in chunk if i.get("file_info")
@@ -423,8 +433,11 @@ class Renameinatorr(ChubModule):
     ) -> Optional[str]:
         """Rename one chunk's files and folders; returns why the instance should stop, or None."""
         stop, changes = self._plan_chunk(app, chunk, config, taken, logger)
-        if stop or getattr(config, "dry_run", False):
+        if stop:
             return stop
+        if getattr(config, "dry_run", False):
+            self._free_left_folders(chunk, taken)
+            return None
         if self.is_cancelled():
             for item in chunk:
                 item["file_info"] = {}
@@ -434,18 +447,19 @@ class Renameinatorr(ChubModule):
             self._tag(app, chunk, config, tag_id, logger)
             return None
         stop = self._apply_changes(app, chunk, changes, config, tag_id, logger)
-        self._free_left_folders(changes, taken)
+        self._free_left_folders(chunk, taken)
         return stop
 
     @staticmethod
-    def _free_left_folders(changes: List[_Change], taken: Set[str]) -> None:
-        """Free each folder the arr shows an item moved out of, so a later batch can use it."""
-        for change in changes:
-            old = change.item["path"].rstrip("/")
-            # change.folder is the arr's path after the move, set by _check; empty when unchecked
-            if change.folder and fold(change.folder) != fold(old):
+    def _free_left_folders(chunk: List[Dict[str, Any]], taken: Set[str]) -> None:
+        """Mark each folder the batch renamed, or in a dry run would rename, as free and its new name as taken."""
+        for item in chunk:
+            # Set by _check after a move, or by _plan_chunk in a dry run; None when the folder stays
+            if item.get("new_path_name"):
+                old = item["path"].rstrip("/")
                 taken.discard(fold(old))
-                taken.add(fold(change.folder))
+                parent = posixpath.dirname(old)
+                taken.add(fold(posixpath.join(parent, item["new_path_name"])))
 
     def _plan_chunk(
         self,
@@ -495,7 +509,7 @@ class Renameinatorr(ChubModule):
     def _hold_changed_files(
         app: BaseARRClient, changes: List[_Change]
     ) -> Tuple[Optional[str], List[_Change]]:
-        """Hold back the renames the arr's parser reads as changing more than the title; a stop reason when it seems down."""
+        """Hold back the renames the arr's parser reads as changing more than the title; a stop reason when it's down."""
         renaming = [change for change in changes if change.renames]
         parsed = Renameinatorr._read_names(
             app, [Renameinatorr._names(change) for change in renaming]
@@ -503,10 +517,7 @@ class Renameinatorr(ChubModule):
         if parsed is None:
             for change in changes:
                 change.item.update(file_info={}, new_path_name=None)
-            return (
-                f"the arr's parser failed on {_PROBES} items in a row, so this batch wasn't renamed",
-                [],
-            )
+            return "the arr's parser didn't answer, so this batch wasn't renamed", []
         for change, names in zip(renaming, parsed):
             Renameinatorr._hold(change, names)
         return None, [change for change in changes if change.renames or change.target]
@@ -521,7 +532,7 @@ class Renameinatorr(ChubModule):
     def _read_names(
         app: BaseARRClient, names: List[List[str]]
     ) -> Optional[List[Optional[Dict[str, Dict[str, Any]]]]]:
-        """Each item's names as the arr's parser reads them, None for an item it couldn't read; None when it seems down."""
+        """Each item's names as the arr's parser reads them, None for an item it couldn't read; None when it's down."""
 
         def read(item_names: List[str]) -> Optional[Dict[str, Dict[str, Any]]]:
             parsed = {}
@@ -532,25 +543,21 @@ class Renameinatorr(ChubModule):
                 parsed[name] = info
             return parsed
 
-        # One item at a time until one reads: a parser that's down fails _PROBES times, not once per item
-        probed: List[Optional[Dict[str, Dict[str, Any]]]] = []
-        for item_names in names[:_PROBES]:
-            probed.append(read(item_names))
-            if probed[-1] is not None:
-                break
-        if len(probed) == _PROBES and probed[-1] is None:
+        # Checked first, so a parser that's down fails once, not once per item
+        if names and app.parse_name(_PARSER_CHECK) is None:
             return None
-        return probed + _in_parallel(read, names[len(probed) :])
+        return _in_parallel(read, names)
 
     @staticmethod
     def _hold(change: _Change, parsed: Optional[Dict[str, Dict[str, Any]]]) -> None:
         """Take out the renames that change more than the title; the whole item when its names weren't read, or one is held and its folder moves."""
         item = change.item
         if parsed is None:
+            # Tagged, not retried next run: /parse fails every run on a title two series share
             item["problems"].append(
                 "the arr's parser couldn't read its file names, so it was left alone"
             )
-            item.update(file_info={}, new_path_name=None, retry=True)
+            item.update(file_info={}, new_path_name=None)
             change.renames, change.target = {}, None
             return
 
@@ -682,7 +689,8 @@ class Renameinatorr(ChubModule):
         listings = {root: app.list_folders(root) for root in roots}
         if any(names is None for names in listings.values()):
             return None
-        verdicts = plan_folders(chunk, expected, taken, listings)
+        # On a copy: a move this batch drops (held files, unread files) mustn't keep its folder from later batches
+        verdicts = plan_folders(chunk, expected, set(taken), listings)
         targets: Dict[int, str] = {}
         for item in chunk:
             verdict = verdicts[item["media_id"]]
@@ -988,7 +996,7 @@ class Renameinatorr(ChubModule):
             self.logger.error(
                 f"Renaming on {app.instance_name} stopped on an error:", exc_info=True
             )
-            data, stopped = [], "an unexpected error (the server log has the details)"
+            data, stopped = [], _UNEXPECTED_ERROR
         return {"server_name": app.instance_name, "data": data, "stopped": stopped}
 
     def run(self):
