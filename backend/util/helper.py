@@ -190,23 +190,22 @@ def create_table(data: List[List[Any]]) -> str:
     overline `‾` bottom border.
 
     Args:
-        data: 2D matrix (list of rows). All rows must have the same number of
-            columns. The first row is the header.
+        data: List of rows; the first row is the header. A row shorter than
+            the widest gets empty cells.
 
     Returns:
         A formatted table string suitable for logs.
 
     Notes:
         * This function does not attempt to wrap long cell values.
-        * Assumes a rectangular matrix; irregular rows will yield misaligned
-          output.
 
     """
     if not data:
         return "No data provided."
 
     num_rows = len(data)
-    num_cols = len(data[0])
+    num_cols = max(len(row) for row in data)
+    data = [list(row) + [""] * (num_cols - len(row)) for row in data]
 
     col_widths = [
         max(len(str(data[row][col])) for row in range(num_rows))

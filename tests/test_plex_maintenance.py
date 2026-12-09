@@ -229,3 +229,30 @@ def test_maintenance_tasks_run_without_dry_run():
     results = m._run_plex_maintenance(plex_server)
     assert calls == ["emptyTrash"]
     assert results == {"Empty Trash": "success"}
+
+
+def test_the_summary_shows_each_value_beside_its_label():
+    m = make_module()
+    failed = (
+        "failed: (500) internal_server_error; "
+        "http://plex:32400/library/optimize?async=1 <html><body>Error</body></html>"
+    )
+    m._print_report(
+        {
+            "photo_transcoder": {"count": 3, "size_human": "1.2 MB"},
+            "maintenance": {"Empty Trash": "success", "Optimize DB": failed},
+            "elapsed": "5.0s",
+        }
+    )
+
+    (table,) = [msg[1] for msg in m.logger.msgs if msg[0] == "info"]
+    rows = table.strip("\n").split("\n")
+    for label, value in (
+        ("PhotoTranscoder", "3 files · 1.2 MB"),
+        ("Empty Trash", "success"),
+        ("Optimize DB", failed),
+        ("Elapsed", "5.0s"),
+    ):
+        assert [row for row in rows if label in row and value in row], label
+    assert len({len(row) for row in rows}) == 1
+
