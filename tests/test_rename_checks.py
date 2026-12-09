@@ -768,8 +768,9 @@ def test_a_word_the_arr_does_not_read_as_the_source_does_not_count(name, info):
     "info, name",
     [
         *[(_episode(q), f"{SHOW} [{q}].mkv") for q in SONARR_QUALITY if q != "Unknown"],
+        *[(_movie(q), f"{FILM} [{q}].mkv") for q in RADARR_QUALITY if q != "BR-DISK"],
         # Radarr reads no BR-DISK from a name holding MKV
-        *[(_movie(q), f"{FILM} [{q}].m2ts") for q in RADARR_QUALITY],
+        (_movie("BR-DISK"), f"{FILM} [BR-DISK].m2ts"),
     ],
 )
 def test_the_arrs_own_name_for_a_quality_shows_its_source(info, name):

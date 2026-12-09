@@ -237,6 +237,7 @@ _WEB = (
 )
 _BLURAY = r"BD(?:Mux|Rip|Light|(?:720|1080|2160)p?)?|BRRip|Bluray(?:720|1080|2160)p"
 _REMUX = r"(?:(?:BD|UHD)[-. ]?)?Remux"
+_WEBRIP = r"WebRip|Web-Rip|WEBMux"
 SONARR_SOURCES = {
     "television": _TV,
     "televisionraw": rf"{_RAW_HD}|MPEG[-. ]?2",
@@ -245,7 +246,7 @@ SONARR_SOURCES = {
         r"|(?<=[-. ])WEB[-. ](?:720|1080|2160)p|(?:AMZN|ATVP|DP|NF)[. -]WEB(?=[. -](?!Rip))"
         r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1))"
     ),
-    "webrip": r"WebRip|Web-Rip|WEBMux",
+    "webrip": _WEBRIP,
     "dvd": r"DVD(?:Rip)?|NTSC|PAL|xvidvd",
     "bluray": rf"Blu-?Ray|HD-?DVD|{_BLURAY}",
     "blurayraw": _REMUX,
@@ -257,7 +258,7 @@ RADARR_SOURCES = {
         r"|(?<=[-. ])WEB[-. ]\d{3,4}0p|(?:AMZN|NF|DP)[. -]WEB(?=[. -](?!Rip))"
         r"|(?<=[. ])WEB(?=[. ](?:[xh][ .]?26[456]|AVC|HEVC|DDP?5[. ]1))"
     ),
-    "webrip": r"WebRip|Web-Rip|WEBMux",
+    "webrip": _WEBRIP,
     "dvd": r"\d?x?M?DVD-?[R59]|DVD(?:Rip|SCR(?:EENER)?)?|xvidvd|R\d|REGIONAL|SCR(?:EENER)?",
     "bluray": (
         r"M?Blu[-. ]?Ray|HD[-. ]?DVD(?:Rip)?|UHD2?BD|UHDBDRip|BD(?:ISO|25|50)|BR[-. ]?DISK"
