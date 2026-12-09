@@ -5,6 +5,8 @@ import re
 import unicodedata
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
+from backend.util.constants import season_regex
+
 ID_TAG = re.compile(
     r"[\[{](tvdb|tmdb|tvmaze|imdb|mbid|musicbrainz)(?:id)?[-=]([^\]}]*)[\]}]",
     re.IGNORECASE,
@@ -33,6 +35,13 @@ class FileOutcome(NamedTuple):
 def fold(name: str) -> str:
     """`name` NFC-normalised and casefolded, for clash checks."""
     return unicodedata.normalize("NFC", name).casefold()
+
+
+def shown_path(path: str) -> str:
+    """A rename's path as the report shows it: without its "Season N" folder."""
+    return "/".join(
+        part for part in path.split("/") if not re.fullmatch(season_regex, part)
+    )
 
 
 def root_of(item: Dict[str, Any]) -> Optional[str]:

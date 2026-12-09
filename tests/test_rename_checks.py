@@ -16,6 +16,7 @@ from backend.util.rename_checks import (
     plan_folder,
     plan_folders,
     records_drifted,
+    shown_path,
     taken_paths,
     untracked,
 )
@@ -844,3 +845,18 @@ def test_odd_shapes_in_a_parse_count_as_not_given():
     )
     assert no_season["episode"] == "S00E04"
     assert (odd_quality["resolution"], odd_quality["source"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "path, shown",
+    [
+        ("Season 01/Made Up Show - S01E04.mkv", "Made Up Show - S01E04.mkv"),
+        ("Made Up Show - S01E04.mkv", "Made Up Show - S01E04.mkv"),
+        (
+            "Season 01/Made Up Show Season 1 Episode 4.mkv",
+            "Made Up Show Season 1 Episode 4.mkv",
+        ),
+    ],
+)
+def test_a_rename_is_shown_without_its_season_folder(path, shown):
+    assert shown_path(path) == shown

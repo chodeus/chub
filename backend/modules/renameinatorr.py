@@ -1,7 +1,6 @@
 # modules/renameinatorr.py
 
 import posixpath
-import re
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +9,6 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client, relative_to
 from backend.util.base_module import ChubModule
-from backend.util.constants import season_regex
 from backend.util.helper import create_table, print_settings, progress
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
@@ -27,6 +25,7 @@ from backend.util.rename_checks import (
     plan_folders,
     records_drifted,
     root_of,
+    shown_path,
     taken_paths,
     untracked,
 )
@@ -114,12 +113,16 @@ class Renameinatorr(ChubModule):
         if item["file_info"]:
             logger.info("\tFiles:")
             for existing_path, new_path in item["file_info"].items():
-                logger.info(f"\t\tOriginal: {existing_path}\n\t\tNew: {new_path}\n")
+                logger.info(
+                    f"\t\tOriginal: {shown_path(existing_path)}\n"
+                    f"\t\tNew: {shown_path(new_path)}\n"
+                )
         if item.get("held_files"):
             logger.info("\tFiles Held:")
             for old, held in item["held_files"].items():
                 logger.info(
-                    f"\t\tOriginal: {old}\n\t\tNew: {held['new']}\n"
+                    f"\t\tOriginal: {shown_path(old)}\n"
+                    f"\t\tNew: {shown_path(held['new'])}\n"
                     f"\t\tAlso changes: {'; '.join(held['changes'])}\n"
                 )
 
@@ -496,7 +499,7 @@ class Renameinatorr(ChubModule):
                 item, previews.get(item["media_id"]), app.PREVIEW_FILE_ID
             )
             target = targets.get(item["media_id"])
-            item["file_info"] = self._display(renames)
+            item["file_info"] = dict(renames)
             if dry_run:
                 item["new_path_name"] = target
             if renames or target:
@@ -577,10 +580,7 @@ class Renameinatorr(ChubModule):
         if not held:
             return
         item["held_files"] = {
-            Renameinatorr._shown(old): {
-                "new": Renameinatorr._shown(change.renames[old]),
-                "changes": list(held[old]),
-            }
+            old: {"new": change.renames[old], "changes": list(held[old])}
             for old in sorted(held)
         }
         if change.target:
@@ -593,7 +593,7 @@ class Renameinatorr(ChubModule):
             return
         for old in held:
             del change.renames[old]
-        item["file_info"] = Renameinatorr._display(change.renames)
+        item["file_info"] = dict(change.renames)
 
     def _apply_changes(
         self,
@@ -726,19 +726,6 @@ class Renameinatorr(ChubModule):
                 renames[old] = relative_to(new, folder)
                 file_ids[old] = entry.get(id_key)
         return renames, file_ids
-
-    @staticmethod
-    def _shown(path: str) -> str:
-        """A rename's path as the report shows it, without the season folder."""
-        return re.sub(season_regex, "", path).lstrip("/")
-
-    @staticmethod
-    def _display(renames: Dict[str, str]) -> Dict[str, str]:
-        """Renames as the report shows them, without the season folder."""
-        return {
-            Renameinatorr._shown(old): Renameinatorr._shown(new)
-            for old, new in renames.items()
-        }
 
     @staticmethod
     def _tag(
@@ -917,7 +904,7 @@ class Renameinatorr(ChubModule):
         outcome = check_files(change.disk, change.records, change.renames, disk, left)
         change.folder, change.disk_after, change.records_after = new, disk, records
         change.outcome = outcome
-        item["file_info"] = Renameinatorr._display(outcome.renamed)
+        item["file_info"] = dict(outcome.renamed)
         new_name = posixpath.basename(new)
         if new_name != item["path_name"]:
             item["new_path_name"] = new_name

@@ -77,6 +77,34 @@ def test_renames_are_still_listed():
     assert _named(fields, "Summary") == []
 
 
+def test_renames_are_listed_without_their_season_folder():
+    renamed = {f"Season 0{n}/a.mkv": f"Season 0{n}/A.mkv" for n in (1, 2)}
+
+    (listed,) = _named(_fields([_item("Show", file_info=renamed)]), "Renamed")
+
+    assert "Season" not in listed
+    assert listed.count("a.mkv") == 2 and listed.count("A.mkv") == 2
+
+
+def test_one_show_renamed_in_two_instances_counts_as_two_items():
+    output = {
+        server: {
+            "server_name": server,
+            "data": [_item("Show", file_info={"a.mkv": new})],
+            "stopped": None,
+        }
+        for server, new in (("Sonarr", "A.mkv"), ("Sonarr 4K", "A 4K.mkv"))
+    }
+    embeds, ok = format_for_discord(
+        SimpleNamespace(module_name="renameinatorr"), output
+    )
+
+    (renamed,) = _named([f for embed in embeds.values() for f in embed], "Renamed")
+    assert ok is True
+    assert "2 items renamed" in renamed
+    assert renamed.count("Show (2011)") == 2
+
+
 def test_a_quiet_run_sends_nothing():
     fields = _fields([_item("Show")])
 

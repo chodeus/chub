@@ -3,7 +3,7 @@ import os
 from typing import Any, Dict, List, Tuple, Union
 
 from backend.util.constants import NOTIFICATION_ITEM_CAP, SUMMARY_PART_THRESHOLD
-from backend.util.rename_checks import HELD_FILES_HINT
+from backend.util.rename_checks import HELD_FILES_HINT, shown_path
 from backend.util.upgradinatorr_notification import build_upgradinatorr_embeds
 
 
@@ -309,7 +309,7 @@ def format_for_discord(
 
     def fmt_renameinatorr(o: Any) -> List[Dict[str, Any]]:
         """Renameinatorr's Discord embeds: renames and problems listed, grouped and capped; held and blocked only counted."""
-        grouped: Dict[str, List[str]] = {}
+        blocks: List[List[str]] = []
         problems: List[List[str]] = []
         summary = renameinatorr_summary(o)
         for inst in o.values():
@@ -317,22 +317,20 @@ def format_for_discord(
                 title = item.get("title", "Unknown")
                 year = item.get("year")
                 name = f"{title}{f' ({year})' if year else ''}"
-                lst = grouped.setdefault(name, [])
+                lst: List[str] = []
                 if np := item.get("new_path_name"):
                     lst.append("Folder:")
                     lst.append(
                         f"{item.get('path_name', '').lstrip('/')} -> {np.lstrip('/')}"
                     )
                 for old, new in item.get("file_info", {}).items():
-                    lst.append(old.lstrip("/"))
-                    lst.append(new.lstrip("/"))
+                    lst.append(shown_path(old))
+                    lst.append(shown_path(new))
+                # One block per item, as Problems has: one show in two instances is two items
+                if lst:
+                    blocks.append([name] + [f"    {entry}" for entry in lst])
                 if item.get("problems"):
                     problems.append([name] + [f"    {p}" for p in item["problems"]])
-        blocks = [
-            [name] + [f"    {entry}" for entry in entries]
-            for name, entries in grouped.items()
-            if entries
-        ]
         fields: List[Dict[str, Any]] = []
         if summary:
             fields.append(

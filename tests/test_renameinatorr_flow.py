@@ -10,6 +10,7 @@ import pytest
 from backend.modules.renameinatorr import _PARSER_CHECK, Renameinatorr, _in_parallel
 from backend.util.arr import LidarrClient
 from tests.test_rename_checks import _episode
+from tests.test_renameinatorr import StubLogger
 
 ROOT = "/data/media/tv"
 
@@ -815,6 +816,64 @@ def test_a_folder_rename_waits_with_its_held_files():
     assert report["Show 1"]["held_files"] == HELD
     assert report["Show 1"]["file_info"] == {}
     assert report["Show 1"]["new_path_name"] is None
+    assert stopped is None
+
+
+TWICE_HELD = {f"Season 0{n}/{OLD}": f"Season 0{n}/{NEW}" for n in (1, 2)}
+TWICE_RENAMED = {f"Season 0{n}/b.mkv": f"Season 0{n}/B.mkv" for n in (1, 2)}
+
+
+def _twice():
+    files = (*TWICE_HELD, *TWICE_RENAMED)
+    renames = {**TWICE_HELD, **TWICE_RENAMED}
+    return _FakeArr({1: _show("One", files=files, renames=renames)}, parsed=PARSED)
+
+
+def test_files_of_one_name_in_two_season_folders_are_each_reported():
+    app = _twice()
+
+    report, stopped = _run(app, rename_folders=False, hold_changed_files=True)
+    logger = StubLogger()
+    output = {"sonarr": {"server_name": "sonarr", "data": [report["Show 1"]]}}
+    Renameinatorr.print_output(output, logger)
+
+    assert app.disk[f"{ROOT}/One"] == {*TWICE_HELD, *TWICE_RENAMED.values()}
+    assert report["Show 1"]["held_files"] == {
+        old: {"new": new, "changes": HELD[OLD]["changes"]}
+        for old, new in TWICE_HELD.items()
+    }
+    assert report["Show 1"]["file_info"] == TWICE_RENAMED
+    lines = [msg[1] for msg in logger.msgs]
+    assert lines.count("\t\tOriginal: b.mkv\n\t\tNew: B.mkv\n") == 2
+    held_line = (
+        f"\t\tOriginal: {OLD}\n\t\tNew: {NEW}\n"
+        "\t\tAlso changes: quality HDTV-1080p -> HDTV-720p\n"
+    )
+    assert lines.count(held_line) == 2
+    summary = next(line for line in lines if "Rename Summary" in line)
+    assert "File Renames Held: 2" in summary
+    assert stopped is None
+
+
+@pytest.mark.parametrize(
+    "hold, listed, held",
+    [
+        (False, {**TWICE_HELD, **TWICE_RENAMED}, []),
+        (True, TWICE_RENAMED, sorted(TWICE_HELD)),
+    ],
+)
+def test_a_dry_run_reports_each_file_of_one_name_in_two_season_folders(
+    hold, listed, held
+):
+    app = _twice()
+
+    report, stopped = _run(
+        app, rename_folders=False, dry_run=True, hold_changed_files=hold
+    )
+
+    assert app.disk[f"{ROOT}/One"] == {*TWICE_HELD, *TWICE_RENAMED}
+    assert report["Show 1"]["file_info"] == listed
+    assert sorted(report["Show 1"]["held_files"]) == held
     assert stopped is None
 
 
