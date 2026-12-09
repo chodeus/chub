@@ -91,6 +91,19 @@ def _held_files(restore_dir: str) -> List[str]:
     return held
 
 
+def _tally_files(folder: str) -> Tuple[int, int]:
+    """How many files are under ``folder``, and their total size."""
+    count = total_size = 0
+    for root, _dirs, files in os.walk(folder):
+        for filename in files:
+            count += 1
+            try:
+                total_size += os.path.getsize(os.path.join(root, filename))
+            except OSError:
+                pass
+    return count, total_size
+
+
 def _bundle_root(path: str) -> Optional[str]:
     """The realpath'd ``.bundle`` directory enclosing a Plex metadata file.
 
@@ -211,7 +224,7 @@ class CleanupFailed(PublicError):
     """The run could not do what its mode asks, so its job must not report success."""
 
     public = "the cleanup could not finish"
-    retryable = False  # a retry repeats the run's work and its failure
+    retryable = False  # a retry would rerun any pass that already ran
 
     def __init__(self) -> None:
         super().__init__(self.public)  # job and CLI logs print str(e)
@@ -335,6 +348,7 @@ class PosterCleanarr(ChubModule):
                     scan_start = time.time()
                     bloat_list = self._scan_bloat_images(metadata_dir, in_use)
                     scan_elapsed = time.time() - scan_start
+                    flagged = len(bloat_list)  # unfiltered, for the 0 in-use check
 
                     # target_paths override: the API enqueues jobs with a
                     # specific subset when the user selected tiles in the
@@ -397,10 +411,10 @@ class PosterCleanarr(ChubModule):
 
                     # Empty in-use set = failed DB read (best-effort), not an
                     # empty library — every mode would flag all artwork as bloat.
-                    if not in_use and bloat_list:
+                    if not in_use and flagged:
                         self.logger.error(
                             "Plex reported 0 in-use images while "
-                            f"{len(bloat_list)} on-disk images were flagged as "
+                            f"{flagged} on-disk images were flagged as "
                             "bloat — treating this as a failed Plex DB read, not "
                             f"an empty library, and skipping '{self.mode}' so no "
                             "custom artwork is reported or removed as bloat. "
@@ -458,9 +472,9 @@ class PosterCleanarr(ChubModule):
             return
         except CleanupFailed:
             raise  # logged where it was found
-        except Exception:
+        except Exception as e:
             self.logger.error("\n\nAn error occurred:\n", exc_info=True)
-            raise
+            raise CleanupFailed() from e  # not retried; public_reason reads e's kind
         finally:
             self.logger.log_outro()
 
@@ -864,16 +878,25 @@ class PosterCleanarr(ChubModule):
             "total_size": total_size,
             "mode": mode,
             "ignored_non_overlay": ignored_non_overlay,
-            "incomplete": failed > 0,
+            "incomplete": self._report_left(mode, failed),
         }
 
+    def _report_left(self, mode: str, failed: int) -> bool:
+        """Log one ERROR for the bloat files ``mode`` left in place; True if any."""
+        if failed:
+            self.logger.error(
+                f"Could not {mode} {failed} bloat image(s); "
+                "per-file detail at debug level."
+            )
+        return failed > 0
+
     def _left_in_place(self, filepath: str, verb: str, e: Exception) -> bool:
-        """Log a failed move or remove; False when the file was already deleted."""
-        if not os.path.lexists(filepath):
+        """Debug-log a failed move or remove; False when the file was gone already."""
+        if isinstance(e, FileNotFoundError) and not os.path.lexists(filepath):
             name = os.path.basename(filepath)
             self.logger.info(f"  [GONE] {name} was already deleted")
             return False
-        self.logger.error(f"Failed to {verb} {filepath}: {e}")
+        self.logger.debug(f"Failed to {verb} {filepath}: {e}")
         return True
 
     def _execute_restore(self, restore_dir: str, metadata_dir: str) -> Dict[str, Any]:
@@ -906,12 +929,13 @@ class PosterCleanarr(ChubModule):
                 total_size += size
             except Exception as e:
                 failed += 1
-                self.logger.error(f"Failed to restore {filepath}: {e}")
+                self.logger.debug(f"Failed to restore {filepath}: {e}")
 
         self.logger.info(f"Restored {count} files ({format_bytes(total_size)})")
         if failed:
             self.logger.error(
-                f"{failed} file(s) failed to restore. "
+                f"{failed} file(s) failed to restore; "
+                "per-file detail at debug level. "
                 f"Keeping '{RESTORE_DIR_NAME}' directory for retry."
             )
             removed = False
@@ -943,25 +967,17 @@ class PosterCleanarr(ChubModule):
             )
             return {"count": 0, "total_size": 0, "mode": "clear"}
 
-        count = 0
-        total_size = 0
-
-        # Count files and accumulate sizes before deletion
-        for root, dirs, files in os.walk(restore_dir):
-            for filename in files:
-                filepath = os.path.join(root, filename)
-                try:
-                    total_size += os.path.getsize(filepath)
-                    count += 1
-                except OSError:
-                    count += 1
-
+        count, total_size = _tally_files(restore_dir)
         removed = self._remove_restore_dir(restore_dir)
         if removed:
             self.logger.info(
                 f"Cleared '{RESTORE_DIR_NAME}' directory: "
                 f"{count} files ({format_bytes(total_size)})"
             )
+        else:
+            # rmtree stops at its first error: count only what it removed
+            left, left_size = _tally_files(restore_dir)
+            count, total_size = count - left, total_size - left_size
         return {
             "count": count,
             "total_size": total_size,

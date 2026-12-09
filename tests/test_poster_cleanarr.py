@@ -232,7 +232,7 @@ def test_restore_leaves_files_behind_a_linked_folder_where_they_are(
 
 
 def test_restore_refuses_a_restore_folder_that_is_a_link(tmp_path, monkeypatch):
-    """A linked restore folder fails the run and is left alone, with what it points at."""
+    """A linked restore folder fails the run and is left alone, with its target."""
     outside = tmp_path / "elsewhere"
     outside.mkdir()
     plex = tmp_path / "plex"

@@ -1,6 +1,7 @@
 """A poster_cleanarr run that cannot do its mode fails its job."""
 
 import os
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -55,12 +56,8 @@ def _config_for(monkeypatch, plex):
     monkeypatch.setattr("backend.util.base_module.load_config", lambda: cfg)
 
 
-def test_a_failed_cleanup_job_is_not_run_again(tmp_path, monkeypatch):
-    plex = tmp_path / "plex"
-    (plex / "Metadata").mkdir(parents=True)
-    (plex / RESTORE_DIR_NAME).mkdir()
-    _config_for(monkeypatch, plex)
-    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "move"}}
+def _run_job_once(tmp_path, payload):
+    """One worker pass over a queued module job; returns the job's row."""
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         job_id = db.worker.enqueue_job("jobs", payload, job_type="module_run")["data"][
             "job_id"
@@ -72,9 +69,61 @@ def test_a_failed_cleanup_job_is_not_run_again(tmp_path, monkeypatch):
 
         db.worker.running = True
         db.worker.process_pending_jobs("jobs", process)
-        row = db.worker.get_job_by_id("jobs", job_id)
+        return db.worker.get_job_by_id("jobs", job_id)
+
+
+def test_a_failed_cleanup_job_is_not_run_again(tmp_path, monkeypatch):
+    plex = tmp_path / "plex"
+    (plex / "Metadata").mkdir(parents=True)
+    (plex / RESTORE_DIR_NAME).mkdir()
+    _config_for(monkeypatch, plex)
+    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "move"}}
+
+    row = _run_job_once(tmp_path, payload)
 
     assert (row["status"], row["attempts"]) == ("error", 1)
+
+
+class _LockedDB:
+    """The media cache the asset passes open, locked by another writer."""
+
+    def __init__(self, *_a, **_k):
+        pass
+
+    def __enter__(self):
+        raise sqlite3.OperationalError("database is locked")
+
+    def __exit__(self, *_a):
+        return False
+
+
+def test_a_run_that_crashes_after_moving_fails_once_and_names_why(
+    tmp_path, monkeypatch
+):
+    plex = tmp_path / "plex"
+    bundle = plex / "Metadata" / "Movies" / "a"
+    bundle.mkdir(parents=True)
+    (bundle / "bloat").write_bytes(b"x")
+    _config_for(monkeypatch, plex)
+    monkeypatch.setattr(PosterCleanarr, "_get_plex_server", lambda self: object())
+    monkeypatch.setattr(PosterCleanarr, "_get_plex_database", lambda self, s: "p.db")
+    monkeypatch.setattr(PosterCleanarr, "_query_in_use_images", lambda self, d: {"x"})
+    monkeypatch.setattr("backend.modules.poster_cleanarr.ChubDB", _LockedDB)
+    payload = {
+        "module_name": "poster_cleanarr",
+        "overrides": {"mode": "move", "orphan_assets_enabled": True},
+    }
+
+    row = _run_job_once(tmp_path, payload)
+
+    assert (row["status"], row["attempts"], row["error"]) == (
+        "error",
+        1,
+        "Job failed: Module poster_cleanarr failed: database busy or unavailable "
+        "— see the server log",
+    )
+    moved = plex / RESTORE_DIR_NAME / "Movies" / "a" / "bloat.jpg"
+    assert moved.read_bytes() == b"x"
 
 
 @pytest.mark.parametrize(
@@ -172,19 +221,24 @@ def _bloat(m, monkeypatch, in_use, paths):
     monkeypatch.setattr(m, "_scan_bloat_images", lambda metadata_dir, used: bloat)
 
 
-@pytest.mark.skipif(os.getuid() == 0, reason="root removes from a 0o555 folder")
+@pytest.mark.skipif(os.getuid() == 0, reason="root ignores folder permissions")
+@pytest.mark.parametrize(
+    "folder_mode", [0o555, 0o644], ids=["read-only", "unsearchable"]
+)
 @pytest.mark.parametrize("mode", ["move", "remove"])
 def test_a_run_that_leaves_bloat_in_place_fails_after_the_report(
-    tmp_path, monkeypatch, mode
+    tmp_path, monkeypatch, mode, folder_mode
 ):
     m, passes = _module(tmp_path, monkeypatch, mode)
     movies = tmp_path / "plex" / "Metadata" / "Movies"
     (movies / "a").mkdir(parents=True)
     (movies / "a" / "done").write_bytes(b"x")
     (movies / "b").mkdir()
-    (movies / "b" / "stuck").write_bytes(b"x")
-    _bloat(m, monkeypatch, {"live"}, [movies / "a" / "done", movies / "b" / "stuck"])
-    (movies / "b").chmod(0o555)
+    stuck = [movies / "b" / "stuck", movies / "b" / "stuck_too"]
+    for path in stuck:
+        path.write_bytes(b"x")
+    _bloat(m, monkeypatch, {"live"}, [movies / "a" / "done", *stuck])
+    (movies / "b").chmod(folder_mode)
     try:
         with pytest.raises(FilesLeft):
             m.run()
@@ -193,9 +247,15 @@ def test_a_run_that_leaves_bloat_in_place_fails_after_the_report(
 
     assert (
         (movies / "a" / "done").exists(),
-        (movies / "b" / "stuck").exists(),
+        [path.read_bytes() for path in stuck],
         passes,
-    ) == (False, True, [mode])
+        m.logger.messages["error"],
+    ) == (
+        False,
+        [b"x", b"x"],
+        [mode],
+        [f"Could not {mode} 2 bloat image(s); per-file detail at debug level."],
+    )
 
 
 @pytest.mark.parametrize("mode", ["move", "remove"])
@@ -211,6 +271,26 @@ def test_bloat_plex_deleted_mid_run_is_not_left_in_place(tmp_path, monkeypatch, 
     assert not (bundle / "done").exists()
 
 
+def test_a_move_whose_destination_went_missing_leaves_the_file_and_fails(
+    tmp_path, monkeypatch
+):
+    m, _passes = _module(tmp_path, monkeypatch, "move")
+    bundle = tmp_path / "plex" / "Metadata" / "Movies" / "a"
+    bundle.mkdir(parents=True)
+    (bundle / "bloat").write_bytes(b"x")
+    _bloat(m, monkeypatch, {"live"}, [bundle / "bloat"])
+
+    def move(src, dest):
+        raise FileNotFoundError(2, "No such file or directory", dest)
+
+    monkeypatch.setattr("backend.modules.poster_cleanarr.shutil.move", move)
+
+    with pytest.raises(FilesLeft):
+        m.run()
+
+    assert (bundle / "bloat").read_bytes() == b"x"
+
+
 def test_a_plex_with_no_artwork_and_no_bloat_runs_clean(tmp_path, monkeypatch):
     m, passes = _module(tmp_path, monkeypatch, "move")
     _bloat(m, monkeypatch, set(), [])
@@ -218,6 +298,20 @@ def test_a_plex_with_no_artwork_and_no_bloat_runs_clean(tmp_path, monkeypatch):
     m.run()
 
     assert passes == ["move"]
+
+
+def test_a_failed_in_use_read_fails_the_run_whatever_is_selected(tmp_path, monkeypatch):
+    m, passes = _module(tmp_path, monkeypatch, "move")
+    bundle = tmp_path / "plex" / "Metadata" / "Movies" / "a"
+    bundle.mkdir(parents=True)
+    (bundle / "live_thumb").write_bytes(b"x")
+    _bloat(m, monkeypatch, set(), [bundle / "live_thumb"])
+    m.config.target_paths = [str(bundle / "gone_since_the_page_scan")]
+
+    with pytest.raises(PlexUnreadable):
+        m.run()
+
+    assert ((bundle / "live_thumb").read_bytes(), passes) == (b"x", ["move"])
 
 
 def test_an_unexpected_error_fails_the_run(tmp_path, monkeypatch):
@@ -228,9 +322,13 @@ def test_an_unexpected_error_fails_the_run(tmp_path, monkeypatch):
 
     monkeypatch.setattr(m, "_execute_clear", clear)
 
-    with pytest.raises(PermissionError):
+    with pytest.raises(CleanupFailed) as raised:
         m.run()
 
+    assert (type(raised.value), type(raised.value.__cause__)) == (
+        CleanupFailed,
+        PermissionError,
+    )
     assert [e for e in m.logger.messages["error"] if "An error occurred" in e]
 
 
@@ -240,7 +338,7 @@ def test_a_restore_that_cannot_put_a_file_back_keeps_the_dir_and_fails(
     m, passes = _module(tmp_path, monkeypatch, "restore")
     plex = tmp_path / "plex"
     restore = plex / RESTORE_DIR_NAME
-    for rel in ("Movies/a/back.jpg", "Shows/b/blocked.jpg"):
+    for rel in ("Movies/a/back.jpg", "Shows/b/blocked.jpg", "Shows/c/blocked.jpg"):
         (restore / rel).parent.mkdir(parents=True, exist_ok=True)
         (restore / rel).write_bytes(b"x")
     (plex / "Metadata" / "Shows").write_bytes(b"a file where a folder goes")
@@ -251,8 +349,19 @@ def test_a_restore_that_cannot_put_a_file_back_keeps_the_dir_and_fails(
     assert (
         (plex / "Metadata" / "Movies" / "a" / "back").exists(),
         (restore / "Shows" / "b" / "blocked.jpg").exists(),
+        (restore / "Shows" / "c" / "blocked.jpg").exists(),
         passes,
-    ) == (True, True, ["restore"])
+        m.logger.messages["error"],
+    ) == (
+        True,
+        True,
+        True,
+        ["restore"],
+        [
+            "2 file(s) failed to restore; per-file detail at debug level. "
+            "Keeping 'Poster Cleanarr Restore' directory for retry."
+        ],
+    )
 
 
 def test_a_restore_with_no_images_left_removes_the_dir(tmp_path, monkeypatch):
@@ -284,3 +393,27 @@ def test_a_restore_dir_that_cannot_be_removed_fails_the_run(
         assert ((locked / "notes.txt").exists(), passes) == (True, [mode])
     finally:
         locked.chmod(0o755)
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root removes from a 0o555 folder")
+def test_a_clear_stopped_by_a_locked_folder_claims_nothing_cleared(
+    tmp_path, monkeypatch
+):
+    m, _passes = _module(tmp_path, monkeypatch, "clear")
+    locked = tmp_path / "plex" / RESTORE_DIR_NAME / "Movies" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "p.jpg").write_bytes(b"x")
+    sent = []
+    monkeypatch.setattr(
+        "backend.modules.poster_cleanarr.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(FilesLeft):
+            m.run()
+    finally:
+        locked.chmod(0o755)
+
+    cleared = [i for i in m.logger.messages["info"] if i.startswith("Cleared")]
+    assert ((locked / "p.jpg").read_bytes(), sent, cleared) == (b"x", [], [])

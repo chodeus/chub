@@ -905,18 +905,20 @@ const PosterCleanarrPage = () => {
         // Overlays-only narrows the bloat pass to Kometa overlay images;
         // only meaningful when bloat is actually running.
         body.overlays_only = cleanBloat && cleanOverlaysOnly;
-        // The targeted paths leave the UI once the job succeeds.
+        // The targeted paths leave the UI once the job succeeds; after any other
+        // end only a fresh scan knows which went, so rescan.
         // Null = full-library run; we don't know what got deleted, so we
         // leave deletedPaths alone (user re-scans for a fresh count).
         // Only the bloat pass touches the selected variants; with bloat off the
         // mode is 'nothing', so nothing was deleted and nothing may be hidden.
         const targets = cleanBloat ? body.target_paths || null : null;
-        const hide = targets
+        const onEnd = targets
             ? status => {
                   if (status === 'success') setDeletedPaths(prev => new Set([...prev, ...targets]));
+                  else refreshScan();
               }
             : null;
-        if (await startCleanupJob(body, meta.label, hide)) setSelectedPaths(new Set());
+        if (await startCleanupJob(body, meta.label, onEnd)) setSelectedPaths(new Set());
     }, [
         mode,
         cleanBloat,
@@ -924,6 +926,7 @@ const PosterCleanarrPage = () => {
         cleanOrphan,
         cleanOverlaysOnly,
         selectedPaths,
+        refreshScan,
         startCleanupJob,
         runRestoreDir,
     ]);

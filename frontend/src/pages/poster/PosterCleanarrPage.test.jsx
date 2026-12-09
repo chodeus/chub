@@ -869,17 +869,27 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
     it.each([
         ['error', 'error', 'Move failed (job #1): see the Jobs page'],
         ['cancelled', 'warning', 'Move was cancelled (job #1)'],
-    ])('a Move that ends %s says so and hides nothing', async (status, level, text) => {
+    ])('a Move that ends %s says so and shows what a rescan finds', async (status, level, text) => {
         const user = userEvent.setup();
+        const stuck = variant('/plex/.../ghost_a/stuck_a', 'stuck_a');
+        scanPayload = payload([{ ...GHOST_A, variants: [...GHOST_A.variants, stuck] }]);
         mockJobsAPI.tailJobLog.mockResolvedValue({ data: { status, lines: '', next_offset: 0 } });
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        // On disk after the run: only_a went, stuck_a stayed.
+        refresh.mockImplementation(async () => {
+            scanPayload = payload([{ ...GHOST_A, variants: [stuck] }]);
+            return true;
+        });
         render(<PosterCleanarrPage />);
         await user.click(await screen.findByText('(unknown)'));
-        await user.click(await screen.findByRole('button', { name: 'Select variant' }));
+        await user.click(await screen.findByRole('button', { name: 'Select all bloat' }));
         await chooseMode(user, 'move');
         await user.click(screen.getByRole('button', { name: 'Move bloat to restore' }));
 
         await waitFor(() => expect(toast[level]).toHaveBeenCalledWith(text));
-        expect(screen.getByAltText('only_a')).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByAltText('only_a')).not.toBeInTheDocument());
+        expect(screen.getByAltText('stuck_a')).toBeInTheDocument();
+        expect(mockPostersAPI.enqueuePlexMetadataScan).toHaveBeenCalledTimes(1);
     });
 
     it.each([
