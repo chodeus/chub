@@ -100,7 +100,7 @@ def _tally_files(folder: str) -> Tuple[int, int]:
             try:
                 total_size += os.path.getsize(os.path.join(root, filename))
             except OSError:
-                pass
+                pass  # counted; its size is unknown
     return count, total_size
 
 

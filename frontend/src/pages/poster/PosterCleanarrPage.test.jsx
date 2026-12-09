@@ -875,15 +875,17 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
         scanPayload = payload([{ ...GHOST_A, variants: [...GHOST_A.variants, stuck] }]);
         mockJobsAPI.tailJobLog.mockResolvedValue({ data: { status, lines: '', next_offset: 0 } });
         mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('(unknown)'));
+        expect(await screen.findByAltText('only_a')).toBeInTheDocument();
+        expect(screen.getByAltText('stuck_a')).toBeInTheDocument();
+        await user.click(await screen.findByRole('button', { name: 'Select all bloat' }));
+        await chooseMode(user, 'move');
         // On disk after the run: only_a went, stuck_a stayed.
         refresh.mockImplementation(async () => {
             scanPayload = payload([{ ...GHOST_A, variants: [stuck] }]);
             return true;
         });
-        render(<PosterCleanarrPage />);
-        await user.click(await screen.findByText('(unknown)'));
-        await user.click(await screen.findByRole('button', { name: 'Select all bloat' }));
-        await chooseMode(user, 'move');
         await user.click(screen.getByRole('button', { name: 'Move bloat to restore' }));
 
         await waitFor(() => expect(toast[level]).toHaveBeenCalledWith(text));

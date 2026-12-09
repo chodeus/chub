@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,7 @@ from backend.modules.poster_cleanarr import (
 from backend.util import job_processor as jp
 from backend.util.config import ChubConfig
 from backend.util.database import ChubDB
+from backend.util.database.run_state import RunState
 from tests.conftest import StubLogger
 
 _EMPTY = {"count": 0, "total_size": 0}
@@ -56,9 +58,10 @@ def _config_for(monkeypatch, plex):
     monkeypatch.setattr("backend.util.base_module.load_config", lambda: cfg)
 
 
-def _run_job_once(tmp_path, payload):
+def _run_job_once(tmp_path, payload, logger=None):
     """One worker pass over a queued module job; returns the job's row."""
-    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+    logger = logger or StubLogger()
+    with ChubDB(logger, db_path=str(tmp_path / "chub.db")) as db:
         job_id = db.worker.enqueue_job("jobs", payload, job_type="module_run")["data"][
             "job_id"
         ]
@@ -82,6 +85,87 @@ def test_a_failed_cleanup_job_is_not_run_again(tmp_path, monkeypatch):
     row = _run_job_once(tmp_path, payload)
 
     assert (row["status"], row["attempts"]) == ("error", 1)
+
+
+def _run_state_locked(monkeypatch):
+    """Saving how a run ended fails, as it does on a locked database."""
+
+    def locked(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(RunState, "record_run_finish", locked)
+
+
+def test_a_failed_run_keeps_its_result_when_how_it_ended_cannot_be_saved(
+    tmp_path, monkeypatch
+):
+    plex = tmp_path / "plex"
+    (plex / "Metadata").mkdir(parents=True)
+    (plex / RESTORE_DIR_NAME).mkdir()
+    _config_for(monkeypatch, plex)
+    _run_state_locked(monkeypatch)
+    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "move"}}
+    logger = StubLogger()
+
+    row = _run_job_once(tmp_path, payload, logger)
+
+    assert (row["status"], row["attempts"], row["error"]) == (
+        "error",
+        1,
+        "Job failed: Module poster_cleanarr failed: the restore directory holds "
+        "moved images: run Restore or Clear first — see the server log",
+    )
+    assert (
+        "Could not save how the poster_cleanarr run ended: database is locked"
+        in (logger.messages["error"])
+    )
+
+
+@pytest.mark.parametrize("cancelled", [False, True], ids=["ended-well", "cancelled"])
+def test_a_run_is_not_run_again_when_how_it_ended_cannot_be_saved(
+    tmp_path, monkeypatch, cancelled
+):
+    plex = tmp_path / "plex"
+    (plex / "Metadata").mkdir(parents=True)
+    _config_for(monkeypatch, plex)
+    _run_state_locked(monkeypatch)
+    if cancelled:
+        stop = threading.Event()
+        stop.set()
+        monkeypatch.setattr(jp, "register_cancel_event", lambda job_id: stop)
+    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "clear"}}
+    logger = StubLogger()
+
+    row = _run_job_once(tmp_path, payload, logger)
+
+    assert (row["status"], row["attempts"], row["error"]) == ("success", 1, None)
+    assert (
+        "Could not save how the poster_cleanarr run ended: database is locked"
+        in (logger.messages["error"])
+    )
+
+
+def test_a_move_then_restore_puts_every_file_back(tmp_path, monkeypatch):
+    """Move skips hidden folders, which Restore never reads, so it loses none."""
+    m, _passes = _module(tmp_path, monkeypatch, "move")
+    uploads = tmp_path / "plex" / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads"
+    (uploads / ".saved").mkdir(parents=True)
+    (uploads / ".saved" / "p").write_bytes(b"h")
+    (uploads / "posters").mkdir()
+    (uploads / "posters" / "q").write_bytes(b"b")
+    monkeypatch.setattr(m, "_get_plex_server", object)
+    monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
+    monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"x"})
+
+    m.run()
+    assert (uploads / ".saved" / "p").read_bytes() == b"h"
+    assert not (uploads / "posters" / "q").exists()
+
+    m.mode = "restore"
+    m.run()
+    assert (uploads / ".saved" / "p").read_bytes() == b"h"
+    assert (uploads / "posters" / "q").read_bytes() == b"b"
+    assert not (tmp_path / "plex" / RESTORE_DIR_NAME).exists()
 
 
 class _LockedDB:
@@ -201,7 +285,7 @@ def test_a_run_whose_plex_database_cannot_be_read_fails_after_the_asset_passes(
     tmp_path, monkeypatch
 ):
     m, passes = _module(tmp_path, monkeypatch, "move")
-    monkeypatch.setattr(m, "_get_plex_server", lambda: object())
+    monkeypatch.setattr(m, "_get_plex_server", object)
     monkeypatch.setattr(m, "_get_plex_database", lambda server: None)
     executed = []
     monkeypatch.setattr(m, "_execute_mode", lambda *a: executed.append(a))
@@ -214,7 +298,7 @@ def test_a_run_whose_plex_database_cannot_be_read_fails_after_the_asset_passes(
 
 def _bloat(m, monkeypatch, in_use, paths):
     """Plex reads as ``in_use`` and flags ``paths`` as bloat."""
-    monkeypatch.setattr(m, "_get_plex_server", lambda: object())
+    monkeypatch.setattr(m, "_get_plex_server", object)
     monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: in_use)
     bloat = [{"path": str(p), "size": 1} for p in paths]
