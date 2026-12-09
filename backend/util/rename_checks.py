@@ -281,6 +281,10 @@ _GROUP_TAG = (
     r"(?:[-. ]?\d\.\d)?|Atmos|HDR(?:10(?:\+|Plus)?)?|DV|DoVi|HLG"
     r"|PROPER|REPACK\d?|RERIP\d?|(?-i:REAL)"
 )
+# Any script's letter or digit: a spelling glued to one is no word to the arrs' \b
+_ALNUM = r"[^\W_]"
+# A year as Radarr reads one
+_YEAR = r"(?:1[89]|20)\d\d"
 # Brackets a last -GROUP may follow when one holds a tag or a year: [WEBDL-1080p][English]-GROUP
 _BRACKETS = r"(?:[\[(][^\[\]()]*[\])] ?)+"
 
@@ -297,7 +301,7 @@ def _numbers(value: Any) -> List[int]:
 
 def _spelled(spellings: str, text: str) -> bool:
     """Whether `text` has one of `spellings` as a whole word."""
-    found = re.search(rf"(?<![a-z0-9])(?:{spellings})(?![a-z0-9])", text, re.IGNORECASE)
+    found = re.search(rf"(?<!{_ALNUM})(?:{spellings})(?!{_ALNUM})", text, re.IGNORECASE)
     return found is not None
 
 
@@ -326,10 +330,10 @@ def _group(info: Dict[str, Any], stem: str) -> Optional[str]:
     if group is None:
         return None
     g = re.escape(group)
-    if re.search(rf"^\[{g}\]|(?<![a-z0-9])(?:{_GROUP_TAG})-{g}$", stem, re.IGNORECASE):
+    if re.search(rf"^\[{g}\]|(?<!{_ALNUM})(?:{_GROUP_TAG})-{g}$", stem, re.IGNORECASE):
         return group
     brackets = re.search(rf"{_BRACKETS}(?=-{g}$)", stem, re.IGNORECASE)
-    tagged = brackets is not None and _spelled(rf"{_GROUP_TAG}|(?:19|20)\d\d", brackets.group())
+    tagged = brackets is not None and _spelled(rf"{_GROUP_TAG}|{_YEAR}", brackets.group())
     return group if tagged else None
 
 
