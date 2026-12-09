@@ -975,8 +975,10 @@ const PosterCleanarrPage = () => {
     };
 
     const plexBusyEmpty = (scanning || loading) && bundles.length === 0;
+    // The server holds no scan (a scan that could not read Plex caches none).
+    const scanMissing = Boolean(byMedia.data?.data?.scan_required);
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
-    const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty;
+    const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;
     const staleListed = plexShown ? unmatchedStale : staleItems;
     const overlaysNote = cleanOverlaysOnly ? ' (Kometa overlays only)' : '';
     const picked = selectedPaths.size;
@@ -1252,7 +1254,15 @@ const PosterCleanarrPage = () => {
                 <Spinner size="medium" text="Scanning Plex metadata..." center />
             ) : bundles.length === 0 ? (
                 <div className="text-center py-16 text-fg-subtle">
-                    No poster variants found. Plex metadata looks clean.
+                    {scanMissing ? (
+                        <>
+                            The last scan returned no result (Plex&apos;s database may be busy). In
+                            Report mode, click <span className="font-semibold">Run scan</span> to
+                            try again.
+                        </>
+                    ) : (
+                        'No poster variants found. Plex metadata looks clean.'
+                    )}
                 </div>
             ) : (
                 <>

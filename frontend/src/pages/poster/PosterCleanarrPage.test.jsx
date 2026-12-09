@@ -1181,6 +1181,13 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
             UNMATCHED,
         ],
         [
+            'returned no scan result',
+            { ...payload([]), stats: null, scan_required: true },
+            null,
+            /The last scan returned no result/,
+            'Stale duplicates',
+        ],
+        [
             'cannot be read',
             null,
             new Error('Plex DB locked'),

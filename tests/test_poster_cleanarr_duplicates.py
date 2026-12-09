@@ -191,7 +191,7 @@ def test_execute_stale_remove_keeps_only_copy(tmp_path, monkeypatch):
         }
     ]
     res = m._execute_stale_mode(stale, "remove", _logger())
-    assert res["count"] == 0  # nothing removed
+    assert (res["count"], res["incomplete"]) == (0, False)  # kept on purpose
     assert old.exists()  # only copy preserved
 
 

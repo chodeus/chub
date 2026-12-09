@@ -268,6 +268,17 @@ class FilesLeft(CleanupFailed):
     public = "some files could not be moved, restored or removed"
 
 
+class AssetsLeft(CleanupFailed):
+    """An orphan or stale-duplicate pass could not check or clean every asset."""
+
+    public = "the orphan or stale-duplicate pass could not finish"
+
+
+def _assets_left(*stats: Dict[str, Any]) -> Optional[AssetsLeft]:
+    """AssetsLeft when a pass's stats say it left work undone, else None."""
+    return AssetsLeft() if any(s.get("incomplete") for s in stats) else None
+
+
 class PosterCleanarr(ChubModule):
     # Per-pass refusal tally behind _refuse/_report_refusals. Class level because
     # shim callers build the module with object.__new__, skipping __init__.
@@ -439,6 +450,7 @@ class PosterCleanarr(ChubModule):
 
             # === Orphan + stale-duplicate asset cleanup ===
             orphan_stats, stale_stats = self._run_asset_passes()
+            shortfall = shortfall or _assets_left(orphan_stats, stale_stats)
 
             # === Clean empty directories ===
             empty_dirs = 0
@@ -1038,8 +1050,11 @@ class PosterCleanarr(ChubModule):
                 include_collections=orphans_on and scope["include_collections"],
                 purpose="the asset check",
             )
-            if scope is None:
-                return orphan_stats, stale_stats
+            if scope is None:  # why is logged where the refresh failed
+                return (
+                    {**orphan_stats, "incomplete": orphans_on},
+                    {**stale_stats, "incomplete": stale_on},
+                )
             if orphans_on:
                 orphan_stats = self._run_orphan_pass(
                     db=db,
@@ -1342,7 +1357,8 @@ class PosterCleanarr(ChubModule):
                 "Orphan asset cleanup enabled but no instances selected; "
                 "cannot build a comparison set."
             )
-            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+            skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+            return {**skipped, "incomplete": True}
 
         orphans = self._find_orphans(
             db, instances, asset_dirs, include_collections, logger, ignore_titles
@@ -1562,7 +1578,7 @@ class PosterCleanarr(ChubModule):
         self, dupes: List[Dict[str, Any]], mode: str, logger: Logger
     ) -> Dict[str, Any]:
         """report/move/remove stale duplicates; move/remove keep one with no separate current copy on disk."""
-        count = 0
+        count = kept = 0
         total_size = 0
         touched: Set[str] = set()
         for d in dupes:
@@ -1578,6 +1594,7 @@ class PosterCleanarr(ChubModule):
                     f"  [STALE KEPT] {folder} — no separate copy of "
                     f"'{d['canonical']}' on disk; keeping it"
                 )
+                kept += 1
                 continue
             # Re-read per item, not once per batch: a root dropped from config
             # mid-run must stop the REST of the batch. load_config is mtime-cached.
@@ -1622,7 +1639,12 @@ class PosterCleanarr(ChubModule):
             f"   → stale duplicates: {count} {mode}d"
             + (f", {empty} empty dir(s) pruned" if empty else "")
         )
-        return {"count": count, "total_size": total_size, "mode": mode}
+        return {
+            "count": count,
+            "total_size": total_size,
+            "mode": mode,
+            "incomplete": count + kept < len(dupes),
+        }
 
     def _run_stale_pass(
         self,
@@ -1657,7 +1679,7 @@ class PosterCleanarr(ChubModule):
                 "Stale-duplicate cleanup enabled but no instances selected; "
                 "cannot build a comparison set."
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return {"count": 0, "total_size": 0, "mode": mode, "incomplete": True}
         canonical = self._build_canonical_folder_map(db, instances)
         if not canonical:
             logger.warning(
@@ -1883,7 +1905,13 @@ class PosterCleanarr(ChubModule):
             f"   → orphan scan: {count} {mode}d"
             + (f", {empty_dirs} empty dir(s) pruned" if empty_dirs else "")
         )
-        return {"count": count, "total_size": total_size, "mode": mode, "found": len(orphans)}
+        return {
+            "count": count,
+            "total_size": total_size,
+            "mode": mode,
+            "found": len(orphans),
+            "incomplete": count < len(orphans),
+        }
 
     # =========================================================================
     # Empty directory cleanup

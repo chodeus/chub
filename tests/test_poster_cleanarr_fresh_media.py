@@ -1,10 +1,13 @@
 """Poster Cleanarr re-syncs the media it compares against before deciding what to delete."""
 
+import os
+
 from types import SimpleNamespace
 
 import pytest
 
 from backend.modules.poster_cleanarr import (
+    AssetsLeft,
     PosterCleanarr,
     delete_orphan_asset,
     invalidate_kometa_assets_cache,
@@ -13,6 +16,7 @@ from backend.modules.poster_cleanarr import (
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from backend.util.run_summary import _orphans_text
 
 
 def _logger():
@@ -174,9 +178,72 @@ def test_run_removes_only_true_orphans_after_the_refresh(env):
 
     orphan_stats, _ = m._run_asset_passes()
 
-    assert orphan_stats["count"] == 1
+    assert (orphan_stats["count"], orphan_stats["incomplete"]) == (1, False)
     assert not gone.exists()
     assert new.exists()
+
+
+_ROOT = pytest.mark.skipif(os.getuid() == 0, reason="root ignores folder permissions")
+
+
+def _stuck_orphan(env):
+    """An orphan poster, and the folder to make read-only so its removal fails."""
+    return _asset(env, "Gone Movie (2019).jpg"), env.assets
+
+
+def _stuck_stale(env):
+    """A stale copy beside the current one, and the folder to lock so it stays."""
+    _seed(env.db, "k3", "Some Film (2024)", tmdb=500, folder="New (2024) {tmdb-500}")
+    (env.assets / "New (2024) {tmdb-500}").mkdir()
+    (env.assets / "New (2024) {tmdb-500}" / "poster.jpg").write_bytes(b"n")
+    old = env.assets / "Old (2024) {tmdb-500}"
+    old.mkdir()
+    (old / "poster.jpg").write_bytes(b"o")
+    return old / "poster.jpg", old
+
+
+_STUCK = pytest.mark.parametrize(
+    "stuck, pass_, flags",
+    [
+        (_stuck_orphan, "orphan_assets", [True, None]),
+        (_stuck_stale, "stale_duplicates", [None, True]),
+    ],
+    ids=["orphan", "stale"],
+)
+
+
+@_ROOT
+@_STUCK
+def test_an_asset_a_pass_cannot_remove_leaves_that_pass_incomplete(
+    env, stuck, pass_, flags
+):
+    left, locked = stuck(env)
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
+    locked.chmod(0o555)
+    try:
+        stats = m._run_asset_passes()
+    finally:
+        locked.chmod(0o755)
+
+    assert [s.get("incomplete") for s in stats] == flags
+    assert [s["count"] for s in stats] == [0, 0]
+    assert left.exists()
+
+
+@_ROOT
+@_STUCK
+def test_a_run_whose_pass_cannot_remove_an_asset_fails(env, stuck, pass_, flags):
+    left, locked = stuck(env)
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
+    m.mode, m.plex_path, m._cancel_event = "nothing", "", None
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(AssetsLeft, match="^the orphan or stale-duplicate pass"):
+            m.run()
+    finally:
+        locked.chmod(0o755)
+
+    assert left.exists()
 
 
 @pytest.mark.parametrize("mode", ["restore", "clear"])
@@ -213,6 +280,34 @@ def test_run_skips_both_passes_when_the_refresh_fails(env):
     orphan_stats, stale_stats = m._run_asset_passes()
 
     assert (orphan_stats["count"], stale_stats["count"]) == (0, 0)
+    assert (orphan_stats["incomplete"], stale_stats["incomplete"]) == (True, True)
+    assert gone.exists()
+
+
+@pytest.mark.parametrize(
+    "instances, asset_dirs, flags",
+    [([], None, (True, True)), (["radarr_main"], [], (None, None))],
+    ids=["no-instance-to-compare-against", "no-asset-dir-to-clean"],
+)
+def test_a_pass_that_cannot_start_is_left_incomplete_only_when_refused(
+    env, instances, asset_dirs, flags
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    env.cfg.poster_cleanarr.orphan_instances = instances
+    if asset_dirs is not None:
+        env.cfg.poster_cleanarr.asset_dirs = asset_dirs
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+
+    orphan_stats, stale_stats = m._run_asset_passes()
+
+    assert (orphan_stats.get("incomplete"), stale_stats.get("incomplete")) == flags
+    assert _orphans_text(orphan_stats) == ("skipped, see the cleanarr log", True)
     assert gone.exists()
 
 
@@ -227,7 +322,7 @@ def test_run_skips_both_passes_when_the_live_config_cannot_load(env, monkeypatch
 
     orphan_stats, _ = m._run_asset_passes()
 
-    assert orphan_stats["count"] == 0
+    assert (orphan_stats["count"], orphan_stats["incomplete"]) == (0, True)
     assert gone.exists()
     assert env.maps == []
 
