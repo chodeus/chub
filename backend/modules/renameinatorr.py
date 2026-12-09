@@ -17,10 +17,13 @@ from backend.util.notification import NotificationManager
 from backend.util.rename_checks import (
     BLOCKED,
     HELD,
+    HELD_FILES_HINT,
     MOVE,
     FileOutcome,
     check_files,
+    file_changes,
     fold,
+    parsed_parts,
     plan_folders,
     records_drifted,
     root_of,
@@ -33,6 +36,8 @@ _SKIPPED = "skipped"
 _UNFINISHED = "unfinished"
 # Past 4 the *arr gets slower: each request's database queries wait on SQLite locks in the *arr
 _THREADS = 4
+# Sonarr's /parse fails a name whose title matches two series, so 3: such a pair doesn't look like a parser that's down
+_PROBES = 3
 
 
 def _in_parallel(fn: Callable[[Any], Any], items: List[Any]) -> List[Any]:
@@ -93,25 +98,39 @@ class Renameinatorr(ChubModule):
                 f"\tFolder Not Renamed: {item['path_name']} ({item['blocked']})"
             )
         problems = item.get("problems", [])
-        if not (notes or problems or item["file_info"]):
+        if not (notes or problems or item["file_info"] or item.get("held_files")):
             return
         logger.info(f"{item['title']} ({item['year']})")
         for note in notes:
             logger.info(note)
         for problem in problems:
             logger.warning(f"\tProblem: {problem}")
+        Renameinatorr._log_files(item, logger)
+
+    @staticmethod
+    def _log_files(item: Dict[str, Any], logger: Logger) -> None:
+        """Log the item's renamed files, then its held ones with what else they change."""
         if item["file_info"]:
             logger.info("\tFiles:")
             for existing_path, new_path in item["file_info"].items():
                 logger.info(f"\t\tOriginal: {existing_path}\n\t\tNew: {new_path}\n")
+        if item.get("held_files"):
+            logger.info("\tFiles Held:")
+            for old, held in item["held_files"].items():
+                logger.info(
+                    f"\t\tOriginal: {old}\n\t\tNew: {held['new']}\n"
+                    f"\t\tAlso changes: {'; '.join(held['changes'])}\n"
+                )
 
     @staticmethod
     def _log_summary(name: str, data: List[Dict[str, Any]], logger: Logger) -> None:
         """Log the instance's rename counts, or that nothing was renamed."""
+        held_files = sum(len(v.get("held_files") or {}) for v in data)
         counts = [
             ("Total Renamed Items", sum(bool(v["file_info"]) for v in data)),
             ("Total Folder Renames", sum(bool(v["new_path_name"]) for v in data)),
             ("Folder Renames Held", sum(bool(v.get("held")) for v in data)),
+            ("File Renames Held", held_files),
             ("Folders Not Renamed", sum(bool(v.get("blocked")) for v in data)),
             ("Items With Problems", sum(bool(v.get("problems")) for v in data)),
         ]
@@ -121,6 +140,10 @@ class Renameinatorr(ChubModule):
         table = [[f"{name.capitalize()} Rename Summary"], [f"Total Items: {len(data)}"]]
         table += [[f"{label}: {count}"] for label, count in counts if count]
         logger.info(create_table(table))
+        if held_files:
+            logger.info(
+                f"The held file renames change more than the title. {HELD_FILES_HINT}"
+            )
 
     @staticmethod
     def get_count_for_instance_type(
@@ -381,6 +404,7 @@ class Renameinatorr(ChubModule):
                     "path_name": item["path_name"],
                     "new_path_name": item.get("new_path_name"),
                     "file_info": sorted_info,
+                    "held_files": item.get("held_files") or {},
                     "held": item.get("held"),
                     "blocked": item.get("blocked"),
                     "problems": item.get("problems", []),
@@ -440,7 +464,12 @@ class Renameinatorr(ChubModule):
         )
         for item in chunk:
             item.update(
-                new_path_name=None, held=None, blocked=None, problems=[], retry=False
+                new_path_name=None,
+                held=None,
+                blocked=None,
+                problems=[],
+                retry=False,
+                held_files={},
             )
         if expected and all(name is None for name in expected.values()):
             return "its folder names couldn't be read, so this batch wasn't renamed", []
@@ -458,7 +487,102 @@ class Renameinatorr(ChubModule):
                 item["new_path_name"] = target
             if renames or target:
                 changes.append(_Change(item, renames, target, file_ids=file_ids))
+        if getattr(config, "hold_changed_files", False) and app.PARSE_INFO:
+            return self._hold_changed_files(app, changes)
         return None, changes
+
+    @staticmethod
+    def _hold_changed_files(
+        app: BaseARRClient, changes: List[_Change]
+    ) -> Tuple[Optional[str], List[_Change]]:
+        """Hold back the renames the arr's parser reads as changing more than the title; a stop reason when it seems down."""
+        renaming = [change for change in changes if change.renames]
+        parsed = Renameinatorr._read_names(
+            app, [Renameinatorr._names(change) for change in renaming]
+        )
+        if parsed is None:
+            for change in changes:
+                change.item.update(file_info={}, new_path_name=None)
+            return (
+                f"the arr's parser failed on {_PROBES} items in a row, so this batch wasn't renamed",
+                [],
+            )
+        for change, names in zip(renaming, parsed):
+            Renameinatorr._hold(change, names)
+        return None, [change for change in changes if change.renames or change.target]
+
+    @staticmethod
+    def _names(change: _Change) -> List[str]:
+        """The file names the parser reads for one change: each rename's old and new base name."""
+        paths = (path for pair in change.renames.items() for path in pair)
+        return list(dict.fromkeys(posixpath.basename(path) for path in paths))
+
+    @staticmethod
+    def _read_names(
+        app: BaseARRClient, names: List[List[str]]
+    ) -> Optional[List[Optional[Dict[str, Dict[str, Any]]]]]:
+        """Each item's names as the arr's parser reads them, None for an item it couldn't read; None when it seems down."""
+
+        def read(item_names: List[str]) -> Optional[Dict[str, Dict[str, Any]]]:
+            parsed = {}
+            for name in item_names:
+                info = app.parse_name(name, threadsafe=True)
+                if info is None:
+                    return None
+                parsed[name] = info
+            return parsed
+
+        # One item at a time until one reads: a parser that's down fails _PROBES times, not once per item
+        probed: List[Optional[Dict[str, Dict[str, Any]]]] = []
+        for item_names in names[:_PROBES]:
+            probed.append(read(item_names))
+            if probed[-1] is not None:
+                break
+        if len(probed) == _PROBES and probed[-1] is None:
+            return None
+        return probed + _in_parallel(read, names[len(probed) :])
+
+    @staticmethod
+    def _hold(change: _Change, parsed: Optional[Dict[str, Dict[str, Any]]]) -> None:
+        """Take out the renames that change more than the title; the whole item when its names weren't read, or one is held and its folder moves."""
+        item = change.item
+        if parsed is None:
+            item["problems"].append(
+                "the arr's parser couldn't read its file names, so it was left alone"
+            )
+            item.update(file_info={}, new_path_name=None, retry=True)
+            change.renames, change.target = {}, None
+            return
+
+        def parts(path: str) -> Optional[Dict[str, Optional[str]]]:
+            name = posixpath.basename(path)
+            return parsed_parts(parsed[name], name)
+
+        held = {}
+        for old, new in change.renames.items():
+            changed = file_changes(parts(old), parts(new))
+            if changed:
+                held[old] = changed
+        if not held:
+            return
+        item["held_files"] = {
+            Renameinatorr._shown(old): {
+                "new": Renameinatorr._shown(change.renames[old]),
+                "changes": list(held[old]),
+            }
+            for old in sorted(held)
+        }
+        if change.target:
+            item.update(
+                held=f"{len(held)} file rename(s) would change more than the title",
+                file_info={},
+                new_path_name=None,
+            )
+            change.renames, change.target = {}, None
+            return
+        for old in held:
+            del change.renames[old]
+        item["file_info"] = Renameinatorr._display(change.renames)
 
     def _apply_changes(
         self,
@@ -592,12 +716,15 @@ class Renameinatorr(ChubModule):
         return renames, file_ids
 
     @staticmethod
+    def _shown(path: str) -> str:
+        """A rename's path as the report shows it, without the season folder."""
+        return re.sub(season_regex, "", path).lstrip("/")
+
+    @staticmethod
     def _display(renames: Dict[str, str]) -> Dict[str, str]:
         """Renames as the report shows them, without the season folder."""
         return {
-            re.sub(season_regex, "", old).lstrip("/"): re.sub(
-                season_regex, "", new
-            ).lstrip("/")
+            Renameinatorr._shown(old): Renameinatorr._shown(new)
             for old, new in renames.items()
         }
 
@@ -849,6 +976,21 @@ class Renameinatorr(ChubModule):
                 healthy = False
         return healthy
 
+    def _instance_report(
+        self, app: BaseARRClient, instance_type: str
+    ) -> Dict[str, Any]:
+        """One instance's report; an error stops only this instance, as its stop reason."""
+        try:
+            data, stopped = self.process_instance(
+                app, instance_type, self.config, self.logger
+            )
+        except Exception:
+            self.logger.error(
+                f"Renaming on {app.instance_name} stopped on an error:", exc_info=True
+            )
+            data, stopped = [], "an unexpected error (the server log has the details)"
+        return {"server_name": app.instance_name, "data": data, "stopped": stopped}
+
     def run(self):
         try:
             if self.config.log_level.lower() == "debug":
@@ -869,14 +1011,9 @@ class Renameinatorr(ChubModule):
                             self.logger,
                         )
                         if app and app.connect_status:
-                            data, stopped = self.process_instance(
-                                app, instance_type, self.config, self.logger
+                            output[instance_name] = self._instance_report(
+                                app, instance_type
                             )
-                            output[instance_name] = {
-                                "server_name": app.instance_name,
-                                "data": data,
-                                "stopped": stopped,
-                            }
             if any(value["data"] or value["stopped"] for value in output.values()):
                 self.print_output(output, self.logger)
                 manager = NotificationManager(

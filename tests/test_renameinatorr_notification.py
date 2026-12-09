@@ -81,3 +81,31 @@ def test_a_quiet_run_sends_nothing():
     fields = _fields([_item("Show")])
 
     assert fields == []
+
+
+def test_held_file_renames_are_counted_with_the_naming_format_hint():
+    held_files = {
+        "a.mkv": {"new": "A.mkv", "changes": ["group ASW -> Kitsune"]},
+        "b.mkv": {"new": "B.mkv", "changes": ["episode S01E04 -> S01E05"]},
+    }
+    fields = _fields(
+        [
+            _item("Show", held_files=held_files),
+            _item(
+                "Moving Show",
+                held="1 file rename(s) would change more than the title",
+                held_files={"c.mkv": held_files["a.mkv"]},
+            ),
+        ]
+    )
+
+    (summary,) = _named(fields, "Summary")
+    assert "3 file rename(s) held: they change more than the title" in summary
+    assert (
+        "If your naming format changed, they may be fine: "
+        "turn off Hold Changed Files to rename them."
+    ) in summary
+    assert "1 folder rename(s) held" in summary
+    assert "or a file rename would change more than the title" in summary
+    assert "a.mkv" not in summary and "Moving Show" not in summary
+    assert _named(fields, "Renamed") == []

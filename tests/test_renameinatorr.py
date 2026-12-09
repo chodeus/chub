@@ -459,3 +459,82 @@ def test_the_log_lists_each_item_and_the_counts():
     summary = next(line for line in lines if "Rename Summary" in line)
     assert "Total Renamed Items: 1" in summary
     assert "Folder Renames Held: 1" in summary
+
+
+def test_the_log_lists_held_files_with_what_they_change_and_the_hint():
+    logger = StubLogger()
+    changes = ["quality HDTV-1080p -> HDTV-720p", "group ASW -> Kitsune"]
+    held = dict(
+        _reported("Held"),
+        file_info={},
+        held_files={"a.mkv": {"new": "A.mkv", "changes": changes}},
+    )
+    output = {"sonarr": {"server_name": "sonarr", "data": [held], "stopped": None}}
+
+    Renameinatorr.print_output(output, logger)
+
+    lines = [m[1] for m in logger.msgs]
+    assert "\tFiles Held:" in lines
+    assert (
+        "\t\tOriginal: a.mkv\n\t\tNew: A.mkv\n"
+        "\t\tAlso changes: quality HDTV-1080p -> HDTV-720p; group ASW -> Kitsune\n"
+    ) in lines
+    summary = next(line for line in lines if "Rename Summary" in line)
+    assert "File Renames Held: 1" in summary
+    assert (
+        "The held file renames change more than the title. If your naming format "
+        "changed, they may be fine: turn off Hold Changed Files to rename them."
+    ) in lines
+
+
+def test_an_error_on_one_instance_still_reports_every_instance(monkeypatch):
+    sent = []
+
+    class _Manager:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def send_notification(self, output):
+            sent.append(output)
+
+    apps = {
+        "u1": SimpleNamespace(connect_status=True, instance_name="Broken"),
+        "u2": SimpleNamespace(connect_status=True, instance_name="Working"),
+    }
+
+    def process_instance(_self, app, *_a):
+        if app.instance_name == "Broken":
+            raise RuntimeError("the API key changed")
+        return [_reported("Show")], None
+
+    monkeypatch.setattr(
+        "backend.modules.renameinatorr.create_arr_client", lambda url, *_a: apps[url]
+    )
+    monkeypatch.setattr("backend.modules.renameinatorr.NotificationManager", _Manager)
+    monkeypatch.setattr(Renameinatorr, "process_instance", process_instance)
+    m = object.__new__(Renameinatorr)
+    m._cancel_event = None
+    m.logger = _OutroLogger()
+    m.config = SimpleNamespace(
+        log_level="info", dry_run=False, instances=["Broken", "Working"]
+    )
+    m.full_config = SimpleNamespace(
+        instances=SimpleNamespace(
+            radarr={},
+            lidarr={},
+            sonarr={
+                "Broken": SimpleNamespace(url="u1", api="k"),
+                "Working": SimpleNamespace(url="u2", api="k"),
+            },
+        )
+    )
+
+    m.run()
+
+    reason = "an unexpected error (the server log has the details)"
+    (output,) = sent
+    assert output["Broken"] == {"server_name": "Broken", "data": [], "stopped": reason}
+    assert output["Working"]["data"] == [_reported("Show")]
+    assert ("warning", f"Stopped on Broken: {reason}") in [
+        msg[:2] for msg in m.logger.msgs
+    ]

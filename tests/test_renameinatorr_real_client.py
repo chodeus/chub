@@ -10,6 +10,7 @@ import pytest
 from backend.modules.renameinatorr import Renameinatorr
 from backend.util import arr as arr_mod
 from backend.util.arr import RetryHandler, SonarrClient
+from tests.test_rename_checks import _episode
 
 ROOT = "/tv"
 
@@ -776,3 +777,24 @@ def test_parse_name_reads_the_parser_through_the_real_request_layer(sonarr):
     fake.down.add("/parse")
     failed = client.parse_name(name, threadsafe=True)
     assert failed is None
+
+
+def test_a_rename_that_changes_the_quality_is_held_through_the_real_client(sonarr):
+    fake, client = sonarr
+    old = "Season 01/Show 1 - S01E04 - Pilot HDTV-1080p.mkv"
+    new = "Season 01/Show 1 - S01E04 - Pilot HDTV-720p.mkv"
+    fake.add(1, "Show", files=(old,), renames={old: new})
+    # The parser reads file names, so it's asked without the season folder
+    fake.parses[posixpath.basename(old)] = _episode("HDTV-1080p")
+    fake.parses[posixpath.basename(new)] = _episode("HDTV-720p")
+
+    report, stopped = _run(client, rename_folders=False, hold_changed_files=True)
+
+    assert fake.disk["/tv/Show"] == {old}
+    assert report["Show 1"]["held_files"] == {
+        "Show 1 - S01E04 - Pilot HDTV-1080p.mkv": {
+            "new": "Show 1 - S01E04 - Pilot HDTV-720p.mkv",
+            "changes": ["quality HDTV-1080p -> HDTV-720p"],
+        }
+    }
+    assert stopped is None

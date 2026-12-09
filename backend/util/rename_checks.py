@@ -415,3 +415,7 @@ def file_changes(
     if _languages_changed(old["language"], new["language"]):
         changes.append(f"language {old['language']} -> {new['language']}")
     return tuple(changes)
+
+
+# The log and the notification both give it with held file renames
+HELD_FILES_HINT = "If your naming format changed, they may be fine: turn off Hold Changed Files to rename them."
