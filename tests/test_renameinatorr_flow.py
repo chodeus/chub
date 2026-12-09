@@ -58,6 +58,7 @@ class _FakeArr:
         rename_fails=(),
         parsed=None,
         parse_fails=(),
+        parser_up_for=None,
     ):
         self.calls = []
         self.paths, self.expected, self.previews = {}, {}, {}
@@ -84,6 +85,7 @@ class _FakeArr:
         self.rename_fails = set(rename_fails)
         self.parsed = dict(parsed or {})
         self.parse_fails = set(parse_fails)
+        self.parser_up_for = parser_up_for
         self._renaming, self._moving = {}, []
 
     def get_all_media(self):
@@ -149,7 +151,14 @@ class _FakeArr:
         # As BaseARRClient.parse_name answers: None for a failed read, {} for a name it can't parse
         _shared_session_check(threadsafe)
         self.calls.append(("parse", name))
-        return None if name in self.parse_fails else self.parsed.get(name, {})
+        # A parser that goes down after answering `parser_up_for` reads fails every read after them
+        down = (
+            self.parser_up_for is not None
+            and len(_sent(self, "parse")) > self.parser_up_for
+        )
+        if down or name in self.parse_fails:
+            return None
+        return self.parsed.get(name, {})
 
     def wait_for_refreshes(self, label=""):
         self.calls.append("wait for refreshes")
@@ -778,6 +787,7 @@ def test_a_rename_that_changes_the_quality_is_held_and_the_rest_go_ahead():
     assert report["Show 1"]["file_info"] == {"b.mkv": "B.mkv"}
     assert report["Show 1"]["held_files"] == HELD
     assert report["Show 1"]["problems"] == []
+    assert _sent(app, "parse").count(_PARSER_CHECK) == 1
     assert stopped is None
 
 
@@ -841,6 +851,21 @@ def test_a_parser_that_does_not_answer_stops_the_batch():
     assert _sent(app, "tag") == []
     assert all(item["file_info"] == {} for item in report.values())
     assert all(item["new_path_name"] is None for item in report.values())
+
+
+def test_a_parser_that_goes_down_after_the_check_stops_the_batch():
+    app = _FakeArr(_numbered(3), parser_up_for=1)
+
+    report, stopped = _run(
+        app, rename_folders=False, hold_changed_files=True, tag_name="renamed"
+    )
+
+    assert stopped == "the arr's parser didn't answer, so this batch wasn't renamed"
+    assert _sent(app, "parse")[-1] == _PARSER_CHECK
+    assert _sent(app, "rename") == [] and _sent(app, "tag") == []
+    assert all(
+        item["file_info"] == {} and not item["problems"] for item in report.values()
+    )
 
 
 def test_a_batch_without_file_renames_does_not_ask_the_parser():

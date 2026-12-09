@@ -543,10 +543,14 @@ class Renameinatorr(ChubModule):
                 parsed[name] = info
             return parsed
 
-        # Checked first, so a parser that's down fails once, not once per item
+        # Checked first, so a parser down at the start fails once, not once per item
         if names and app.parse_name(_PARSER_CHECK) is None:
             return None
-        return _in_parallel(read, names)
+        parsed = _in_parallel(read, names)
+        # Checked again after a failed read: one that went down since stops the batch instead of tagging it
+        if None in parsed and app.parse_name(_PARSER_CHECK) is None:
+            return None
+        return parsed
 
     @staticmethod
     def _hold(change: _Change, parsed: Optional[Dict[str, Dict[str, Any]]]) -> None:
