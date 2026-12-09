@@ -5,7 +5,12 @@ import threading
 import time
 from types import SimpleNamespace
 
-from backend.modules.renameinatorr import Renameinatorr, _in_parallel
+import pytest
+
+from backend.modules.renameinatorr import _PARSER_CHECK, Renameinatorr, _in_parallel
+from backend.util.arr import LidarrClient
+from tests.test_rename_checks import _episode
+from tests.test_renameinatorr import StubLogger
 
 ROOT = "/data/media/tv"
 
@@ -33,6 +38,7 @@ class _FakeArr:
     instance_name = "sonarr_main"
     RENAME_FILES_COMMAND = "RenameFiles"
     PREVIEW_FILE_ID = "episodeFileId"
+    PARSE_INFO = "parsedEpisodeInfo"
     FOLDER_MOVE_COMMAND = "BulkMoveSeries"
 
     def __init__(
@@ -51,6 +57,9 @@ class _FakeArr:
         case_insensitive=False,
         late_renames=None,
         rename_fails=(),
+        parsed=None,
+        parse_fails=(),
+        parser_up_for=None,
     ):
         self.calls = []
         self.paths, self.expected, self.previews = {}, {}, {}
@@ -75,6 +84,9 @@ class _FakeArr:
         self.move_request_fails = False
         self.late_renames = dict(late_renames or {})
         self.rename_fails = set(rename_fails)
+        self.parsed = dict(parsed or {})
+        self.parse_fails = set(parse_fails)
+        self.parser_up_for = parser_up_for
         self._renaming, self._moving = {}, []
 
     def get_all_media(self):
@@ -135,6 +147,19 @@ class _FakeArr:
     def get_file_records(self, media_id, folder, threadsafe=False):
         _shared_session_check(threadsafe)
         return dict(self.records[media_id])
+
+    def parse_name(self, name, threadsafe=False):
+        # As BaseARRClient.parse_name answers: None for a failed read, {} for a name it can't parse
+        _shared_session_check(threadsafe)
+        self.calls.append(("parse", name))
+        # A parser that goes down after answering `parser_up_for` reads fails every read after them
+        down = (
+            self.parser_up_for is not None
+            and len(_sent(self, "parse")) > self.parser_up_for
+        )
+        if down or name in self.parse_fails:
+            return None
+        return self.parsed.get(name, {})
 
     def wait_for_refreshes(self, label=""):
         self.calls.append("wait for refreshes")
@@ -487,6 +512,58 @@ def test_a_problem_stops_the_later_batches():
     assert stopped is not None
 
 
+def test_an_error_in_a_later_batch_keeps_the_earlier_batches_in_the_report():
+    app = _FakeArr({1: _show("One", renames={"a.mkv": "A.mkv"}), 2: _show("Two")})
+    read_preview = app.get_rename_list
+
+    def get_rename_list(media_id, threadsafe=False):
+        if media_id == 2:
+            raise RuntimeError("an answer the client didn't expect")
+        return read_preview(media_id, threadsafe)
+
+    app.get_rename_list = get_rename_list
+
+    report, stopped = _run(app, rename_folders=False, enable_batching=True, count=1)
+
+    assert report["Show 1"]["file_info"] == {"a.mkv": "A.mkv"}
+    assert "Show 2" not in report
+    assert stopped == "an unexpected error (the server log has the details)"
+
+
+def test_a_later_batch_can_take_the_folder_an_earlier_one_moved_out_of():
+    app = _FakeArr({1: _show("Old", "New (2011)"), 2: _show("Two", "Old")})
+
+    report, stopped = _run(app, enable_batching=True, count=1)
+
+    assert _sent(app, "move") == [[1], [2]]
+    assert report["Show 2"]["new_path_name"] == "Old"
+    assert stopped is None
+
+
+def test_a_folder_move_left_alone_leaves_its_new_folder_free_for_a_later_batch():
+    app = _FakeArr(
+        {1: _show("One", "Same (2011)"), 2: _show("Two", "Same (2011)")},
+        unreadable={f"{ROOT}/One"},
+    )
+
+    report, stopped = _run(app, enable_batching=True, count=1)
+
+    assert "couldn't be read, so it was left alone" in report["Show 1"]["problems"][0]
+    assert _sent(app, "move") == [[2]]
+    assert report["Show 2"]["new_path_name"] == "Same (2011)"
+    assert stopped is None
+
+
+def test_a_dry_run_keeps_a_later_batch_out_of_a_folder_an_earlier_one_would_take():
+    app = _FakeArr({1: _show("One", "Same (2011)"), 2: _show("Two", "Same (2011)")})
+
+    report, _ = _run(app, dry_run=True, enable_batching=True, count=1)
+
+    assert report["Show 1"]["new_path_name"] == "Same (2011)"
+    assert report["Show 2"]["new_path_name"] is None
+    assert report["Show 2"]["blocked"] == "another item already uses that folder"
+
+
 def test_a_rename_the_arr_did_not_make_is_not_reported():
     app = _FakeArr({1: _show("One", renames={"a.mkv": "A.mkv"})}, renames_apply=False)
 
@@ -682,3 +759,229 @@ def test_reads_run_on_at_most_four_threads_in_order():
 
     assert _in_parallel(read, list(range(20))) == [n * 2 for n in range(20)]
     assert peak == 4
+
+
+OLD = "Show - S01E04 - Pilot HDTV-1080p.mkv"
+NEW = "Show - S01E04 - Pilot HDTV-720p.mkv"
+# What the arr's parser reads from each name: only the quality differs
+PARSED = {OLD: _episode("HDTV-1080p"), NEW: _episode("HDTV-720p")}
+HELD = {OLD: {"new": NEW, "changes": ["quality HDTV-1080p -> HDTV-720p"]}}
+
+
+def _numbered(count):
+    """`count` shows, each with one file to rename."""
+    return {
+        i: _show(f"S{i}", files=(f"{i}.mkv",), renames={f"{i}.mkv": f"{i} new.mkv"})
+        for i in range(1, count + 1)
+    }
+
+
+def test_a_rename_that_changes_the_quality_is_held_and_the_rest_go_ahead():
+    app = _FakeArr(
+        {1: _show("One", files=(OLD, "b.mkv"), renames={OLD: NEW, "b.mkv": "B.mkv"})},
+        parsed=PARSED,
+    )
+
+    report, stopped = _run(app, rename_folders=False, hold_changed_files=True)
+
+    assert app.disk[f"{ROOT}/One"] == {OLD, "B.mkv"}
+    assert report["Show 1"]["file_info"] == {"b.mkv": "B.mkv"}
+    assert report["Show 1"]["held_files"] == HELD
+    assert report["Show 1"]["problems"] == []
+    assert _sent(app, "parse").count(_PARSER_CHECK) == 1
+    assert stopped is None
+
+
+def test_a_folder_rename_waits_with_its_held_files():
+    app = _FakeArr(
+        {
+            1: _show(
+                "One",
+                "One (2011)",
+                files=(OLD, "b.mkv"),
+                renames={OLD: NEW, "b.mkv": "B.mkv"},
+            )
+        },
+        parsed=PARSED,
+    )
+
+    report, stopped = _run(app, hold_changed_files=True)
+
+    assert _sent(app, "rename") == [] and _sent(app, "move") == []
+    assert "read files" not in app.calls
+    assert app.disk == {f"{ROOT}/One": {OLD, "b.mkv"}}
+    assert report["Show 1"]["held"] == (
+        "1 file rename(s) would change more than the title"
+    )
+    assert report["Show 1"]["held_files"] == HELD
+    assert report["Show 1"]["file_info"] == {}
+    assert report["Show 1"]["new_path_name"] is None
+    assert stopped is None
+
+
+TWICE_HELD = {f"Season 0{n}/{OLD}": f"Season 0{n}/{NEW}" for n in (1, 2)}
+TWICE_RENAMED = {f"Season 0{n}/b.mkv": f"Season 0{n}/B.mkv" for n in (1, 2)}
+
+
+def _twice():
+    files = (*TWICE_HELD, *TWICE_RENAMED)
+    renames = {**TWICE_HELD, **TWICE_RENAMED}
+    return _FakeArr({1: _show("One", files=files, renames=renames)}, parsed=PARSED)
+
+
+def test_files_of_one_name_in_two_season_folders_are_each_reported():
+    app = _twice()
+
+    report, stopped = _run(app, rename_folders=False, hold_changed_files=True)
+    logger = StubLogger()
+    output = {"sonarr": {"server_name": "sonarr", "data": [report["Show 1"]]}}
+    Renameinatorr.print_output(output, logger)
+
+    assert app.disk[f"{ROOT}/One"] == {*TWICE_HELD, *TWICE_RENAMED.values()}
+    assert report["Show 1"]["held_files"] == {
+        old: {"new": new, "changes": HELD[OLD]["changes"]}
+        for old, new in TWICE_HELD.items()
+    }
+    assert report["Show 1"]["file_info"] == TWICE_RENAMED
+    lines = [msg[1] for msg in logger.msgs]
+    assert lines.count("\t\tOriginal: b.mkv\n\t\tNew: B.mkv\n") == 2
+    held_line = (
+        f"\t\tOriginal: {OLD}\n\t\tNew: {NEW}\n"
+        "\t\tAlso changes: quality HDTV-1080p -> HDTV-720p\n"
+    )
+    assert lines.count(held_line) == 2
+    summary = next(line for line in lines if "Rename Summary" in line)
+    assert "File Renames Held: 2" in summary
+    assert stopped is None
+
+
+@pytest.mark.parametrize(
+    "hold, listed, held",
+    [
+        (False, {**TWICE_HELD, **TWICE_RENAMED}, []),
+        (True, TWICE_RENAMED, sorted(TWICE_HELD)),
+    ],
+)
+def test_a_dry_run_reports_each_file_of_one_name_in_two_season_folders(
+    hold, listed, held
+):
+    app = _twice()
+
+    report, stopped = _run(
+        app, rename_folders=False, dry_run=True, hold_changed_files=hold
+    )
+
+    assert app.disk[f"{ROOT}/One"] == {*TWICE_HELD, *TWICE_RENAMED}
+    assert report["Show 1"]["file_info"] == listed
+    assert sorted(report["Show 1"]["held_files"]) == held
+    assert stopped is None
+
+
+@pytest.mark.parametrize("failing", [{1, 2}, {2, 3}, {1, 2, 3}])
+def test_items_the_parser_cannot_read_are_left_alone_and_the_rest_go_ahead(failing):
+    # Series sharing a title: the arr's parser fails every name of each
+    app = _FakeArr(_numbered(4), parse_fails={f"{i}.mkv" for i in failing})
+
+    report, stopped = _run(
+        app, rename_folders=False, hold_changed_files=True, tag_name="renamed"
+    )
+
+    others = sorted({1, 2, 3, 4} - failing)
+    assert _sent(app, "rename") == others
+    for i in failing:
+        assert report[f"Show {i}"]["problems"] == [
+            "the arr's parser couldn't read its file names, so it was left alone"
+        ]
+        assert report[f"Show {i}"]["file_info"] == {}
+    assert _sent(app, "tag") == [[1, 2, 3, 4]]
+    assert stopped is None
+
+
+def test_a_parser_that_does_not_answer_stops_the_batch():
+    shows = _numbered(2)
+    shows[3] = _show("S3", "S3 (2011)")
+    app = _FakeArr(shows, parse_fails={_PARSER_CHECK, "1.mkv", "2.mkv"})
+
+    report, stopped = _run(app, hold_changed_files=True, tag_name="renamed")
+
+    assert stopped == "the arr's parser didn't answer, so this batch wasn't renamed"
+    assert _sent(app, "parse") == [_PARSER_CHECK]
+    assert _sent(app, "rename") == [] and _sent(app, "move") == []
+    assert _sent(app, "tag") == []
+    assert all(item["file_info"] == {} for item in report.values())
+    assert all(item["new_path_name"] is None for item in report.values())
+
+
+def test_a_parser_that_goes_down_after_the_check_stops_the_batch():
+    app = _FakeArr(_numbered(3), parser_up_for=1)
+
+    report, stopped = _run(
+        app, rename_folders=False, hold_changed_files=True, tag_name="renamed"
+    )
+
+    assert stopped == "the arr's parser didn't answer, so this batch wasn't renamed"
+    assert _sent(app, "parse")[-1] == _PARSER_CHECK
+    assert _sent(app, "rename") == [] and _sent(app, "tag") == []
+    assert all(
+        item["file_info"] == {} and not item["problems"] for item in report.values()
+    )
+
+
+def test_a_batch_without_file_renames_does_not_ask_the_parser():
+    app = _FakeArr({1: _show("One", "One (2011)")}, parse_fails={_PARSER_CHECK})
+
+    report, stopped = _run(app, hold_changed_files=True)
+
+    assert _sent(app, "parse") == []
+    assert report["Show 1"]["new_path_name"] == "One (2011)"
+    assert stopped is None
+
+
+def test_a_held_folder_move_leaves_its_new_folder_free_for_a_later_batch():
+    app = _FakeArr(
+        {
+            1: _show("One", "Same (2011)", files=(OLD,), renames={OLD: NEW}),
+            2: _show("Two", "Same (2011)"),
+        },
+        parsed=PARSED,
+    )
+
+    report, stopped = _run(app, hold_changed_files=True, enable_batching=True, count=1)
+
+    assert report["Show 1"]["held_files"] == HELD
+    assert _sent(app, "move") == [[2]]
+    assert report["Show 2"]["new_path_name"] == "Same (2011)"
+    assert stopped is None
+
+
+def test_a_dry_run_lists_the_held_files():
+    app = _FakeArr(
+        {1: _show("One", files=(OLD, "b.mkv"), renames={OLD: NEW, "b.mkv": "B.mkv"})},
+        parsed=PARSED,
+    )
+
+    report, _ = _run(app, dry_run=True, hold_changed_files=True)
+
+    assert report["Show 1"]["held_files"] == HELD
+    assert report["Show 1"]["file_info"] == {"b.mkv": "B.mkv"}
+    assert _sent(app, "rename") == []
+    assert app.disk[f"{ROOT}/One"] == {OLD, "b.mkv"}
+
+
+def test_with_the_setting_off_the_parser_is_not_asked():
+    app = _FakeArr({1: _show("One", files=(OLD,), renames={OLD: NEW})}, parsed=PARSED)
+
+    _run(app, rename_folders=False)
+
+    assert _sent(app, "parse") == []
+    assert app.disk[f"{ROOT}/One"] == {NEW}
+
+
+def test_an_arr_whose_parser_reads_only_release_titles_is_not_asked():
+    app = _FakeArr({1: _show("One", files=(OLD,), renames={OLD: NEW})}, parsed=PARSED)
+    app.PARSE_INFO = LidarrClient.PARSE_INFO
+
+    _run(app, rename_folders=False, hold_changed_files=True)
+
+    assert _sent(app, "parse") == []
+    assert app.disk[f"{ROOT}/One"] == {NEW}

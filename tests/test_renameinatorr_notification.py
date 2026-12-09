@@ -77,7 +77,64 @@ def test_renames_are_still_listed():
     assert _named(fields, "Summary") == []
 
 
+def test_renames_are_listed_without_their_season_folder():
+    renamed = {f"Season 0{n}/a.mkv": f"Season 0{n}/A.mkv" for n in (1, 2)}
+
+    (listed,) = _named(_fields([_item("Show", file_info=renamed)]), "Renamed")
+
+    assert "Season" not in listed
+    assert listed.count("a.mkv") == 2 and listed.count("A.mkv") == 2
+
+
+def test_one_show_renamed_in_two_instances_counts_as_two_items():
+    output = {
+        server: {
+            "server_name": server,
+            "data": [_item("Show", file_info={"a.mkv": new})],
+            "stopped": None,
+        }
+        for server, new in (("Sonarr", "A.mkv"), ("Sonarr 4K", "A 4K.mkv"))
+    }
+    embeds, ok = format_for_discord(
+        SimpleNamespace(module_name="renameinatorr"), output
+    )
+
+    (renamed,) = _named([f for embed in embeds.values() for f in embed], "Renamed")
+    assert ok is True
+    assert "2 items renamed" in renamed
+    assert renamed.count("Show (2011)") == 2
+
+
 def test_a_quiet_run_sends_nothing():
     fields = _fields([_item("Show")])
 
     assert fields == []
+
+
+def test_held_file_renames_are_counted_with_the_naming_format_hint():
+    held_files = {
+        "a.mkv": {"new": "A.mkv", "changes": ["group ASW -> Kitsune"]},
+        "b.mkv": {"new": "B.mkv", "changes": ["episode S01E04 -> S01E05"]},
+    }
+    fields = _fields(
+        [
+            _item("Show", held_files=held_files),
+            _item(
+                "Moving Show",
+                held="1 file rename(s) would change more than the title",
+                held_files={"c.mkv": held_files["a.mkv"]},
+            ),
+        ]
+    )
+
+    (summary,) = _named(fields, "Summary")
+    assert "3 file rename(s) held: they change more than the title" in summary
+    assert (
+        "If your naming format changed, they may be fine: "
+        "turn off Hold Changed Files, and Renameinatorr renames them when it next "
+        "reaches them."
+    ) in summary
+    assert "1 folder rename(s) held" in summary
+    assert "or a file rename would change more than the title" in summary
+    assert "a.mkv" not in summary and "Moving Show" not in summary
+    assert _named(fields, "Renamed") == []

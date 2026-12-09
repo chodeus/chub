@@ -464,6 +464,7 @@ class RenameinatorrConfig(BaseModel):
     dry_run: bool = False
     rename_folders: bool = True
     refresh_before_rename: bool = False
+    hold_changed_files: bool = False
     count: Union[int, str] = 100
     radarr_count: int = 0
     sonarr_count: int = 0

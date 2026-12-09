@@ -3,6 +3,7 @@ import os
 from typing import Any, Dict, List, Tuple, Union
 
 from backend.util.constants import NOTIFICATION_ITEM_CAP, SUMMARY_PART_THRESHOLD
+from backend.util.rename_checks import HELD_FILES_HINT, shown_path
 from backend.util.upgradinatorr_notification import build_upgradinatorr_embeds
 
 
@@ -278,53 +279,58 @@ def format_for_discord(
             ]
         return fields
 
-    def fmt_renameinatorr(o: Any) -> List[Dict[str, Any]]:
-        """Format renameinatorr output for Discord embeds.
+    def renameinatorr_summary(o: Any) -> List[str]:
+        """Each instance's stop reason, then the held and blocked renames, counted."""
+        summary = [
+            f"Stopped on {inst.get('server_name')}: {inst['stopped']}"
+            for inst in o.values()
+            if inst.get("stopped")
+        ]
+        items = [item for inst in o.values() for item in inst.get("data", [])]
+        held = sum(bool(item.get("held")) for item in items)
+        held_files = sum(len(item.get("held_files") or {}) for item in items)
+        blocked = sum(bool(item.get("blocked")) for item in items)
+        if held:
+            summary.append(
+                f"{held} folder rename(s) held: the new name would drop a year, "
+                "an id or the title, or leave an id empty, or a file rename would "
+                "change more than the title — see the server log"
+            )
+        if held_files:
+            summary.append(
+                f"{held_files} file rename(s) held: they change more than the title "
+                f"— see the server log. {HELD_FILES_HINT}"
+            )
+        if blocked:
+            summary.append(
+                f"{blocked} folder(s) not renamed — see the server log for why"
+            )
+        return summary
 
-        Renames are what the run changed, so they stay listed — grouped and
-        capped rather than one embed field per title. Problems are listed too;
-        held and blocked folder renames are only counted.
-        """
-        grouped: Dict[str, List[str]] = {}
+    def fmt_renameinatorr(o: Any) -> List[Dict[str, Any]]:
+        """Renameinatorr's Discord embeds: renames and problems listed, grouped and capped; held and blocked only counted."""
+        blocks: List[List[str]] = []
         problems: List[List[str]] = []
-        summary: List[str] = []
-        held = blocked = 0
+        summary = renameinatorr_summary(o)
         for inst in o.values():
-            if inst.get("stopped"):
-                summary.append(
-                    f"Stopped on {inst.get('server_name')}: {inst['stopped']}"
-                )
             for item in inst.get("data", []):
                 title = item.get("title", "Unknown")
                 year = item.get("year")
                 name = f"{title}{f' ({year})' if year else ''}"
-                lst = grouped.setdefault(name, [])
+                lst: List[str] = []
                 if np := item.get("new_path_name"):
                     lst.append("Folder:")
                     lst.append(
                         f"{item.get('path_name', '').lstrip('/')} -> {np.lstrip('/')}"
                     )
                 for old, new in item.get("file_info", {}).items():
-                    lst.append(old.lstrip("/"))
-                    lst.append(new.lstrip("/"))
+                    lst.append(shown_path(old))
+                    lst.append(shown_path(new))
+                # One block per item, as Problems has: one show in two instances is two items
+                if lst:
+                    blocks.append([name] + [f"    {entry}" for entry in lst])
                 if item.get("problems"):
                     problems.append([name] + [f"    {p}" for p in item["problems"]])
-                held += bool(item.get("held"))
-                blocked += bool(item.get("blocked"))
-        if held:
-            summary.append(
-                f"{held} folder rename(s) held: the new name would drop a year, "
-                "an id or the title, or leave an id empty — see the server log"
-            )
-        if blocked:
-            summary.append(
-                f"{blocked} folder(s) not renamed — see the server log for why"
-            )
-        blocks = [
-            [name] + [f"    {entry}" for entry in entries]
-            for name, entries in grouped.items()
-            if entries
-        ]
         fields: List[Dict[str, Any]] = []
         if summary:
             fields.append(

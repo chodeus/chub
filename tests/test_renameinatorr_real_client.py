@@ -10,6 +10,7 @@ import pytest
 from backend.modules.renameinatorr import Renameinatorr
 from backend.util import arr as arr_mod
 from backend.util.arr import RetryHandler, SonarrClient
+from tests.test_rename_checks import _episode
 
 ROOT = "/tv"
 
@@ -442,7 +443,7 @@ def test_a_series_deleted_after_its_rename_is_a_problem_not_a_crash(sonarr):
     report, stopped = _run(client)
 
     assert fake.disk["/tv/One"] == {"Season 01/b.mkv"}
-    assert report["Show 1"]["file_info"] == {"a.mkv": "b.mkv"}
+    assert report["Show 1"]["file_info"] == {"Season 01/a.mkv": "Season 01/b.mkv"}
     assert report["Show 2"]["problems"]
 
 
@@ -739,7 +740,7 @@ def test_a_rename_the_arr_fails_is_reported_on_its_own_item(sonarr):
     assert report["Show 1"]["problems"] == [
         "1 file(s) weren't renamed (see the arr's logs)"
     ]
-    assert report["Show 2"]["file_info"] == {"a.mkv": "c.mkv"}
+    assert report["Show 2"]["file_info"] == {"Season 01/a.mkv": "Season 01/c.mkv"}
     assert report["Show 2"]["problems"] == []
 
 
@@ -776,3 +777,36 @@ def test_parse_name_reads_the_parser_through_the_real_request_layer(sonarr):
     fake.down.add("/parse")
     failed = client.parse_name(name, threadsafe=True)
     assert failed is None
+
+
+def test_a_rename_that_changes_the_quality_is_held_through_the_real_client(sonarr):
+    fake, client = sonarr
+    old = "Season 01/Show 1 - S01E04 - Pilot HDTV-1080p.mkv"
+    new = "Season 01/Show 1 - S01E04 - Pilot HDTV-720p.mkv"
+    fake.add(1, "Show", files=(old,), renames={old: new})
+    # The parser reads file names, so it's asked without the season folder
+    fake.parses[posixpath.basename(old)] = _episode("HDTV-1080p")
+    fake.parses[posixpath.basename(new)] = _episode("HDTV-720p")
+
+    report, stopped = _run(client, rename_folders=False, hold_changed_files=True)
+
+    assert fake.disk["/tv/Show"] == {old}
+    assert report["Show 1"]["held_files"] == {
+        old: {"new": new, "changes": ["quality HDTV-1080p -> HDTV-720p"]}
+    }
+    assert stopped is None
+
+
+def test_a_parser_that_is_down_stops_the_batch_after_one_check(sonarr):
+    fake, client = sonarr
+    for sid in (1, 2, 3):
+        fake.add(sid, f"Show{sid}", renames={"Season 01/a.mkv": "Season 01/A.mkv"})
+    fake.down.add("/parse")
+
+    report, stopped = _run(client, rename_folders=False, hold_changed_files=True)
+
+    assert stopped == "the arr's parser didn't answer, so this batch wasn't renamed"
+    asked = {query["title"] for _, path, query in fake.log if path == "/parse"}
+    assert asked == {"renameinatorr parser check"}
+    assert all(fake.disk[f"/tv/Show{sid}"] == {"Season 01/a.mkv"} for sid in (1, 2, 3))
+    assert all(item["file_info"] == {} for item in report.values())
