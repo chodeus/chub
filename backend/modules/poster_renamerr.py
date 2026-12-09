@@ -1179,6 +1179,29 @@ class PosterRenamerr(ChubModule):
             return
         remove_superseded(previous, new_file_path, config.destination_dir, self.logger, db.records_placed_path)
 
+    def _left_in_place(self, item: dict, file: str, dest: str, db: ChubDB) -> bool:
+        """True when ``dest`` holds ``file`` already, or a pick ``item`` must keep."""
+        action = self.config.action_type
+        try:
+            if os.path.lexists(dest) and already_in_place(file, dest, action):
+                return True
+        except OSError as e:
+            self.logger.warning(f"Cannot compare files: {e}")
+        if not self._lands_on_pick(item, dest, db):
+            return False
+        self.logger.debug(
+            f"↳ poster for {item.get('title')} lands on a picked file,"
+            " keeping the pick"
+        )
+        return True
+
+    def _lands_on_pick(self, item: dict, dest: str, db: ChubDB) -> bool:
+        """Kometa apply: True when ``item`` is no pick and a pick records ``dest``."""
+        if item.get("user_confirmed"):
+            return False
+        plex = getattr(self.config, "apply_method", "kometa") == "plex"
+        return not plex and db.records_pick(dest)
+
     def _carry_action(
         self, source: str, dest: str, moved: Optional[str], db: ChubDB
     ) -> str:
@@ -1306,13 +1329,7 @@ class PosterRenamerr(ChubModule):
         discord_message = []
         file_ops_enabled = not config.run_border_replacerr
 
-        files_identical = False
-        if os.path.lexists(new_file_path):
-            try:
-                files_identical = already_in_place(file, new_file_path, config.action_type)
-            except OSError as e:
-                self.logger.warning(f"Cannot compare files: {e}")
-        if not files_identical:
+        if not self._left_in_place(item, file, new_file_path, db):
             if file_name != new_file_name:
                 messages.append(f"{file_name} -renamed-> {new_file_name}")
                 discord_message.append(f"{new_file_name}")

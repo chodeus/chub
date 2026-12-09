@@ -1347,7 +1347,12 @@ def test_rename_file_collection_names_by_title(tmp_path):
         def update(self, **kwargs):
             pass
 
-    db = SimpleNamespace(collection=_Iface(), media=_Iface(), records_placed_path=lambda path: False)
+    db = SimpleNamespace(
+        collection=_Iface(),
+        media=_Iface(),
+        records_placed_path=lambda path: False,
+        records_pick=lambda path: False,
+    )
     item = {
         "asset_type": "collection",
         "title": "Phineas and Ferb Collection",
@@ -1694,6 +1699,24 @@ def test_records_pick_reads_only_a_live_items_pick(db, confirmed, live, picked):
     db.media_asset_matches.set_user_confirmed("media", target_id, "logo", confirmed)
     other = "/kometa/Arrival (2016)_logo.png"
     assert (db.records_pick(path), db.records_pick(other)) == (picked, False)
+
+
+@pytest.mark.parametrize("kind", ["media", "collection"])
+@pytest.mark.parametrize("confirmed", [True, False], ids=["picked", "found"])
+def test_records_pick_reads_a_poster_pick(db, kind, confirmed):
+    path = "/kometa/Dune (2021).jpg"
+    dune = {"title": "Dune", "normalized_title": "dune", "year": 2021}
+    if kind == "media":
+        db.media.upsert({**dune, "folder": "Dune (2021)"}, "movie", "radarr", "radarr1")
+        table, instance = db.media, "radarr1"
+    else:
+        db.collection.upsert({**dune, "library_name": "Movies"}, "plex1")
+        table, instance = db.collection, "plex1"
+    row_id = table.get_by_instance(instance)[0]["id"]
+    table.set_renamed_file(row_id, path)
+    table.set_user_confirmed(row_id, confirmed)
+    other = "/kometa/Arrival (2016).jpg"
+    assert (db.records_pick(path), db.records_pick(other)) == (confirmed, False)
 
 
 @pytest.mark.parametrize("step", ["query", "schema"])
@@ -2285,15 +2308,15 @@ def _pick_dune_poster(tmp_path, monkeypatch, action_type, link_fails_once=False)
     return m, picked, posters / "Dune (2021).jpg", reply
 
 
-def _apply_dune_pick(tmp_path):
-    """The poster picker applies a new poster to Dune; returns (picked file, reply)."""
+def _apply_dune_pick(tmp_path, media_id=1, content=b"new poster"):
+    """The poster picker applies `content` to Dune's row `media_id`: (file, reply)."""
     from backend.api.posters.matching import apply_match
     from backend.util.database import ChubDB
     from tests.conftest import StubLogger
 
-    picked = tmp_path / "picks" / "Dune (2021).jpg"
-    picked.parent.mkdir()
-    picked.write_bytes(b"new poster")
+    picked = tmp_path / "picks" / str(media_id) / "Dune (2021).jpg"
+    picked.parent.mkdir(parents=True)
+    picked.write_bytes(content)
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         db.poster.upsert(
             {
@@ -2312,11 +2335,170 @@ def _apply_dune_pick(tmp_path):
         poster_id = db.poster.execute_query(
             "SELECT id FROM poster_cache WHERE file=?", (str(picked),), fetch_one=True
         )["id"]
-        resp = apply_match(media_id=1, poster_id=poster_id, kind="media", logger=StubLogger(), db=db)
+        resp = apply_match(
+            media_id=media_id,
+            poster_id=poster_id,
+            kind="media",
+            logger=StubLogger(),
+            db=db,
+        )
     return picked, json.loads(resp.body)
 
 
+def _dune_also_in(tmp_path, instance):
+    """Dune as another *arr instance lists it, in the same folder; returns its id."""
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
+
+    dune = {
+        "title": "Dune",
+        "normalized_title": "dune",
+        "alternate_titles": "[]",
+        "year": 2021,
+        "tmdb_id": 438631,
+        "folder": "Dune (2021)",
+        "status": "released",
+        "has_content": 1,
+    }
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.upsert(dune, "movie", "radarr", instance)
+        return db.media.get_by_instance(instance)[0]["id"]
+
+
+@pytest.mark.parametrize("action_type", ["copy", "hardlink", "symlink"])
+@pytest.mark.parametrize("order", [["radarr1", "radarr2"], ["radarr2", "radarr1"]])
+def test_a_poster_picked_at_a_path_two_instances_share_stays_when_the_other_is_added(
+    tmp_path, monkeypatch, action_type, order
+):
+    m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    m.config.action_type = action_type
+    m.run()
+    _picked, reply = _apply_dune_pick(tmp_path)
+    assert reply["data"]["copied"], reply["message"]
+    _dune_also_in(tmp_path, "radarr2")
+    m.config.instances = order
+    m.run()
+    assert (posters / "Dune (2021).jpg").read_bytes() == b"new poster"
+
+
+@pytest.mark.parametrize("action_type", ["copy", "hardlink", "symlink"])
+def test_a_newer_poster_pick_for_the_other_instance_replaces_the_older_one(
+    tmp_path, monkeypatch, action_type
+):
+    m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    m.config.action_type = action_type
+    two = _dune_also_in(tmp_path, "radarr2")
+    m.config.instances = ["radarr1", "radarr2"]
+    m.run()
+    _apply_dune_pick(tmp_path, media_id=1, content=b"older pick")
+    _picked, reply = _apply_dune_pick(tmp_path, media_id=two, content=b"newer pick")
+    assert reply["data"]["copied"], reply["message"]
+    m.run()
+    assert (posters / "Dune (2021).jpg").read_bytes() == b"newer pick"
+
+
 _NOT_PLACED = "Match saved and locked — it will be applied on the next poster_renamerr run"
+
+
+def _solid_jpeg(colour):
+    """A real JPEG of one colour, as bytes."""
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (1000, 1500), colour).save(out, "JPEG")
+    return out.getvalue()
+
+
+def _centre(path):
+    """The colour at the poster's centre: red, green or blue, by its largest channel."""
+    from PIL import Image
+
+    with Image.open(path) as img:
+        pixel = img.convert("RGB").getpixel((img.width // 2, img.height // 2))
+    return ("red", "green", "blue")[pixel.index(max(pixel))]
+
+
+def _bordered_dune_run(tmp_path, monkeypatch):
+    """The chained run, Border Replacerr on, over a red poster: (module, poster)."""
+    m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    source = tmp_path / "src" / "Dune (2021) {tmdb-438631}.jpg"
+    source.write_bytes(_solid_jpeg((255, 0, 0)))
+    m.config.run_border_replacerr = True
+    m.full_config.border_replacerr.border_workers = 1  # rows border in order
+    return m, posters / "Dune (2021).jpg"
+
+
+@pytest.mark.parametrize(
+    "added", ["before", "after"], ids=["both-staged", "added-later"]
+)
+@pytest.mark.parametrize("order", [["radarr1", "radarr2"], ["radarr2", "radarr1"]])
+def test_a_bordered_pick_at_a_path_two_instances_share_stays_on_every_run(
+    tmp_path, monkeypatch, added, order
+):
+    m, poster = _bordered_dune_run(tmp_path, monkeypatch)
+    if added == "before":
+        _dune_also_in(tmp_path, "radarr2")
+    m.config.instances = order
+    m.run()
+    _picked, reply = _apply_dune_pick(tmp_path, content=_solid_jpeg((0, 0, 255)))
+    assert (reply["data"]["copied"], reply["message"]) == (False, _NOT_PLACED)
+    if added == "after":
+        _dune_also_in(tmp_path, "radarr2")
+    centres = []
+    for _ in range(2):
+        m.run()
+        centres.append(_centre(poster))
+    assert centres == ["blue", "blue"]
+    assert [w for w in m.logger.messages["warning"] if "missing file info" in w] == []
+
+
+@pytest.mark.parametrize("last", ["radarr1", "radarr2"])
+def test_the_newest_of_two_bordered_picks_at_one_path_wins(tmp_path, monkeypatch, last):
+    import datetime as dt
+    import itertools
+
+    m, poster = _bordered_dune_run(tmp_path, monkeypatch)
+    ids = {"radarr1": 1, "radarr2": _dune_also_in(tmp_path, "radarr2")}
+    m.config.instances = ["radarr1", "radarr2"]
+    m.run()
+    ticks = itertools.count()
+    clock = SimpleNamespace(now=lambda: dt.datetime(2026, 12, 10, 8, 0, next(ticks)))
+    monkeypatch.setattr(
+        "backend.api.posters.matching.datetime", SimpleNamespace(datetime=clock)
+    )
+    first = "radarr2" if last == "radarr1" else "radarr1"
+    colours = {first: (0, 255, 0), last: (0, 0, 255)}
+    for name in (first, last):
+        content = _solid_jpeg(colours[name])
+        _apply_dune_pick(tmp_path, media_id=ids[name], content=content)
+    m.run()
+    assert _centre(poster) == "blue"
+
+
+def test_a_webhook_for_the_other_instance_leaves_a_bordered_pick(tmp_path, monkeypatch):
+    from backend.util import job_processor as jp
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
+
+    m, poster = _bordered_dune_run(tmp_path, monkeypatch)
+    two = _dune_also_in(tmp_path, "radarr2")
+    m.config.instances = ["radarr1", "radarr2"]
+    m.run()
+    _apply_dune_pick(tmp_path, content=_solid_jpeg((0, 0, 255)))
+    m.run()
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        item = db.media.get_by_id(two)
+    monkeypatch.setattr(
+        "backend.util.notification.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=lambda *a, **k: None),
+    )
+    result = jp._adhoc_rename_and_post(m, [item], StubLogger(), 1)
+    assert (result["manifest"], _centre(poster)) == (
+        {"media_cache": [], "collections_cache": []},
+        "blue",
+    )
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes to a 0o555 folder")

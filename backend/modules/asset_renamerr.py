@@ -830,15 +830,10 @@ class AssetRenamerr(ChubModule):
         return image_type == "squareart" and apply_method == "kometa" and season
 
     def _lands_on_pick(
-        self,
-        db: ChubDB,
-        moves: AssetMoves,
-        media: dict,
-        image_type: str,
-        file: Optional[str],
+        self, db: ChubDB, media: dict, image_type: str, file: Optional[str]
     ) -> bool:
-        """Under move, True when ``file`` would land on a path a picked row records."""
-        if not (moves.active and file):
+        """Kometa apply: True when ``file`` would land on a path a pick records."""
+        if not (self.config.apply_method == "kometa" and file):
             return False
         target, _why = self._kometa_path(media, image_type, file)
         return target is not None and db.records_pick(target)
@@ -1151,9 +1146,7 @@ class AssetRenamerr(ChubModule):
                         f"↳ {image_type} for {media.get('title')} was picked during this run, keeping the pick"
                     )
                     continue
-                if not picked and self._lands_on_pick(
-                    db, moves, media, image_type, file
-                ):
+                if not picked and self._lands_on_pick(db, media, image_type, file):
                     self.logger.debug(
                         f"↳ {image_type} for {media.get('title')} lands on a picked"
                         " file, keeping the pick"

@@ -686,6 +686,7 @@ def apply_match(
         item = dict(row)
         item["original_file"] = pfile
         item["id"] = media_id
+        item["user_confirmed"] = 1
         from backend.modules.poster_renamerr import PosterRenamerr
 
         renamer = PosterRenamerr(logger=logger)
@@ -724,8 +725,9 @@ def apply_match(
                 except Exception as exc:
                     logger.warning(f"apply: Plex upload failed ({exc})")
             else:
-                # kometa: the staged copy IS the destination file (no upload).
-                copied = staged
+                # kometa: the staged copy IS the destination file (no upload);
+                # Border Replacerr on: rename_file writes nothing, the next run does.
+                copied = staged and not renamer.config.run_border_replacerr
 
         applied = plex_ok or copied
         if plex_ok:

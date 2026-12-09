@@ -2792,6 +2792,70 @@ def test_a_picked_logo_carried_to_a_renamed_folder_does_not_reach_another_instan
     assert files == {"Dune HD (2021)_logo.png": b"my pick"}
 
 
+@pytest.mark.parametrize("action", ["copy", "hardlink", "symlink"])
+@pytest.mark.parametrize("order", [["radarr1", "radarr2"], ["radarr2", "radarr1"]])
+def test_a_logo_picked_at_a_path_two_instances_share_stays_when_the_other_is_added(
+    db, monkeypatch, tmp_path, action, order
+):
+    dest = tmp_path / "kometa"
+    dest.mkdir()
+    m = _standalone_run(db, monkeypatch, tmp_path, dest, action_type=action)
+    m.run()
+    pick = tmp_path / "mine.png"
+    pick.write_bytes(b"my pick")
+    one_dune = db.media.get_by_instance("radarr1")[0]
+    applied, detail = m.apply_chosen_asset(db, "media", one_dune, "logo", str(pick))
+    assert applied, detail
+    _dune_in(db, "radarr2", "Dune (2021)")
+    m.config.instances = order
+    m.run()
+    two_dune = db.media.get_by_instance("radarr2")[0]
+    one, two = (
+        db.media_asset_matches.get_one("media", d["id"], "logo")
+        for d in (one_dune, two_dune)
+    )
+    assert (one["match_status"], two) == ("applied", None)
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == {
+        "Dune (2021)_logo.png": b"my pick"
+    }
+
+
+def test_an_old_kometa_pick_does_not_stop_a_plex_upload_for_the_same_folder(
+    db, monkeypatch, tmp_path
+):
+    dest = tmp_path / "kometa"
+    dest.mkdir()
+    m = _standalone_run(db, monkeypatch, tmp_path, dest)
+    m.run()
+    pick = tmp_path / "mine.png"
+    pick.write_bytes(b"my pick")
+    one_dune = db.media.get_by_instance("radarr1")[0]
+    applied, detail = m.apply_chosen_asset(db, "media", one_dune, "logo", str(pick))
+    assert applied, detail
+    _dune_in(db, "radarr2", "Dune (2021)")
+    uploads = []
+
+    class Plex:
+        def section_type(self, library_name):
+            return "movie"
+
+        def upload_logo(self, library_name, item_title, **kw):
+            uploads.append((library_name, item_title))
+            return True
+
+    m.config.apply_method = "plex"
+    m.config.plex_scope = [
+        SimpleNamespace(instance="plex1", library_names=["Movies"], add_posters=True)
+    ]
+    m._plex_clients = {"plex1": Plex()}
+    m.config.instances = ["radarr2"]
+    m.run()
+    assert uploads == [("Movies", "Dune")]
+    two_dune = db.media.get_by_instance("radarr2")[0]
+    row = db.media_asset_matches.get_one("media", two_dune["id"], "logo")
+    assert row["match_status"] == "applied"
+
+
 @pytest.mark.parametrize("order", [["radarr1", "radarr2"], ["radarr2", "radarr1"]])
 def test_an_adopted_logo_carried_to_a_renamed_folder_does_not_beat_a_newer_one(
     db, monkeypatch, tmp_path, order
