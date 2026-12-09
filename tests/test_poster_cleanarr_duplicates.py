@@ -191,7 +191,7 @@ def test_execute_stale_remove_keeps_only_copy(tmp_path, monkeypatch):
         }
     ]
     res = m._execute_stale_mode(stale, "remove", _logger())
-    assert res["count"] == 0  # nothing removed
+    assert (res["count"], res["incomplete"]) == (0, False)  # kept on purpose
     assert old.exists()  # only copy preserved
 
 
@@ -774,6 +774,7 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
 
     m = object.__new__(PosterCleanarr)
     m.logger = _sched_logger()
+    m._cancel_event = None
     m.mode = "nothing"
     m.plex_path = ""
     m.full_config = ChubConfig()
@@ -787,8 +788,8 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
         stale_duplicates_enabled=True,
         stale_duplicates_mode="report",
         asset_dirs=[str(tmp_path)],
-        instances=["sonarr"],
-        orphan_instances=[],
+        instances=[],
+        orphan_instances=["sonarr"],
         include_collections=True,
         orphan_ignore_titles=[],
         target_paths=None,

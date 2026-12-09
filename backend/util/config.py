@@ -738,17 +738,15 @@ class PosterCleanarrConfig(BaseModel):
     target_paths: Optional[List[str]] = None
     # Orphan-asset cleanup: walk `asset_dirs` and report/move/remove asset
     # files whose title doesn't appear in any configured instance's library
-    # (the asset has no "parent" media). The comparison set is read from
-    # media_cache + collection_cache (populated by poster_renamerr's instance
-    # sync), so freshness inherits whatever the last renamerr run produced.
+    # (the asset has no "parent" media). The job and the page re-sync that
+    # media before comparing: see `_refresh_orphan_scope` in poster_cleanarr.py.
     orphan_assets_enabled: bool = False
     orphan_assets_mode: str = "report"  # report | move | remove
     asset_dirs: List[str] = Field(default_factory=list)
     # Radarr/Sonarr instances whose libraries form the orphan comparison set.
     # Kept separate from `instances` (which selects the Plex instance for the
-    # bloat pass) so the two passes don't share an overloaded field. Falls back
-    # to `instances` when empty, preserving pre-split configs that listed ARR
-    # names alongside Plex in `instances`.
+    # bloat pass) so the two passes don't share an overloaded field. Empty stops
+    # both passes; config_migrator moves pre-split ARR names here.
     orphan_instances: List[str] = Field(default_factory=list)
     include_collections: bool = True
     # Titles that are never flagged as orphans, regardless of whether they

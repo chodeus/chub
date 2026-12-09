@@ -276,6 +276,24 @@ def test_cleanup_route_reports_a_run_already_in_flight(tmp_path, monkeypatch):
     assert second.json()["data"]["job_id"] == first.json()["data"]["job_id"]
 
 
+def test_cleanup_route_refuses_a_disabled_module(tmp_path, monkeypatch):
+    """A job for a disabled module ends as a skipped success, so none is queued."""
+    cfg = ChubConfig()
+    cfg.general.disabled_modules = ["poster_cleanarr"]
+    monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
+    with ChubDB(_logger(), db_path=str(tmp_path / "chub.db")) as db:
+        res = _client(db).post(
+            "/api/posters/plex-metadata/cleanup", json={"mode": "move"}
+        )
+        jobs = db.worker.get_pending_jobs("jobs")
+
+    assert (res.status_code, res.json()["error_code"], jobs) == (
+        409,
+        "MODULE_DISABLED",
+        [],
+    )
+
+
 @pytest.mark.parametrize("mode", ["restore", "clear"])
 @pytest.mark.parametrize("passes", [{}, {"stale_duplicates_enabled": True}])
 def test_cleanup_route_queues_the_restore_dir_modes_alone(

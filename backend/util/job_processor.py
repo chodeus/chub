@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from backend.util.database import ChubDB
-from backend.util.public_error import failure_text
+from backend.util.public_error import failure_text, log_failure
 
 
 # Module-level cancel registry: maps job_id -> threading.Event
@@ -895,6 +895,14 @@ def _run_module_once(module_instance, module_args: dict, log, label: str) -> Non
     module_instance.run(**module_args)
 
 
+def _record_run_finish(run_state, log, module_name: str, **finish) -> None:
+    """record_run_finish that logs a failed write instead of raising it."""
+    try:
+        run_state.record_run_finish(module_name, **finish)
+    except Exception as e:  # a raise would make the job a retryable failure
+        log.error(f"Could not save how the {module_name} run ended: {e}")
+
+
 def _process_module_run_job(
     payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
 ) -> Dict[str, Any]:
@@ -1031,7 +1039,9 @@ def _process_module_run_job(
                 # Check if cancelled during execution
                 if cancel_event and cancel_event.is_set():
                     duration = int(time.time() - start_time)
-                    db_context.run_state.record_run_finish(
+                    _record_run_finish(
+                        db_context.run_state,
+                        log,
                         module_name,
                         success=False,
                         status="cancelled",
@@ -1064,7 +1074,9 @@ def _process_module_run_job(
                         pass
 
                 # Record successful completion
-                db_context.run_state.record_run_finish(
+                _record_run_finish(
+                    db_context.run_state,
+                    log,
                     module_name,
                     success=True,
                     status="success",
@@ -1094,7 +1106,9 @@ def _process_module_run_job(
                 public = failure_text(f"Module {module_name}", e)
 
                 # Record failure
-                db_context.run_state.record_run_finish(
+                _record_run_finish(
+                    db_context.run_state,
+                    log,
                     module_name,
                     success=False,
                     status="error",
@@ -1103,13 +1117,15 @@ def _process_module_run_job(
                     run_by=origin,
                 )
 
-                log.error(f"[JOB:{job_id}] Module {module_name} failed: {e}")
+                log_failure(log, f"[JOB:{job_id}] Module {module_name} failed: {e}", e)
 
                 return {
                     "status": 500,
                     "success": False,
                     "message": public,
                     "error_code": "MODULE_EXECUTION_FAILED",
+                    "retryable": getattr(e, "retryable", True),
+                    "already_logged": getattr(e, "already_logged", False),
                     "data": {
                         "module": module_name,
                         "duration": duration,

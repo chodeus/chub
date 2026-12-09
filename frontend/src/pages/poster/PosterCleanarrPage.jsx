@@ -548,19 +548,29 @@ const PosterCleanarrPage = () => {
     const [deletedPaths, setDeletedPaths] = useState(() => new Set());
     const deletedRef = useLatestRef(deletedPaths);
 
-    // Watched here, not by the log modal: hiding it stops its polling. `onSuccess`
-    // runs on `success` only; `assetsTouched` false skips the Kometa list reload.
+    // Watched here, not by the log modal: hiding it stops its polling. `onEnd(status)`
+    // runs on any end; `assetsTouched` false skips the Kometa list reload.
+    const watchedJobsRef = useRef(new Set());
     const watchCleanupJob = useCallback(
-        (jobId, onSuccess, assetsTouched = true) =>
+        (jobId, label, onEnd, assetsTouched = true) => {
+            // A deduped click joins a job already watched here: one watcher, one toast.
+            if (watchedJobsRef.current.has(jobId)) return;
+            watchedJobsRef.current.add(jobId);
             pollJobUntilDone(jobId, pageAliveRef.current).then(status => {
-                // No end state (cancelled, or polling gave up): the run may still be going
+                watchedJobsRef.current.delete(jobId);
+                // No end state (polling stopped or gave up): the run may still be going
                 if (!TERMINAL_STATUSES.includes(status)) return;
                 // Any terminal status: a run that failed part-way may still
                 // have moved or removed stale and orphaned assets.
                 if (assetsTouched) loadKometaAssets(true);
-                if (status === 'success') onSuccess?.();
-            }),
-        [loadKometaAssets]
+                onEnd?.(status);
+                if (status === 'error')
+                    toast.error(`${label} failed (job #${jobId}): see the Jobs page`);
+                else if (status === 'cancelled')
+                    toast.warning(`${label} was cancelled (job #${jobId})`);
+            });
+        },
+        [loadKometaAssets, toast]
     );
 
     // ---- Scan data ----
@@ -837,7 +847,7 @@ const PosterCleanarrPage = () => {
 
     // Enqueue a cleanup job, tail it in the live log modal and watch it; true once started.
     const startCleanupJob = useCallback(
-        async (body, label, onSuccess) => {
+        async (body, label, onEnd) => {
             setIsEnqueuing(true);
             try {
                 const res = await postersAPI.runPlexMetadataCleanup(body);
@@ -852,17 +862,17 @@ const PosterCleanarrPage = () => {
                     toast.warning(
                         `Poster Cleanarr is already running (job #${jobId}) — try again once it finishes`
                     );
-                    watchCleanupJob(jobId, null);
+                    watchCleanupJob(jobId, 'Poster Cleanarr', null);
                     return false;
                 }
                 toast.success(`${label} started (job #${jobId})`);
                 const assetsTouched = Boolean(
                     body.stale_duplicates_enabled || body.orphan_assets_enabled
                 );
-                watchCleanupJob(jobId, onSuccess, assetsTouched);
+                watchCleanupJob(jobId, label, onEnd, assetsTouched);
                 return true;
-            } catch {
-                toast.error('Failed to start cleanup');
+            } catch (err) {
+                toast.error(err?.message || 'Failed to start cleanup');
                 return false;
             } finally {
                 setIsEnqueuing(false);
@@ -873,7 +883,8 @@ const PosterCleanarrPage = () => {
 
     // Restore and Clear: the restore directory alone, no passes.
     const runRestoreDir = useCallback(async () => {
-        // Only a fresh scan knows what came back: on success, rescan if the page holds a scan.
+        // Only a fresh scan knows what came back, even from a part-failed Restore:
+        // on any end, rescan if the page holds a scan.
         const rescan = mode === 'restore' ? () => hasScannedRef.current && refreshScan() : null;
         await startCleanupJob({ mode }, MODE_META[mode].label, rescan);
     }, [mode, hasScannedRef, refreshScan, startCleanupJob]);
@@ -894,14 +905,20 @@ const PosterCleanarrPage = () => {
         // Overlays-only narrows the bloat pass to Kometa overlay images;
         // only meaningful when bloat is actually running.
         body.overlays_only = cleanBloat && cleanOverlaysOnly;
-        // The targeted paths leave the UI once the job succeeds.
+        // The targeted paths leave the UI once the job succeeds; after any other
+        // end only a fresh scan knows which went, so rescan.
         // Null = full-library run; we don't know what got deleted, so we
         // leave deletedPaths alone (user re-scans for a fresh count).
         // Only the bloat pass touches the selected variants; with bloat off the
         // mode is 'nothing', so nothing was deleted and nothing may be hidden.
         const targets = cleanBloat ? body.target_paths || null : null;
-        const hide = targets ? () => setDeletedPaths(prev => new Set([...prev, ...targets])) : null;
-        if (await startCleanupJob(body, meta.label, hide)) setSelectedPaths(new Set());
+        const onEnd = targets
+            ? status => {
+                  if (status === 'success') setDeletedPaths(prev => new Set([...prev, ...targets]));
+                  else refreshScan();
+              }
+            : null;
+        if (await startCleanupJob(body, meta.label, onEnd)) setSelectedPaths(new Set());
     }, [
         mode,
         cleanBloat,
@@ -909,6 +926,7 @@ const PosterCleanarrPage = () => {
         cleanOrphan,
         cleanOverlaysOnly,
         selectedPaths,
+        refreshScan,
         startCleanupJob,
         runRestoreDir,
     ]);
@@ -957,8 +975,10 @@ const PosterCleanarrPage = () => {
     };
 
     const plexBusyEmpty = (scanning || loading) && bundles.length === 0;
+    // The server holds no scan (a scan that could not read Plex caches none).
+    const scanMissing = Boolean(byMedia.data?.data?.scan_required);
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
-    const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty;
+    const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;
     const staleListed = plexShown ? unmatchedStale : staleItems;
     const overlaysNote = cleanOverlaysOnly ? ' (Kometa overlays only)' : '';
     const picked = selectedPaths.size;
@@ -1234,7 +1254,15 @@ const PosterCleanarrPage = () => {
                 <Spinner size="medium" text="Scanning Plex metadata..." center />
             ) : bundles.length === 0 ? (
                 <div className="text-center py-16 text-fg-subtle">
-                    No poster variants found. Plex metadata looks clean.
+                    {scanMissing ? (
+                        <>
+                            The last scan returned no result (Plex&apos;s database may be busy). In
+                            Report mode, click <span className="font-semibold">Run scan</span> to
+                            try again.
+                        </>
+                    ) : (
+                        'No poster variants found. Plex metadata looks clean.'
+                    )}
                 </div>
             ) : (
                 <>

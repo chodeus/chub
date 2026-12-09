@@ -2,6 +2,7 @@
 in-use SQL columns (clear_logo / square_art) and the overlays_only EXIF
 filter behavior."""
 
+import contextlib
 import io
 import os
 import sqlite3
@@ -17,7 +18,10 @@ from backend.modules.poster_cleanarr import (
     KOMETA_OVERLAY_EXIF_TAG,
     KOMETA_OVERLAY_EXIF_VALUE,
     RESTORE_DIR_NAME,
+    FilesLeft,
+    PlexUnreadable,
     PosterCleanarr,
+    RestoreDirLinked,
 )
 
 
@@ -135,7 +139,7 @@ def test_scan_bloat_images_skips_uploaded_themes(tmp_path):
 
 
 def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch):
-    """A DB without user_art_url reads as 0 in-use, so report mode must not list live artwork."""
+    """A DB without user_art_url reads 0 in-use: nothing listed, run fails."""
     plex = tmp_path / "plex"
     live = plex / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads" / "posters" / "live_thumb"
     live.parent.mkdir(parents=True)
@@ -160,11 +164,13 @@ def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch):
     )
     executed = []
     monkeypatch.setattr(m, "_execute_mode", lambda *a, **k: executed.append(a) or {"count": 0})
-    monkeypatch.setattr(m, "_run_asset_passes", lambda: ({}, {}))
+    passes = []
+    monkeypatch.setattr(m, "_run_asset_passes", lambda: passes.append(1) or ({}, {}))
 
-    m.run()
+    with pytest.raises(PlexUnreadable):
+        m.run()
 
-    assert executed == []
+    assert (executed, passes) == ([], [1])
     assert [e for e in errors if "0 in-use images" in e]
     assert not [e for e in errors if "An error occurred" in e]
 
@@ -228,15 +234,17 @@ def test_restore_leaves_files_behind_a_linked_folder_where_they_are(
 
 
 def test_restore_refuses_a_restore_folder_that_is_a_link(tmp_path, monkeypatch):
-    """A linked restore folder is left alone, and so is what it points at."""
+    """A linked restore folder fails the run and is left alone, with its target."""
     outside = tmp_path / "elsewhere"
     outside.mkdir()
-    (tmp_path / "plex").mkdir()
-    (tmp_path / "plex" / RESTORE_DIR_NAME).symlink_to(outside, target_is_directory=True)
+    plex = tmp_path / "plex"
+    plex.mkdir()
+    (plex / RESTORE_DIR_NAME).symlink_to(outside, target_is_directory=True)
     errors = []
 
     # The held file lands in `outside`, written through the link.
-    plex = _run_restore_dir_mode(tmp_path, monkeypatch, "restore", errors)
+    with pytest.raises(RestoreDirLinked):
+        _run_restore_dir_mode(tmp_path, monkeypatch, "restore", errors)
 
     assert (outside / HELD / "p.jpg").read_bytes() == b"x"
     assert not (plex / "Metadata" / HELD / "p").exists()
@@ -245,18 +253,39 @@ def test_restore_refuses_a_restore_folder_that_is_a_link(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "stray", ["._p.jpg", os.path.join(".AppleDouble", "p.jpg"), "Thumbs.db"]
+    "stray, kept",
+    [
+        ("._p.jpg", False),
+        ("Thumbs.db", False),
+        (os.path.join(".AppleDouble", "p.jpg"), True),
+    ],
 )
-def test_restore_moves_back_only_held_files(tmp_path, monkeypatch, stray):
-    """Hidden names and non-.jpg files in the restore folder stay out of Metadata."""
+def test_restore_moves_back_only_held_files(tmp_path, monkeypatch, stray, kept):
+    """Strays stay out of Metadata, and an image in a hidden folder keeps the folder."""
     path = tmp_path / "plex" / RESTORE_DIR_NAME / HELD / stray
     path.parent.mkdir(parents=True)
     path.write_bytes(b"s")
 
+    with pytest.raises(FilesLeft) if kept else contextlib.nullcontext():
+        _run_restore_dir_mode(tmp_path, monkeypatch, "restore")
+
+    back = tmp_path / "plex" / "Metadata" / HELD
+    assert sorted(p.name for p in back.rglob("*")) == ["p"]
+    assert path.exists() == kept
+
+
+def test_restore_puts_back_an_image_from_the_top_of_the_restore_folder(
+    tmp_path, monkeypatch
+):
+    """A file Move took from the top of Metadata comes back too."""
+    top = tmp_path / "plex" / RESTORE_DIR_NAME / "top.jpg"
+    top.parent.mkdir(parents=True)
+    top.write_bytes(b"t")
+
     plex = _run_restore_dir_mode(tmp_path, monkeypatch, "restore")
 
-    back = plex / "Metadata" / HELD
-    assert sorted(p.name for p in back.rglob("*")) == ["p"]
+    assert (plex / "Metadata" / "top").read_bytes() == b"t"
+    assert not (plex / RESTORE_DIR_NAME).exists()
 
 
 @pytest.mark.parametrize("mode", ["restore", "clear"])
@@ -293,7 +322,8 @@ def test_move_and_remove_sweep_empty_metadata_folders(tmp_path, monkeypatch, mod
     monkeypatch.setattr(m, "_get_plex_database", lambda *a: None)
     monkeypatch.setattr(m, "_run_asset_passes", lambda: ({}, {}))
 
-    m.run()
+    with pytest.raises(PlexUnreadable):
+        m.run()
 
     assert not empty.exists()
 

@@ -1636,7 +1636,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'sources',
                 description: 'Radarr / Sonarr libraries that define which assets are legitimate.',
                 helpText:
-                    "Radarr/Sonarr instances whose libraries define which assets are legitimate — used by BOTH passes below. Orphan flags an asset when it matches none of these libraries (by {tmdb-N}/{tvdb-N} id or title); Stale uses them to resolve each item's current folder names. Leave empty to fall back to the Plex Bloat 'Plex Instance(s)' selection. The comparison set is read from CHUB's media cache, populated by poster_renamerr — run it first if the cache is stale.",
+                    "Radarr/Sonarr instances whose libraries define which assets are legitimate — used by BOTH passes below. Orphan flags an asset when it matches none of these libraries (by {tmdb-N}/{tvdb-N} id or title); Stale uses them to resolve each item's current folder names. Pick at least one: with none selected, an enabled pass stops with an error. Each run refreshes these libraries in CHUB's media cache before comparing.",
             },
             {
                 key: 'orphan_assets_enabled',

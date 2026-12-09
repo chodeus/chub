@@ -1,18 +1,25 @@
 """Poster Cleanarr re-syncs the media it compares against before deciding what to delete."""
 
+import contextlib
+import os
+import threading
+
 from types import SimpleNamespace
 
 import pytest
 
 from backend.modules.poster_cleanarr import (
+    AssetsLeft,
     PosterCleanarr,
     delete_orphan_asset,
     invalidate_kometa_assets_cache,
+    run_orphan_assets_pass,
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from backend.util.run_summary import _orphans_text
 
 
 def _logger():
@@ -157,6 +164,7 @@ def test_scan_fails_when_the_refresh_fails(env):
 def _module(env, **flags):
     m = object.__new__(PosterCleanarr)
     m.logger = _logger()
+    m._cancel_event = None
     m.mode = "report"
     # Snapshot from before radarr_main was configured: the run must use the live config
     m.full_config = ChubConfig()
@@ -174,9 +182,72 @@ def test_run_removes_only_true_orphans_after_the_refresh(env):
 
     orphan_stats, _ = m._run_asset_passes()
 
-    assert orphan_stats["count"] == 1
+    assert (orphan_stats["count"], orphan_stats["incomplete"]) == (1, False)
     assert not gone.exists()
     assert new.exists()
+
+
+_ROOT = pytest.mark.skipif(os.getuid() == 0, reason="root ignores folder permissions")
+
+
+def _stuck_orphan(env):
+    """An orphan poster, and the folder to make read-only so its removal fails."""
+    return _asset(env, "Gone Movie (2019).jpg"), env.assets
+
+
+def _stuck_stale(env):
+    """A stale copy beside the current one, and the folder to lock so it stays."""
+    _seed(env.db, "k3", "Some Film (2024)", tmdb=500, folder="New (2024) {tmdb-500}")
+    (env.assets / "New (2024) {tmdb-500}").mkdir()
+    (env.assets / "New (2024) {tmdb-500}" / "poster.jpg").write_bytes(b"n")
+    old = env.assets / "Old (2024) {tmdb-500}"
+    old.mkdir()
+    (old / "poster.jpg").write_bytes(b"o")
+    return old / "poster.jpg", old
+
+
+_STUCK = pytest.mark.parametrize(
+    "stuck, pass_, flags",
+    [
+        (_stuck_orphan, "orphan_assets", [True, None]),
+        (_stuck_stale, "stale_duplicates", [None, True]),
+    ],
+    ids=["orphan", "stale"],
+)
+
+
+@_ROOT
+@_STUCK
+def test_an_asset_a_pass_cannot_remove_leaves_that_pass_incomplete(
+    env, stuck, pass_, flags
+):
+    left, locked = stuck(env)
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
+    locked.chmod(0o555)
+    try:
+        stats = m._run_asset_passes()
+    finally:
+        locked.chmod(0o755)
+
+    assert [s.get("incomplete") for s in stats] == flags
+    assert [s["count"] for s in stats] == [0, 0]
+    assert left.exists()
+
+
+@_ROOT
+@_STUCK
+def test_a_run_whose_pass_cannot_remove_an_asset_fails(env, stuck, pass_, flags):
+    left, locked = stuck(env)
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
+    m.mode, m.plex_path = "nothing", ""
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(AssetsLeft, match="^the orphan or stale-duplicate pass"):
+            m.run()
+    finally:
+        locked.chmod(0o755)
+
+    assert left.exists()
 
 
 @pytest.mark.parametrize("mode", ["restore", "clear"])
@@ -199,6 +270,92 @@ def test_restore_and_clear_run_no_pass_whatever_is_configured(env, mode):
     assert env.maps == []
 
 
+def test_a_run_already_cancelled_does_no_pass(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m.mode, m._cancel_event = "remove", threading.Event()
+    m._cancel_event.set()
+
+    orphan_stats, _ = m._run_asset_passes()
+
+    assert orphan_stats == {"count": 0, "total_size": 0}
+    assert gone.exists()
+    assert env.maps == []
+
+
+@pytest.mark.parametrize(
+    "cancel_after, left",
+    [("refresh", (True, True)), ("orphan-pass", (False, True))],
+    ids=["refresh", "orphan-pass"],
+)
+def test_a_cancel_stops_the_passes_not_yet_started(
+    env, monkeypatch, cancel_after, left
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    stale, _ = _stuck_stale(env)
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+    m._cancel_event = threading.Event()
+    if cancel_after == "refresh":
+        env.sync = lambda db: m._cancel_event.set()
+    else:
+        orphan_pass = m._run_orphan_pass
+
+        def then_cancel(**kwargs):
+            stats = orphan_pass(**kwargs)
+            m._cancel_event.set()
+            return stats
+
+        monkeypatch.setattr(m, "_run_orphan_pass", then_cancel)
+
+    _, stale_stats = m._run_asset_passes()
+
+    assert (gone.exists(), stale.exists()) == left
+    assert stale_stats == {"count": 0, "total_size": 0}  # cancelled, not failed
+
+
+def _root_gone(env, monkeypatch):
+    """The live config no longer allows the asset dir (a schedule's own dir list)."""
+    live = ChubConfig()
+    live.instances.radarr["radarr_main"] = env.cfg.instances.radarr["radarr_main"]
+    monkeypatch.setattr("backend.util.config.load_config", lambda: live)
+
+
+def _unreadable_after_the_refresh(env, monkeypatch):
+    def broken():
+        raise ConfigError("unreadable config")
+
+    env.sync = lambda db: monkeypatch.setattr("backend.util.config.load_config", broken)
+
+
+def _dir_missing(env, monkeypatch):
+    env.cfg.poster_cleanarr.asset_dirs = [str(env.assets / "gone")]
+
+
+@pytest.mark.parametrize(
+    "setup, fails",
+    [(_root_gone, True), (_unreadable_after_the_refresh, True), (_dir_missing, False)],
+    ids=["refused", "config-unreadable", "missing"],
+)
+def test_a_run_fails_when_its_asset_dir_is_refused_not_when_missing(
+    env, monkeypatch, setup, fails
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m.mode, m.plex_path = "nothing", ""
+    setup(env, monkeypatch)
+
+    with pytest.raises(AssetsLeft) if fails else contextlib.nullcontext():
+        m.run()
+
+    assert gone.exists()
+
+
 def test_run_skips_both_passes_when_the_refresh_fails(env):
     gone = _asset(env, "Gone Movie (2019).jpg")
     env.ok = False
@@ -213,7 +370,86 @@ def test_run_skips_both_passes_when_the_refresh_fails(env):
     orphan_stats, stale_stats = m._run_asset_passes()
 
     assert (orphan_stats["count"], stale_stats["count"]) == (0, 0)
+    assert (orphan_stats["incomplete"], stale_stats["incomplete"]) == (True, True)
     assert gone.exists()
+
+
+@pytest.mark.parametrize(
+    "instances, asset_dirs, flags",
+    [([], None, (True, True)), (["radarr_main"], [], (None, None))],
+    ids=["no-instance-to-compare-against", "no-asset-dir-to-clean"],
+)
+def test_a_pass_that_cannot_start_is_left_incomplete_only_when_refused(
+    env, instances, asset_dirs, flags
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    env.cfg.poster_cleanarr.orphan_instances = instances
+    if asset_dirs is not None:
+        env.cfg.poster_cleanarr.asset_dirs = asset_dirs
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+
+    orphan_stats, stale_stats = m._run_asset_passes()
+
+    assert (orphan_stats.get("incomplete"), stale_stats.get("incomplete")) == flags
+    assert gone.exists()
+
+
+def test_a_renamerr_orphan_pass_with_no_instance_reads_as_skipped(env):
+    result = run_orphan_assets_pass(env.db, [], [str(env.assets)], "remove", _logger())
+
+    assert _orphans_text(result) == ("skipped, see the cleanarr log", True)
+
+
+def _only_plex_selected(env):
+    """No Library Instance: only Plex Bloat's Plex one, with a collection cached."""
+    env.cfg.instances.plex["plex_main"] = InstanceDetail(
+        url="http://plex:32400", api="token"
+    )
+    env.cfg.poster_cleanarr.instances = ["plex_main"]
+    env.cfg.poster_cleanarr.orphan_instances = []
+    title = "Star Wars Collection"
+    collection = {"title": title, "normalized_title": normalize_titles(title)}
+    env.db.collection.upsert({**collection, "library_name": "Movies"}, "plex_main")
+
+
+def test_a_run_with_no_library_instance_removes_nothing_and_stops(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    _only_plex_selected(env)
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+
+    orphan_stats, stale_stats = m._run_asset_passes()
+
+    assert gone.exists()
+    assert (orphan_stats["incomplete"], stale_stats["incomplete"]) == (True, True)
+
+
+def test_the_page_scan_with_no_library_instance_stops_with_the_setting_named(env):
+    _asset(env, "Gone Movie (2019).jpg")
+    _only_plex_selected(env)
+
+    with pytest.raises(RuntimeError, match="No Library Instances"):
+        scan_kometa_assets(env.db, _logger(), force=True)
+
+
+def test_the_page_delete_with_no_library_instance_keeps_the_file(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    _only_plex_selected(env)
+
+    outcome, _ = delete_orphan_asset(env.db, str(gone), env.cfg, _logger())
+
+    assert (outcome, gone.exists()) == ("unavailable", True)
 
 
 def test_run_skips_both_passes_when_the_live_config_cannot_load(env, monkeypatch):
@@ -227,7 +463,7 @@ def test_run_skips_both_passes_when_the_live_config_cannot_load(env, monkeypatch
 
     orphan_stats, _ = m._run_asset_passes()
 
-    assert orphan_stats["count"] == 0
+    assert (orphan_stats["count"], orphan_stats["incomplete"]) == (0, True)
     assert gone.exists()
     assert env.maps == []
 

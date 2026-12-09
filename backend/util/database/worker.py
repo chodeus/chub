@@ -7,13 +7,20 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
-from backend.util.public_error import failure_text
+from backend.util.public_error import failure_text, log_failure
 
 from .db_base import DatabaseBase
 
 
 class JobFailed(Exception):
     """A job that returned a failure; its message is already safe for the browser."""
+
+    def __init__(
+        self, message: str, retryable: bool = True, already_logged: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.already_logged = already_logged
 
 
 class JobStatus(Enum):
@@ -150,8 +157,11 @@ class DBWorker(DatabaseBase):
                     elif isinstance(result, dict) and result.get("success"):
                         self._finish(table_name, job_id, result, duration, log)
                     else:
+                        failure = result if isinstance(result, dict) else {}
                         raise JobFailed(
-                            f"Job failed: {result.get('message', 'Unknown error') if isinstance(result, dict) else 'no result'}"
+                            f"Job failed: {result.get('message', 'Unknown error') if isinstance(result, dict) else 'no result'}",
+                            failure.get("retryable", True),
+                            failure.get("already_logged", False),
                         )
 
                 except Exception as ex:
@@ -187,7 +197,7 @@ class DBWorker(DatabaseBase):
             attempts = row["attempts"]
             max_attempts = row["max_attempts"]
 
-            if attempts < max_attempts:
+            if attempts < max_attempts and getattr(error, "retryable", True):
                 delay = self._calculate_retry_delay(attempts)
                 scheduled_at = (
                     datetime.datetime.now(datetime.timezone.utc)
@@ -208,8 +218,10 @@ class DBWorker(DatabaseBase):
                     log.info(f"Job {job_id} was cancelled while it ran; it stays cancelled")
                     return
                 self._jobs_failed += 1
-                log.error(
+                log_failure(
+                    log,
                     f"Job {job_id} failed permanently after {attempts} attempts in {duration:.2f}s: {error}",
+                    error,
                     exc_info=True,
                 )
         except Exception as meta_error:
