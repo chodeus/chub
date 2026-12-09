@@ -1085,7 +1085,7 @@ class PosterCleanarr(ChubModule):
         skip = self._orphan_pass_skip(mode, scope["asset_dirs"], self.logger)
         if skip:
             return skip
-        scope, _ = _with_collections(db, self.logger, scope, "", "the asset check")
+        scope, _ = _with_collections(db, self.logger, scope, "the asset check")
         if scope is None:
             skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
             return {**skipped, "incomplete": True}
@@ -2166,7 +2166,9 @@ def _refresh_orphan_scope(
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     """`scope` with instances resolved and re-synced, or (None, why not)."""
     scope, why = _refresh_libraries(db, logger, scope, purpose)
-    return _with_collections(db, logger, scope, why, purpose)
+    if scope is None:
+        return None, why
+    return _with_collections(db, logger, scope, purpose)
 
 
 def _refresh_libraries(
@@ -2195,15 +2197,9 @@ def _refresh_libraries(
 
 
 def _with_collections(
-    db: ChubDB,
-    logger: Logger,
-    scope: Optional[Dict[str, Any]],
-    why: str,
-    purpose: str,
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     """`scope` plus the Plex instances whose collections it keeps, or (None, why)."""
-    if scope is None:
-        return None, why
     scope = dict(scope)
     plex = scope.pop("plex_instances")
     if not scope["include_collections"]:
@@ -2297,7 +2293,7 @@ def _scan_orphans(
     ca: "PosterCleanarr", db: ChubDB, logger: Logger, scope: Dict[str, Any]
 ) -> Tuple[Optional[List[Dict[str, Any]]], str]:
     """The job's orphan set, which the UI deletes from, or (None, why) without it."""
-    scope, why = _with_collections(db, logger, scope, "", "the Kometa scan")
+    scope, why = _with_collections(db, logger, scope, "the Kometa scan")
     if scope is None:
         return None, why
     orphans = ca._find_orphans(db, logger=logger, **scope)

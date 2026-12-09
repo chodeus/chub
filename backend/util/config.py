@@ -736,10 +736,8 @@ class PosterCleanarrConfig(BaseModel):
     # Populated only by per-job overrides from the Poster Cleanarr UI when the
     # user selects specific tiles. None => full library. Never persisted.
     target_paths: Optional[List[str]] = None
-    # Orphan-asset cleanup: walk `asset_dirs` and report/move/remove asset
-    # files whose title doesn't appear in any configured instance's library
-    # (the asset has no "parent" media). The job and the page re-sync that
-    # media before comparing: see `_refresh_orphan_scope` in poster_cleanarr.py.
+    # Orphan cleanup: assets matching no library title; the job and the page re-sync
+    # first (`_refresh_libraries`, `_with_collections` in poster_cleanarr.py).
     orphan_assets_enabled: bool = False
     orphan_assets_mode: str = "report"  # report | move | remove
     asset_dirs: List[str] = Field(default_factory=list)
