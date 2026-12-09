@@ -78,7 +78,7 @@ def _normalize_lib(name: str) -> str:
 
 
 def _held_files(restore_dir: str) -> Tuple[List[str], List[str], List[OSError]]:
-    """Restorable .jpgs, .jpgs in hidden folders, and folders it could not list."""
+    """Undotted .jpgs outside hidden folders, those in one, and each listing error."""
     held: List[str] = []
     hidden: List[str] = []
     unlisted: List[OSError] = []
