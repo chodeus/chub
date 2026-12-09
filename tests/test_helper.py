@@ -560,6 +560,14 @@ def test_create_table_empty():
     assert "No data" in create_table([])
 
 
+def test_create_table_keeps_the_cells_of_rows_wider_than_the_header():
+    out = create_table([["Summary"], ["Elapsed", "1m 2s"], ["Files", "3"]])
+    lines = out.strip("\n").split("\n")
+    assert [line for line in lines if "Elapsed" in line and "1m 2s" in line]
+    assert [line for line in lines if "Files" in line and "3" in line]
+    assert len({len(line) for line in lines}) == 1  # borders and rows line up
+
+
 # --- create_bar ---
 
 
