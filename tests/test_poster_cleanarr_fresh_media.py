@@ -581,13 +581,20 @@ def _plex_refresh_fails(env):
     env.plex_ok = False
 
 
+def _plex_in_library_instances(env):
+    """plex_main typed by hand into Library Instances too; its refresh fails."""
+    env.cfg.poster_cleanarr.orphan_instances = ["radarr_main", "plex_main"]
+    env.plex_ok = False
+
+
 _NO_FRESH_COLLECTIONS = pytest.mark.parametrize(
     "setup, why",
     [
         (_no_plex_selected, "no Plex instance is selected"),
         (_plex_refresh_fails, "collections of plex_main"),
+        (_plex_in_library_instances, "collections of plex_main"),
     ],
-    ids=["no-plex-selected", "plex-refresh-fails"],
+    ids=["no-plex-selected", "plex-refresh-fails", "plex-in-library-instances"],
 )
 
 
@@ -688,9 +695,12 @@ def test_the_page_delete_without_fresh_collections_keeps_the_file(env, setup, wh
     assert (outcome, gone.exists()) == ("unavailable", True)
 
 
-def test_with_include_collections_off_no_plex_instance_is_needed(env):
+@pytest.mark.parametrize(
+    "setup", [_no_plex_selected, _plex_in_library_instances], ids=["none", "typed-in"]
+)
+def test_with_include_collections_off_no_plex_instance_is_needed(env, setup):
     gone = _asset(env, "Gone Movie (2019).jpg")
-    _no_plex_selected(env)
+    setup(env)
     m = _module(
         env,
         orphan_assets_enabled=True,

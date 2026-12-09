@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from plexapi.exceptions import NotFound
 
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.connector import ConnectionManager, SyncResult, resync_media
@@ -63,15 +64,12 @@ def test_resyncs_arr_instances_and_plex_only_for_collections(apps):
     with_collections = resync_media(
         None, _logger(), ["radarr_main"], collections_of=["plex_main"]
     )
-    without = resync_media(None, _logger(), ["radarr_main"])
-    # A Plex name among the libraries (a hand-edited Library Instances list)
-    listed = resync_media(None, _logger(), ["radarr_main", "plex_main"])
+    without = resync_media(None, _logger(), ["radarr_main", "plex_main"])
 
-    assert (with_collections, without, listed) == (True, True, True)
+    assert (with_collections, without) == (True, True)
     assert apps.maps == [
         {"arrs": ["radarr_main"], "plex": {"plex_main": []}},
         {"arrs": ["radarr_main"], "plex": {}},
-        {"arrs": ["radarr_main"], "plex": {"plex_main": []}},
     ]
 
 
@@ -89,7 +87,6 @@ def test_nothing_to_resync_is_not_a_failure(apps):
         (["not_configured"], [], None),
         (["radarr_main"], [], ("radarr", "radarr_main")),
         (["radarr_main"], ["plex_main"], ("plex", "plex_main")),
-        (["radarr_main", "plex_main"], [], ("plex", "plex_main")),
     ],
 )
 def test_refuses_a_name_it_cannot_resync(apps, names, plex, disable):
@@ -174,6 +171,20 @@ def test_a_plex_library_whose_collections_fail_fails_the_refresh(plex):
 
     assert resynced is False
     assert _cached_titles(plex.db) == ["Star Wars"]
+
+
+# NotFound: the library went between the server's listing and its fetch
+@pytest.mark.parametrize(
+    "error", [RuntimeError("timed out"), NotFound("gone")], ids=["timeout", "not-found"]
+)
+def test_a_plex_library_that_fails_keeps_its_cached_collections(plex, error):
+    plex.sections = {"Movies": ["Star Wars"], "TV Shows": ["Arrowverse"]}
+    resync_media(plex.db, _logger(), [], collections_of=["plex_main"])
+    plex.sections = {"Movies": ["Star Wars"], "TV Shows": error}
+
+    resynced = resync_media(plex.db, _logger(), [], collections_of=["plex_main"])
+
+    assert (resynced, _cached_titles(plex.db)) == (False, ["Arrowverse", "Star Wars"])
 
 
 def test_a_library_with_no_collections_left_drops_its_cached_ones(plex):

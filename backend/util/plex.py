@@ -234,7 +234,7 @@ class PlexClient:
             self.logger.error(
                 f"Error: Library '{library_name}' not found, check your settings and try again."
             )
-            return []
+            raise  # the caller keeps this library's cached collections
         collections = library.search(libtype="collection")
         if not include_smart:
             collections = [c for c in collections if not c.smart]
