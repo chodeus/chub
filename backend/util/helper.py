@@ -180,26 +180,7 @@ def dict_diff(
 
 
 def create_table(data: List[List[Any]]) -> str:
-    """Render a simple, fixed-width ASCII table.
-
-    The first row is treated as a header. Column widths are computed from the
-    widest cell in each column, then padded by two spaces (min 5 chars/column).
-    If the overall table would be narrower than 76 characters, additional width
-    is distributed across columns to reach that minimum. Content is centered per
-    column. Borders are drawn using `|` with an underscore top border and an
-    overline `‾` bottom border.
-
-    Args:
-        data: List of rows; the first row is the header. A row shorter than
-            the widest gets empty cells.
-
-    Returns:
-        A formatted table string suitable for logs.
-
-    Notes:
-        * This function does not attempt to wrap long cell values.
-
-    """
+    """Fixed-width log table; row 0 is the header and a short row gets empty cells."""
     if not data:
         return "No data provided."
 
