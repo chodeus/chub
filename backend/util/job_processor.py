@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from backend.util.database import ChubDB
-from backend.util.public_error import failure_text
+from backend.util.public_error import failure_text, log_failure
 
 
 # Module-level cancel registry: maps job_id -> threading.Event
@@ -1117,7 +1117,7 @@ def _process_module_run_job(
                     run_by=origin,
                 )
 
-                log.error(f"[JOB:{job_id}] Module {module_name} failed: {e}")
+                log_failure(log, f"[JOB:{job_id}] Module {module_name} failed: {e}", e)
 
                 return {
                     "status": 500,
@@ -1125,6 +1125,7 @@ def _process_module_run_job(
                     "message": public,
                     "error_code": "MODULE_EXECUTION_FAILED",
                     "retryable": getattr(e, "retryable", True),
+                    "already_logged": getattr(e, "already_logged", False),
                     "data": {
                         "module": module_name,
                         "duration": duration,

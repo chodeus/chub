@@ -1,5 +1,6 @@
 """A poster_cleanarr run that cannot do its mode fails its job."""
 
+import logging
 import os
 import sqlite3
 import threading
@@ -85,6 +86,46 @@ def test_a_failed_cleanup_job_is_not_run_again(tmp_path, monkeypatch):
     row = _run_job_once(tmp_path, payload)
 
     assert (row["status"], row["attempts"]) == ("error", 1)
+
+
+def test_a_failed_cleanup_job_sends_one_failure_alert(tmp_path, monkeypatch, caplog):
+    plex = tmp_path / "plex"
+    (plex / "Metadata").mkdir(parents=True)
+    (plex / RESTORE_DIR_NAME).mkdir()
+    _config_for(monkeypatch, plex)
+    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "move"}}
+    logger = StubLogger()
+    caplog.set_level(logging.ERROR)
+
+    row = _run_job_once(tmp_path, payload, logger)
+
+    alerts = [r.getMessage() for r in caplog.records] + logger.messages["error"]
+    assert row["status"] == "error"
+    assert [a[:32] for a in alerts] == ["Cannot run in 'move' mode while "]
+    assert [m for m in logger.messages["warning"] if "failed permanently" in m]
+
+
+def test_a_module_error_nobody_logged_still_alerts(tmp_path, monkeypatch):
+    class Refused(Exception):
+        retryable = False  # straight to the permanent failure
+
+    def refuse(*args, **kwargs):
+        raise Refused("boom")
+
+    monkeypatch.setattr(jp, "_run_module_once", refuse)
+    plex = tmp_path / "plex"
+    (plex / "Metadata").mkdir(parents=True)
+    _config_for(monkeypatch, plex)
+    payload = {"module_name": "poster_cleanarr", "overrides": {"mode": "report"}}
+    logger = StubLogger()
+
+    row = _run_job_once(tmp_path, payload, logger)
+
+    assert row["status"] == "error"
+    assert [m[:32] for m in logger.messages["error"]] == [
+        "[JOB:1] Module poster_cleanarr f",
+        "Job 1 failed permanently after 1",
+    ]
 
 
 def _run_state_locked(monkeypatch):

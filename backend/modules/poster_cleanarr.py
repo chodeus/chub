@@ -228,6 +228,7 @@ class CleanupFailed(PublicError):
 
     public = "the cleanup could not finish"
     retryable = False  # a retry would rerun any pass that already ran
+    already_logged = True  # each is logged as an ERROR where it is found
 
     def __init__(self) -> None:
         super().__init__(self.public)  # job and CLI logs print str(e)

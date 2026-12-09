@@ -74,6 +74,14 @@ def public_reason(exc: BaseException) -> str:
     return "unexpected error"
 
 
+def log_failure(log, line: str, exc: BaseException, **kwargs) -> None:
+    """Log `line` as an ERROR, or a WARNING when `exc`'s cause was already logged."""
+    if getattr(exc, "already_logged", False):  # one cause, one failure alert
+        log.warning(line, **kwargs)
+    else:
+        log.error(line, **kwargs)
+
+
 def failure_text(what: str, exc: BaseException) -> str:
     """``file op failed: permission denied — see the server log``."""
     return f"{what} failed: {public_reason(exc)} — see the server log"
