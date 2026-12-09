@@ -1064,7 +1064,7 @@ class PosterCleanarr(ChubModule):
                 include_collections=orphans_on and scope["include_collections"],
                 purpose="the asset check",
             )
-            if scope is None:  # _refresh_orphan_scope logged why
+            if scope is None:  # why is logged where the refresh failed
                 return (
                     {**orphan_stats, "incomplete": orphans_on},
                     {**stale_stats, "incomplete": stale_on},

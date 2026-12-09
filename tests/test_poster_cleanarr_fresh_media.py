@@ -435,12 +435,18 @@ def test_a_run_with_no_library_instance_removes_nothing_and_stops(env):
     assert (orphan_stats["incomplete"], stale_stats["incomplete"]) == (True, True)
 
 
-def test_the_page_with_no_library_instance_neither_lists_nor_deletes(env):
-    gone = _asset(env, "Gone Movie (2019).jpg")
+def test_the_page_scan_with_no_library_instance_stops_with_the_setting_named(env):
+    _asset(env, "Gone Movie (2019).jpg")
     _only_plex_selected(env)
 
     with pytest.raises(RuntimeError, match="No Library Instances"):
         scan_kometa_assets(env.db, _logger(), force=True)
+
+
+def test_the_page_delete_with_no_library_instance_keeps_the_file(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    _only_plex_selected(env)
+
     outcome, _ = delete_orphan_asset(env.db, str(gone), env.cfg, _logger())
 
     assert (outcome, gone.exists()) == ("unavailable", True)
