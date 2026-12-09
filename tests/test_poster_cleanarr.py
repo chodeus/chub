@@ -2,6 +2,7 @@
 in-use SQL columns (clear_logo / square_art) and the overlays_only EXIF
 filter behavior."""
 
+import contextlib
 import io
 import os
 import sqlite3
@@ -17,6 +18,7 @@ from backend.modules.poster_cleanarr import (
     KOMETA_OVERLAY_EXIF_TAG,
     KOMETA_OVERLAY_EXIF_VALUE,
     RESTORE_DIR_NAME,
+    FilesLeft,
     PlexUnreadable,
     PosterCleanarr,
     RestoreDirLinked,
@@ -251,18 +253,39 @@ def test_restore_refuses_a_restore_folder_that_is_a_link(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "stray", ["._p.jpg", os.path.join(".AppleDouble", "p.jpg"), "Thumbs.db"]
+    "stray, kept",
+    [
+        ("._p.jpg", False),
+        ("Thumbs.db", False),
+        (os.path.join(".AppleDouble", "p.jpg"), True),
+    ],
 )
-def test_restore_moves_back_only_held_files(tmp_path, monkeypatch, stray):
-    """Hidden names and non-.jpg files in the restore folder stay out of Metadata."""
+def test_restore_moves_back_only_held_files(tmp_path, monkeypatch, stray, kept):
+    """Strays stay out of Metadata, and an image in a hidden folder keeps the folder."""
     path = tmp_path / "plex" / RESTORE_DIR_NAME / HELD / stray
     path.parent.mkdir(parents=True)
     path.write_bytes(b"s")
 
+    with pytest.raises(FilesLeft) if kept else contextlib.nullcontext():
+        _run_restore_dir_mode(tmp_path, monkeypatch, "restore")
+
+    back = tmp_path / "plex" / "Metadata" / HELD
+    assert sorted(p.name for p in back.rglob("*")) == ["p"]
+    assert path.exists() == kept
+
+
+def test_restore_puts_back_an_image_from_the_top_of_the_restore_folder(
+    tmp_path, monkeypatch
+):
+    """A file Move took from the top of Metadata comes back too."""
+    top = tmp_path / "plex" / RESTORE_DIR_NAME / "top.jpg"
+    top.parent.mkdir(parents=True)
+    top.write_bytes(b"t")
+
     plex = _run_restore_dir_mode(tmp_path, monkeypatch, "restore")
 
-    back = plex / "Metadata" / HELD
-    assert sorted(p.name for p in back.rglob("*")) == ["p"]
+    assert (plex / "Metadata" / "top").read_bytes() == b"t"
+    assert not (plex / RESTORE_DIR_NAME).exists()
 
 
 @pytest.mark.parametrize("mode", ["restore", "clear"])

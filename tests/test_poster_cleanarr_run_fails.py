@@ -146,7 +146,7 @@ def test_a_run_is_not_run_again_when_how_it_ended_cannot_be_saved(
 
 
 def test_a_move_then_restore_puts_every_file_back(tmp_path, monkeypatch):
-    """Move skips hidden folders, which Restore never reads, so it loses none."""
+    """Move skips hidden folders, whose images Restore never puts back: none is lost."""
     m, _passes = _module(tmp_path, monkeypatch, "move")
     uploads = tmp_path / "plex" / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads"
     (uploads / ".saved").mkdir(parents=True)
@@ -166,6 +166,36 @@ def test_a_move_then_restore_puts_every_file_back(tmp_path, monkeypatch):
     assert (uploads / ".saved" / "p").read_bytes() == b"h"
     assert (uploads / "posters" / "q").read_bytes() == b"b"
     assert not (tmp_path / "plex" / RESTORE_DIR_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    "held", [False, True], ids=["only-hidden", "with-a-held-image"]
+)
+def test_a_restore_keeps_what_an_earlier_move_left_in_a_hidden_folder(
+    tmp_path, monkeypatch, held
+):
+    """Restore puts back nothing from a hidden folder: it keeps the folder and fails."""
+    m, _passes = _module(tmp_path, monkeypatch, "restore")
+    bundle = os.path.join("Movies", "a", "x.bundle", "Uploads")
+    kept = tmp_path / "plex" / RESTORE_DIR_NAME / bundle / ".saved" / "p.jpg"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"h")
+    if held:
+        (kept.parent.parent / "posters").mkdir()
+        (kept.parent.parent / "posters" / "q.jpg").write_bytes(b"b")
+
+    with pytest.raises(FilesLeft):
+        m.run()
+
+    assert kept.read_bytes() == b"h"
+    metadata = tmp_path / "plex" / "Metadata" / bundle
+    assert not (metadata / ".saved").exists()
+    assert (metadata / "posters" / "q").exists() == held
+    assert m.logger.messages["error"] == [
+        f"'{RESTORE_DIR_NAME}' holds 1 image(s) in hidden folders, which Restore does "
+        f"not put back, such as {kept}. Keeping the directory: move out any you want, "
+        "then run Clear."
+    ]
 
 
 class _LockedDB:

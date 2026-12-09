@@ -77,18 +77,20 @@ def _normalize_lib(name: str) -> str:
     return name.strip().lower() if isinstance(name, str) else ""
 
 
-def _held_files(restore_dir: str) -> List[str]:
-    """The .jpg files glob '**' listed under ``restore_dir``, less linked subfolders."""
-    held = []
+def _held_files(restore_dir: str) -> Tuple[List[str], List[str]]:
+    """Undotted .jpg names under ``restore_dir``: outside hidden folders, and in one."""
+    held: List[str] = []
+    hidden: List[str] = []
     # os.walk, not glob: glob '**' follows a folder link out of the restore folder.
-    for root, dirs, files in os.walk(restore_dir):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
-        held += [
+    for root, _dirs, files in os.walk(restore_dir):
+        parts = os.path.relpath(root, restore_dir).split(os.sep)
+        in_hidden = any(p.startswith(".") and p != os.curdir for p in parts)
+        (hidden if in_hidden else held).extend(
             os.path.join(root, name)
             for name in files
             if name.endswith(".jpg") and not name.startswith(".")
-        ]
-    return held
+        )
+    return held, hidden
 
 
 def _tally_files(folder: str) -> Tuple[int, int]:
@@ -915,7 +917,7 @@ class PosterCleanarr(ChubModule):
 
         count = 0
         total_size = 0
-        restore_files = _held_files(restore_dir)
+        restore_files, hidden = _held_files(restore_dir)
 
         self.logger.info(f"Restoring {len(restore_files)} files...")
 
@@ -937,6 +939,13 @@ class PosterCleanarr(ChubModule):
                 f"{failed} file(s) failed to restore; "
                 "per-file detail at debug level. "
                 f"Keeping '{RESTORE_DIR_NAME}' directory for retry."
+            )
+            removed = False
+        elif hidden:
+            self.logger.error(
+                f"'{RESTORE_DIR_NAME}' holds {len(hidden)} image(s) in hidden folders, "
+                f"which Restore does not put back, such as {hidden[0]}. Keeping the "
+                "directory: move out any you want, then run Clear."
             )
             removed = False
         else:

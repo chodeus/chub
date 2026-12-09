@@ -108,7 +108,7 @@ def is_uploaded_theme(path: str) -> bool:
 def walk_metadata(metadata_dir: str) -> Iterator[Tuple[str, List[str], List[str]]]:
     """os.walk over Metadata/ that never enters a hidden folder or Uploads/themes/."""
     for root, dirs, files in os.walk(metadata_dir):
-        # mirrors poster_cleanarr._held_files: Restore never reads a hidden folder
+        # mirrors poster_cleanarr._held_files: Restore puts back no hidden folder
         dirs[:] = [
             d
             for d in dirs
