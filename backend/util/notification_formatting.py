@@ -308,12 +308,7 @@ def format_for_discord(
         return summary
 
     def fmt_renameinatorr(o: Any) -> List[Dict[str, Any]]:
-        """Format renameinatorr output for Discord embeds.
-
-        Renames are what the run changed, so they stay listed — grouped and
-        capped rather than one embed field per title. Problems are listed too;
-        held renames and blocked folders are only counted.
-        """
+        """Renameinatorr's Discord embeds: renames and problems listed, grouped and capped; held and blocked only counted."""
         grouped: Dict[str, List[str]] = {}
         problems: List[List[str]] = []
         summary = renameinatorr_summary(o)
