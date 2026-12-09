@@ -1064,7 +1064,7 @@ class PosterCleanarr(ChubModule):
                 include_collections=orphans_on and scope["include_collections"],
                 purpose="the asset check",
             )
-            if scope is None:  # why is logged where the refresh failed
+            if scope is None:  # _refresh_orphan_scope logged why
                 return (
                     {**orphan_stats, "incomplete": orphans_on},
                     {**stale_stats, "incomplete": stale_on},
@@ -1087,22 +1087,10 @@ class PosterCleanarr(ChubModule):
         return orphan_stats, stale_stats
 
     @staticmethod
-    def _resolve_orphan_instances(config: Any) -> List[str]:
-        """ARR instances whose libraries form the orphan comparison set.
-
-        Reads the orphan-specific ``orphan_instances`` and falls back to
-        ``instances`` when it's empty, so pre-split configs that listed ARR
-        names alongside the Plex instance in ``instances`` keep working.
-        """
-        return list(getattr(config, "orphan_instances", []) or []) or list(
-            getattr(config, "instances", []) or []
-        )
-
-    @classmethod
-    def _orphan_scope(cls, config: Any) -> Dict[str, Any]:
+    def _orphan_scope(config: Any) -> Dict[str, Any]:
         """Orphan-pass inputs from a cleanarr config: the job, UI scan and UI delete must agree."""
         return {
-            "instances": cls._resolve_orphan_instances(config),
+            "instances": list(getattr(config, "orphan_instances", []) or []),
             "asset_dirs": list(getattr(config, "asset_dirs", []) or []),
             "include_collections": bool(getattr(config, "include_collections", True)),
             "ignore_titles": list(getattr(config, "orphan_ignore_titles", []) or []),
@@ -2164,7 +2152,16 @@ def _refresh_orphan_scope(
     purpose: str,
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     """`scope` with instances resolved and re-synced, or (None, why not)."""
-    names, refusal = resolve_instance_names(db, logger, scope["instances"], purpose)
+    names, refusal = (
+        resolve_instance_names(db, logger, scope["instances"], purpose)
+        if scope["instances"]
+        else (
+            [],
+            f"No Library Instances are selected for {purpose}: pick your "
+            "Radarr/Sonarr instances under Library Instances in the Poster "
+            "Cleanarr settings.",
+        )
+    )
     if refusal:
         logger.error(refusal)
         return None, refusal

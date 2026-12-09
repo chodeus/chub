@@ -13,6 +13,7 @@ from backend.modules.poster_cleanarr import (
     PosterCleanarr,
     delete_orphan_asset,
     invalidate_kometa_assets_cache,
+    run_orphan_assets_pass,
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
@@ -396,8 +397,53 @@ def test_a_pass_that_cannot_start_is_left_incomplete_only_when_refused(
     orphan_stats, stale_stats = m._run_asset_passes()
 
     assert (orphan_stats.get("incomplete"), stale_stats.get("incomplete")) == flags
-    assert _orphans_text(orphan_stats) == ("skipped, see the cleanarr log", True)
     assert gone.exists()
+
+
+def test_a_renamerr_orphan_pass_with_no_instance_reads_as_skipped(env):
+    result = run_orphan_assets_pass(env.db, [], [str(env.assets)], "remove", _logger())
+
+    assert _orphans_text(result) == ("skipped, see the cleanarr log", True)
+
+
+def _only_plex_selected(env):
+    """No Library Instance: only Plex Bloat's Plex one, with a collection cached."""
+    env.cfg.instances.plex["plex_main"] = InstanceDetail(
+        url="http://plex:32400", api="token"
+    )
+    env.cfg.poster_cleanarr.instances = ["plex_main"]
+    env.cfg.poster_cleanarr.orphan_instances = []
+    title = "Star Wars Collection"
+    collection = {"title": title, "normalized_title": normalize_titles(title)}
+    env.db.collection.upsert({**collection, "library_name": "Movies"}, "plex_main")
+
+
+def test_a_run_with_no_library_instance_removes_nothing_and_stops(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    _only_plex_selected(env)
+    m = _module(
+        env,
+        orphan_assets_enabled=True,
+        orphan_assets_mode="remove",
+        stale_duplicates_enabled=True,
+        stale_duplicates_mode="remove",
+    )
+
+    orphan_stats, stale_stats = m._run_asset_passes()
+
+    assert gone.exists()
+    assert (orphan_stats["incomplete"], stale_stats["incomplete"]) == (True, True)
+
+
+def test_the_page_with_no_library_instance_neither_lists_nor_deletes(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    _only_plex_selected(env)
+
+    with pytest.raises(RuntimeError, match="No Library Instances"):
+        scan_kometa_assets(env.db, _logger(), force=True)
+    outcome, _ = delete_orphan_asset(env.db, str(gone), env.cfg, _logger())
+
+    assert (outcome, gone.exists()) == ("unavailable", True)
 
 
 def test_run_skips_both_passes_when_the_live_config_cannot_load(env, monkeypatch):
