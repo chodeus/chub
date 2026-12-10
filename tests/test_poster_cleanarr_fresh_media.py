@@ -10,6 +10,7 @@ import pytest
 
 from backend.modules.poster_cleanarr import (
     AssetsLeft,
+    BloatAndAssetsLeft,
     PosterCleanarr,
     delete_orphan_asset,
     invalidate_kometa_assets_cache,
@@ -22,6 +23,7 @@ from backend.util.database import ChubDB
 from backend.util.job_processor import _process_kometa_assets_scan_job
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
+from tests.conftest import StubLogger
 from backend.util.run_summary import _orphans_text
 from tests.test_plex_collections import plex_server
 
@@ -736,3 +738,197 @@ def test_a_disabled_radarr_named_like_the_plex_instance_does_not_stop_the_pass(e
 
     assert (orphan_stats["count"], gone.exists()) == (1, False)
     assert env.maps[1] == {"arrs": [], "plex": {"plex_main": []}}
+
+
+def _no_notifications(monkeypatch):
+    monkeypatch.setattr(
+        "backend.modules.poster_cleanarr.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=lambda output: None),
+    )
+
+
+def _stuck_three(env, pass_, mode):
+    """Three assets ``pass_`` flags, and the folders whose lock makes ``mode`` fail."""
+    if pass_ == "orphan_assets":
+        return [_asset(env, f"Gone {c} (2019).jpg") for c in "ABC"], [env.assets]
+    _seed(env.db, "k3", "Some Film (2024)", tmdb=500, folder="New (2024) {tmdb-500}")
+    (env.assets / "New (2024) {tmdb-500}").mkdir()
+    (env.assets / "New (2024) {tmdb-500}" / "poster.jpg").write_bytes(b"n")
+    stale = []
+    for name in ("Old", "Older", "Oldest"):
+        folder = env.assets / f"{name} (2024) {{tmdb-500}}"
+        folder.mkdir()
+        (folder / "poster.jpg").write_bytes(b"o")
+        stale.append(folder / "poster.jpg")
+    # Remove empties a folder before a locked asset dir refuses it: lock each folder
+    return stale, [p.parent for p in stale] if mode == "remove" else [env.assets]
+
+
+@contextlib.contextmanager
+def _locked(folders, mode=0o555):
+    for folder in folders:
+        folder.chmod(mode)
+    try:
+        yield
+    finally:
+        for folder in folders:
+            folder.chmod(0o755)
+
+
+@_ROOT
+@pytest.mark.parametrize("mode", ["remove", "move"])
+@pytest.mark.parametrize(
+    "pass_, what, flags",
+    [
+        ("orphan_assets", "Orphan cleanup", [True, None]),
+        ("stale_duplicates", "Stale-duplicate cleanup", [None, True]),
+    ],
+    ids=["orphan", "stale"],
+)
+def test_a_pass_that_cannot_clean_its_assets_logs_one_error(
+    env, pass_, what, flags, mode
+):
+    left, locked = _stuck_three(env, pass_, mode)
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": mode})
+    m.logger = StubLogger()
+    with _locked(locked):
+        stats = m._run_asset_passes()
+
+    [error] = m.logger.messages["error"]
+    assert error.startswith(
+        f"{what} left 3 asset(s) in place, such as: Failed to {mode} "
+    )
+    assert error.endswith("; per-item detail at debug level.")
+    debug = m.logger.messages["debug"]
+    assert len([d for d in debug if d.startswith(f"Failed to {mode} ")]) == 3
+    assert [s.get("incomplete") for s in stats] == flags
+    assert all(p.exists() for p in left)
+
+
+@_ROOT
+def test_a_single_delete_that_fails_still_logs_why(env):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    logger = StubLogger()
+    with _locked([env.assets]):
+        outcome, _ = delete_orphan_asset(env.db, str(gone), env.cfg, logger)
+
+    assert outcome == "failed"
+    assert [e.split(": [Errno 13]")[0] for e in logger.messages["error"]] == [
+        f"Failed to remove {gone}"
+    ]
+
+
+class _CancelAfterFirst(StubLogger):
+    """The user cancels right after the first asset is cleaned."""
+
+    def __init__(self, module, tag):
+        super().__init__()
+        self._module, self._tag = module, tag
+
+    def info(self, *args, **kwargs):
+        super().info(*args, **kwargs)
+        if args and args[0].startswith(f"  [{self._tag}] "):
+            self._module._cancel_event.set()
+
+
+@pytest.mark.parametrize(
+    "pass_, tag",
+    [("orphan_assets", "REMOVED"), ("stale_duplicates", "STALE REMOVED")],
+    ids=["orphan", "stale"],
+)
+def test_a_cancel_stops_a_pass_between_assets(env, monkeypatch, pass_, tag):
+    flagged, _ = _stuck_three(env, pass_, "remove")
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
+    m.mode, m.plex_path = "nothing", ""
+    m._cancel_event = threading.Event()
+    m.logger = _CancelAfterFirst(m, tag)
+    _no_notifications(monkeypatch)
+
+    m.run()  # no failure raised, so the job records the cancel
+
+    assert sorted(p.exists() for p in flagged) == [False, True, True]
+
+
+@_ROOT
+def test_a_folder_the_orphan_scan_cannot_list_fails_the_run(env, monkeypatch):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    unread = env.assets / "Locked"
+    unread.mkdir()
+    (unread / "Other (2001).jpg").write_bytes(b"x")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m.mode, m.plex_path, m.logger = "nothing", "", StubLogger()
+    _no_notifications(monkeypatch)
+    with _locked([unread], 0), pytest.raises(AssetsLeft):
+        m.run()
+
+    assert m.logger.messages["error"] == [
+        f"The orphan scan could not list 1 folder(s), such as {unread} "
+        "(Permission denied); their assets were not checked."
+    ]
+    assert not gone.exists()  # the folders it could read are still cleaned
+    assert (unread / "Other (2001).jpg").exists()
+
+
+@_ROOT
+def test_an_asset_dir_the_stale_scan_cannot_list_fails_the_run(env):
+    _seed(env.db, "k3", "Some Film (2024)", tmdb=500, folder="New (2024) {tmdb-500}")
+    m = _module(env, stale_duplicates_enabled=True, stale_duplicates_mode="remove")
+    m.mode, m.plex_path, m.logger = "nothing", "", StubLogger()
+    with _locked([env.assets], 0), pytest.raises(AssetsLeft):
+        m.run()
+
+    assert m.logger.messages["error"] == [
+        f"The stale-duplicate scan could not list 1 folder(s), such as {env.assets} "
+        "(Permission denied); their assets were not checked."
+    ]
+
+
+def test_a_folder_gone_before_the_orphan_scan_reaches_it_is_no_error(env, monkeypatch):
+    _asset(env, "Gone Movie (2019).jpg")
+    renamed = env.assets / "Old Name (2001)"
+    renamed.mkdir()
+    walk = os.walk
+
+    def renamed_mid_walk(top, **kwargs):
+        for step in walk(top, **kwargs):
+            yield step
+            if renamed.exists():  # after the asset dir's listing, before the descent
+                renamed.rmdir()
+
+    monkeypatch.setattr(os, "walk", renamed_mid_walk)
+    m = _module(env, orphan_assets_enabled=True)
+    m.mode, m.plex_path, m.logger = "nothing", "", StubLogger()
+    _no_notifications(monkeypatch)
+
+    m.run()
+
+    assert m.logger.messages["error"] == []
+    assert not renamed.exists()
+
+
+@_ROOT
+@pytest.mark.parametrize("bloat", ["plex-unreadable", "files-left"])
+def test_a_run_whose_bloat_and_asset_passes_both_fall_short_names_both(
+    env, monkeypatch, tmp_path, bloat
+):
+    gone = _asset(env, "Gone Movie (2019).jpg")
+    bundle = tmp_path / "plex" / "Metadata" / "Movies" / "a" / "x.bundle"
+    posters = bundle / "Uploads" / "posters"
+    posters.mkdir(parents=True)
+    (posters / "q").write_bytes(b"b")
+    m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
+    m.mode, m.plex_path, m.logger = "remove", str(tmp_path / "plex"), StubLogger()
+    if bloat == "plex-unreadable":
+        monkeypatch.setattr(m, "_get_plex_server", lambda: None)
+    else:
+        monkeypatch.setattr(m, "_get_plex_server", object)
+        monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
+        monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"x"})
+    phrase = "the bloat pass and the orphan or stale-duplicate pass could not finish"
+    with (
+        _locked([env.assets, posters]),
+        pytest.raises(BloatAndAssetsLeft, match=f"^{phrase}$"),
+    ):
+        m.run()
+
+    assert (gone.exists(), (posters / "q").exists()) == (True, True)
