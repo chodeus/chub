@@ -2541,6 +2541,29 @@ def test_a_webhook_for_the_other_instance_leaves_a_bordered_pick(tmp_path, monke
     )
 
 
+def test_a_border_run_borders_a_shared_path_from_the_row_whose_source_is_there(
+    tmp_path, monkeypatch
+):
+    from backend.modules.border_replacerr import BorderReplacerr
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
+
+    m, poster = _bordered_dune_run(tmp_path, monkeypatch)
+    two = _dune_also_in(tmp_path, "radarr2")
+    m.config.instances = ["radarr1", "radarr2"]
+    m.run()
+    green = tmp_path / "green.jpg"
+    green.write_bytes(_solid_jpeg((0, 255, 0)))
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        for row_id, source in ((1, tmp_path / "deleted.jpg"), (two, green)):
+            db.media.execute_query(
+                "UPDATE media_cache SET original_file=? WHERE id=?",
+                (str(source), row_id),
+            )
+    BorderReplacerr(logger=StubLogger()).run()
+    assert _centre(poster) == "green"
+
+
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes to a 0o555 folder")
 def test_a_poster_it_could_not_place_fails_the_renamed_line(tmp_path, monkeypatch):
     m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)

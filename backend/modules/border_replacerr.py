@@ -68,14 +68,15 @@ class PosterWriteRefused(WriteRefused):
     """The destination refused a finished poster (disk full, a folder that lets CHUB create but not replace)."""
 
 
-def _hold(row: dict) -> Tuple[bool, str]:
-    """How firmly ``row`` holds its staged path: a pick first, then the newest pick."""
+def _hold(row: dict) -> Tuple[bool, str, bool]:
+    """How firmly ``row`` holds its path: a pick, the newest, a source on disk."""
     picked = bool(row.get("user_confirmed"))
-    return picked, (row.get("matched_at") or "") if picked else ""
+    stamp = (row.get("matched_at") or "") if picked else ""
+    return picked, stamp, os.path.exists(row.get("original_file") or "")
 
 
 def _one_per_path(rows: List[dict]) -> List[dict]:
-    """``rows`` with one per staged path: the newest pick there, else the first."""
+    """``rows``, one per path: newest pick, then a source on disk, then the first."""
     owner: Dict[str, dict] = {}
     for row in rows:
         path = row.get("renamed_file")
