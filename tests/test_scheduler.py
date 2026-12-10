@@ -339,6 +339,31 @@ def test_scheduler_does_not_double_run_upgradinatorr(monkeypatch):
     assert orch.calls[0][0][1] == "scheduled"
 
 
+@pytest.mark.parametrize(
+    "queued, level, line",
+    [
+        (True, "info", "Running scheduled Upgradinatorr profile(s): p"),
+        (False, "error", "Failed to queue Upgradinatorr profiles: busy"),
+    ],
+)
+def test_a_profile_run_logs_its_outcome_at_its_level_or_prints_it(
+    monkeypatch, capsys, stub_logger, queued, level, line
+):
+    monkeypatch.setattr(scheduler, "datetime", FixedNow)
+    profile = SimpleNamespace(label="p", enabled=True, schedule="daily(09:00)")
+    cfg = SimpleNamespace(upgradinatorr=SimpleNamespace(instances_list=[profile]))
+    orch = FakeOrchOK()
+    if not queued:
+        orch.run_module_async = lambda *a, **k: {"success": False, "message": "busy"}
+    for logger in (stub_logger, None):
+        scheduler._last_fired.clear()
+        s = ChubScheduler(cfg, logger=logger, module_orchestrator=orch)
+        s._tick_upgradinatorr_profiles(set())
+    printed = capsys.readouterr().out.splitlines()
+    assert line in stub_logger.messages[level]
+    assert printed[-1] == f"[SCHEDULER] {line}"
+
+
 # --- ChubScheduler multi-block schedules (schedule_blocks) ---
 
 
