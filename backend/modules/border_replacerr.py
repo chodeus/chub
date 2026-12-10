@@ -68,6 +68,23 @@ class PosterWriteRefused(WriteRefused):
     """The destination refused a finished poster (disk full, a folder that lets CHUB create but not replace)."""
 
 
+def _hold(row: dict) -> Tuple[bool, str, bool]:
+    """How firmly ``row`` holds its path: a pick, the newest, a source on disk."""
+    picked = bool(row.get("user_confirmed"))
+    stamp = (row.get("matched_at") or "") if picked else ""
+    return picked, stamp, os.path.exists(row.get("original_file") or "")
+
+
+def _one_per_path(rows: List[dict]) -> List[dict]:
+    """``rows``, one per path: newest pick, then a source on disk, then the first."""
+    owner: Dict[str, dict] = {}
+    for row in rows:
+        path = row.get("renamed_file")
+        if path and (path not in owner or _hold(row) > _hold(owner[path])):
+            owner[path] = row
+    return [r for r in rows if owner.get(r.get("renamed_file") or "", r) is r]
+
+
 class BorderReplacerr(ChubModule):
     def __init__(self, logger: Optional[Logger] = None) -> None:
         super().__init__(logger=logger)
@@ -465,19 +482,14 @@ class BorderReplacerr(ChubModule):
             return False  # copy: unreadable dest is replaced, unreadable src fails
 
     def _collect_matched_assets(self, db) -> Tuple[list, list]:
-        """Matched media/collection rows, moved posters too: (to border, excluded)."""
+        """Matched rows incl. moved posters, one per staged path: (border, excluded)."""
         assets: list = []
         excluded: list = []
         # Use .get() defensively: db rows are trusted but may be partial in
         # edge cases (e.g. a row mid-write); a missing key skips the row rather
         # than crashing the whole library pass.
-        for row in db.media.get_all():
-            if row.get("matched") != 1:
-                continue
-            (excluded if self._asset_excluded(row) else assets).append(row)
-        for row in db.collection.get_all():
-            if row.get("matched") != 1:
-                continue
+        rows = [*db.media.get_all(), *db.collection.get_all()]
+        for row in _one_per_path([r for r in rows if r.get("matched") == 1]):
             (excluded if self._asset_excluded(row) else assets).append(row)
         return assets, excluded
 
