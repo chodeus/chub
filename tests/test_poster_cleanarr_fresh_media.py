@@ -893,28 +893,47 @@ def test_an_asset_dir_a_scan_cannot_list_fails_the_run(env, pass_, scan):
     ]
 
 
-class _ConfigLostOnceFound(StubLogger):
-    """config.yml turns unreadable once the scan has found the assets to clean."""
+class _ConfigLostAt(StubLogger):
+    """config.yml turns unreadable after the ``n``-th info line starting with ``at``."""
 
-    lost = False
+    def __init__(self, at, n):
+        super().__init__()
+        self._at, self._n = at, n
+
+    @property
+    def lost(self):
+        return self._n <= 0
 
     def info(self, *args, **kwargs):
         super().info(*args, **kwargs)
-        self.lost = self.lost or bool(args and args[0].startswith("Found 3 "))
+        if args and args[0].startswith(self._at):
+            self._n -= 1
+
+
+_LOST = (
+    "Cannot authorize paths against the allowed roots (config.yml: mapping values "
+    "are not allowed here); skipping cleanup instead of acting on unverified paths"
+)
 
 
 @pytest.mark.parametrize(
-    "pass_, what",
+    "cleaned", [0, 1, 3], ids=["once-found", "after-one", "before-the-sweep"]
+)
+@pytest.mark.parametrize(
+    "pass_, what, tag",
     [
-        ("orphan_assets", "Orphan cleanup"),
-        ("stale_duplicates", "Stale-duplicate cleanup"),
+        ("orphan_assets", "Orphan cleanup", "REMOVED"),
+        ("stale_duplicates", "Stale-duplicate cleanup", "STALE REMOVED"),
     ],
     ids=["orphan", "stale"],
 )
-def test_a_config_lost_mid_pass_is_one_error_naming_it(env, monkeypatch, pass_, what):
-    left, _ = _stuck_three(env, pass_, "remove")
+def test_a_config_lost_mid_pass_is_one_error_naming_it(
+    env, monkeypatch, pass_, what, tag, cleaned
+):
+    flagged, _ = _stuck_three(env, pass_, "remove")
     m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
-    m.logger = log = _ConfigLostOnceFound()
+    at = f"  [{tag}] " if cleaned else "Found 3 "
+    m.logger = log = _ConfigLostAt(at, max(cleaned, 1))
 
     def load_config():
         if log.lost:
@@ -925,14 +944,16 @@ def test_a_config_lost_mid_pass_is_one_error_naming_it(env, monkeypatch, pass_, 
 
     stats = m._run_asset_passes()
 
+    left = 3 - cleaned
     assert log.messages["error"] == [
-        f"{what} left 3 asset(s) in place, such as: Cannot authorize paths against "
-        "the allowed roots (config.yml: mapping values are not allowed here); "
-        "skipping cleanup instead of acting on unverified paths; per-item detail "
-        "at debug level."
+        f"{what} left {left} asset(s) in place, such as: {_LOST}; "
+        "per-item detail at debug level."
+        if left
+        else f"{_LOST}."  # only the empty-dir sweep found it
     ]
-    assert True in [s.get("incomplete") for s in stats]
-    assert all(p.exists() for p in left)
+    assert (True in [s.get("incomplete") for s in stats]) == bool(left)
+    kept = sorted(p.exists() for p in flagged)
+    assert kept == [False] * cleaned + [True] * left
 
 
 def test_a_folder_gone_before_the_orphan_scan_reaches_it_is_no_error(env, monkeypatch):

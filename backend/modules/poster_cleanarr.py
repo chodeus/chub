@@ -236,16 +236,20 @@ def _unused_path(path: str, is_dir: bool) -> str:
 
 
 class _PassLog:
-    """A pass's logger: per-item errors go to debug, then one ERROR for them all."""
+    """Item errors go to debug, one ERROR for all; after it, a new cause is an ERROR."""
 
     def __init__(self, logger: Logger) -> None:
         self._logger = logger
         self._first = ""
+        self._reported = False
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._logger, name)
 
     def error(self, message: str, *args: Any, **kwargs: Any) -> None:
+        if self._reported and message != self._first:
+            self._logger.error(message, *args, **kwargs)
+            return
         self._first = self._first or message
         self._logger.debug(message, *args, **kwargs)
 
@@ -258,6 +262,7 @@ class _PassLog:
                 f"{self._first.rstrip('.')}; "
                 "per-item detail at debug level."
             )
+        self._reported = True
         return left > 0
 
 
@@ -1765,7 +1770,7 @@ class PosterCleanarr(ChubModule):
             invalidate_kometa_assets_cache()
             # Re-read before the sweep too, and skip it entirely on None: the
             # weaker base_dir-only floor is for the bloat pass, not for this one.
-            sweep_config = self._live_config(logger)
+            sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
                 empty = sum(self._clean_empty_dirs(d, sweep_config) for d in touched)
         logger.info(
@@ -2005,7 +2010,7 @@ class PosterCleanarr(ChubModule):
         empty_dirs = 0
         if touched_dirs:
             invalidate_kometa_assets_cache()
-            sweep_config = self._live_config(logger)
+            sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
                 empty_dirs = sum(
                     self._clean_empty_dirs(d, sweep_config) for d in touched_dirs
