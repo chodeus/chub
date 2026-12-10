@@ -1179,28 +1179,28 @@ class PosterRenamerr(ChubModule):
             return
         remove_superseded(previous, new_file_path, config.destination_dir, self.logger, db.records_placed_path)
 
-    def _left_in_place(self, item: dict, file: str, dest: str, db: ChubDB) -> bool:
-        """True when ``dest`` holds ``file`` already, or a pick ``item`` must keep."""
-        action = self.config.action_type
+    def _in_place(self, file: str, dest: str) -> bool:
+        """True when ``dest`` holds ``file`` already."""
         try:
-            if os.path.lexists(dest) and already_in_place(file, dest, action):
-                return True
+            return os.path.lexists(dest) and already_in_place(
+                file, dest, self.config.action_type
+            )
         except OSError as e:
             self.logger.warning(f"Cannot compare files: {e}")
-        if not self._lands_on_pick(item, dest, db):
             return False
-        self.logger.debug(
-            f"↳ poster for {item.get('title')} lands on a picked file,"
-            " keeping the pick"
-        )
-        return True
 
     def _lands_on_pick(self, item: dict, dest: str, db: ChubDB) -> bool:
         """Kometa apply: True when ``item`` is no pick and a pick records ``dest``."""
         if item.get("user_confirmed"):
             return False
         plex = getattr(self.config, "apply_method", "kometa") == "plex"
-        return not plex and db.records_pick(dest)
+        if plex or not db.records_pick(dest):
+            return False
+        self.logger.debug(
+            f"↳ poster for {item.get('title')} lands on a picked file,"
+            " keeping the pick"
+        )
+        return True
 
     def _carry_action(
         self, source: str, dest: str, moved: Optional[str], db: ChubDB
@@ -1319,6 +1319,9 @@ class PosterRenamerr(ChubModule):
                     )
                     return None
 
+        held = self._lands_on_pick(item, new_file_path, db)
+        if held and previous_renamed:
+            return None  # keeps its own staged file and record while the pick holds
         item["renamed_file"] = new_file_path
 
         # A dry run never replaces a staged path that still holds a file: the next real run moves or cleans up from it.
@@ -1329,7 +1332,7 @@ class PosterRenamerr(ChubModule):
         discord_message = []
         file_ops_enabled = not config.run_border_replacerr
 
-        if not self._left_in_place(item, file, new_file_path, db):
+        if not (held or self._in_place(file, new_file_path)):
             if file_name != new_file_name:
                 messages.append(f"{file_name} -renamed-> {new_file_name}")
                 discord_message.append(f"{new_file_name}")

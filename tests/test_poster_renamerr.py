@@ -1719,6 +1719,21 @@ def test_records_pick_reads_a_poster_pick(db, kind, confirmed):
     assert (db.records_pick(path), db.records_pick(other)) == (confirmed, False)
 
 
+def test_records_pick_finds_a_path_by_its_index(db):
+    from backend.util.database import _PICK_LOOKUPS
+
+    first_steps = [
+        db.media.execute_query(f"EXPLAIN QUERY PLAN {sql}", ("/k.jpg",), fetch_all=True)
+        for _table, sql in _PICK_LOOKUPS
+    ]
+    assert [steps[0]["detail"] for steps in first_steps] == [
+        "SEARCH media_cache USING INDEX media_cache_renamed_file_idx (renamed_file=?)",
+        "SEARCH collections_cache USING INDEX collections_cache_renamed_file_idx"
+        " (renamed_file=?)",
+        "SEARCH m USING INDEX maa_applied_path_idx (applied_path=?)",
+    ]
+
+
 @pytest.mark.parametrize("step", ["query", "schema"])
 def test_a_failed_pick_check_shares_nothing(db, monkeypatch, stub_logger, step):
     def locked(*a, **k):
@@ -2345,7 +2360,7 @@ def _apply_dune_pick(tmp_path, media_id=1, content=b"new poster"):
     return picked, json.loads(resp.body)
 
 
-def _dune_also_in(tmp_path, instance):
+def _dune_also_in(tmp_path, instance, folder="Dune (2021)"):
     """Dune as another *arr instance lists it, in the same folder; returns its id."""
     from backend.util.database import ChubDB
     from tests.conftest import StubLogger
@@ -2356,7 +2371,7 @@ def _dune_also_in(tmp_path, instance):
         "alternate_titles": "[]",
         "year": 2021,
         "tmdb_id": 438631,
-        "folder": "Dune (2021)",
+        "folder": folder,
         "status": "released",
         "has_content": 1,
     }
@@ -2379,6 +2394,29 @@ def test_a_poster_picked_at_a_path_two_instances_share_stays_when_the_other_is_a
     m.config.instances = order
     m.run()
     assert (posters / "Dune (2021).jpg").read_bytes() == b"new poster"
+
+
+def test_a_moved_poster_renamed_onto_a_picked_path_keeps_its_own_file(
+    tmp_path, monkeypatch
+):
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
+
+    m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    m.config.action_type = "move"
+    two = _dune_also_in(tmp_path, "radarr2", folder="Dune Part One (2021)")
+    m.config.instances = ["radarr1", "radarr2"]
+    m.run()
+    _apply_dune_pick(tmp_path, content=b"my pick")
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query(
+            "UPDATE media_cache SET folder=? WHERE id=?", ("Dune (2021)", two)
+        )
+    m.run()
+    assert {p.name: p.read_bytes() for p in posters.iterdir()} == {
+        "Dune (2021).jpg": b"my pick",
+        "Dune Part One (2021).jpg": b"poster",
+    }
 
 
 @pytest.mark.parametrize("action_type", ["copy", "hardlink", "symlink"])

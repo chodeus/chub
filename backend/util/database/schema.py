@@ -303,6 +303,9 @@ class SchemaManager:
                 "CREATE INDEX IF NOT EXISTS media_cache_runtime_idx ON media_cache (runtime)",
                 "CREATE INDEX IF NOT EXISTS media_cache_language_idx ON media_cache (language)",
                 "CREATE INDEX IF NOT EXISTS media_cache_monitored_idx ON media_cache (monitored)",
+                # records_pick and records_placed_path look a staged path up
+                "CREATE INDEX IF NOT EXISTS media_cache_renamed_file_idx"
+                " ON media_cache (renamed_file)",
             ],
         )
         self._add_table(media_cache)
@@ -349,6 +352,10 @@ class SchemaManager:
                 ColumnDefinition("source_file_hash", "TEXT"),
             ],
             constraints=["UNIQUE (title, library_name, instance_name)"],
+            indexes=[
+                "CREATE INDEX IF NOT EXISTS collections_cache_renamed_file_idx"
+                " ON collections_cache (renamed_file)",
+            ],
         )
         self._add_table(collections_cache)
 
@@ -523,6 +530,8 @@ class SchemaManager:
             indexes=[
                 "CREATE INDEX IF NOT EXISTS maa_target_idx ON media_asset_matches (target_kind, target_id)",
                 "CREATE INDEX IF NOT EXISTS maa_type_idx ON media_asset_matches (image_type)",
+                "CREATE INDEX IF NOT EXISTS maa_applied_path_idx"
+                " ON media_asset_matches (applied_path)",
             ],
         )
         self._add_table(media_asset_matches)

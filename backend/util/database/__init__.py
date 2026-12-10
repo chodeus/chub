@@ -44,6 +44,24 @@ _LIVE_ASSET_ROW = (
     " AND m.target_id IN (SELECT id FROM collections_cache)))"
 )
 
+# records_pick's lookups, by table attribute; each column is indexed (schema.py)
+_PICK_LOOKUPS = (
+    (
+        "media",
+        "SELECT 1 FROM media_cache WHERE renamed_file=? AND user_confirmed=1 LIMIT 1",
+    ),
+    (
+        "collection",
+        "SELECT 1 FROM collections_cache"
+        " WHERE renamed_file=? AND user_confirmed=1 LIMIT 1",
+    ),
+    (
+        "media_asset_matches",
+        "SELECT 1 FROM media_asset_matches m WHERE m.applied_path=?"
+        f" AND m.user_confirmed=1 AND {_LIVE_ASSET_ROW} LIMIT 1",
+    ),
+)
+
 
 class ChubDB:
     """
@@ -432,25 +450,10 @@ class ChubDB:
         """True when a live poster or asset pick records ``path``, or on a DB error."""
         try:
             self._ensure_initialized()
-            assets = (
-                "SELECT 1 FROM media_asset_matches m WHERE m.applied_path=?"
-                f" AND m.user_confirmed=1 AND {_LIVE_ASSET_ROW} LIMIT 1"
+            return any(
+                getattr(self, table).execute_query(sql, (path,), fetch_one=True)
+                for table, sql in _PICK_LOOKUPS
             )
-            checks = (
-                (
-                    self.media,
-                    "SELECT 1 FROM media_cache"
-                    " WHERE renamed_file=? AND user_confirmed=1 LIMIT 1",
-                ),
-                (
-                    self.collection,
-                    "SELECT 1 FROM collections_cache"
-                    " WHERE renamed_file=? AND user_confirmed=1 LIMIT 1",
-                ),
-                (self.media_asset_matches, assets),
-            )
-            rows = (t.execute_query(sql, (path,), fetch_one=True) for t, sql in checks)
-            return any(rows)
         except sqlite3.Error as e:
             self.logger.get_adapter("DATABASE").warning(
                 f"Treating {path} as picked: could not check whether it was picked: {e}"
