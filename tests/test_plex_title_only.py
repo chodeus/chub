@@ -16,10 +16,8 @@ from tests.conftest import StubLogger
 class _Item:
     labels = locations = media = ()
 
-    def __init__(self, key, title, year, guid=None, guids=(), seasons=(), paths=()):
+    def __init__(self, key, title, year, guid=None, guids=(), seasons=()):
         self.ratingKey, self.title, self.year, self.guid = key, title, year, guid
-        self.locations = list(paths)
-        self.media = [SimpleNamespace(parts=[SimpleNamespace(file=p)]) for p in paths]
         self.guids = [SimpleNamespace(id=g) for g in guids]
         self._seasons = [SimpleNamespace(ratingKey=k, index=i) for k, i in seasons]
 
@@ -99,8 +97,8 @@ def test_two_items_with_one_title_and_year_count_as_two(
     tmp_path, stub_logger, kind, ids, seasons
 ):
     twins = [
-        _Item(1, "Twin", 2020, guid="local://1", seasons=seasons, paths=["/a/Twin"]),
-        _Item(2, "Twin", 2020, guid="local://2", seasons=seasons, paths=["/b/Twin"]),
+        _Item(1, "Twin", 2020, guid="local://1", seasons=seasons),
+        _Item(2, "Twin", 2020, guid="local://2", seasons=seasons),
     ]
 
     warnings = _sync_warnings(tmp_path, stub_logger, kind, "Library", twins)
@@ -113,6 +111,7 @@ def test_two_items_with_one_title_and_year_count_as_two(
 
 def _row(title, asset_type="movie", guids=None):
     return {
+        "plex_id": f"id-{title}",
         "title": title,
         "year": "2001",
         "asset_type": asset_type,

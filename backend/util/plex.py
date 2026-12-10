@@ -4,7 +4,7 @@ import re
 import sys
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import plexapi
 import plexapi.utils as plexutils
@@ -80,12 +80,6 @@ def apply_plex_identity(logger: Any = None) -> str:
     if logger:
         logger.debug(f"Pinned Plex client identity ({identifier})")
     return identifier
-
-
-def _fail_if_nothing_read(errors: list, listed: int, library_name: str) -> None:
-    """Raise when every listed item failed: an empty result would clear the cache."""
-    if errors and len(errors) == listed:
-        raise RuntimeError(f"no item in '{library_name}' could be read: {errors[0]}")
 
 
 def connect_plex_with_retry(
@@ -303,16 +297,13 @@ class PlexClient:
         library_name: str,
         logger: Any,
         instance_name: str,
-    ) -> list:
-        """
-        Indexes and caches a single Plex library for a Plex instance.
-        Returns a list of dicts ready for DB upsert, matching the latest schema.
-        """
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """One library's rows for the cache, and how many items could not be read."""
         section = self.plex.library.section(library_name)
         typ = section.type
         all_entries = self.fetch_all_plex_media_with_paging(logger, section)
         items = []
-        errors = []
+        unread = 0
 
         with progress(
             all_entries,
@@ -410,6 +401,8 @@ class PlexClient:
                                         for label in getattr(item, "labels", [])
                                     ],
                                     "file_paths": show_paths,
+                                    # Not stored: the title-only count folds seasons in.
+                                    "series_plex_id": str(item.ratingKey),
                                 }
                             )
                     elif typ == "artist":
@@ -469,13 +462,12 @@ class PlexClient:
                                 }
                             )
                 except Exception as e:
-                    errors.append(e)
+                    unread += 1
                     logger.error(
                         f"Error processing item '{getattr(item, 'title', '')}': {e}"
                     )
 
-        _fail_if_nothing_read(errors, len(all_entries), library_name)
-        return items
+        return items, unread
 
     def fetch_all_plex_media_with_paging(self, logger, section):
         all_entries = []

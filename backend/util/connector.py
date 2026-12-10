@@ -711,21 +711,26 @@ class Connector:
                 # Sync each library
                 for library_name in target_libraries:
                     try:
-                        fresh_media = client.get_all_plex_media(
+                        fresh_media, unread = client.get_all_plex_media(
                             library_name=library_name,
                             logger=logger,
                             instance_name=instance_config.name,
                         )
-
+                        where = f"Plex '{instance_config.name}' '{library_name}'"
                         # Even empty: a library emptied in Plex leaves the cache
                         self.db.plex.sync_for_library(
                             instance_name=instance_config.name,
                             library_name=library_name,
                             fresh_media=fresh_media,
                             logger=logger,
+                            prune=not unread,
                         )
+                        if unread:
+                            logger.warning(
+                                f"{where}: {unread} item(s) could not be read, "
+                                "so no cached row was removed"
+                            )
                         total_items += len(fresh_media)
-                        where = f"Plex '{instance_config.name}' '{library_name}'"
                         warn_title_only(fresh_media, where, logger)
 
                     except Exception as e:

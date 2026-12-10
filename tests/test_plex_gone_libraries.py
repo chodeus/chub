@@ -121,18 +121,21 @@ class _Unreadable(_Movie):
         raise ConnectionError("Plex went away")
 
 
-_FAILED = "Failed to sync library 'Movies': no item in 'Movies' could be read: "
+_KEPT = (
+    "Plex 'plex1' 'Movies': {} item(s) could not be read, so no cached row was removed"
+)
 
 
 @pytest.mark.parametrize(
     "items, titles, warnings",
     [
-        ([_Unreadable(), _Unreadable()], ["Alien"], [_FAILED + "Plex went away"]),
-        ([_Movie(), _Unreadable()], ["Heat"], []),
+        ([_Unreadable(), _Unreadable()], ["Alien"], [_KEPT.format(2)]),
+        ([_Movie(), _Unreadable()], ["Alien", "Heat"], [_KEPT.format(1)]),
+        ([_Movie()], ["Heat"], []),
     ],
-    ids=["every-item-failed", "one-item-failed"],
+    ids=["every-item-failed", "one-item-failed", "none-failed"],
 )
-def test_a_sync_keeps_a_librarys_cache_only_when_no_item_could_be_read(
+def test_a_sync_removes_cached_rows_only_when_every_item_was_read(
     db, items, titles, warnings
 ):
     db.plex.execute_query(
@@ -146,7 +149,7 @@ def test_a_sync_keeps_a_librarys_cache_only_when_no_item_could_be_read(
 
     rows = db.plex.get_by_instance_and_library("plex1", "Movies") or []
     assert result.success
-    assert [r["title"] for r in rows] == titles
+    assert sorted(r["title"] for r in rows) == titles
     assert log.messages["warning"] == warnings
 
 

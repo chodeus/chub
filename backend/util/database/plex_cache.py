@@ -294,11 +294,9 @@ class PlexCache(DatabaseBase):
         library_name: str,
         fresh_media: list,
         logger: Optional[Any] = None,
+        prune: bool = True,
     ) -> None:
-        """
-        Sync the plex_media_cache table for a specific instance and library
-        to match fresh_media. Deletes stale, adds/updates changed.
-        """
+        """Upsert ``fresh_media`` into one library's rows; ``prune`` drops the rest."""
         db_rows = (
             self.execute_query(
                 "SELECT * FROM plex_media_cache WHERE instance_name=? AND library_name=?",
@@ -327,7 +325,7 @@ class PlexCache(DatabaseBase):
                     )
 
         # Remove items that are no longer present
-        keys_to_remove = set(db_map.keys()) - set(fresh_map.keys())
+        keys_to_remove = set(db_map) - set(fresh_map) if prune else set()
         self._write_in_chunks((self._DELETE_SQL, key) for key in keys_to_remove)
         if logger:
             for key in keys_to_remove:

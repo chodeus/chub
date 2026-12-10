@@ -84,9 +84,8 @@ def _title_only(row: Dict) -> bool:
     return not any(guids.get(key) for key in keys)
 
 
-def _item_key(row: Dict) -> tuple:
-    # A season carries its series' title, year and folders, so it counts with it.
-    return (row.get("title"), row.get("year"), tuple(row.get("file_paths") or ()))
+def _item_key(row: Dict) -> Any:
+    return row.get("series_plex_id") or row.get("plex_id")
 
 
 def _label(row: Dict) -> str:
