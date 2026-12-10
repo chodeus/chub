@@ -174,13 +174,7 @@ class BorderReplacerr(ChubModule):
         return re.sub(r"[^a-z0-9]", "", cleaned) or None
 
     def _resolve_border_paths(self, holiday_name: str, names: List[str]) -> List[str]:
-        """Resolve user-supplied border names to absolute file paths.
-
-        For each name, check /config/borders/<holiday>/<name>.png first
-        (user customs), then assets/borders/<holiday>/<name>.png
-        (bundled). Drop unresolvable entries with a warning so the rest
-        still work.
-        """
+        """Paths of ``names`` in config/borders, else the bundled set; misses warn."""
         folder = self._holiday_folder(holiday_name)
         if not folder or not names:
             return []
