@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail
-import backend.util.connector as connector_mod
 from backend.util.connector import ConnectionManager, Connector, InstanceConfig
 from backend.util.database import ChubDB
 from backend.util.plex import PlexClient
@@ -184,7 +183,7 @@ def test_only_a_library_read_in_full_counts_as_refreshed(
     def plex_client(_manager, _config):
         yield client
 
-    monkeypatch.setattr(connector_mod, "load_config", _config)
+    monkeypatch.setattr("backend.util.connector.load_config", _config)
     monkeypatch.setattr(ConnectionManager, "get_plex_client", plex_client)
     monkeypatch.setattr(ConnectionManager, "close_all_connections", lambda _m: None)
 
