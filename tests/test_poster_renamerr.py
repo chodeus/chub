@@ -2309,8 +2309,6 @@ def _real_poster(tmp_path):
 
 def _job_phases(jobs, jid):
     """The Jobs page timeline for `jid`: (name, status) pairs."""
-    import json
-
     row = jobs.worker.execute_query(
         "SELECT phases FROM jobs WHERE id=?", (jid,), fetch_one=True
     )
@@ -2319,7 +2317,6 @@ def _job_phases(jobs, jid):
 
 def _stored_sizes(db_path):
     """The low-resolution report's rows and the size table's files."""
-    from backend.util.database import ChubDB
     from tests.conftest import StubLogger
 
     with ChubDB(StubLogger(), db_path=db_path) as db:
