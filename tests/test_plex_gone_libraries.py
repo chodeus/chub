@@ -17,7 +17,8 @@ class _Movie:
     year = 1995
     ratingKey = 7
     guid = None
-    guids = media = labels = ()
+    guids = (SimpleNamespace(id="tmdb://949"),)  # an id, so no title-only warning
+    media = labels = ()
 
 
 @pytest.fixture
