@@ -82,6 +82,12 @@ def apply_plex_identity(logger: Any = None) -> str:
     return identifier
 
 
+def _fail_if_nothing_read(errors: list, listed: int, library_name: str) -> None:
+    """Raise when every listed item failed: an empty result would clear the cache."""
+    if errors and len(errors) == listed:
+        raise RuntimeError(f"no item in '{library_name}' could be read: {errors[0]}")
+
+
 def connect_plex_with_retry(
     url: str,
     token: str,
@@ -306,6 +312,7 @@ class PlexClient:
         typ = section.type
         all_entries = self.fetch_all_plex_media_with_paging(logger, section)
         items = []
+        errors = []
 
         with progress(
             all_entries,
@@ -462,10 +469,12 @@ class PlexClient:
                                 }
                             )
                 except Exception as e:
+                    errors.append(e)
                     logger.error(
                         f"Error processing item '{getattr(item, 'title', '')}': {e}"
                     )
 
+        _fail_if_nothing_read(errors, len(all_entries), library_name)
         return items
 
     def fetch_all_plex_media_with_paging(self, logger, section):

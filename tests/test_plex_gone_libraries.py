@@ -115,6 +115,41 @@ def test_a_library_plex_lists_empty_leaves_the_media_cache(db):
     assert _libraries(db, "plex1")[0] == ["Old Movies"]  # not opted in: not synced
 
 
+class _Unreadable(_Movie):
+    @property
+    def ratingKey(self):
+        raise ConnectionError("Plex went away")
+
+
+_FAILED = "Failed to sync library 'Movies': no item in 'Movies' could be read: "
+
+
+@pytest.mark.parametrize(
+    "items, titles, warnings",
+    [
+        ([_Unreadable(), _Unreadable()], ["Alien"], [_FAILED + "Plex went away"]),
+        ([_Movie(), _Unreadable()], ["Heat"], []),
+    ],
+    ids=["every-item-failed", "one-item-failed"],
+)
+def test_a_sync_keeps_a_librarys_cache_only_when_no_item_could_be_read(
+    db, items, titles, warnings
+):
+    db.plex.execute_query(
+        "INSERT INTO plex_media_cache (plex_id, instance_name, library_name, title) "
+        "VALUES ('8', 'plex1', 'Movies', 'Alien')"
+    )
+    log = StubLogger()
+
+    connector = _connector(db, ["Movies", "Old Movies"], items=items)
+    result = connector._sync_single_plex_instance(_PLEX1, log)
+
+    rows = db.plex.get_by_instance_and_library("plex1", "Movies") or []
+    assert result.success
+    assert [r["title"] for r in rows] == titles
+    assert log.messages["warning"] == warnings
+
+
 def test_a_library_renamed_only_in_case_leaves_no_stale_twin(db):
     db.plex.execute_query(
         "INSERT INTO plex_media_cache (plex_id, instance_name, library_name, title) "

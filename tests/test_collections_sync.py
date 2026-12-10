@@ -58,12 +58,14 @@ def _sync(db, titles):
 
 def test_a_librarys_last_deleted_collection_leaves_the_cache(db):
     _sync(db, ["Marvel", "Pixar"])
-    assert _sync(db, []) == (True, [], [])
+    outcome = _sync(db, [])
+    assert outcome == (True, [], [])
 
 
 def test_a_library_plex_no_longer_finds_keeps_its_cached_collections(db):
     _sync(db, ["Marvel", "Pixar"])
-    assert _sync(db, None) == (True, ["Marvel", "Pixar"], [])
+    outcome = _sync(db, None)
+    assert outcome == (True, ["Marvel", "Pixar"], [])
 
 
 @pytest.mark.parametrize("poster", ["Star Wars Collection", "Star Wars"])

@@ -84,6 +84,11 @@ def _title_only(row: Dict) -> bool:
     return not any(guids.get(key) for key in keys)
 
 
+def _item_key(row: Dict) -> tuple:
+    # A season carries its series' title, year and folders, so it counts with it.
+    return (row.get("title"), row.get("year"), tuple(row.get("file_paths") or ()))
+
+
 def _label(row: Dict) -> str:
     year = row.get("year")
     return f"{row.get('title')} ({year})" if year else str(row.get("title"))
@@ -95,7 +100,7 @@ def warn_title_only(rows: List[Dict], where: str, logger: Any) -> None:
     if not found or not logger:
         return
     ids = "/".join(_ID_NAMES[key] for key in _ID_KEYS[found[0]["asset_type"]])
-    names = list(dict.fromkeys(map(_label, found)))  # seasons share their series' name
+    names = list({_item_key(row): _label(row) for row in found}.values())
     more = len(names) - IDLESS_NAMED
     logger.warning(
         f"{where}: {len(names)} item(s) have no {ids} id, so posters reach them "

@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import pytest
+
 from backend.util.config import ChubConfig, InstanceDetail
 from backend.util.connector import Connector, InstanceConfig
 from backend.util.database import ChubDB
@@ -14,8 +16,10 @@ from tests.conftest import StubLogger
 class _Item:
     labels = locations = media = ()
 
-    def __init__(self, key, title, year, guid=None, guids=(), seasons=()):
+    def __init__(self, key, title, year, guid=None, guids=(), seasons=(), paths=()):
         self.ratingKey, self.title, self.year, self.guid = key, title, year, guid
+        self.locations = list(paths)
+        self.media = [SimpleNamespace(parts=[SimpleNamespace(file=p)]) for p in paths]
         self.guids = [SimpleNamespace(id=g) for g in guids]
         self._seasons = [SimpleNamespace(ratingKey=k, index=i) for k, i in seasons]
 
@@ -50,7 +54,8 @@ def _sync_warnings(tmp_path, stub_logger, kind, library, items):
         connector.db, connector.config = db, cfg
         connector.connection_manager = SimpleNamespace(get_plex_client=plex_client)
         instance = InstanceConfig(name="plex1", type="plex", url="u", api_key="k")
-        assert connector._sync_single_plex_instance(instance, log).success
+        result = connector._sync_single_plex_instance(instance, log)
+    assert result.success
     return log.messages["warning"]
 
 
@@ -82,6 +87,27 @@ def test_a_sync_names_each_series_with_no_id_once(tmp_path, stub_logger):
     assert warnings == [
         "Plex 'plex1' 'TV': 1 item(s) have no TVDB/TMDB/IMDb id, so posters reach "
         "them by title only: Home Movies (2019)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind, ids, seasons",
+    [("movie", "TMDB/IMDb", ()), ("show", "TVDB/TMDB/IMDb", [(9, 1), (8, None)])],
+    ids=["films", "series"],
+)
+def test_two_items_with_one_title_and_year_count_as_two(
+    tmp_path, stub_logger, kind, ids, seasons
+):
+    twins = [
+        _Item(1, "Twin", 2020, guid="local://1", seasons=seasons, paths=["/a/Twin"]),
+        _Item(2, "Twin", 2020, guid="local://2", seasons=seasons, paths=["/b/Twin"]),
+    ]
+
+    warnings = _sync_warnings(tmp_path, stub_logger, kind, "Library", twins)
+
+    assert warnings == [
+        f"Plex 'plex1' 'Library': 2 item(s) have no {ids} id, so posters reach "
+        "them by title only: Twin (2020); Twin (2020)"
     ]
 
 
