@@ -4,13 +4,7 @@ import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
 import { copyText } from '../../utils/clipboard.js';
 import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
-import {
-    IconButton,
-    LoadingButton,
-    PageHeader,
-    SegmentedControl,
-    StatCard,
-} from '../../components/ui/index.js';
+import { IconButton, PageHeader, SegmentedControl, StatCard } from '../../components/ui/index.js';
 import { BarList, StatGrid } from '../../components/statistics/index.js';
 import Spinner from '../../components/ui/Spinner.jsx';
 
@@ -263,7 +257,7 @@ const PosterStatsPage = () => {
     // matches what most poster-source guidance considers the minimum for
     // a 16:9 / 2:3 display without obvious blurring.
     const [lowResThreshold, setLowResThreshold] = useState(1000);
-    const { data: lowResData, refresh: refreshLowRes } = useApiData({
+    const { data: lowResData } = useApiData({
         apiFunction: useCallback(
             () => postersAPI.fetchLowResolutionPosters(lowResThreshold, 100),
             [lowResThreshold]
@@ -272,19 +266,6 @@ const PosterStatsPage = () => {
         dependencies: [lowResThreshold],
     });
     const lowResPosters = useMemo(() => lowResData?.data?.items || [], [lowResData]);
-    const [isBackfilling, setIsBackfilling] = useState(false);
-    const handleBackfillDimensions = useCallback(async () => {
-        setIsBackfilling(true);
-        try {
-            await postersAPI.backfillPosterDimensions();
-            toast.success('Dimension backfill triggered');
-            refreshLowRes();
-        } catch {
-            toast.error('Backfill failed');
-        } finally {
-            setIsBackfilling(false);
-        }
-    }, [toast, refreshLowRes]);
 
     const stats = useMemo(() => statsData?.data || {}, [statsData]);
     // Always land on an ARRAY: the detail endpoints can return a bare object
@@ -602,19 +583,11 @@ const PosterStatsPage = () => {
                         />
                         px wide
                     </label>
-                    <LoadingButton
-                        variant="ghost"
-                        icon="auto_fix_high"
-                        loading={isBackfilling}
-                        onClick={handleBackfillDimensions}
-                    >
-                        Backfill dimensions
-                    </LoadingButton>
                 </div>
                 {lowResPosters.length === 0 ? (
                     <p className="text-sm text-fg-muted">
-                        None found at this threshold. Run &ldquo;Backfill dimensions&rdquo; if you
-                        haven&apos;t already — rows without recorded width are excluded.
+                        None found at this threshold. Each full Poster Renamerr run reads the sizes
+                        of new or changed posters.
                     </p>
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">

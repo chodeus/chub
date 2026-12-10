@@ -147,8 +147,10 @@ class PosterCache(DatabaseBase):
                  musicbrainz_id, parent_musicbrainz_id, parent_title,
                  parent_normalized_title,
                  season_number, folder, file, style,
-                 created_at, priority, image_type, search_only)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, priority, image_type, search_only, width, height)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                (SELECT width FROM poster_dimensions WHERE file = ?),
+                (SELECT height FROM poster_dimensions WHERE file = ?))
             ON CONFLICT(title, year, tmdb_id, tvdb_id, imdb_id, season_number, file)
             DO UPDATE SET
                 asset_type=excluded.asset_type,
@@ -221,6 +223,8 @@ class PosterCache(DatabaseBase):
             priority,
             image_type,
             search_only,
+            record["file"],
+            record["file"],
         )
 
     def upsert(self, record: dict) -> None:
@@ -266,13 +270,6 @@ class PosterCache(DatabaseBase):
         )
         return row is not None
 
-    def record_dimensions(self, poster_id: int, width: int, height: int) -> None:
-        """Persist width/height for a poster row (populated lazily by the API)."""
-        self.execute_query(
-            "UPDATE poster_cache SET width=?, height=? WHERE id=?",
-            (int(width), int(height), int(poster_id)),
-        )
-
     def record_optimized_file(self, poster_id: int, file_path: str) -> None:
         """Point a poster row at its rewritten file; `file` is stored absolute."""
         # UPDATE by id, not upsert: `file` is in the UNIQUE key, so a changed
@@ -286,18 +283,51 @@ class PosterCache(DatabaseBase):
                 f"poster_cache id={poster_id} not updated (rowcount={rows})"
             )
 
-    def find_missing_dimensions(self, limit: int = 200) -> list:
-        """Return up to `limit` rows whose width/height are still unrecorded."""
-        # id-ordered so an incremental backfill walks the table in a stable
-        # order instead of re-drawing an arbitrary batch each call.
-        return (
+    def dimension_keys(self) -> dict:
+        """Map each poster file to its stored (file_size, file_mtime), or Nones."""
+        it_sql, it_params = self._image_type_clause("poster")
+        rows = (
             self.execute_query(
-                "SELECT id, file FROM poster_cache "
-                "WHERE width IS NULL OR height IS NULL ORDER BY id ASC LIMIT ?",
-                (int(limit),),
+                "SELECT DISTINCT p.file, d.file_size, d.file_mtime FROM poster_cache p "
+                "LEFT JOIN poster_dimensions d ON d.file = p.file "
+                "WHERE p.file IS NOT NULL" + it_sql,
+                tuple(it_params),
                 fetch_all=True,
             )
             or []
+        )
+        return {r["file"]: (r["file_size"], r["file_mtime"]) for r in rows}
+
+    def save_dimensions(self, rows: list) -> None:
+        """Store (file, size, mtime, width, height) rows; no width = unreadable."""
+        sql = (
+            "INSERT OR REPLACE INTO poster_dimensions "
+            "(file, file_size, file_mtime, width, height) VALUES (?, ?, ?, ?, ?)"
+        )
+        if rows:
+            self.execute_transaction([(sql, tuple(row)) for row in rows])
+
+    def apply_dimensions(self) -> int:
+        """Copy stored sizes onto poster_cache rows that differ; returns the count."""
+        return int(
+            self.execute_query(
+                "UPDATE poster_cache SET width = d.width, height = d.height "
+                "FROM poster_dimensions d WHERE d.file = poster_cache.file "
+                "AND (poster_cache.width IS NOT d.width "
+                "OR poster_cache.height IS NOT d.height)"
+            )
+            or 0
+        )
+
+    def prune_dimensions(self) -> int:
+        """Drop stored sizes of files gone from poster_cache; returns rows deleted."""
+        # NOT IN over a NULL matches nothing, so NULL files stay out of the list.
+        return int(
+            self.execute_query(
+                "DELETE FROM poster_dimensions WHERE file NOT IN "
+                "(SELECT file FROM poster_cache WHERE file IS NOT NULL)"
+            )
+            or 0
         )
 
     def find_low_resolution(
@@ -306,10 +336,7 @@ class PosterCache(DatabaseBase):
         limit: int = 200,
         image_type: Optional[str] = "poster",
     ) -> list:
-        """
-        Return posters whose stored width falls below `min_width`. Rows
-        with no recorded width are excluded — use record_dimensions first.
-        """
+        """Return posters narrower than `min_width`; rows with no size are left out."""
         it_sql, it_params = self._image_type_clause(image_type)
         rows = (
             self.execute_query(

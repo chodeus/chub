@@ -427,9 +427,8 @@ class SchemaManager:
                 # name (e.g. "CL2K Solen" -> "CL2K"). NULL if the source dir
                 # didn't match any configured gdrive entry.
                 ColumnDefinition("style", "TEXT"),
-                # Backfilled lazily (on first read) by the posters API —
-                # populated via PIL.Image.open so there's no extra
-                # scan-all-posters migration step.
+                # Copied from poster_dimensions when the row is written; see
+                # backend/util/poster_dimensions.py.
                 ColumnDefinition("width", "INTEGER"),
                 ColumnDefinition("height", "INTEGER"),
                 ColumnDefinition("created_at", "TEXT"),
@@ -472,6 +471,20 @@ class SchemaManager:
             ],
         )
         self._add_table(poster_cache)
+
+        # Keyed by file so poster_cache.clear() and the per-folder rewrites keep
+        # sizes; (file_size, file_mtime) says when a header must be read again.
+        poster_dimensions = TableDefinition(
+            name="poster_dimensions",
+            columns=[
+                ColumnDefinition("file", "TEXT", primary_key=True, nullable=False),
+                ColumnDefinition("file_size", "INTEGER"),
+                ColumnDefinition("file_mtime", "INTEGER"),
+                ColumnDefinition("width", "INTEGER"),
+                ColumnDefinition("height", "INTEGER"),
+            ],
+        )
+        self._add_table(poster_dimensions)
 
         # Per-(media, image_type) asset match/apply provenance. Kept separate
         # from media_cache.matched_poster_file (which is the poster's single-file
