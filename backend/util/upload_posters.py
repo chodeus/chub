@@ -1045,21 +1045,32 @@ class PosterUploader:
             for lib in libs
         ]
 
+    @staticmethod
+    def _library_types(
+        plex_client: PlexClient,
+    ) -> Tuple[Dict[str, Optional[str]], bool]:
+        """Each library's Plex type, and whether every read worked."""
+        try:
+            names = plex_client.get_libraries()
+        except Exception:
+            return {}, False
+        types: Dict[str, Optional[str]] = {}
+        for name in names:
+            try:
+                types[name] = plex_client.section_type(name)
+            except Exception:
+                types[name] = None
+        return types, None not in types.values()
+
     def _live_libraries_of_types(
         self, plex_client: PlexClient, cache_key: str, plex_types: Tuple[str, ...]
     ) -> List[str]:
-        """Instance library names whose Plex section type is in ``plex_types``.
-        The (library → type) map is fetched live once per instance and reused for
-        the rest of the run."""
+        """Instance libraries of ``plex_types``; the map is kept once all reads work."""
         type_map = self._live_lib_types.get(cache_key)
         if type_map is None:
-            type_map = {}
-            for name in plex_client.get_libraries() or []:
-                try:
-                    type_map[name] = plex_client.section_type(name)
-                except Exception:
-                    type_map[name] = None
-            self._live_lib_types[cache_key] = type_map
+            type_map, complete = self._library_types(plex_client)
+            if complete:  # a failed read is retried by the next asset
+                self._live_lib_types[cache_key] = type_map
         return [name for name, typ in type_map.items() if typ in plex_types]
 
     def _owed_targets(

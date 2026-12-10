@@ -2,8 +2,11 @@
 
 import hashlib
 import json
+from types import SimpleNamespace
 
+import pytest
 
+from backend.util.plex import PlexClient
 from backend.util.upload_posters import PosterUploader
 
 
@@ -1175,3 +1178,31 @@ def test_a_music_sidecar_from_a_bordered_poster_gets_a_new_files_mode(tmp_path, 
         "album", str(staged), {"file_paths": [str(album)], "title": "A"}, False
     )
     assert oct(stat.S_IMODE(os.stat(album / "cover.jpg").st_mode)) == oct(0o644)
+
+
+@pytest.mark.parametrize("fails", ["sections", "section"], ids=["listing", "type"])
+def test_a_failed_library_read_is_retried_by_the_next_asset(fails):
+    movies = SimpleNamespace(title="Movies", type="movie")
+    calls = {"sections": 0, "section": 0}
+
+    def read(kind, value):
+        calls[kind] += 1
+        if kind == fails and calls[kind] == 1:
+            raise RuntimeError("timed out")
+        return value
+
+    client = object.__new__(PlexClient)
+    client.logger = SimpleNamespace(error=lambda *a: None, debug=lambda *a: None)
+    client.plex = SimpleNamespace(
+        library=SimpleNamespace(
+            sections=lambda: read("sections", [movies]),
+            section=lambda name: read("section", {"Movies": movies}[name]),
+        )
+    )
+    uploader = object.__new__(PosterUploader)
+    uploader._live_lib_types = {}
+
+    first = uploader._live_libraries_of_types(client, "plex:main", ("movie",))
+    second = uploader._live_libraries_of_types(client, "plex:main", ("movie",))
+
+    assert (first, second) == ([], ["Movies"])

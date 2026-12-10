@@ -59,7 +59,7 @@ _PLEX_CATALOG_TTL = 300.0
 # cross-references (upgradinatorr/labelarr/nestarr/renameinatorr/… instance
 # pointers) in sync when an instance is renamed.
 _REF_STR_FIELDS = {"instance", "app_instance", "arr_instance"}
-_REF_LIST_FIELDS = {"instances"}
+_REF_LIST_FIELDS = {"instances", "orphan_instances"}
 
 
 def _rename_config_instance_refs(config: ChubConfig, old: str, new: str) -> int:

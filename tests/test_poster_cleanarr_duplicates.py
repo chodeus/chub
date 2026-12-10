@@ -780,6 +780,7 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
     m.full_config = ChubConfig()
     live = ChubConfig()
     live.instances.sonarr["sonarr"] = InstanceDetail(url="http://sonarr:8989", api="key")
+    live.instances.plex["plex"] = InstanceDetail(url="http://plex:32400", api="token")
     monkeypatch.setattr("backend.util.config.load_config", lambda: live)
     m.config = SimpleNamespace(
         local_db=True,
@@ -788,7 +789,7 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
         stale_duplicates_enabled=True,
         stale_duplicates_mode="report",
         asset_dirs=[str(tmp_path)],
-        instances=[],
+        instances=["plex"],
         orphan_instances=["sonarr"],
         include_collections=True,
         orphan_ignore_titles=[],

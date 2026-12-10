@@ -657,6 +657,23 @@ describe('Poster Cleanarr — stale and orphan lists stay current', () => {
         expect(screen.getByText(ORPHAN.path)).toBeInTheDocument();
     });
 
+    it('a rescan that could not check the orphans keeps them and says why', async () => {
+        const user = userEvent.setup();
+        const why = 'Include Collections is on, but no Plex instance is selected';
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        mockPostersAPI.scanKometaAssets
+            .mockResolvedValueOnce({ data: { stale: [], orphans: [ORPHAN] } })
+            .mockResolvedValue({ data: { stale: [STALE], orphans: null, orphan_error: why } });
+        render(<PosterCleanarrPage />);
+        expect(await screen.findByText(ORPHAN.path)).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Run scan' }));
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith(why));
+        expect(screen.getByText(ORPHAN.path)).toBeInTheDocument();
+        expect(screen.getByText(/1 stale duplicate/)).toBeInTheDocument();
+    });
+
     it('refreshes the lists even when the log is hidden before the job ends', async () => {
         const user = userEvent.setup();
         let jobDone = false;

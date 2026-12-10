@@ -1541,9 +1541,10 @@ const CORE_SETTINGS_SCHEMA = [
                 instance_types: ['plex'],
                 valueFormat: 'string',
                 section: 'plex_conn',
-                description: 'Server whose metadata is scanned for bloat.',
+                description:
+                    'Scanned for bloat (the first one); supplies the collections Include Collections keeps.',
                 helpText:
-                    'Plex instance(s) whose metadata directory is scanned for bloat images. The bloat pass uses the first Plex instance selected here. In-use artwork is protected server-wide; to skip a specific library use Exclude Libraries in the Bloat pass.',
+                    'Plex instance(s) whose metadata directory is scanned for bloat images. The bloat pass uses the first Plex instance selected here. In-use artwork is protected server-wide; to skip a specific library use Exclude Libraries in the Bloat pass. With Include Collections on, the orphan pass also keeps the collection posters of every instance selected here.',
             },
             {
                 key: 'excluded_libraries',
@@ -1670,7 +1671,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'orphan',
                 description: 'Treat Plex collection titles as legitimate.',
                 helpText:
-                    "Treat Plex collection titles as part of the comparison set so collection posters aren't flagged as orphans. Default on.",
+                    "Treat Plex collection titles as part of the comparison set so collection posters aren't flagged as orphans. The collections are read from every library of the Plex Instance(s) servers each run; with no Plex instance selected, or when one can't be read, the orphan pass stops with an error. Default on.",
             },
             {
                 key: 'orphan_ignore_titles',

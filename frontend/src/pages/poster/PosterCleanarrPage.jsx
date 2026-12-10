@@ -482,7 +482,9 @@ const PosterCleanarrPage = () => {
                     token.settled = true;
                     if (token.cancelled || !data) return;
                     setStaleItems(data.stale || []);
-                    setOrphans(data.orphans || []);
+                    // null: the orphans could not be checked, so the old list stays
+                    if (data.orphans === null) toast.error(data.orphan_error);
+                    else setOrphans(data.orphans || []);
                 },
                 () => {
                     token.settled = true;

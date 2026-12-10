@@ -162,7 +162,7 @@ def instances_config():
 
 
 class _NoopConnector:
-    """Connector double: every sync succeeds and changes nothing."""
+    """Connector double: every sync succeeds, changes nothing, finds no collections."""
 
     def __init__(self, db=None, logger=None, instance_map=None):
         self.instance_map = instance_map or {}
@@ -185,10 +185,13 @@ class _NoopConnector:
             for name in self.instance_map.get("plex", {})
         ]
 
+    def whole_server_collections(self):
+        return []
+
 
 @pytest.fixture
 def noop_media_resync(monkeypatch):
-    """resync_media succeeds without contacting any app."""
+    """resync_media and plex_collections succeed without contacting any app."""
     monkeypatch.setattr("backend.util.connector.Connector", _NoopConnector)
 
 

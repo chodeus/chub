@@ -1284,9 +1284,10 @@ def _process_kometa_assets_scan_job(
     with ChubDB(logger=logger) as scan_db:
         result = scan_kometa_assets(scan_db, logger, force=True)
     stats = result["stats"]
+    orphans = stats["orphan_count"]
     log.info(
         f"[JOB:{job_id}] Kometa scan complete: {stats['stale_count']} stale, "
-        f"{stats['orphan_count']} orphan"
+        + ("orphans not scanned" if orphans is None else f"{orphans} orphan")
     )
     return {
         "status": 200,
