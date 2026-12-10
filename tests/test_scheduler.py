@@ -158,6 +158,23 @@ def test_check_schedule_range_crosses_new_year(monkeypatch, target, expected):
     assert result is expected
 
 
+@pytest.mark.parametrize(
+    "target, expected",
+    [
+        ((2024, 6, 5, 9, 0), True),
+        ((2024, 6, 10, 23, 59), True),
+        ((2024, 6, 11, 0, 0), False),
+        ((2024, 6, 14, 23, 59), False),
+        ((2024, 6, 15, 0, 0), True),
+    ],
+)
+def test_check_schedule_range_wraps_inside_one_month(monkeypatch, target, expected):
+    monkeypatch.setattr(scheduler, "datetime", FixedNow)
+    monkeypatch.setattr(FixedNow, "target", target)
+    result = check_schedule("x", "range(06/15-06/10)", None)
+    assert result is expected
+
+
 def test_check_schedule_bad_format_returns_false(stub_logger):
     """No parens at all -> falls into ValueError handler."""
     assert check_schedule("x", "garbage", stub_logger) is False

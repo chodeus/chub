@@ -9,9 +9,9 @@ import tempfile
 import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, TypeVar
+from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from PIL import Image, ImageOps
 
@@ -23,7 +23,7 @@ from backend.util.paths import get_config_dir
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.public_error import PublicError
-from backend.util.scheduler import md_range_contains
+from backend.util.scheduler import md_range_window
 from backend.util.writable import (
     WriteRefused,
     destination_refused,
@@ -117,30 +117,15 @@ class BorderReplacerr(ChubModule):
         current_holiday = None
         border_colors = None
         border_paths: List[str] = []
-        for holiday_item in holidays:
-            holiday = holiday_item.name
-            schedule = holiday_item.schedule
+        holiday_item = self._active_holiday(holidays, now)
+        if holiday_item is not None:
+            current_holiday = holiday_item.name
             color_list = getattr(holiday_item, "colors", default_colors)
+            if isinstance(color_list, str):
+                color_list = [color_list]
+            border_colors = [self.convert_to_rgb(c) for c in color_list]
             border_names = getattr(holiday_item, "borders", []) or []
-            if not schedule or not schedule.startswith("range("):
-                continue
-            # A single malformed holiday entry must not abort the whole run /
-            # crash the preview API — skip it with a warning instead.
-            try:
-                active = md_range_contains(schedule[len("range(") : -1], now)
-            except (ValueError, AttributeError) as e:
-                self.logger.warning(
-                    f"Skipping holiday '{holiday}': invalid schedule "
-                    f"{schedule!r} ({e})"
-                )
-                continue
-            if active:
-                if isinstance(color_list, str):
-                    color_list = [color_list]
-                border_colors = [self.convert_to_rgb(c) for c in color_list]
-                border_paths = self._resolve_border_paths(holiday, border_names)
-                current_holiday = holiday
-                break
+            border_paths = self._resolve_border_paths(current_holiday, border_names)
 
         if not border_colors and default_colors:
             border_colors = [self.convert_to_rgb(c) for c in default_colors]
@@ -154,6 +139,27 @@ class BorderReplacerr(ChubModule):
             "reset_all": reset_all,
         }
         return result
+
+    def _active_holiday(self, holidays: Sequence[Any], now: datetime) -> Optional[Any]:
+        """The active holiday with the narrowest window; the first listed on a tie."""
+        best: Optional[Tuple[timedelta, Any]] = None
+        for holiday_item in holidays:
+            schedule = holiday_item.schedule
+            if not schedule or not schedule.startswith("range("):
+                continue
+            # A single malformed holiday entry must not abort the whole run /
+            # crash the preview API — skip it with a warning instead.
+            try:
+                window = md_range_window(schedule[len("range(") : -1], now)
+            except (ValueError, AttributeError) as e:
+                self.logger.warning(
+                    f"Skipping holiday '{holiday_item.name}': invalid schedule "
+                    f"{schedule!r} ({e})"
+                )
+                continue
+            if window is not None and (best is None or window < best[0]):
+                best = (window, holiday_item)
+        return best[1] if best else None
 
     def _holiday_folder(self, holiday_name: str) -> Optional[str]:
         """Map a preset display name to its assets/borders/ subfolder."""

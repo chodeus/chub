@@ -75,19 +75,25 @@ def _safe_md_date(year: int, month: int, day: int) -> datetime:
         raise
 
 
-def md_range_contains(span: str, now: datetime) -> bool:
-    """Whether `now` is in an "MM/DD-MM/DD" span, end day included; end < start crosses New Year."""
+def md_range_window(span: str, now: datetime) -> Optional[timedelta]:
+    """Length of the "MM/DD-MM/DD" span holding `now`, or None; end < start wraps."""
     start, end = span.split("-")
     sm, sd = map(int, start.split("/"))
     em, ed = map(int, end.split("/"))
     start_date = _safe_md_date(now.year, sm, sd)
     end_date = _safe_md_date(now.year, em, ed)
     if end_date < start_date:
-        if now.month < sm:
+        if now < start_date:
             start_date = _safe_md_date(now.year - 1, sm, sd)
         else:
             end_date = _safe_md_date(now.year + 1, em, ed)
-    return start_date <= now < end_date + timedelta(days=1)
+    stop = end_date + timedelta(days=1)  # end day included
+    return stop - start_date if start_date <= now < stop else None
+
+
+def md_range_contains(span: str, now: datetime) -> bool:
+    """Whether `now` is in an "MM/DD-MM/DD" span, end day included."""
+    return md_range_window(span, now) is not None
 
 
 def _normalize_weekday(day: str) -> str:

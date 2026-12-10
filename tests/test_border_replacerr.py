@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 
 import pytest
 from PIL import Image
@@ -17,6 +18,7 @@ from backend.modules.border_replacerr import (
     NoPosterWritten,
     pick_variant,
 )
+from backend.util.config import BorderHoliday
 from backend.util.public_error import failure_text
 
 from tests.conftest import StubLogger
@@ -1699,3 +1701,52 @@ def test_an_excluded_poster_whose_source_goes_mid_copy_is_skipped(
         None,
         [],
     )
+
+
+class _At(datetime):
+    target = (2025, 2, 14, 12, 0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls(*cls.target, tzinfo=tz)
+
+
+_HOLIDAYS = [
+    BorderHoliday(name="Frame", schedule="range(01/01-12/31)", colors=["#010101"]),
+    BorderHoliday(name="Lunar", schedule="range(01/20-02/20)", colors=["#020202"]),
+    BorderHoliday(name="Valentine", schedule="range(02/13-02/15)", colors=["#030303"]),
+    BorderHoliday(name="Hearts", schedule="range(02/13-02/15)", colors=["#040404"]),
+    BorderHoliday(name="Broken", schedule="range(02/30-oops)", colors=["#050505"]),
+    BorderHoliday(name="Christmas", schedule="range(12/01-12/31)", colors=["#060606"]),
+    BorderHoliday(name="New Year", schedule="range(12/31-01/01)", colors=["#070707"]),
+]
+
+
+@pytest.mark.parametrize(
+    "target, active, colour",
+    [
+        ((2025, 2, 14, 12, 0), "Valentine", (3, 3, 3)),  # inside Lunar and Frame
+        ((2025, 2, 1, 12, 0), "Lunar", (2, 2, 2)),
+        ((2025, 7, 1, 12, 0), "Frame", (1, 1, 1)),  # a year-round frame
+        ((2025, 12, 31, 12, 0), "New Year", (7, 7, 7)),  # wraps; Christmas is wider
+        ((2026, 1, 1, 12, 0), "New Year", (7, 7, 7)),
+    ],
+)
+def test_the_narrowest_active_holiday_window_wins(monkeypatch, target, active, colour):
+    from backend.modules import border_replacerr as border_mod
+
+    monkeypatch.setattr(border_mod, "datetime", _At)
+    monkeypatch.setattr(_At, "target", target)
+    br = _make_br()
+    br.config = SimpleNamespace(holidays=_HOLIDAYS, border_colors=["#FFFFFF"])
+    db = SimpleNamespace(
+        holiday=SimpleNamespace(get_status=lambda: {"last_active_holiday": None})
+    )
+
+    status = br.get_holiday_status(db)
+
+    assert (status["active_holiday"], status["border_colors"]) == (active, [colour])
+    assert br.logger.messages["warning"] == [
+        "Skipping holiday 'Broken': invalid schedule 'range(02/30-oops)' "
+        "(invalid literal for int() with base 10: 'oops')"
+    ]

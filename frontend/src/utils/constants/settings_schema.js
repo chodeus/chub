@@ -779,7 +779,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'Holidays',
                 displayType: 'replacerr',
                 description:
-                    "Add the holidays you want themed borders for and set their date windows here. Pick colors and themed border art on the Border Replacerr page — when today falls inside a holiday's window, that holiday's styling is used instead of the defaults.",
+                    "Add the holidays you want themed borders for and set their date windows here. Pick colors and themed border art on the Border Replacerr page — when today falls inside a holiday's window, that holiday's styling is used instead of the defaults. When windows overlap, the shortest one wins.",
                 fields: [
                     {
                         key: 'preset',
