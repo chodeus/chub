@@ -1542,10 +1542,9 @@ def resync_media(
     db: ChubDB,
     logger: Any,
     names: List[str],
-    include_collections: bool = False,
     purpose: str = "this check",
 ) -> bool:
-    """Re-sync media_cache (and Plex collections) for `names` now; False = do not trust the cache."""
+    """Re-sync media_cache for the ARR names in `names`; False = do not trust it."""
     from backend.util.config import load_config  # call-time lookup, so tests can patch it
 
     try:
@@ -1560,35 +1559,26 @@ def resync_media(
     }
     plex_defs = known.plex or {}
     arrs = [name for name in names if name in arr_defs]
-    plex = (
-        {name: [] for name in names if name in plex_defs} if include_collections else {}
-    )
     # Cached rows of a name that cannot be re-synced (renamed, removed or disabled
     # instance) stay stale, so a check built on them would act on old data
     stuck = [name for name in names if name not in arr_defs and name not in plex_defs]
-    stuck += [
-        name
-        for name in arrs + list(plex)
-        if not getattr(arr_defs.get(name) or plex_defs.get(name), "enabled", True)
-    ]
+    stuck += [name for name in arrs if not getattr(arr_defs[name], "enabled", True)]
     if stuck:
         logger.error(
             f"Cannot refresh {', '.join(stuck)}: not a configured, enabled instance. "
             f"Skipping {purpose} rather than using stale data."
         )
         return False
-    if not arrs and not plex:
+    if not arrs:
         return True
     try:
         with Connector(
-            db=db, logger=logger, instance_map={"arrs": arrs, "plex": plex}
+            db=db, logger=logger, instance_map={"arrs": arrs, "plex": {}}
         ) as connector:
-            results = connector.update_arr_database() if arrs else []
-            if plex:
-                results += connector.update_collections_database()
+            results = connector.update_arr_database()
     except Exception as e:
         logger.error(
-            f"Could not refresh {', '.join(arrs + list(plex))} for {purpose} ({e}); "
+            f"Could not refresh {', '.join(arrs)} for {purpose} ({e}); "
             "skipping it rather than using stale data."
         )
         return False

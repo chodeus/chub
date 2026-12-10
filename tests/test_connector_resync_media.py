@@ -46,27 +46,15 @@ def apps(monkeypatch):
                 for name in self.instance_map["arrs"]
             ]
 
-        def update_collections_database(self):
-            return [
-                SimpleNamespace(instance_name=name, success=True)
-                for name in self.instance_map["plex"]
-            ]
-
     monkeypatch.setattr("backend.util.connector.Connector", _Connector)
     return state
 
 
-def test_resyncs_arr_instances_and_plex_only_for_collections(apps):
-    names = ["radarr_main", "plex_main"]
+def test_resyncs_the_arr_instances_and_leaves_a_plex_name_alone(apps):
+    resynced = resync_media(None, _logger(), ["radarr_main", "plex_main"])
 
-    with_collections = resync_media(None, _logger(), names, include_collections=True)
-    without = resync_media(None, _logger(), names)
-
-    assert (with_collections, without) == (True, True)
-    assert apps.maps == [
-        {"arrs": ["radarr_main"], "plex": {"plex_main": []}},
-        {"arrs": ["radarr_main"], "plex": {}},
-    ]
+    assert resynced is True
+    assert apps.maps == [{"arrs": ["radarr_main"], "plex": {}}]
 
 
 def test_nothing_to_resync_is_not_a_failure(apps):
@@ -82,14 +70,13 @@ def test_nothing_to_resync_is_not_a_failure(apps):
         (["radarr_main", "renamed_radarr"], None),
         (["not_configured"], None),
         (["radarr_main"], ("radarr", "radarr_main")),
-        (["radarr_main", "plex_main"], ("plex", "plex_main")),
     ],
 )
 def test_refuses_a_name_it_cannot_resync(apps, names, disable):
     if disable:
         getattr(apps.cfg.instances, disable[0])[disable[1]].enabled = False
 
-    resynced = resync_media(None, _logger(), names, include_collections=True)
+    resynced = resync_media(None, _logger(), names)
 
     assert resynced is False
     assert apps.maps == []
