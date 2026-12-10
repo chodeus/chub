@@ -1728,8 +1728,10 @@ def test_records_pick_finds_a_path_by_its_index(db):
     ]
     assert [steps[0]["detail"] for steps in first_steps] == [
         "SEARCH media_cache USING INDEX media_cache_renamed_file_idx (renamed_file=?)",
-        "SEARCH collections_cache USING INDEX collections_cache_renamed_file_idx"
-        " (renamed_file=?)",
+        (
+            "SEARCH collections_cache USING INDEX collections_cache_renamed_file_idx"
+            " (renamed_file=?)"
+        ),
         "SEARCH m USING INDEX maa_applied_path_idx (applied_path=?)",
     ]
 
