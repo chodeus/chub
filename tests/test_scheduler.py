@@ -158,6 +158,23 @@ def test_check_schedule_range_crosses_new_year(monkeypatch, target, expected):
     assert result is expected
 
 
+@pytest.mark.parametrize(
+    "target, expected",
+    [
+        ((2024, 6, 5, 9, 0), True),
+        ((2024, 6, 10, 23, 59), True),
+        ((2024, 6, 11, 0, 0), False),
+        ((2024, 6, 14, 23, 59), False),
+        ((2024, 6, 15, 0, 0), True),
+    ],
+)
+def test_check_schedule_range_wraps_inside_one_month(monkeypatch, target, expected):
+    monkeypatch.setattr(scheduler, "datetime", FixedNow)
+    monkeypatch.setattr(FixedNow, "target", target)
+    result = check_schedule("x", "range(06/15-06/10)", None)
+    assert result is expected
+
+
 def test_check_schedule_bad_format_returns_false(stub_logger):
     """No parens at all -> falls into ValueError handler."""
     assert check_schedule("x", "garbage", stub_logger) is False
@@ -320,6 +337,31 @@ def test_scheduler_does_not_double_run_upgradinatorr(monkeypatch):
     assert orch.calls[0][0][0] == "upgradinatorr"
     # Args/kwargs should be plain "scheduled" origin, not profile overrides
     assert orch.calls[0][0][1] == "scheduled"
+
+
+@pytest.mark.parametrize(
+    "queued, level, line",
+    [
+        (True, "info", "Running scheduled Upgradinatorr profile(s): p"),
+        (False, "error", "Failed to queue Upgradinatorr profiles: busy"),
+    ],
+)
+def test_a_profile_run_logs_its_outcome_at_its_level_or_prints_it(
+    monkeypatch, capsys, stub_logger, queued, level, line
+):
+    monkeypatch.setattr(scheduler, "datetime", FixedNow)
+    profile = SimpleNamespace(label="p", enabled=True, schedule="daily(09:00)")
+    cfg = SimpleNamespace(upgradinatorr=SimpleNamespace(instances_list=[profile]))
+    orch = FakeOrchOK()
+    if not queued:
+        orch.run_module_async = lambda *a, **k: {"success": False, "message": "busy"}
+    for logger in (stub_logger, None):
+        scheduler._last_fired.clear()
+        s = ChubScheduler(cfg, logger=logger, module_orchestrator=orch)
+        s._tick_upgradinatorr_profiles(set())
+    printed = capsys.readouterr().out.splitlines()
+    assert line in stub_logger.messages[level]
+    assert printed[-1] == f"[SCHEDULER] {line}"
 
 
 # --- ChubScheduler multi-block schedules (schedule_blocks) ---

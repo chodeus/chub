@@ -8,11 +8,11 @@ import re
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeVar
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
@@ -22,7 +22,7 @@ from backend.util.paths import get_config_dir
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.public_error import PublicError
-from backend.util.scheduler import md_range_contains
+from backend.util.scheduler import md_range_window
 from backend.util.writable import (
     WriteRefused,
     destination_refused,
@@ -56,6 +56,24 @@ _HOLIDAY_FOLDER_OVERRIDES = {
 }
 
 logging.getLogger("PIL").setLevel(logging.WARNING)
+
+# Many poster sets carry a white edge this wide; a thinner border still crops it.
+_MIN_CROP = 26
+_V = TypeVar("_V")
+
+
+def crop_width(border_width: int) -> int:
+    """Pixels cropped from each edge: at least _MIN_CROP, none for width 0."""
+    return max(border_width, _MIN_CROP) if border_width else 0
+
+
+def pick_variant(key: str, variants: Sequence[_V]) -> Optional[_V]:
+    """The variant for the poster made from source ``key``, the same on every run."""
+    if not variants:
+        return None
+    # Not crc32: it is linear, so paths one digit apart (Season01, Season02) cluster
+    digest = hashlib.blake2b(os.fsencode(key), digest_size=8).digest()
+    return variants[int.from_bytes(digest, "big") % len(variants)]
 
 
 class NoPosterWritten(PublicError):
@@ -100,30 +118,15 @@ class BorderReplacerr(ChubModule):
         current_holiday = None
         border_colors = None
         border_paths: List[str] = []
-        for holiday_item in holidays:
-            holiday = holiday_item.name
-            schedule = holiday_item.schedule
+        holiday_item = self._active_holiday(holidays, now)
+        if holiday_item is not None:
+            current_holiday = holiday_item.name
             color_list = getattr(holiday_item, "colors", default_colors)
+            if isinstance(color_list, str):
+                color_list = [color_list]
+            border_colors = [self.convert_to_rgb(c) for c in color_list]
             border_names = getattr(holiday_item, "borders", []) or []
-            if not schedule or not schedule.startswith("range("):
-                continue
-            # A single malformed holiday entry must not abort the whole run /
-            # crash the preview API — skip it with a warning instead.
-            try:
-                active = md_range_contains(schedule[len("range(") : -1], now)
-            except (ValueError, AttributeError) as e:
-                self.logger.warning(
-                    f"Skipping holiday '{holiday}': invalid schedule "
-                    f"{schedule!r} ({e})"
-                )
-                continue
-            if active:
-                if isinstance(color_list, str):
-                    color_list = [color_list]
-                border_colors = [self.convert_to_rgb(c) for c in color_list]
-                border_paths = self._resolve_border_paths(holiday, border_names)
-                current_holiday = holiday
-                break
+            border_paths = self._resolve_border_paths(current_holiday, border_names)
 
         if not border_colors and default_colors:
             border_colors = [self.convert_to_rgb(c) for c in default_colors]
@@ -138,6 +141,27 @@ class BorderReplacerr(ChubModule):
         }
         return result
 
+    def _active_holiday(self, holidays: Sequence[Any], now: datetime) -> Optional[Any]:
+        """The active holiday with the narrowest window; the first listed on a tie."""
+        best: Optional[Tuple[timedelta, Any]] = None
+        for holiday_item in holidays:
+            schedule = holiday_item.schedule
+            if not schedule or not schedule.startswith("range("):
+                continue
+            # A single malformed holiday entry must not abort the whole run /
+            # crash the preview API — skip it with a warning instead.
+            try:
+                window = md_range_window(schedule[len("range(") : -1], now)
+            except (ValueError, AttributeError) as e:
+                self.logger.warning(
+                    f"Skipping holiday '{holiday_item.name}': invalid schedule "
+                    f"{schedule!r} ({e})"
+                )
+                continue
+            if window is not None and (best is None or window < best[0]):
+                best = (window, holiday_item)
+        return best[1] if best else None
+
     def _holiday_folder(self, holiday_name: str) -> Optional[str]:
         """Map a preset display name to its assets/borders/ subfolder."""
         if not holiday_name:
@@ -150,13 +174,7 @@ class BorderReplacerr(ChubModule):
         return re.sub(r"[^a-z0-9]", "", cleaned) or None
 
     def _resolve_border_paths(self, holiday_name: str, names: List[str]) -> List[str]:
-        """Resolve user-supplied border names to absolute file paths.
-
-        For each name, check /config/borders/<holiday>/<name>.png first
-        (user customs), then assets/borders/<holiday>/<name>.png
-        (bundled). Drop unresolvable entries with a warning so the rest
-        of the rotation still works.
-        """
+        """Paths of ``names`` in config/borders, else the bundled set; misses warn."""
         folder = self._holiday_folder(holiday_name)
         if not folder or not names:
             return []
@@ -350,17 +368,13 @@ class BorderReplacerr(ChubModule):
         try:
             with Image.open(original_file) as image:
                 width, height = image.size
-                cropped = image.crop(
-                    (
-                        border_width,
-                        border_width,
-                        width - border_width,
-                        height - border_width,
-                    )
-                )
-                new_width = cropped.width + 2 * border_width
-                new_height = cropped.height + 2 * border_width
-                out_img = Image.new("RGB", (new_width, new_height), border_color)
+                crop = crop_width(border_width)
+                cropped = image.crop((crop, crop, width - crop, height - crop))
+                inner = (width - 2 * border_width, height - 2 * border_width)
+                if cropped.size != inner:
+                    # A crop wider than the band: fill its inside without stretching.
+                    cropped = ImageOps.fit(cropped, inner)
+                out_img = Image.new("RGB", (width, height), border_color)
                 out_img.paste(cropped, (border_width, border_width))
                 if out_img.size != target_size:
                     out_img = out_img.resize(target_size)
@@ -395,14 +409,8 @@ class BorderReplacerr(ChubModule):
         try:
             with Image.open(original_file) as image:
                 width, height = image.size
-                cropped = image.crop(
-                    (
-                        border_width,
-                        border_width,
-                        width - border_width,
-                        height - border_width,
-                    )
-                )
+                crop = crop_width(border_width)
+                cropped = image.crop((crop, crop, width - crop, height - crop))
                 if cropped.size != target_size:
                     cropped = cropped.resize(target_size)
                 cropped = cropped.convert("RGB")
@@ -653,24 +661,25 @@ class BorderReplacerr(ChubModule):
                 {p: self._file_digest(p) for p in border_paths} if border_paths else {}
             )
 
+            width = self.config.border_width
+            crop = crop_width(width)
+            # Only a crop wider than the band changes the signature (widths 1-25).
+            size = f"{width}" if crop == width else f"{width}/{crop}"
+
             def _variant_sig(variant) -> str:
                 if border_paths:
                     return f"image:{png_hash.get(variant, '')}"
                 if border_colors:
-                    return f"color:{self.config.border_width}:{variant}"
-                return f"remove:{self.config.border_width}"
+                    return f"color:{size}:{variant}"
+                return f"remove:{size}"
 
-            # Pre-filter: drop assets missing file info (tally skipped), assign
-            # each survivor its round-robin variant (positional over ALL valid
-            # assets, so the assignment is stable regardless of which get
-            # gate-skipped), then apply the skip-gate. Pre-assigning the variant
-            # means the worker holds no shared mutable index — the prerequisite
-            # for concurrency.
+            # Pre-filter: drop assets missing file info (tally skipped), give each
+            # survivor its variant, then apply the skip-gate.
+            variants = border_paths or border_colors
             work: List[Tuple[dict, object, str]] = []
             # Stat'd before the encode reads it: a source replaced mid-pass is
             # bordered again next run.
             source_stats: Dict[str, os.stat_result] = {}
-            variant_index = 0
             for asset in assets:
                 if not asset.get("original_file") or not asset.get("renamed_file"):
                     self.logger.warning(
@@ -690,13 +699,7 @@ class BorderReplacerr(ChubModule):
                     )
                     skipped += 1
                     continue
-                if border_paths:
-                    variant = border_paths[variant_index % len(border_paths)]
-                elif border_colors:
-                    variant = border_colors[variant_index % len(border_colors)]
-                else:
-                    variant = None
-                variant_index += 1
+                variant = pick_variant(asset["original_file"], variants)
                 sig = _variant_sig(variant)
                 renamed_file = asset["renamed_file"]
                 if gate_enabled and self._unchanged_since(

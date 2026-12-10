@@ -75,19 +75,25 @@ def _safe_md_date(year: int, month: int, day: int) -> datetime:
         raise
 
 
-def md_range_contains(span: str, now: datetime) -> bool:
-    """Whether `now` is in an "MM/DD-MM/DD" span, end day included; end < start crosses New Year."""
+def md_range_window(span: str, now: datetime) -> Optional[timedelta]:
+    """Length of the "MM/DD-MM/DD" span holding `now`, or None; end < start wraps."""
     start, end = span.split("-")
     sm, sd = map(int, start.split("/"))
     em, ed = map(int, end.split("/"))
     start_date = _safe_md_date(now.year, sm, sd)
     end_date = _safe_md_date(now.year, em, ed)
     if end_date < start_date:
-        if now.month < sm:
+        if now < start_date:
             start_date = _safe_md_date(now.year - 1, sm, sd)
         else:
             end_date = _safe_md_date(now.year + 1, em, ed)
-    return start_date <= now < end_date + timedelta(days=1)
+    stop = end_date + timedelta(days=1)  # end day included
+    return stop - start_date if start_date <= now < stop else None
+
+
+def md_range_contains(span: str, now: datetime) -> bool:
+    """Whether `now` is in an "MM/DD-MM/DD" span, end day included."""
+    return md_range_window(span, now) is not None
 
 
 def _normalize_weekday(day: str) -> str:
@@ -383,6 +389,25 @@ def _upgradinatorr_profile_label(profile: Any, index: int) -> str:
     )
 
 
+def _due_upgradinatorr_profiles(
+    profiles: List[Any], log_adapter: Any, now: datetime
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The enabled profiles whose schedule is due at ``now``, as dicts, and labels."""
+    due_profiles: List[Dict[str, Any]] = []
+    due_labels: List[str] = []
+    for index, profile in enumerate(profiles):
+        if not _profile_value(profile, "enabled", True):
+            continue
+        sched = _profile_value(profile, "schedule", "")
+        if not sched:
+            continue
+        label = _upgradinatorr_profile_label(profile, index)
+        if check_schedule(f"upgradinatorr:{label}", sched, log_adapter, now):
+            due_profiles.append(_profile_to_dict(profile))
+            due_labels.append(label)
+    return due_profiles, due_labels
+
+
 class ChubScheduler:
     """Pure scheduling logic - delegates execution to ModuleOrchestrator via job queue"""
 
@@ -595,21 +620,9 @@ class ChubScheduler:
         fired_key = "upgradinatorr"
         if _fired_this_minute(fired_key, minute_now):
             return
-        due_profiles: List[Dict[str, Any]] = []
-        due_labels: List[str] = []
-
-        for index, profile in enumerate(profiles):
-            if not _profile_value(profile, "enabled", True):
-                continue
-            sched = _profile_value(profile, "schedule", "")
-            if not sched:
-                continue
-
-            label = _upgradinatorr_profile_label(profile, index)
-            if check_schedule(f"upgradinatorr:{label}", sched, log_adapter, now):
-                due_profiles.append(_profile_to_dict(profile))
-                due_labels.append(label)
-
+        due_profiles, due_labels = _due_upgradinatorr_profiles(
+            profiles, log_adapter, now
+        )
         if not due_profiles:
             return
 
@@ -617,16 +630,10 @@ class ChubScheduler:
         if status["running"]:
             return
 
-        if self.logger:
-            self.logger.get_adapter("SCHEDULER").info(
-                "Running scheduled Upgradinatorr profile(s): " + ", ".join(due_labels)
-            )
-        else:
-            print(
-                "[SCHEDULER] Running scheduled Upgradinatorr profile(s): "
-                + ", ".join(due_labels)
-            )
-
+        self._log(
+            "info",
+            "Running scheduled Upgradinatorr profile(s): " + ", ".join(due_labels),
+        )
         result = self.module_orchestrator.run_module_async(
             "upgradinatorr",
             "scheduled:upgradinatorr_profiles",
@@ -635,14 +642,17 @@ class ChubScheduler:
 
         if result["success"]:
             _mark_fired([fired_key], minute_now)
-        elif self.logger:
-            self.logger.get_adapter("SCHEDULER").error(
-                f"Failed to queue Upgradinatorr profiles: {result['message']}"
-            )
         else:
-            print(
-                f"[SCHEDULER] Failed to queue Upgradinatorr profiles: {result['message']}"
+            self._log(
+                "error", f"Failed to queue Upgradinatorr profiles: {result['message']}"
             )
+
+    def _log(self, level: str, message: str) -> None:
+        """Log ``message`` to SCHEDULER at ``level``, else print it."""
+        if self.logger:
+            getattr(self.logger.get_adapter("SCHEDULER"), level)(message)
+        else:
+            print(f"[SCHEDULER] {message}")
 
     def _tick_schedule_blocks(
         self,

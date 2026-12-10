@@ -12,6 +12,7 @@ import { Button, LoadingButton } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { ColorListField } from '../../components/fields/color/ColorListField.jsx';
+import { keyedByValue } from '../../utils/keyedByValue.js';
 
 /**
  * Border Replacerr page.
@@ -241,7 +242,7 @@ const DEFAULT_COLOR_FIELD = {
     key: 'border_colors',
     label: 'Default border colors',
     description:
-        'Used when no holiday is active. Leave empty to just strip the existing border (poster keeps cropped artwork). Multiple colors cycle per poster.',
+        "Used when no holiday is active. Leave empty to just strip the existing border (poster keeps cropped artwork). With several colors, a poster's color depends only on its source file and this list.",
     output_format: 'array',
     add_button_text: 'Add color',
 };
@@ -289,10 +290,10 @@ const HolidaysSection = ({ holidays, onChange, disabled }) => {
                 description="Per-holiday colors and themed border art. Holiday names and date windows are edited in Module Settings."
             />
             <div className="flex flex-col gap-4">
-                {holidays.map((holiday, index) => (
+                {keyedByValue(holidays, h => h.name || 'unnamed').map(({ key, item, index }) => (
                     <HolidayCard
-                        key={`${holiday.name || 'unnamed'}-${index}`}
-                        holiday={holiday}
+                        key={key}
+                        holiday={item}
                         onChange={patch => onChange(index, patch)}
                         disabled={disabled}
                     />
@@ -312,7 +313,7 @@ const HolidayCard = ({ holiday, onChange, disabled }) => {
             key: `holiday-${holiday.name}-colors`,
             label: 'Colors',
             description:
-                'Used when no themed borders are selected below. Multiple colors cycle per poster.',
+                "Used when no themed borders are selected below. With several colors, a poster's color depends only on its source file and this list.",
             output_format: 'array',
             add_button_text: 'Add color',
         }),
@@ -409,9 +410,9 @@ const ColorSwatchRow = ({ colors }) => {
     const remainder = colors.length - shown.length;
     return (
         <div className="flex items-center gap-1">
-            {shown.map((c, i) => (
+            {keyedByValue(shown, c => c).map(({ key, item: c }) => (
                 <span
-                    key={`${c}-${i}`}
+                    key={key}
                     className="inline-block w-4 h-4 rounded-full border border-border-light"
                     style={{ backgroundColor: c }}
                     title={c}
@@ -448,8 +449,8 @@ const BordersPicker = ({ holidayName, selected, onChange, disabled }) => {
             const set = new Set(selected || []);
             if (set.has(name)) set.delete(name);
             else set.add(name);
-            // Preserve insertion order (new ones append) — variants cycle in
-            // that order at render time.
+            // Preserve insertion order (new ones append): a poster's pick is an
+            // index into this list, so reordering changes picks.
             const next = [];
             for (const existing of selected || []) {
                 if (set.has(existing)) next.push(existing);
@@ -467,7 +468,8 @@ const BordersPicker = ({ holidayName, selected, onChange, disabled }) => {
             <div className="flex items-baseline justify-between mb-2">
                 <h3 className="text-sm font-medium text-fg">Themed border art</h3>
                 <span className="text-xs text-fg-subtle">
-                    Click thumbnails to add/remove. Order = rotation order per poster.
+                    Click thumbnails to add/remove. The pick for a poster depends only on its source
+                    file and this list.
                 </span>
             </div>
 
@@ -613,13 +615,6 @@ const PreviewSection = ({ isDirty }) => {
     });
 
     const previewData = previewResponse?.data || null;
-    const previews = previewData?.previews || [];
-    const activeHoliday = previewData?.active_holiday;
-    const borderWidth = previewData?.border_width;
-    const paletteSize = previewData?.palette_size ?? 0;
-    const borderCount = previewData?.border_count ?? 0;
-    const mode = previewData?.mode || 'remove';
-
     const errorMessage = previewError?.message || null;
 
     const handleHolidayChange = useCallback(e => {
@@ -680,44 +675,70 @@ const PreviewSection = ({ isDirty }) => {
                 </div>
             )}
 
-            <div className="mb-3 text-sm text-fg-muted flex flex-wrap gap-x-6 gap-y-1">
-                {mode === 'image' ? (
-                    <span>
-                        <span className="text-fg-subtle">Mode: </span>
-                        <span className="text-fg font-medium">
-                            Image ({borderCount} variant{borderCount === 1 ? '' : 's'})
-                        </span>
-                    </span>
-                ) : (
-                    borderWidth != null && (
-                        <span>
-                            <span className="text-fg-subtle">Border width: </span>
-                            <span className="text-fg font-medium">{borderWidth}px</span>
-                        </span>
-                    )
-                )}
-                {activeHoliday && (
-                    <span>
-                        <span className="text-fg-subtle">Active holiday: </span>
-                        <span className="text-fg font-medium">{activeHoliday}</span>
-                    </span>
-                )}
-                {mode === 'remove' && previewData && (
-                    <span className="text-warning">
-                        No borders or colors configured — previewing the &quot;remove border&quot;
-                        path.
-                    </span>
-                )}
-                {mode === 'color' && paletteSize > 0 && (
-                    <span>
-                        <span className="text-fg-subtle">Palette: </span>
-                        <span className="text-fg font-medium">
-                            {paletteSize} color{paletteSize === 1 ? '' : 's'}
-                        </span>
-                    </span>
-                )}
-            </div>
+            <PreviewSummary previewData={previewData} />
+            <PreviewResults previewData={previewData} isGenerating={isGenerating} />
+        </section>
+    );
+};
 
+const PreviewSummary = ({ previewData }) => {
+    const data = previewData || {};
+    const mode = data.mode || 'remove';
+    const paletteSize = data.palette_size ?? 0;
+    return (
+        <div className="mb-3 text-sm text-fg-muted flex flex-wrap gap-x-6 gap-y-1">
+            <PreviewModeLabel
+                mode={mode}
+                borderWidth={data.border_width}
+                borderCount={data.border_count ?? 0}
+            />
+            {data.active_holiday && (
+                <span>
+                    <span className="text-fg-subtle">Active holiday: </span>
+                    <span className="text-fg font-medium">{data.active_holiday}</span>
+                </span>
+            )}
+            {mode === 'remove' && previewData && (
+                <span className="text-warning">
+                    No borders or colors configured — previewing the &quot;remove border&quot; path.
+                </span>
+            )}
+            {mode === 'color' && paletteSize > 0 && (
+                <span>
+                    <span className="text-fg-subtle">Palette: </span>
+                    <span className="text-fg font-medium">
+                        {paletteSize} color{paletteSize === 1 ? '' : 's'}
+                    </span>
+                </span>
+            )}
+        </div>
+    );
+};
+
+const PreviewModeLabel = ({ mode, borderWidth, borderCount }) => {
+    if (mode === 'image') {
+        return (
+            <span>
+                <span className="text-fg-subtle">Mode: </span>
+                <span className="text-fg font-medium">
+                    Image ({borderCount} variant{borderCount === 1 ? '' : 's'})
+                </span>
+            </span>
+        );
+    }
+    if (borderWidth == null) return null;
+    return (
+        <span>
+            <span className="text-fg-subtle">Border width: </span>
+            <span className="text-fg font-medium">{borderWidth}px</span>
+        </span>
+    );
+};
+
+const PreviewResults = ({ previewData, isGenerating }) => {
+    const previews = previewData?.previews || [];
+    return (
+        <>
             {isGenerating && previews.length === 0 && (
                 <div className="mt-12 flex justify-center">
                     <Spinner size="large" text="Rendering previews…" center />
@@ -744,7 +765,7 @@ const PreviewSection = ({ isDirty }) => {
                     ))}
                 </div>
             )}
-        </section>
+        </>
     );
 };
 
