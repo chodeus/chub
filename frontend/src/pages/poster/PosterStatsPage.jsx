@@ -257,6 +257,8 @@ const PosterStatsPage = () => {
     const toast = useToast();
     const [period, setPeriod] = useState('');
     const [activeVariant, setActiveVariant] = useState(null);
+    // Here, not in LowResolutionPosters: the loading spinner unmounts it. 1000px = backend default.
+    const [lowResThreshold, setLowResThreshold] = useState(1000);
 
     const fetchStatsWithPeriod = useCallback(
         () => postersAPI.fetchStatistics(period ? { period } : {}),
@@ -561,7 +563,10 @@ const PosterStatsPage = () => {
                 </section>
             )}
 
-            <LowResolutionPosters />
+            <LowResolutionPosters
+                threshold={lowResThreshold}
+                onThresholdChange={setLowResThreshold}
+            />
 
             {/* GDrive Sync Status */}
             {gdriveStats.length > 0 && (

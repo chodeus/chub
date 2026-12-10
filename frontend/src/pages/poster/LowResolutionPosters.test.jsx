@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const fetchLowResolutionPosters = vi.fn();
@@ -5,6 +6,11 @@ vi.mock('../../utils/api/posters.js', () => ({ postersAPI: { fetchLowResolutionP
 vi.mock('../../contexts/ToastContext.jsx', () => ({ useToast: () => ({}) }));
 
 const LowResolutionPosters = (await import('./LowResolutionPosters.jsx')).default;
+
+const Section = () => {
+    const [threshold, setThreshold] = useState(1000);
+    return <LowResolutionPosters threshold={threshold} onThresholdChange={setThreshold} />;
+};
 
 const poster = (id, title, width) => ({ id, title, width, file: `/posters/${title}.jpg` });
 const answer = items => Promise.resolve({ data: { items } });
@@ -14,7 +20,7 @@ describe('LowResolutionPosters', () => {
 
     it('says when none are below the width and how sizes are read', async () => {
         fetchLowResolutionPosters.mockReturnValue(answer([]));
-        render(<LowResolutionPosters />);
+        render(<Section />);
 
         expect(
             await screen.findByText(
@@ -28,7 +34,7 @@ describe('LowResolutionPosters', () => {
     it('lists the first 30 with their widths and counts the rest', async () => {
         const items = Array.from({ length: 31 }, (_, i) => poster(i + 1, `Title ${i + 1}`, 600));
         fetchLowResolutionPosters.mockReturnValue(answer(items));
-        render(<LowResolutionPosters />);
+        render(<Section />);
 
         const first = await screen.findByText('Title 1');
         expect(first.closest('div')).toHaveTextContent('warningTitle 1600px');
@@ -42,7 +48,7 @@ describe('LowResolutionPosters', () => {
         fetchLowResolutionPosters.mockImplementation(width =>
             answer(width === 1500 ? [poster(1, 'Dune', 1200)] : [])
         );
-        render(<LowResolutionPosters />);
+        render(<Section />);
         const input = await screen.findByRole('spinbutton');
 
         fireEvent.change(input, { target: { value: '1500' } });

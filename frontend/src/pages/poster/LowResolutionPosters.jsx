@@ -1,13 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useApiData } from '../../hooks/useApiData.js';
 import { postersAPI } from '../../utils/api/posters.js';
 
 const SHOWN = 30;
 
-/** Posters narrower than the chosen width, from the sizes each full run reads. */
-const LowResolutionPosters = () => {
-    // 1000px is the backend's default minimum width.
-    const [threshold, setThreshold] = useState(1000);
+/** Posters narrower than `threshold`; the page owns it so a refresh keeps it. */
+const LowResolutionPosters = ({ threshold, onThresholdChange }) => {
     const { data } = useApiData({
         apiFunction: useCallback(
             () => postersAPI.fetchLowResolutionPosters(threshold, 100),
@@ -37,7 +35,9 @@ const LowResolutionPosters = () => {
                         min={100}
                         step={100}
                         value={threshold}
-                        onChange={e => setThreshold(Math.max(100, Number(e.target.value) || 100))}
+                        onChange={e =>
+                            onThresholdChange(Math.max(100, Number(e.target.value) || 100))
+                        }
                         className="w-20 p-1.5 bg-input border border-border rounded-md text-fg text-sm"
                     />
                     px wide

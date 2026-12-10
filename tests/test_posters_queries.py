@@ -988,9 +988,15 @@ def test_a_file_changed_with_the_same_mtime_is_read_again(db, tmp_path):
     assert _low_res(db) == [("Dune", 800)]
 
 
-def test_an_unreadable_file_is_warned_once_and_left_out(db, tmp_path):
+@pytest.mark.parametrize(
+    "content",
+    [b"not an image", bytes.fromhex("ffd8ffe00010")],
+    ids=["text", "truncated-jpeg"],
+)
+def test_an_unreadable_file_is_warned_once_and_left_out(db, tmp_path, content):
+    """A truncated JPEG raises a plain OSError with no errno: stored, not retried."""
     broken = tmp_path / "Broken.jpg"
-    broken.write_bytes(b"not an image")
+    broken.write_bytes(content)
     _seed_poster(db, "Broken", file=str(broken))
 
     read, log = _refresh(db)
@@ -1006,37 +1012,42 @@ def test_an_unreadable_file_is_warned_once_and_left_out(db, tmp_path):
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root stats through a 0o444 folder")
-def test_a_file_it_cannot_stat_is_warned_and_not_stored(db, tmp_path):
+def test_a_poster_it_cannot_stat_is_left_out_until_it_can(db, tmp_path):
     locked = tmp_path / "locked"
     locked.mkdir()
     poster = _image(locked / "Dune.jpg", (600, 900))
     _seed_poster(db, "Dune", file=poster)
+    _refresh(db)
     locked.chmod(0o444)
     try:
         read, log = _refresh(db)
+        listed = _low_res(db)
     finally:
         locked.chmod(0o755)
 
-    assert read == 0
+    assert (read, listed) == (0, [])
     assert log.messages["warning"] == [
         "1 poster file(s) could not be opened and are left out of the "
         "low-resolution report until a run can read them; first: "
         f"{poster} (Permission denied)"
     ]
-    assert _stored_files(db) == []
+    assert _refresh(db)[0] == 1
+    assert _low_res(db) == [("Dune", 600)]
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root opens a 0o000 file")
-def test_a_poster_it_may_not_open_is_read_once_its_permission_is_fixed(db, tmp_path):
-    """A refused open is warned and retried, never stored as not-an-image."""
+def test_a_replaced_poster_it_may_not_open_is_left_out_until_it_can(db, tmp_path):
+    """The old width is not shown; the new file is read once its permission is fixed."""
     path = tmp_path / "Dune.jpg"
     _seed_poster(db, "Dune", file=_image(path, (600, 900)))
+    _refresh(db)
+    _image(path, (800, 1200))
     path.chmod(0o000)
     try:
         read, log = _refresh(db)
     finally:
         path.chmod(0o644)
-    assert (read, _stored_files(db)) == (1, [])
+    assert (read, _low_res(db)) == (1, [])
     assert log.messages["warning"] == [
         "1 poster file(s) could not be opened and are left out of the "
         f"low-resolution report until a run can read them; first: {path} "
@@ -1046,7 +1057,7 @@ def test_a_poster_it_may_not_open_is_read_once_its_permission_is_fixed(db, tmp_p
     read, log = _refresh(db)
 
     assert (read, log.messages["warning"]) == (1, [])
-    assert _low_res(db) == [("Dune", 600)]
+    assert _low_res(db) == [("Dune", 800)]
 
 
 def test_an_image_the_decoder_refuses_is_stored_and_not_retried(

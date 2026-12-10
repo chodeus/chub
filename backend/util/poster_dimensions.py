@@ -40,20 +40,20 @@ def _changed_files(db: Any, logger: Any, under: Optional[str]) -> Tuple[list, li
 def _rows_to_save(
     chunk: list, results: list, not_images: List[str], failed: list, logger: Any
 ) -> list:
-    """Sizes to store; a non-image stores None, an I/O failure is left to retry."""
-    from PIL import UnidentifiedImageError
-
+    """Rows to store: sizes, None for a non-image, no key for an I/O failure."""
     rows = []
     for (path, size, mtime), res in zip(chunk, results):
         if isinstance(res, tuple):
             rows.append((path, size, mtime, *res))
             continue
         logger.debug(f"Could not read the size of {path}: {res}")
-        if isinstance(res, UnidentifiedImageError) or not isinstance(res, OSError):
+        # Pillow's decoder errors carry no errno; permission and I/O errors do.
+        if isinstance(res, OSError) and res.errno is not None:
+            rows.append((path, None, None, None, None))  # no key: read again next run
+            failed.append((path, res))
+        else:
             rows.append((path, size, mtime, None, None))
             not_images.append(path)
-        else:
-            failed.append((path, res))
     return rows
 
 
@@ -81,6 +81,7 @@ def refresh_poster_dimensions(
 ) -> int:
     """Store sizes of new or changed poster files (under `under`) onto poster_cache."""
     stale, failed = _changed_files(db, logger, under)
+    db.poster.save_dimensions([(path, None, None, None, None) for path, _ in failed])
     if stale:
         logger.info(f"Reading sizes of {len(stale)} new or changed poster file(s)")
 
