@@ -53,7 +53,7 @@ def _indexed(item):
     noop = lambda *a, **k: None  # noqa: E731
     log = SimpleNamespace(debug=noop, info=noop, warning=noop, error=noop)
     rows, unread = client.get_all_plex_media("Films", log, "Plex")
-    assert unread == 0
+    assert unread == []
     return rows
 
 

@@ -674,7 +674,7 @@ def parse_alternate_titles(raw: Any) -> List[str]:
 
 
 def generate_title_variants(title: str) -> Dict[str, List[str]]:
-    """Title variants: prefix or suffix stripped, and "<title> Collection".
+    """Title variants: prefix or suffix stripped, and "<name> Collection" if new.
 
     Returns:
         ``alternate_titles`` and ``normalized_alternate_titles``, aligned by index.

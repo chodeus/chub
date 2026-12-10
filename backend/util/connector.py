@@ -717,7 +717,7 @@ class Connector:
                             instance_name=instance_config.name,
                         )
                         where = f"Plex '{instance_config.name}' '{library_name}'"
-                        # Even empty: a library emptied in Plex leaves the cache
+                        # Even empty (emptied in Plex); an unread item prunes nothing
                         self.db.plex.sync_for_library(
                             instance_name=instance_config.name,
                             library_name=library_name,
@@ -726,9 +726,9 @@ class Connector:
                             prune=not unread,
                         )
                         if unread:
-                            logger.warning(
-                                f"{where}: {unread} item(s) could not be read, "
-                                "so no cached row was removed"
+                            logger.error(
+                                f"{where}: {len(unread)} item(s) could not be read, "
+                                f"so no cached row was removed. First: {unread[0]}"
                             )
                         total_items += len(fresh_media)
                         warn_title_only(fresh_media, where, logger)

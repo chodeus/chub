@@ -297,13 +297,13 @@ class PlexClient:
         library_name: str,
         logger: Any,
         instance_name: str,
-    ) -> Tuple[List[Dict[str, Any]], int]:
-        """One library's rows for the cache, and how many items could not be read."""
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """One library's rows for the cache, and a line per item it could not read."""
         section = self.plex.library.section(library_name)
         typ = section.type
         all_entries = self.fetch_all_plex_media_with_paging(logger, section)
         items = []
-        unread = 0
+        unread: List[str] = []
 
         with progress(
             all_entries,
@@ -462,10 +462,8 @@ class PlexClient:
                                 }
                             )
                 except Exception as e:
-                    unread += 1
-                    logger.error(
-                        f"Error processing item '{getattr(item, 'title', '')}': {e}"
-                    )
+                    unread.append(f"'{getattr(item, 'title', '')}': {e}")
+                    logger.debug(f"Error processing item {unread[-1]}")
 
         return items, unread
 

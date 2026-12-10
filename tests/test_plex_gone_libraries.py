@@ -1,4 +1,4 @@
-"""A library Plex no longer lists leaves the cache on the next sync."""
+"""A Plex sync clears what Plex no longer lists and keeps what it could not read."""
 
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -6,9 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail
-from backend.util.connector import Connector, InstanceConfig
+import backend.util.connector as connector_mod
+from backend.util.connector import ConnectionManager, Connector, InstanceConfig
 from backend.util.database import ChubDB
 from backend.util.plex import PlexClient
+from backend.util.plex_refresh import walk_plex_libraries
 from tests.conftest import StubLogger
 
 
@@ -38,8 +40,8 @@ def db(tmp_path, stub_logger):
         yield database
 
 
-def _connector(db, sections, items=None):
-    """Connector and PlexClient code over a fake plex1 that lists ``sections``."""
+def _client(sections, items=None):
+    """PlexClient code over a fake plex1 that lists ``sections``."""
 
     def listed():
         if sections is None:
@@ -54,15 +56,26 @@ def _connector(db, sections, items=None):
     )
     found = [_Movie()] if items is None else items
     client.fetch_all_plex_media_with_paging = lambda logger, sec: found
+    return client
+
+
+def _config():
+    cfg = ChubConfig()
+    cfg.instances.plex["plex1"] = InstanceDetail(
+        url="http://plex:32400", api="token", enabled_libraries=["Movies"]
+    )
+    return cfg
+
+
+def _connector(db, sections, items=None):
+    """Connector code over a fake plex1 that lists ``sections``."""
+    client = _client(sections, items)
 
     @contextmanager
     def plex_client(_config):
         yield client
 
-    cfg = ChubConfig()
-    cfg.instances.plex["plex1"] = InstanceDetail(
-        url="http://plex:32400", api="token", enabled_libraries=["Movies"]
-    )
+    cfg = _config()
     connector = object.__new__(Connector)
     connector.db, connector.config = db, cfg
     connector.connection_manager = SimpleNamespace(get_plex_client=plex_client)
@@ -122,12 +135,13 @@ class _Unreadable(_Movie):
 
 
 _KEPT = (
-    "Plex 'plex1' 'Movies': {} item(s) could not be read, so no cached row was removed"
+    "Plex 'plex1' 'Movies': {} item(s) could not be read, so no cached row was "
+    "removed. First: 'Heat': Plex went away"
 )
 
 
 @pytest.mark.parametrize(
-    "items, titles, warnings",
+    "items, titles, errors",
     [
         ([_Unreadable(), _Unreadable()], ["Alien"], [_KEPT.format(2)]),
         ([_Movie(), _Unreadable()], ["Alien", "Heat"], [_KEPT.format(1)]),
@@ -135,9 +149,7 @@ _KEPT = (
     ],
     ids=["every-item-failed", "one-item-failed", "none-failed"],
 )
-def test_a_sync_removes_cached_rows_only_when_every_item_was_read(
-    db, items, titles, warnings
-):
+def test_a_sync_prunes_cached_rows_only_when_no_item_failed(db, items, titles, errors):
     db.plex.execute_query(
         "INSERT INTO plex_media_cache (plex_id, instance_name, library_name, title) "
         "VALUES ('8', 'plex1', 'Movies', 'Alien')"
@@ -150,7 +162,35 @@ def test_a_sync_removes_cached_rows_only_when_every_item_was_read(
     rows = db.plex.get_by_instance_and_library("plex1", "Movies") or []
     assert result.success
     assert sorted(r["title"] for r in rows) == titles
-    assert log.messages["warning"] == warnings
+    assert log.messages["error"] == errors  # one ERROR (one alert) per library
+    assert log.messages["warning"] == []
+
+
+@pytest.mark.parametrize(
+    "items, refreshed",
+    [([_Movie(), _Unreadable()], set()), ([_Movie()], {("plex1", "Movies")})],
+    ids=["read-in-part", "read-in-full"],
+)
+def test_only_a_library_read_in_full_counts_as_refreshed(
+    db, monkeypatch, items, refreshed
+):
+    db.plex.execute_query(
+        "INSERT INTO plex_media_cache (plex_id, instance_name, library_name, title, "
+        "updated_at) VALUES ('8', 'plex1', 'Movies', 'Alien', '2020-01-01 00:00:00')"
+    )
+    client = _client(["Movies"], items)
+
+    @contextmanager
+    def plex_client(_manager, _config):
+        yield client
+
+    monkeypatch.setattr(connector_mod, "load_config", _config)
+    monkeypatch.setattr(ConnectionManager, "get_plex_client", plex_client)
+    monkeypatch.setattr(ConnectionManager, "close_all_connections", lambda _m: None)
+
+    walked = walk_plex_libraries(db, StubLogger(), {"plex1": ["Movies"]})
+
+    assert walked == refreshed
 
 
 def test_a_library_renamed_only_in_case_leaves_no_stale_twin(db):

@@ -91,13 +91,13 @@ def walk_plex_libraries(
     started = time.monotonic()
     with Connector(db=db, logger=logger, instance_map={"plex": libraries}) as connector:
         connector.update_plex_database()
-    # update_plex_database reports success even when a library fails, but a walked
-    # library has every row stamped with this walk's updated_at.
+    # update_plex_database reports success even when a library fails or reads in part;
+    # only a library read in full has every row stamped with this walk's updated_at.
     window = time.monotonic() - started + 1
     refreshed = set()
     for name, names in libraries.items():
         for library in names:
-            age = db.plex.last_synced_age_seconds(name, library)
+            age = db.plex.last_synced_age_seconds(name, library, oldest=True)
             if age is not None and age <= window:
                 refreshed.add((name, library))
     return refreshed
