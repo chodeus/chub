@@ -41,6 +41,19 @@ describe('LowResolutionPosters', () => {
         expect(screen.queryByText(/None found/)).not.toBeInTheDocument();
     });
 
+    it('waits without saying none found while a new width is asked for', async () => {
+        fetchLowResolutionPosters.mockImplementation(width =>
+            width === 1500 ? new Promise(() => {}) : answer([])
+        );
+        render(<Section />);
+        expect(await screen.findByText(/None found/)).toBeInTheDocument();
+
+        fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '1500' } });
+
+        expect(await screen.findByText('Loading…')).toBeInTheDocument();
+        expect(screen.queryByText(/None found/)).not.toBeInTheDocument();
+    });
+
     it('names the failure instead of saying none found', async () => {
         fetchLowResolutionPosters.mockRejectedValue(new Error('Server error 500'));
         render(<Section />);
