@@ -1424,7 +1424,8 @@ def test_a_poster_staged_to_a_new_folder_keeps_its_colour(tmp_path, monkeypatch)
     manifest = {"media_cache": list(range(1, 7)), "collections_cache": []}
     br.run(manifest, process_all=False, manifest_only=True)
     second = [tmp_path / "stage2" / p.name for p in first]
-    for row, path in zip(border_mod.ChubDB().media.get_all(), second):
+    rows = border_mod.ChubDB(logger=br.logger).media.get_all()  # _colour_run's fake
+    for row, path in zip(rows, second):
         row["renamed_file"] = str(path)
     br.run(manifest, process_all=False, manifest_only=True)
     assert list(_band(second).values()) == list(_band(first).values())
