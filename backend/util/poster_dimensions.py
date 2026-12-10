@@ -3,62 +3,101 @@
 import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple, Union
 
 _READ_WORKERS = 8
 _CHUNK = 500
 
 
-def _read_size(path: str, logger: Any) -> Tuple[Optional[int], Optional[int]]:
-    """Return the image header's (width, height), or (None, None) if unreadable."""
+def _read_size(path: str) -> Union[Tuple[int, int], Exception]:
+    """Return the image header's (width, height), or the error that stopped it."""
     from PIL import Image
 
     try:
         with Image.open(path) as img:
             return img.size
     except Exception as e:
-        logger.debug(f"Could not read the size of {path}: {e}")
-        return None, None
+        return e
 
 
-def refresh_poster_dimensions(
-    db: Any, logger: Any, is_cancelled: Callable[[], bool]
-) -> int:
-    """Store sizes of new or changed poster files and copy them onto poster_cache."""
-    stale, unreadable = [], []
-    for path, known in db.poster.dimension_keys().items():
+def _changed_files(db: Any, logger: Any, under: Optional[str]) -> Tuple[list, list]:
+    """Return (new or changed (path, size, mtime) rows, (path, error) stat failures)."""
+    stale, failed = [], []
+    for path, known in db.poster.dimension_keys(under).items():
         try:
             st = os.stat(path)
         except FileNotFoundError:
             continue  # removed since the merge; the next merge drops its row
         except OSError as e:
             logger.debug(f"Could not read the size of {path}: {e}")
-            unreadable.append(path)
+            failed.append((path, e))
             continue
         if stat.S_ISREG(st.st_mode) and (st.st_size, st.st_mtime_ns) != known:
             stale.append((path, st.st_size, st.st_mtime_ns))
+    return stale, failed
+
+
+def _rows_to_save(
+    chunk: list, results: list, not_images: List[str], failed: list, logger: Any
+) -> list:
+    """Sizes to store; a non-image stores None, an I/O failure is left to retry."""
+    from PIL import UnidentifiedImageError
+
+    rows = []
+    for (path, size, mtime), res in zip(chunk, results):
+        if isinstance(res, tuple):
+            rows.append((path, size, mtime, *res))
+            continue
+        logger.debug(f"Could not read the size of {path}: {res}")
+        if isinstance(res, UnidentifiedImageError) or not isinstance(res, OSError):
+            rows.append((path, size, mtime, None, None))
+            not_images.append(path)
+        else:
+            failed.append((path, res))
+    return rows
+
+
+def _warn(logger: Any, not_images: List[str], failed: list) -> None:
+    """One warning per cause, naming the count and the first file."""
+    if not_images:
+        logger.warning(
+            f"{len(not_images)} poster file(s) are not readable images and are "
+            f"left out of the low-resolution report; first: {not_images[0]}"
+        )
+    if failed:
+        path, err = failed[0]
+        logger.warning(
+            f"{len(failed)} poster file(s) could not be opened and are left out of "
+            f"the low-resolution report until a run can read them; first: {path} "
+            f"({getattr(err, 'strerror', None) or err})"
+        )
+
+
+def refresh_poster_dimensions(
+    db: Any,
+    logger: Any,
+    is_cancelled: Callable[[], bool],
+    under: Optional[str] = None,
+) -> int:
+    """Store sizes of new or changed poster files (under `under`) onto poster_cache."""
+    stale, failed = _changed_files(db, logger, under)
     if stale:
         logger.info(f"Reading sizes of {len(stale)} new or changed poster file(s)")
 
-    read = 0
+    read, not_images = 0, []
     with ThreadPoolExecutor(max_workers=_READ_WORKERS) as pool:
         for start in range(0, len(stale), _CHUNK):
             if is_cancelled():
                 break
             chunk = stale[start : start + _CHUNK]
-            sizes = list(pool.map(lambda row: _read_size(row[0], logger), chunk))
+            results = list(pool.map(_read_size, (row[0] for row in chunk)))
             db.poster.save_dimensions(
-                [(*row, *size) for row, size in zip(chunk, sizes)]
+                _rows_to_save(chunk, results, not_images, failed, logger)
             )
             read += len(chunk)
-            unreadable += [row[0] for row, size in zip(chunk, sizes) if size[0] is None]
     db.poster.apply_dimensions()
 
-    if unreadable:
-        logger.warning(
-            f"{len(unreadable)} poster file(s) could not be read as images and are "
-            f"left out of the low-resolution report; first: {unreadable[0]}"
-        )
+    _warn(logger, not_images, failed)
     if read < len(stale):
         logger.info(f"Poster sizes: cancelled after {read} of {len(stale)} file(s)")
     return read

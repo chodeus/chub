@@ -600,6 +600,7 @@ class SyncGDrive(ChubModule):
             # Reuse poster_renamerr's parser/classifier so per-folder
             # refresh and the full merge produce byte-identical records.
             from backend.modules.poster_renamerr import PosterRenamerr
+            from backend.util.poster_dimensions import refresh_poster_dimensions
 
             pr = PosterRenamerr(logger=self.logger)
 
@@ -647,6 +648,10 @@ class SyncGDrive(ChubModule):
             self.logger.info(
                 f"Refreshed poster_cache for {sync_location}: "
                 f"{deleted} old rows cleared, {len(assets)} rows written ({scope})"
+            )
+            # A poster replaced at the same name keeps its old size until re-read.
+            refresh_poster_dimensions(
+                self.db, self.logger, self.is_cancelled, under=sync_location
             )
         except Exception as e:
             # Cache refresh is a best-effort follow-up to the sync; a

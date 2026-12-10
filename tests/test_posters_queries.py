@@ -895,13 +895,13 @@ def _image(path, size, fmt="JPEG"):
     return str(path)
 
 
-def _refresh(db, cancelled=lambda: False):
+def _refresh(db, cancelled=lambda: False, under=None):
     """Run the shipped size pass; return (files read, its logger)."""
     from backend.util.poster_dimensions import refresh_poster_dimensions
     from tests.conftest import StubLogger
 
     log = StubLogger()
-    return refresh_poster_dimensions(db, log, cancelled), log
+    return refresh_poster_dimensions(db, log, cancelled, under=under), log
 
 
 def _low_res(db, min_width=1000):
@@ -997,7 +997,7 @@ def test_an_unreadable_file_is_warned_once_and_left_out(db, tmp_path):
 
     assert read == 1
     assert log.messages["warning"] == [
-        "1 poster file(s) could not be read as images and are left out of the "
+        "1 poster file(s) are not readable images and are left out of the "
         f"low-resolution report; first: {broken}"
     ]
     assert _low_res(db) == []
@@ -1006,7 +1006,7 @@ def test_an_unreadable_file_is_warned_once_and_left_out(db, tmp_path):
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root stats through a 0o444 folder")
-def test_a_file_it_cannot_stat_is_warned_as_unreadable(db, tmp_path):
+def test_a_file_it_cannot_stat_is_warned_and_not_stored(db, tmp_path):
     locked = tmp_path / "locked"
     locked.mkdir()
     poster = _image(locked / "Dune.jpg", (600, 900))
@@ -1019,10 +1019,63 @@ def test_a_file_it_cannot_stat_is_warned_as_unreadable(db, tmp_path):
 
     assert read == 0
     assert log.messages["warning"] == [
-        "1 poster file(s) could not be read as images and are left out of the "
-        f"low-resolution report; first: {poster}"
+        "1 poster file(s) could not be opened and are left out of the "
+        "low-resolution report until a run can read them; first: "
+        f"{poster} (Permission denied)"
     ]
     assert _stored_files(db) == []
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root opens a 0o000 file")
+def test_a_poster_it_may_not_open_is_read_once_its_permission_is_fixed(db, tmp_path):
+    """A refused open is warned and retried, never stored as not-an-image."""
+    path = tmp_path / "Dune.jpg"
+    _seed_poster(db, "Dune", file=_image(path, (600, 900)))
+    path.chmod(0o000)
+    try:
+        read, log = _refresh(db)
+    finally:
+        path.chmod(0o644)
+    assert (read, _stored_files(db)) == (1, [])
+    assert log.messages["warning"] == [
+        "1 poster file(s) could not be opened and are left out of the "
+        f"low-resolution report until a run can read them; first: {path} "
+        "(Permission denied)"
+    ]
+
+    read, log = _refresh(db)
+
+    assert (read, log.messages["warning"]) == (1, [])
+    assert _low_res(db) == [("Dune", 600)]
+
+
+def test_an_image_the_decoder_refuses_is_stored_and_not_retried(
+    db, tmp_path, monkeypatch
+):
+    """Pillow's decompression-bomb guard is not an OSError: the file is left out."""
+    monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 1000)
+    _seed_poster(db, "Huge", file=_image(tmp_path / "Huge.jpg", (600, 900)))
+
+    read, log = _refresh(db)
+
+    assert (read, _low_res(db)) == (1, [])
+    assert log.messages["warning"] == [
+        "1 poster file(s) are not readable images and are left out of the "
+        f"low-resolution report; first: {tmp_path / 'Huge.jpg'}"
+    ]
+    assert _refresh(db)[0] == 0
+
+
+def test_a_pass_scoped_to_a_folder_reads_only_that_folder(db, tmp_path):
+    """`_` in the folder name is literal: the sibling aXb stays unread."""
+    for folder in ("a_b", "aXb"):
+        (tmp_path / folder).mkdir()
+        _seed_poster(db, folder, file=_image(tmp_path / folder / "p.jpg", (600, 900)))
+
+    read, _ = _refresh(db, under=str(tmp_path / "a_b"))
+
+    assert read == 1
+    assert _stored_files(db) == [str(tmp_path / "a_b" / "p.jpg")]
 
 
 def test_gone_files_folders_and_non_posters_are_not_read(db, tmp_path):

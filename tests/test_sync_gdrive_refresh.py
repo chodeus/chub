@@ -163,3 +163,32 @@ def test_missing_attributes_are_treated_as_unset():
     from backend.modules.sync_gdrive import uses_shared_rclone_client_id
 
     assert uses_shared_rclone_client_id(SimpleNamespace()) is True
+
+
+def test_a_poster_replaced_at_the_same_name_gets_its_new_size(tmp_path, monkeypatch):
+    """The per-folder refresh re-reads a changed file instead of keeping its old size."""
+    from PIL import Image
+
+    from backend.modules.sync_gdrive import SyncGDrive
+    from backend.util.config import ChubConfig
+    from tests.conftest import StubLogger
+
+    monkeypatch.setattr("backend.util.base_module.load_config", ChubConfig)
+    loc = tmp_path / "Extras" / "Contributor"
+    loc.mkdir(parents=True)
+    poster = loc / "Dune (2021).jpg"
+    Image.new("RGB", (600, 900)).save(poster, format="JPEG")
+    os.utime(poster, ns=(1_000_000_000, 1_000_000_000))
+    with ChubDB(_logger(), db_path=str(tmp_path / "chub.db")) as db:
+        sg = SyncGDrive(logger=StubLogger())
+        sg.db = db
+        sg._refresh_poster_cache_for_folder(str(loc))
+        first = [(r["title"], r["width"]) for r in db.poster.find_low_resolution()]
+
+        Image.new("RGB", (2000, 3000)).save(poster, format="JPEG")
+        sg._refresh_poster_cache_for_folder(str(loc))
+        rows = db.poster.find_low_resolution(min_width=2500)
+
+    assert first == [("Dune", 600)]
+    assert [(r["title"], r["width"]) for r in rows] == [("Dune", 2000)]
+    assert sg.logger.messages["error"] == []

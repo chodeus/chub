@@ -283,9 +283,12 @@ class PosterCache(DatabaseBase):
                 f"poster_cache id={poster_id} not updated (rowcount={rows})"
             )
 
-    def dimension_keys(self) -> dict:
-        """Map each poster file to its stored (file_size, file_mtime), or Nones."""
+    def dimension_keys(self, under: Optional[str] = None) -> dict:
+        """Map poster files (under `under`) to their stored (size, mtime), or Nones."""
         it_sql, it_params = self._image_type_clause("poster")
+        if under:
+            it_sql += " AND p.file LIKE ? ESCAPE '\\'"
+            it_params = [*it_params, escape_like(under.rstrip("/") + "/") + "%"]
         rows = (
             self.execute_query(
                 "SELECT DISTINCT p.file, d.file_size, d.file_mtime FROM poster_cache p "
