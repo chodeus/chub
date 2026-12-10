@@ -199,9 +199,9 @@ class PlexClient:
             self.logger.error(f"Failed to fetch libraries: {e}")
             raise  # [] would read as a server with no libraries
 
-    def collection_libraries(self) -> List[str]:
-        """Names of the libraries that can hold collections: all but photo ones."""
-        return [s.title for s in self.plex.library.sections() if s.type != "photo"]
+    def collection_sections(self) -> List[Any]:
+        """The library sections that can hold collections: all but photo ones."""
+        return [s for s in self.plex.library.sections() if s.type != "photo"]
 
     def section_type(self, library_name: str) -> Optional[str]:
         """Return a library's Plex content type ('movie', 'show', 'artist', …),
@@ -231,7 +231,6 @@ class PlexClient:
         with a progress bar.
         Returns a list of dicts (one per collection).
         """
-        collections_data: List[Dict[str, Any]] = []
         try:
             library = self.plex.library.section(library_name)
         except NotFound:
@@ -239,6 +238,13 @@ class PlexClient:
                 f"Error: Library '{library_name}' not found, check your settings and try again."
             )
             return []
+        return self.section_collections(library, library_name, include_smart)
+
+    def section_collections(
+        self, library: Any, library_name: str, include_smart: bool = False
+    ) -> List[Dict[str, Any]]:
+        """Collections of the plexapi section ``library``, one dict each."""
+        collections_data: List[Dict[str, Any]] = []
         collections = library.search(libtype="collection")
         if not include_smart:
             collections = [c for c in collections if not c.smart]

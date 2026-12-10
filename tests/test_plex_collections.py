@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from plexapi.exceptions import NotFound
+
 from backend.util.config import ChubConfig, InstanceDetail
 from backend.util.connector import ConnectionManager, Connector, plex_collections
 from backend.util.database import ChubDB
@@ -22,20 +24,26 @@ def _logger():
 
 
 def plex_server(sections, photos=()):
-    """A plexapi server: library -> its collection titles; an error raises where read."""
+    """A plexapi server: library -> its collection titles (a dict or pairs, for a
+    repeated title); an error raises where read."""
+
+    def library(name, held):
+        def search(libtype):
+            if isinstance(held, Exception):
+                raise held
+            return [SimpleNamespace(title=t, smart=False, minYear=None) for t in held]
+
+        kind = "photo" if name in photos else "movie"
+        return SimpleNamespace(title=name, type=kind, search=search)
 
     def listing():
         if isinstance(sections, Exception):
             raise sections
-        kind = {name: "photo" if name in photos else "movie" for name in sections}
-        return [SimpleNamespace(title=name, type=kind[name]) for name in sections]
+        pairs = sections.items() if isinstance(sections, dict) else sections
+        return [library(name, held) for name, held in pairs]
 
-    def section(name):
-        held = sections[name]
-        if isinstance(held, Exception):
-            raise held
-        found = [SimpleNamespace(title=t, smart=False, minYear=None) for t in held]
-        return SimpleNamespace(search=lambda libtype: found)
+    def section(name):  # plexapi returns the last of a repeated title
+        return [s for s in listing() if s.title == name][-1]
 
     return SimpleNamespace(library=SimpleNamespace(sections=listing, section=section))
 
@@ -82,6 +90,14 @@ def test_reads_every_library_whatever_the_opt_in_and_caches_nothing(plex):
     assert plex.db.collection.get_all() == []
 
 
+def test_reads_two_libraries_that_share_a_title(plex):
+    plex.sections = [("Movies", ["Star Wars"]), ("Movies", ["Arrowverse"])]
+
+    rows = plex_collections(plex.db, _logger(), ["plex_main"], "the check")
+
+    assert sorted(r["title"] for r in rows) == ["Arrowverse", "Star Wars"]
+
+
 # plexapi: "Collections are not available for a Photo library"
 def test_skips_a_photo_library(plex):
     plex.sections = {"Movies": ["Star Wars"], "Photos": RuntimeError("bad_request")}
@@ -97,8 +113,9 @@ def test_skips_a_photo_library(plex):
     [
         RuntimeError("timed out"),
         {"Movies": ["Star Wars"], "TV Shows": OSError("reset")},
+        {"Movies": ["Star Wars"], "TV Shows": NotFound("gone since the listing")},
     ],
-    ids=["listing-fails", "library-fails"],
+    ids=["listing-fails", "library-fails", "library-gone"],
 )
 def test_a_server_it_cannot_read_whole_returns_none(plex, sections):
     plex.sections = sections

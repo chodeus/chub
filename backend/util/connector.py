@@ -845,8 +845,9 @@ class Connector:
         rows = []
         for instance_config in self.parsed_instances.get("plex", []):
             with self.connection_manager.get_plex_client(instance_config) as client:
-                for library_name in client.collection_libraries():
-                    found = client.get_collections(library_name, include_smart=True)
+                # by section, not title: Plex lets two libraries share a name
+                for section in client.collection_sections():
+                    found = client.section_collections(section, section.title, True)
                     rows += [
                         {**row, "instance_name": instance_config.name} for row in found
                     ]
