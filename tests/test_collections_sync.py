@@ -75,6 +75,7 @@ def test_a_library_plex_no_longer_finds_keeps_its_cached_collections(db):
         ("Star Wars Collections", "Star Wars"),
         ("Star Wars collections", "Star Wars"),
         ("The Matrix Collections", "Matrix Collection"),
+        ("The Matrix Collections", "Matrix Collections"),
     ],
 )
 def test_a_plural_collections_title_finds_its_poster(db, collection, poster):

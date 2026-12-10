@@ -673,6 +673,27 @@ def parse_alternate_titles(raw: Any) -> List[str]:
     return [t for t in json_list(raw) if isinstance(t, str) and t]
 
 
+def _stripped(title: str) -> List[str]:
+    """``title`` without its prefix, without its suffix, and without both."""
+    no_prefix = next(
+        (title[len(p) + 1 :].strip() for p in prefixes if title.startswith(p + " ")),
+        title,
+    )
+    no_suffix = next(
+        (title[: -(len(s) + 1)].strip() for s in suffixes if title.endswith(" " + s)),
+        title,
+    )
+    no_both = next(
+        (
+            no_prefix[: -(len(s) + 1)].strip()
+            for s in suffixes
+            if no_prefix.endswith(" " + s)
+        ),
+        no_prefix,
+    )
+    return [no_prefix, no_suffix, no_both]
+
+
 def generate_title_variants(title: str) -> Dict[str, List[str]]:
     """Title variants: prefix or suffix stripped, and "<name> Collection" if new.
 
@@ -681,27 +702,7 @@ def generate_title_variants(title: str) -> Dict[str, List[str]]:
     """
 
     base = re.sub(r"\s+collections?$", " Collection", title, flags=re.I)
-
-    stripped_prefix = next(
-        (base[len(p) + 1 :].strip() for p in prefixes if base.startswith(p + " ")),
-        base,
-    )
-
-    stripped_suffix = next(
-        (base[: -(len(s) + 1)].strip() for s in suffixes if base.endswith(" " + s)),
-        base,
-    )
-
-    stripped_both = next(
-        (
-            stripped_prefix[: -(len(s) + 1)].strip()
-            for s in suffixes
-            if stripped_prefix.endswith(" " + s)
-        ),
-        stripped_prefix,
-    )
-
-    alternate_titles = [stripped_prefix, stripped_suffix, stripped_both]
+    alternate_titles = _stripped(title) + _stripped(base)
 
     singular = base if base.lower().endswith("collection") else f"{base} Collection"
     if singular != title:
