@@ -213,11 +213,11 @@ class PlexClient:
             self._section_type_cache: Dict[str, Optional[str]] = {}
         if library_name in self._section_type_cache:
             return self._section_type_cache[library_name]
-        typ = None
         try:
             typ = self.plex.library.section(library_name).type
         except Exception as e:
             self.logger.debug(f"Could not resolve type for library '{library_name}': {e}")
+            return None  # not cached: the next call retries
         self._section_type_cache[library_name] = typ
         return typ
 

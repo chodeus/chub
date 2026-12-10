@@ -120,7 +120,9 @@ def test_skips_a_photo_library(plex):
 def test_a_server_it_cannot_read_whole_returns_none(plex, sections):
     plex.sections = sections
 
-    assert plex_collections(plex.db, _logger(), ["plex_main"], "the check") is None
+    found = plex_collections(plex.db, _logger(), ["plex_main"], "the check")
+
+    assert found is None
 
 
 @pytest.mark.parametrize("disable", [False, True], ids=["unknown", "disabled"])
@@ -129,7 +131,9 @@ def test_refuses_a_name_it_cannot_read(plex, disable):
     plex.cfg.instances.plex["plex_main"].enabled = not disable
     name = "plex_main" if disable else "plex_4k"
 
-    assert plex_collections(plex.db, _logger(), [name], "the check") is None
+    found = plex_collections(plex.db, _logger(), [name], "the check")
+
+    assert found is None
     assert plex.connects == 0
 
 
