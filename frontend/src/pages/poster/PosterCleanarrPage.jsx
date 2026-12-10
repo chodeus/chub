@@ -482,7 +482,9 @@ const PosterCleanarrPage = () => {
                     token.settled = true;
                     if (token.cancelled || !data) return;
                     setStaleItems(data.stale || []);
-                    showScanOrphans(data, setOrphans, toast);
+                    // null: the orphans could not be checked, so the old list stays
+                    if (data.orphans === null) toast.error(data.orphan_error);
+                    else setOrphans(data.orphans || []);
                 },
                 () => {
                     token.settled = true;
@@ -1714,13 +1716,6 @@ const PosterCleanarrPage = () => {
         </div>
     );
 };
-
-// Keep out of PosterCleanarrPage: CodeFactor's ignored complexity issue pins its span.
-// null orphans: the scan could not check them, so the old list stays.
-function showScanOrphans(data, setOrphans, toast) {
-    if (data.orphans === null) toast.error(data.orphan_error);
-    else setOrphans(data.orphans || []);
-}
 
 // ---------------------------------------------------------------------------
 // BundleTreeRow — render a bundle row + its expanded seasons/episodes
