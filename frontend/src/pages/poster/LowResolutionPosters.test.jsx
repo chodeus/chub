@@ -16,7 +16,9 @@ const poster = (id, title, width) => ({ id, title, width, file: `/posters/${titl
 const answer = items => Promise.resolve({ data: { items } });
 
 describe('LowResolutionPosters', () => {
-    beforeEach(() => fetchLowResolutionPosters.mockReset());
+    beforeEach(() => {
+        fetchLowResolutionPosters.mockReset();
+    });
 
     it('says when none are below the width and how sizes are read', async () => {
         fetchLowResolutionPosters.mockReturnValue(answer([]));
@@ -29,6 +31,39 @@ describe('LowResolutionPosters', () => {
             )
         ).toBeInTheDocument();
         expect(fetchLowResolutionPosters).toHaveBeenCalledWith(1000, 100);
+    });
+
+    it('waits without saying none found before the first answer', async () => {
+        fetchLowResolutionPosters.mockReturnValue(new Promise(() => {}));
+        render(<Section />);
+
+        expect(await screen.findByText('Loading…')).toBeInTheDocument();
+        expect(screen.queryByText(/None found/)).not.toBeInTheDocument();
+    });
+
+    it('names the failure instead of saying none found', async () => {
+        fetchLowResolutionPosters.mockRejectedValue(new Error('Server error 500'));
+        render(<Section />);
+
+        expect(
+            await screen.findByText('Could not load low-resolution posters: Server error 500')
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/None found/)).not.toBeInTheDocument();
+    });
+
+    it('replaces the last list with the failure when a new width fails', async () => {
+        fetchLowResolutionPosters.mockImplementation(width =>
+            width === 1500 ? Promise.reject(new Error('boom')) : answer([poster(1, 'Dune', 600)])
+        );
+        render(<Section />);
+        expect(await screen.findByText('Dune')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '1500' } });
+
+        expect(
+            await screen.findByText('Could not load low-resolution posters: boom')
+        ).toBeInTheDocument();
+        expect(screen.queryByText('Dune')).not.toBeInTheDocument();
     });
 
     it('lists the first 30 with their widths and counts the rest', async () => {

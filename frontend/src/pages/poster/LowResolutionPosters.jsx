@@ -4,9 +4,16 @@ import { postersAPI } from '../../utils/api/posters.js';
 
 const SHOWN = 30;
 
+/** The line shown in place of the list: the error, a wait, or none found. */
+const statusText = (error, data) => {
+    if (error) return `Could not load low-resolution posters: ${error.message}`;
+    if (!data) return 'Loading…';
+    return 'None found at this threshold. Each full Poster Renamerr run reads the sizes of new or changed posters.';
+};
+
 /** Posters narrower than `threshold`; the page owns it so a refresh keeps it. */
 const LowResolutionPosters = ({ threshold, onThresholdChange }) => {
-    const { data } = useApiData({
+    const { data, error } = useApiData({
         apiFunction: useCallback(
             () => postersAPI.fetchLowResolutionPosters(threshold, 100),
             [threshold]
@@ -43,10 +50,9 @@ const LowResolutionPosters = ({ threshold, onThresholdChange }) => {
                     px wide
                 </label>
             </div>
-            {posters.length === 0 ? (
-                <p className="text-sm text-fg-muted">
-                    None found at this threshold. Each full Poster Renamerr run reads the sizes of
-                    new or changed posters.
+            {error || posters.length === 0 ? (
+                <p className={`text-sm ${error ? 'text-error' : 'text-fg-muted'}`}>
+                    {statusText(error, data)}
                 </p>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">

@@ -952,7 +952,8 @@ def test_an_unchanged_file_is_not_read_again(db, tmp_path):
     read, log = _refresh(db)
 
     assert (read, log.messages["info"]) == (0, [])
-    assert db.poster.apply_dimensions() == 0, "rows with the size are not rewritten"
+    rewritten = db.poster.apply_dimensions()
+    assert rewritten == 0, "rows with the size are not rewritten"
     assert _low_res(db) == [("Small", 600)]
 
 
@@ -1031,7 +1032,8 @@ def test_a_poster_it_cannot_stat_is_left_out_until_it_can(db, tmp_path):
         "low-resolution report until a run can read them; first: "
         f"{poster} (Permission denied)"
     ]
-    assert _refresh(db)[0] == 1
+    read, _ = _refresh(db)
+    assert read == 1
     assert _low_res(db) == [("Dune", 600)]
 
 
@@ -1074,7 +1076,8 @@ def test_an_image_the_decoder_refuses_is_stored_and_not_retried(
         "1 poster file(s) are not readable images and are left out of the "
         f"low-resolution report; first: {tmp_path / 'Huge.jpg'}"
     ]
-    assert _refresh(db)[0] == 0
+    read, _ = _refresh(db)
+    assert read == 0
 
 
 def test_a_pass_scoped_to_a_folder_reads_only_that_folder(db, tmp_path):
@@ -1128,7 +1131,9 @@ def test_prune_drops_sizes_of_files_gone_from_the_cache(db, tmp_path):
     db.poster.clear()
     _seed_poster(db, "Keep", file=keep)
     db.poster.execute_query("INSERT INTO poster_cache (title) VALUES ('Nameless')")
-    assert _refresh(db)[0] == 0
+    read, _ = _refresh(db)
+    assert read == 0
 
-    assert db.poster.prune_dimensions() == 1
+    pruned = db.poster.prune_dimensions()
+    assert pruned == 1
     assert _stored_files(db) == [keep]
