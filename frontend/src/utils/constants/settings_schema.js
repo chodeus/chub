@@ -1671,7 +1671,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'orphan',
                 description: 'Treat Plex collection titles as legitimate.',
                 helpText:
-                    "Treat Plex collection titles as part of the comparison set so collection posters aren't flagged as orphans. The collections come from the Plex Instance(s) setting (the libraries CHUB syncs there) and are refreshed each run; with no Plex instance selected, or when one can't be refreshed, the orphan pass stops with an error. Default on.",
+                    "Treat Plex collection titles as part of the comparison set so collection posters aren't flagged as orphans. The collections are read from every library of the Plex Instance(s) servers each run; with no Plex instance selected, or when one can't be read, the orphan pass stops with an error. Default on.",
             },
             {
                 key: 'orphan_ignore_titles',

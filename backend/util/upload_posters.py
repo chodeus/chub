@@ -1045,6 +1045,14 @@ class PosterUploader:
             for lib in libs
         ]
 
+    @staticmethod
+    def _listed_libraries(plex_client: PlexClient) -> List[str]:
+        """The server's library names; [] when it can't list them (logged there)."""
+        try:
+            return plex_client.get_libraries()
+        except Exception:
+            return []
+
     def _live_libraries_of_types(
         self, plex_client: PlexClient, cache_key: str, plex_types: Tuple[str, ...]
     ) -> List[str]:
@@ -1054,7 +1062,7 @@ class PosterUploader:
         type_map = self._live_lib_types.get(cache_key)
         if type_map is None:
             type_map = {}
-            for name in plex_client.get_libraries() or []:
+            for name in self._listed_libraries(plex_client):
                 try:
                     type_map[name] = plex_client.section_type(name)
                 except Exception:

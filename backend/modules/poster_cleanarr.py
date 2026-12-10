@@ -15,7 +15,11 @@ from PIL import Image, UnidentifiedImageError
 
 from backend.util.base_module import ChubModule
 from backend.util.config import ChubConfig
-from backend.util.connector import resolve_instance_names, resync_media
+from backend.util.connector import (
+    plex_collections,
+    resolve_instance_names,
+    resync_media,
+)
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
     asset_type_regex,
@@ -1079,9 +1083,9 @@ class PosterCleanarr(ChubModule):
     def _orphan_pass_with_collections(
         self, db: ChubDB, scope: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Orphan pass on freshly synced collections; incomplete if they can't be."""
+        """Orphan pass; with Include Collections, incomplete if Plex can't be read."""
         mode = getattr(self.config, "orphan_assets_mode", "report")
-        # First, so a pass that cannot run is skipped, not failed by the Plex re-sync
+        # First, so a pass that cannot run is skipped, not failed by the Plex read
         skip = self._orphan_pass_skip(mode, scope["asset_dirs"], self.logger)
         if skip:
             return skip
@@ -1089,7 +1093,7 @@ class PosterCleanarr(ChubModule):
         if scope is None:
             skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
             return {**skipped, "incomplete": True}
-        if self.is_cancelled():  # cancelled during the collections re-sync
+        if self.is_cancelled():  # cancelled during the collections read
             return {"count": 0, "total_size": 0}
         return self._run_orphan_pass(db=db, mode=mode, logger=self.logger, **scope)
 
@@ -1349,8 +1353,9 @@ class PosterCleanarr(ChubModule):
         include_collections: bool,
         logger: Logger,
         ignore_titles: Optional[List[str]] = None,
+        collections: Optional[List[dict]] = None,
     ) -> Dict[str, Any]:
-        """Report/move/remove assets matching no cached media of `instances`; callers refresh the cache first."""
+        """Act on assets matching no library title; callers refresh the cache first."""
         skip = self._orphan_pass_skip(mode, asset_dirs, logger)
         if skip:
             return skip
@@ -1364,7 +1369,13 @@ class PosterCleanarr(ChubModule):
             return {**skipped, "incomplete": True}
 
         orphans = self._find_orphans(
-            db, instances, asset_dirs, include_collections, logger, ignore_titles
+            db,
+            instances,
+            asset_dirs,
+            include_collections,
+            logger,
+            ignore_titles,
+            collections,
         )
         if orphans is None:
             return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
@@ -1396,13 +1407,16 @@ class PosterCleanarr(ChubModule):
         include_collections: bool,
         logger: Logger,
         ignore_titles: Optional[List[str]] = None,
+        collections: Optional[List[dict]] = None,
     ) -> Optional[List[Dict[str, Any]]]:
         """Orphans in the authorized `asset_dirs`; None when the comparison set can't be trusted."""
         valid_dirs = self._authorized_asset_dirs(asset_dirs, logger)
         if not valid_dirs:
             return None
 
-        titles = self._build_library_title_set(db, instances, include_collections)
+        titles = self._build_library_title_set(
+            db, instances, include_collections, collections
+        )
         if not titles:
             logger.warning(
                 "Library title set is empty for the configured instances — check "
@@ -1432,11 +1446,13 @@ class PosterCleanarr(ChubModule):
         return orphans
 
     def _build_library_title_set(
-        self, db: ChubDB, instances: List[str], include_collections: bool
+        self,
+        db: ChubDB,
+        instances: List[str],
+        include_collections: bool,
+        collections: Optional[List[dict]] = None,
     ) -> Set[str]:
-        """Union of normalized titles across media_cache + collection_cache
-        filtered to the configured instances. Includes alternate titles when
-        present so renames/translations don't false-positive into deletion."""
+        """Titles of `instances`: media plus `collections`, or the cache if kept."""
         wanted = set(instances)
         titles: Set[str] = set()
 
@@ -1462,9 +1478,10 @@ class PosterCleanarr(ChubModule):
 
         for row in db.media.get_all():
             _absorb(row)
-        if include_collections:
-            for row in db.collection.get_all():
-                _absorb(row)
+        if include_collections and collections is None:
+            collections = db.collection.get_all()
+        for row in collections or ():
+            _absorb(row)
 
         return titles
 
@@ -2199,7 +2216,7 @@ def _refresh_libraries(
 def _with_collections(
     db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
 ) -> Tuple[Optional[Dict[str, Any]], str]:
-    """`scope` plus the Plex instances whose collections it keeps, or (None, why)."""
+    """`scope` plus its Plex instances' live collections when kept, or (None, why)."""
     scope = dict(scope)
     plex = scope.pop("plex_instances")
     if not scope["include_collections"]:
@@ -2217,12 +2234,14 @@ def _with_collections(
     if refusal:
         logger.error(refusal)
         return None, refusal
-    if not resync_media(db, logger, [], collections_of=names, purpose=purpose):
+    collections = plex_collections(db, logger, names, purpose)
+    if collections is None:
         return None, (
-            f"Could not refresh the collections of {', '.join(names)} for {purpose}; "
+            f"Could not read the collections of {', '.join(names)} for {purpose}; "
             "check that each instance is enabled and reachable."
         )
-    return {**scope, "instances": scope["instances"] + names}, ""
+    instances = scope["instances"] + names
+    return {**scope, "instances": instances, "collections": collections}, ""
 
 
 def scan_kometa_assets(

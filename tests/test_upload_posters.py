@@ -1175,3 +1175,14 @@ def test_a_music_sidecar_from_a_bordered_poster_gets_a_new_files_mode(tmp_path, 
         "album", str(staged), {"file_paths": [str(album)], "title": "A"}, False
     )
     assert oct(stat.S_IMODE(os.stat(album / "cover.jpg").st_mode)) == oct(0o644)
+
+
+def test_a_failed_library_listing_finds_no_library_of_that_server():
+    class _Down:
+        def get_libraries(self):
+            raise RuntimeError("timed out")
+
+    uploader = object.__new__(PosterUploader)
+    uploader._live_lib_types = {}
+
+    assert uploader._live_libraries_of_types(_Down(), "plex:main", ("movie",)) == []

@@ -23,6 +23,8 @@ from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
 from backend.util.path_safety import resolve_confined
+from backend.util.plex import PlexClient
+from tests.test_plex_collections import plex_server
 import errno
 import os
 import time
@@ -182,6 +184,25 @@ def test_build_title_set_filters_by_instance_and_absorbs_alternates(db):
     assert "dune" in titles
     assert "dunepartone" in titles  # alternate titles absorbed
     assert "shouldbeignored" not in titles  # other instance excluded
+
+
+def _cache_collection(db, title):
+    """Cache plex_main's Movies collection: the real get_collections and cache write."""
+    client = object.__new__(PlexClient)
+    client.logger = _logger()
+    client.plex = plex_server({"Movies": [title]})
+    rows = client.get_collections("Movies", include_smart=True)
+    db.collection.sync_collections_cache("plex_main", "Movies", rows, _logger())
+
+
+# Poster Renamerr's pass reads the cache; Poster Cleanarr's brings live rows
+@pytest.mark.parametrize("include", [False, True], ids=["off", "on"])
+def test_build_title_set_counts_a_cached_collection_only_when_included(db, include):
+    _cache_collection(db, "Star Wars Collection")
+
+    titles = _make()._build_library_title_set(db, ["plex_main"], include)
+
+    assert ("starwarscollection" in titles) is include
 
 
 def test_execute_orphan_mode_report_then_remove(tmp_path, monkeypatch):

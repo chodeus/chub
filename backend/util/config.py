@@ -737,7 +737,7 @@ class PosterCleanarrConfig(BaseModel):
     # user selects specific tiles. None => full library. Never persisted.
     target_paths: Optional[List[str]] = None
     # Orphan cleanup: assets matching no library title; the job and the page re-sync
-    # first (`_refresh_libraries`, `_with_collections` in poster_cleanarr.py).
+    # the libraries (and read include_collections' Plex collections live) first.
     orphan_assets_enabled: bool = False
     orphan_assets_mode: str = "report"  # report | move | remove
     asset_dirs: List[str] = Field(default_factory=list)

@@ -197,7 +197,11 @@ class PlexClient:
             return [section.title for section in self.plex.library.sections()]
         except Exception as e:
             self.logger.error(f"Failed to fetch libraries: {e}")
-            return []
+            raise  # [] would read as a server with no libraries
+
+    def collection_libraries(self) -> List[str]:
+        """Names of the libraries that can hold collections: all but photo ones."""
+        return [s.title for s in self.plex.library.sections() if s.type != "photo"]
 
     def section_type(self, library_name: str) -> Optional[str]:
         """Return a library's Plex content type ('movie', 'show', 'artist', …),
@@ -234,7 +238,7 @@ class PlexClient:
             self.logger.error(
                 f"Error: Library '{library_name}' not found, check your settings and try again."
             )
-            raise  # the caller keeps this library's cached collections
+            return []
         collections = library.search(libtype="collection")
         if not include_smart:
             collections = [c for c in collections if not c.smart]

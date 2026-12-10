@@ -6,6 +6,7 @@ import stat
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -161,7 +162,7 @@ def instances_config():
 
 
 class _NoopConnector:
-    """Connector double: every sync succeeds and changes nothing."""
+    """Connector double: every sync succeeds, changes nothing, finds no collections."""
 
     def __init__(self, db=None, logger=None, instance_map=None):
         self.instance_map = instance_map or {}
@@ -173,28 +174,24 @@ class _NoopConnector:
         return False
 
     def update_arr_database(self):
-        from backend.util.config import load_config  # the test's patched config
-        from backend.util.connector import ARR_KINDS, SyncResult
-
-        known = load_config().instances
-        kinds = {n: k for k in ARR_KINDS for n in getattr(known, k, None) or {}}
         return [
-            SyncResult(name, kinds[name], success=True)
+            SimpleNamespace(instance_name=name, success=True)
             for name in self.instance_map.get("arrs", [])
         ]
 
     def update_collections_database(self):
-        from backend.util.connector import SyncResult
-
         return [
-            SyncResult(name, "plex_collections", success=True)
+            SimpleNamespace(instance_name=name, success=True)
             for name in self.instance_map.get("plex", {})
         ]
+
+    def whole_server_collections(self):
+        return []
 
 
 @pytest.fixture
 def noop_media_resync(monkeypatch):
-    """resync_media succeeds without contacting any app."""
+    """resync_media and plex_collections succeed without contacting any app."""
     monkeypatch.setattr("backend.util.connector.Connector", _NoopConnector)
 
 

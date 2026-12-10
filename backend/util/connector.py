@@ -3,8 +3,8 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from backend.util.arr import (
     ARRAuthenticationError,
@@ -58,8 +58,6 @@ class SyncResult:
     items_processed: int = 0
     error_message: Optional[str] = None
     duration: float = 0.0
-    # Plex libraries whose collection sync failed; `success` covers the connection
-    failed_libraries: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -803,20 +801,19 @@ class Connector:
                     allowed_libraries, instance_config.libraries
                 )
 
-                failed_libraries = []
                 for library_name in target_libraries:
                     try:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
-                        # [] syncs too: that drops rows of collections deleted in Plex
-                        self.db.collection.sync_collections_cache(
-                            instance_config.name, library_name, collections, logger
-                        )
-                        total_collections += len(collections)
+
+                        if collections:
+                            self.db.collection.sync_collections_cache(
+                                instance_config.name, library_name, collections, logger
+                            )
+                            total_collections += len(collections)
 
                     except Exception as e:
-                        failed_libraries.append(library_name)
                         logger.warning(
                             f"Failed to sync collections for library '{library_name}': {e}"
                         )
@@ -827,7 +824,6 @@ class Connector:
                     success=True,
                     items_processed=total_collections,
                     duration=time.time() - start_time,
-                    failed_libraries=failed_libraries,
                 )
 
         except Exception as e:
@@ -843,6 +839,18 @@ class Connector:
     @staticmethod
     def _normalize_library_name(name: str) -> str:
         return name.strip().lower() if isinstance(name, str) else ""
+
+    def whole_server_collections(self) -> List[Dict[str, Any]]:
+        """Each mapped Plex server's collections, opt-in aside; raises on failure."""
+        rows = []
+        for instance_config in self.parsed_instances.get("plex", []):
+            with self.connection_manager.get_plex_client(instance_config) as client:
+                for library_name in client.collection_libraries():
+                    found = client.get_collections(library_name, include_smart=True)
+                    rows += [
+                        {**row, "instance_name": instance_config.name} for row in found
+                    ]
+        return rows
 
     def _apply_instance_opt_in(
         self, instance_name: str, all_libraries: List[str], logger=None
@@ -1490,10 +1498,10 @@ def resync_media(
     db: ChubDB,
     logger: Any,
     names: List[str],
-    collections_of: Sequence[str] = (),
+    include_collections: bool = False,
     purpose: str = "this check",
 ) -> bool:
-    """Re-sync media of `names` and collections of `collections_of`; False = stale."""
+    """Re-sync media_cache (and Plex collections) for `names` now; False = do not trust the cache."""
     from backend.util.config import load_config  # call-time lookup, so tests can patch it
 
     try:
@@ -1508,13 +1516,17 @@ def resync_media(
     }
     plex_defs = known.plex or {}
     arrs = [name for name in names if name in arr_defs]
-    plex = {name: [] for name in collections_of if name in plex_defs}
+    plex = (
+        {name: [] for name in names if name in plex_defs} if include_collections else {}
+    )
     # Cached rows of a name that cannot be re-synced (renamed, removed or disabled
     # instance) stay stale, so a check built on them would act on old data
     stuck = [name for name in names if name not in arr_defs and name not in plex_defs]
-    stuck += [name for name in collections_of if name not in plex_defs]
-    picked = [(n, arr_defs[n]) for n in arrs] + [(n, plex_defs[n]) for n in plex]
-    stuck += [name for name, detail in picked if not getattr(detail, "enabled", True)]
+    stuck += [
+        name
+        for name in arrs + list(plex)
+        if not getattr(arr_defs.get(name) or plex_defs.get(name), "enabled", True)
+    ]
     if stuck:
         logger.error(
             f"Cannot refresh {', '.join(stuck)}: not a configured, enabled instance. "
@@ -1536,9 +1548,7 @@ def resync_media(
             "skipping it rather than using stale data."
         )
         return False
-    failed = sorted(
-        {r.instance_name for r in results if not r.success or r.failed_libraries}
-    )
+    failed = sorted({r.instance_name for r in results if not r.success})
     if failed:
         logger.error(
             f"Could not refresh {', '.join(failed)} for {purpose}; "
@@ -1546,3 +1556,35 @@ def resync_media(
         )
         return False
     return True
+
+
+def plex_collections(
+    db: ChubDB, logger: Any, names: List[str], purpose: str
+) -> Optional[List[Dict[str, Any]]]:
+    """Every collection on the Plex servers `names`, opt-in aside; None = unreadable."""
+    from backend.util.config import load_config  # call-time lookup, tests patch it
+
+    try:
+        known = load_config().instances.plex or {}
+    except Exception as e:
+        logger.error(f"Cannot load the config to read collections for {purpose} ({e}).")
+        return None
+    stuck = [
+        n for n in names if n not in known or not getattr(known[n], "enabled", True)
+    ]
+    if stuck:
+        logger.error(
+            f"Cannot read the collections of {', '.join(stuck)}: not a configured, "
+            f"enabled Plex instance. Skipping {purpose}."
+        )
+        return None
+    instance_map = {"arrs": [], "plex": {n: [] for n in names}}
+    try:
+        with Connector(db=db, logger=logger, instance_map=instance_map) as connector:
+            return connector.whole_server_collections()
+    except Exception as e:
+        logger.error(
+            f"Could not read the collections of {', '.join(names)} for {purpose} "
+            f"({e}); skipping it."
+        )
+        return None
