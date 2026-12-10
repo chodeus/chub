@@ -717,16 +717,16 @@ class Connector:
                             instance_name=instance_config.name,
                         )
 
-                        if fresh_media:
-                            self.db.plex.sync_for_library(
-                                instance_name=instance_config.name,
-                                library_name=library_name,
-                                fresh_media=fresh_media,
-                                logger=logger,
-                            )
-                            total_items += len(fresh_media)
-                            where = f"Plex '{instance_config.name}' '{library_name}'"
-                            warn_title_only(fresh_media, where, logger)
+                        # Even empty: a library emptied in Plex leaves the cache
+                        self.db.plex.sync_for_library(
+                            instance_name=instance_config.name,
+                            library_name=library_name,
+                            fresh_media=fresh_media,
+                            logger=logger,
+                        )
+                        total_items += len(fresh_media)
+                        where = f"Plex '{instance_config.name}' '{library_name}'"
+                        warn_title_only(fresh_media, where, logger)
 
                     except Exception as e:
                         logger.warning(f"Failed to sync library '{library_name}': {e}")

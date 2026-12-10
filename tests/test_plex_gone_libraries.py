@@ -38,7 +38,7 @@ def db(tmp_path, stub_logger):
         yield database
 
 
-def _connector(db, sections):
+def _connector(db, sections, items=None):
     """Connector and PlexClient code over a fake plex1 that lists ``sections``."""
 
     def listed():
@@ -52,7 +52,8 @@ def _connector(db, sections):
     client.plex = SimpleNamespace(
         library=SimpleNamespace(sections=listed, section=lambda name: movies)
     )
-    client.fetch_all_plex_media_with_paging = lambda logger, sec: [_Movie()]
+    found = [_Movie()] if items is None else items
+    client.fetch_all_plex_media_with_paging = lambda logger, sec: found
 
     @contextmanager
     def plex_client(_config):
@@ -98,6 +99,20 @@ def test_a_library_gone_from_plex_leaves_that_syncs_cache(db, sync, left):
     assert _libraries(db, "plex1") == left
     assert _libraries(db, "plex2") == (["Old Movies"], ["Old Movies"])
     assert log.messages["warning"] == [_GONE]
+
+
+def test_a_library_plex_lists_empty_leaves_the_media_cache(db):
+    db.plex.execute_query(
+        "INSERT INTO plex_media_cache (plex_id, instance_name, library_name, title) "
+        "VALUES ('8', 'plex1', 'Movies', 'Alien')"
+    )
+
+    connector = _connector(db, ["Movies", "Old Movies"], items=[])
+
+    result = connector._sync_single_plex_instance(_PLEX1, StubLogger())
+
+    assert result.success
+    assert _libraries(db, "plex1")[0] == ["Old Movies"]  # not opted in: not synced
 
 
 def test_a_library_renamed_only_in_case_leaves_no_stale_twin(db):
