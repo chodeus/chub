@@ -20,8 +20,8 @@ from backend.util.database import ChubDB
 @router.get(
     "/low-resolution",
     summary="List posters below a resolution threshold",
-    description="Return poster_cache rows where recorded width is below "
-    "`min_width`. Run /backfill-dimensions first to populate unset rows.",
+    description="Return poster_cache rows whose width is below `min_width`. "
+    "Each full Poster Renamerr run reads the sizes of new or changed posters.",
 )
 def list_low_resolution_posters(
     min_width: int = 1000,

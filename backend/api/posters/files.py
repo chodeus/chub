@@ -1,4 +1,4 @@
-"""Poster file operations: analyze, preview, targeted upload, dimension backfill."""
+"""Poster file operations: analyze, preview, targeted upload."""
 
 import os
 from typing import Any
@@ -382,71 +382,5 @@ def upload_collection_posters(
         return error(
             "Error triggering upload",
             code="COLLECTION_UPLOAD_ERROR",
-            status_code=500,
-        )
-
-
-# --- Named-path poster endpoints (must precede /{poster_id} catch-all) ---
-
-
-@router.post(
-    "/backfill-dimensions",
-    summary="Backfill poster width/height",
-    description="Walk poster_cache rows missing width/height and populate "
-    "them by opening the file with PIL. Processes up to `limit` rows per call "
-    "so it can be run incrementally.",
-    responses={500: {"description": "Failed to backfill poster dimensions"}},
-)
-def backfill_poster_dimensions(
-    limit: int = 200,
-    logger: Any = Depends(get_logger),
-    db: ChubDB = Depends(get_database),
-) -> JSONResponse:
-    """Populate missing poster width/height for up to `limit` rows."""
-    # Sync on purpose: the PIL/db loop blocks, so Starlette runs the whole
-    # endpoint in a threadpool instead of stalling the event loop.
-    try:
-        limit = max(1, min(limit, 2000))
-        rows = db.poster.find_missing_dimensions(limit)
-
-        from PIL import Image
-
-        from backend.util.config import load_config
-        from backend.util.path_safety import resolve_confined
-
-        # poster_cache.file is persisted data, not a trust boundary — confine
-        # every row before PIL opens it.
-        config = load_config()
-        updated = 0
-        skipped = 0
-        for r in rows:
-            path = resolve_confined(r["file"], config)
-            if path is None:
-                logger.debug(f"Skipping poster_id={r['id']}: outside allowed roots")
-                skipped += 1
-                continue
-            if not path.is_file():
-                skipped += 1
-                continue
-            try:
-                with Image.open(path) as img:
-                    w, h = img.size
-                db.poster.record_dimensions(r["id"], w, h)
-                updated += 1
-            except Exception as img_err:
-                logger.debug(f"Skipping poster_id={r['id']}: {img_err}")
-                skipped += 1
-
-        return ok(
-            f"Backfilled {updated} poster dimensions ({skipped} skipped)",
-            {"updated": updated, "skipped": skipped, "batch_size": limit},
-        )
-    except ConfigError:
-        raise
-    except Exception as e:
-        logger.error(f"Error backfilling poster dimensions: {e}")
-        return error(
-            "Error backfilling poster dimensions",
-            code="BACKFILL_DIMENSIONS_ERROR",
             status_code=500,
         )

@@ -2126,6 +2126,7 @@ class PosterRenamerr(ChubModule):
                     phase_plan.append("plex upload")
                 if self.config.run_asset_renamerr:
                     phase_plan.append("asset_renamerr")
+                phase_plan.append("poster sizes")
                 self._declare_phases(phase_plan)
 
                 if self.config.sync_posters:
@@ -2144,6 +2145,7 @@ class PosterRenamerr(ChubModule):
                     # Index gdrive_list folders outside source_dirs as
                     # search-only so Assets Search covers all local assets.
                     self.merge_gdrive_search_index(db)
+                    db.poster.prune_dimensions()
                     # Refresh planner stats before the match phase reads them.
                     db.poster.analyze()
                 from backend.util.connector import build_instance_map
@@ -2327,6 +2329,12 @@ class PosterRenamerr(ChubModule):
                     NotificationManager(
                         asset_module.full_config, self.logger, module_name="asset_renamerr"
                     ).send_notification(asset_output)
+
+                # Last, so a first fill of every poster never delays the apply.
+                from backend.util.poster_dimensions import refresh_poster_dimensions
+
+                with self._phase("poster sizes"):
+                    refresh_poster_dimensions(db, self.logger, self.is_cancelled)
 
         except KeyboardInterrupt as e:
             failure = e

@@ -237,8 +237,8 @@ export const postersAPI = {
     },
 
     /**
-     * Posters with recorded width below `min_width`. Run /backfill-dimensions
-     * first to populate unset rows or results will be empty/incomplete.
+     * Posters narrower than `min_width`. Each full Poster Renamerr run reads
+     * the sizes of new or changed posters.
      * @param {number} minWidth - Width threshold in pixels (default 1000)
      * @param {number} limit - Max rows (default 200)
      * @returns {Promise<Object>} { items, min_width }
@@ -252,15 +252,6 @@ export const postersAPI = {
             useCache: true,
             cacheTTL: 60 * 1000,
         });
-    },
-
-    /**
-     * Trigger backfill of width/height for poster_cache rows where dimensions
-     * aren't yet recorded. Returns counts of populated/skipped.
-     * @returns {Promise<Object>}
-     */
-    backfillPosterDimensions: () => {
-        return apiCore.post('/posters/backfill-dimensions', {});
     },
 
     /**

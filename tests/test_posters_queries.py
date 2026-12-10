@@ -195,27 +195,6 @@ def test_delete_collection_takes_its_membership_rows_with_it(db):
     assert [r["id"] for r in db.poster.get_collection_posters(keeper)] == [poster]
 
 
-# --- PosterCache.find_missing_dimensions -----------------------------------
-
-
-def test_find_missing_dimensions_skips_rows_that_already_have_both(db):
-    """A row is only pending while width OR height is still NULL."""
-    measured = _seed_poster(db, "Measured")
-    pending = _seed_poster(db, "Pending")
-    db.poster.record_dimensions(measured, 1000, 1500)
-
-    assert [r["id"] for r in db.poster.find_missing_dimensions()] == [pending]
-
-
-def test_find_missing_dimensions_walks_ids_in_order_under_the_limit(db):
-    """Batches are id-ordered so an incremental backfill can't loop on one page."""
-    ids = [_seed_poster(db, t) for t in ("One", "Two", "Three")]
-
-    rows = db.poster.find_missing_dimensions(limit=2)
-    assert [r["id"] for r in rows] == ids[:2]
-    assert set(rows[0]) == {"id", "file"}
-
-
 # --- PosterCache.added_since -----------------------------------------------
 
 
@@ -498,25 +477,6 @@ def test_approve_route_writes_to_collections_when_kind_is_collection(db):
     assert resp.status_code == 200
     assert db.collection.get_by_id(cid)["match_status"] == "matched"
     assert db.media.get_by_id(decoy)["match_status"] is None
-
-
-def test_backfill_dimensions_route_measures_only_the_unmeasured(
-    db, tmp_path, monkeypatch
-):
-    """Rows with a readable file get width/height; a missing file is skipped."""
-    from PIL import Image
-
-    real = tmp_path / "Dune.jpg"
-    Image.new("RGB", (400, 600)).save(real)
-    measurable = _seed_poster(db, "Dune", file=str(real))
-    _seed_poster(db, "Ghost", file=str(tmp_path / "gone.jpg"))
-    # The route confines every row, so tmp_path has to be a configured root.
-    monkeypatch.setattr("backend.util.config.load_config", _rooted_config(tmp_path))
-
-    body = _client(db).post("/api/posters/backfill-dimensions").json()
-    assert body["data"] == {"updated": 1, "skipped": 1, "batch_size": 200}
-    row = db.poster.get_by_integer_id(measurable)
-    assert (row["width"], row["height"]) == (400, 600)
 
 
 def test_delete_poster_route_unmatches_the_media_it_was_applied_to(db):
@@ -833,31 +793,6 @@ def test_apply_route_refuses_a_poster_row_with_no_path(db):
     assert row["match_status"] is None and row["user_confirmed"] == 0
 
 
-def test_backfill_dimensions_skips_rows_outside_allowed_roots(
-    db, tmp_path, monkeypatch
-):
-    """poster_cache.file is persisted data — an outside row is skipped, not opened."""
-    from PIL import Image
-
-    allowed = tmp_path / "posters"
-    allowed.mkdir()
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    good = allowed / "Dune.jpg"
-    evil = outside / "secret.jpg"
-    for path in (good, evil):
-        Image.new("RGB", (400, 600)).save(path)
-    measurable = _seed_poster(db, "Dune", file=str(good), folder=str(allowed))
-    poisoned = _seed_poster(db, "Evil", file=str(evil), folder=str(outside))
-    monkeypatch.setattr("backend.util.config.load_config", _rooted_config(allowed))
-
-    body = _client(db).post("/api/posters/backfill-dimensions").json()
-
-    assert body["data"] == {"updated": 1, "skipped": 1, "batch_size": 200}
-    assert db.poster.get_by_integer_id(measurable)["width"] == 400
-    assert db.poster.get_by_integer_id(poisoned)["width"] is None
-
-
 def test_added_since_rejects_a_cutoff_sqlite_would_compare_as_text(db):
     """A lone quote must not sort above every row and return the whole table."""
     _seed_poster(db, "Old", created_at="2020-01-01T00:00:00+00:00")
@@ -947,3 +882,258 @@ def test_rank_candidates_ranks_a_row_with_odd_alternate_titles(db, stored):
     ranked = rank_candidates(db, row, "movie")
 
     assert [c["title"] for c, *_ in ranked] == ["Dune"]
+
+
+# --- Poster sizes: refresh_poster_dimensions and the low-resolution report ---
+
+
+def _image(path, size, fmt="JPEG"):
+    """Write a real image of `size` at `path` and return the path as str."""
+    from PIL import Image
+
+    Image.new("RGB", size).save(path, format=fmt)
+    return str(path)
+
+
+def _refresh(db, cancelled=lambda: False, under=None):
+    """Run the shipped size pass; return (files read, its logger)."""
+    from backend.util.poster_dimensions import refresh_poster_dimensions
+    from tests.conftest import StubLogger
+
+    log = StubLogger()
+    return refresh_poster_dimensions(db, log, cancelled, under=under), log
+
+
+def _low_res(db, min_width=1000):
+    """The low-resolution list as Poster Stats receives it: (title, width) pairs."""
+    params = {"min_width": min_width}
+    resp = _client(db).get("/api/posters/low-resolution", params=params)
+    assert resp.status_code == 200, resp.text
+    return [(p["title"], p["width"]) for p in resp.json()["data"]["items"]]
+
+
+def _stored_files(db):
+    """Files the size table holds, in file order."""
+    rows = db.poster.execute_query(
+        "SELECT file FROM poster_dimensions ORDER BY file", fetch_all=True
+    )
+    return [r["file"] for r in rows]
+
+
+def test_the_size_pass_lists_a_small_new_poster_in_the_report(db, tmp_path):
+    _seed_poster(db, "Small", file=_image(tmp_path / "Small.jpg", (600, 900)))
+    _seed_poster(db, "Big", file=_image(tmp_path / "Big.jpg", (1000, 1500)))
+    assert _low_res(db) == []
+
+    read, log = _refresh(db)
+
+    assert read == 2
+    assert _low_res(db) == [("Small", 600)]
+    assert log.messages["info"] == ["Reading sizes of 2 new or changed poster file(s)"]
+    assert log.messages["warning"] == []
+
+
+def test_a_rebuilt_cache_row_keeps_its_size_before_any_pass(db, tmp_path):
+    """Every run clears poster_cache; the row written again carries the stored size."""
+    small = _image(tmp_path / "Small.jpg", (600, 900))
+    _seed_poster(db, "Small", file=small)
+    _refresh(db)
+
+    db.poster.clear()
+    _seed_poster(db, "Small", file=small)
+
+    assert _low_res(db) == [("Small", 600)]
+
+
+def test_an_unchanged_file_is_not_read_again(db, tmp_path):
+    _seed_poster(db, "Small", file=_image(tmp_path / "Small.jpg", (600, 900)))
+    _refresh(db)
+
+    read, log = _refresh(db)
+
+    assert (read, log.messages["info"]) == (0, [])
+    rewritten = db.poster.apply_dimensions()
+    assert rewritten == 0, "rows with the size are not rewritten"
+    assert _low_res(db) == [("Small", 600)]
+
+
+def test_a_file_changed_at_the_same_byte_size_is_read_again(db, tmp_path):
+    """Same byte size, new mtime: the mtime alone marks it changed."""
+    path = tmp_path / "Dune.jpg"
+    _seed_poster(db, "Dune", file=_image(path, (600, 900), fmt="BMP"))
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    _refresh(db)
+    size_before = path.stat().st_size
+
+    _image(path, (900, 600), fmt="BMP")
+    os.utime(path, ns=(2_000_000_000, 2_000_000_000))
+    assert path.stat().st_size == size_before
+    read, _ = _refresh(db)
+
+    assert read == 1
+    assert _low_res(db) == [("Dune", 900)]
+
+
+def test_a_file_changed_with_the_same_mtime_is_read_again(db, tmp_path):
+    """New byte size, same mtime: the size alone marks it changed."""
+    path = tmp_path / "Dune.jpg"
+    _seed_poster(db, "Dune", file=_image(path, (600, 900)))
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    _refresh(db)
+
+    _image(path, (800, 1200))
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    read, _ = _refresh(db)
+
+    assert read == 1
+    assert _low_res(db) == [("Dune", 800)]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not an image", bytes.fromhex("ffd8ffe00010")],
+    ids=["text", "truncated-jpeg"],
+)
+def test_an_unreadable_file_is_warned_once_and_left_out(db, tmp_path, content):
+    """A truncated JPEG raises a plain OSError with no errno: stored, not retried."""
+    broken = tmp_path / "Broken.jpg"
+    broken.write_bytes(content)
+    _seed_poster(db, "Broken", file=str(broken))
+
+    read, log = _refresh(db)
+
+    assert read == 1
+    assert log.messages["warning"] == [
+        "1 poster file(s) are not readable images and are left out of the "
+        f"low-resolution report; first: {broken}"
+    ]
+    assert _low_res(db) == []
+    read, log = _refresh(db)
+    assert (read, log.messages["warning"]) == (0, [])
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root stats through a 0o444 folder")
+def test_a_poster_it_cannot_stat_is_left_out_until_it_can(db, tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    poster = _image(locked / "Dune.jpg", (600, 900))
+    _seed_poster(db, "Dune", file=poster)
+    _refresh(db)
+    locked.chmod(0o444)
+    try:
+        read, log = _refresh(db)
+        listed = _low_res(db)
+    finally:
+        locked.chmod(0o755)
+
+    assert (read, listed) == (0, [])
+    assert log.messages["warning"] == [
+        "1 poster file(s) could not be opened and are left out of the "
+        "low-resolution report until a run can read them; first: "
+        f"{poster} (Permission denied)"
+    ]
+    read, _ = _refresh(db)
+    assert read == 1
+    assert _low_res(db) == [("Dune", 600)]
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root opens a 0o000 file")
+def test_a_replaced_poster_it_may_not_open_is_left_out_until_it_can(db, tmp_path):
+    """The old width is not shown; the new file is read once its permission is fixed."""
+    path = tmp_path / "Dune.jpg"
+    _seed_poster(db, "Dune", file=_image(path, (600, 900)))
+    _refresh(db)
+    _image(path, (800, 1200))
+    path.chmod(0o000)
+    try:
+        read, log = _refresh(db)
+    finally:
+        path.chmod(0o644)
+    assert (read, _low_res(db)) == (1, [])
+    assert log.messages["warning"] == [
+        "1 poster file(s) could not be opened and are left out of the "
+        f"low-resolution report until a run can read them; first: {path} "
+        "(Permission denied)"
+    ]
+
+    read, log = _refresh(db)
+
+    assert (read, log.messages["warning"]) == (1, [])
+    assert _low_res(db) == [("Dune", 800)]
+
+
+def test_an_image_the_decoder_refuses_is_stored_and_not_retried(
+    db, tmp_path, monkeypatch
+):
+    """Pillow's decompression-bomb guard is not an OSError: the file is left out."""
+    monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 1000)
+    _seed_poster(db, "Huge", file=_image(tmp_path / "Huge.jpg", (600, 900)))
+
+    read, log = _refresh(db)
+
+    assert (read, _low_res(db)) == (1, [])
+    assert log.messages["warning"] == [
+        "1 poster file(s) are not readable images and are left out of the "
+        f"low-resolution report; first: {tmp_path / 'Huge.jpg'}"
+    ]
+    read, _ = _refresh(db)
+    assert read == 0
+
+
+def test_a_pass_scoped_to_a_folder_reads_only_that_folder(db, tmp_path):
+    """`_` in the folder name is literal: the sibling aXb stays unread."""
+    for folder in ("a_b", "aXb"):
+        (tmp_path / folder).mkdir()
+        _seed_poster(db, folder, file=_image(tmp_path / folder / "p.jpg", (600, 900)))
+
+    read, _ = _refresh(db, under=str(tmp_path / "a_b"))
+
+    assert read == 1
+    assert _stored_files(db) == [str(tmp_path / "a_b" / "p.jpg")]
+
+
+def test_gone_files_folders_and_non_posters_are_not_read(db, tmp_path):
+    _seed_poster(db, "Gone", file=str(tmp_path / "gone.jpg"))
+    _seed_poster(db, "Folder", file=str(tmp_path))
+    logo = _image(tmp_path / "Dune - Logo.png", (400, 155), fmt="PNG")
+    _seed_poster(db, "Dune", file=logo, image_type="logo")
+
+    read, log = _refresh(db)
+
+    assert read == 0
+    assert log.messages["warning"] == []
+    assert _stored_files(db) == []
+
+
+def test_a_cancel_stops_the_pass_between_chunks_and_keeps_what_it_read(
+    db, tmp_path, monkeypatch
+):
+    monkeypatch.setattr("backend.util.poster_dimensions._CHUNK", 1)
+    _seed_poster(db, "Alpha", file=_image(tmp_path / "Alpha.jpg", (600, 900)))
+    _seed_poster(db, "Beta", file=_image(tmp_path / "Beta.jpg", (500, 750)))
+    checks = iter([False, True])
+
+    read, log = _refresh(db, cancelled=lambda: next(checks))
+
+    assert read == 1
+    assert len(_low_res(db)) == 1
+    assert log.messages["info"][-1] == "Poster sizes: cancelled after 1 of 2 file(s)"
+
+
+def test_prune_drops_sizes_of_files_gone_from_the_cache(db, tmp_path):
+    """A row with no file stops neither the pass nor the prune (NOT IN over NULL)."""
+    keep = _image(tmp_path / "Keep.jpg", (600, 900))
+    gone = _image(tmp_path / "Gone.jpg", (600, 900))
+    _seed_poster(db, "Keep", file=keep)
+    _seed_poster(db, "Gone", file=gone)
+    _refresh(db)
+
+    db.poster.clear()
+    _seed_poster(db, "Keep", file=keep)
+    db.poster.execute_query("INSERT INTO poster_cache (title) VALUES ('Nameless')")
+    read, _ = _refresh(db)
+    assert read == 0
+
+    pruned = db.poster.prune_dimensions()
+    assert pruned == 1
+    assert _stored_files(db) == [keep]

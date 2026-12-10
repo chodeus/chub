@@ -2298,6 +2298,69 @@ def test_chained_assets_on_writable_folders_notify_both_modules(tmp_path, monkey
     assert sent == ["poster_renamerr", "asset_renamerr"]
 
 
+def _real_poster(tmp_path):
+    """Make the harness poster a real image the size pass can read; return its bytes."""
+    from PIL import Image
+
+    src = tmp_path / "src" / "Dune (2021) {tmdb-438631}.jpg"
+    Image.new("RGB", (600, 900)).save(src, format="JPEG")
+    return src.read_bytes()
+
+
+def _job_phases(jobs, jid):
+    """The Jobs page timeline for `jid`: (name, status) pairs."""
+    row = jobs.worker.execute_query(
+        "SELECT phases FROM jobs WHERE id=?", (jid,), fetch_one=True
+    )
+    return [(p["name"], p["status"]) for p in json.loads(row["phases"])]
+
+
+def _stored_sizes(db_path):
+    """The low-resolution report's rows and the size table's files."""
+    from tests.conftest import StubLogger
+
+    with ChubDB(StubLogger(), db_path=db_path) as db:
+        rows = db.poster.find_low_resolution()
+        files = db.poster.execute_query(
+            "SELECT file FROM poster_dimensions", fetch_all=True
+        )
+    report = [(r["title"], r["width"], r["height"]) for r in rows]
+    return report, [r["file"] for r in files]
+
+
+def test_a_run_reads_the_poster_size_the_low_resolution_report_lists(
+    tmp_path, monkeypatch
+):
+    """The size pass is the run's last Jobs phase; the next run drops a removed file."""
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
+
+    during_sync = []
+    m, _, _, _ = _poster_run_with_chained_assets(
+        tmp_path,
+        monkeypatch,
+        sync=lambda _live: during_sync.extend(_job_phases(m._job_db, m._job_id)),
+    )
+    _real_poster(tmp_path)
+    poster = tmp_path / "src" / "Dune (2021) {tmdb-438631}.jpg"
+    db_path = str(tmp_path / "chub.db")
+
+    with ChubDB(StubLogger(), db_path=db_path) as jobs:
+        jid = jobs.worker.execute_query(
+            "INSERT INTO jobs (type, status) VALUES ('module_run', 'running')",
+            last_row_id=True,
+        )
+        m.set_job_context(jid, jobs)
+        m.run()
+        assert during_sync[-1] == ("poster sizes", "pending")
+        assert _job_phases(jobs, jid)[-1] == ("poster sizes", "success")
+        assert _stored_sizes(db_path) == ([("Dune", 600, 900)], [str(poster)])
+
+        poster.unlink()
+        m.run()
+    assert _stored_sizes(db_path) == ([], [])
+
+
 _KEPT_HINT = (
     "Set File Action to copy, or let CHUB delete files in the source folder "
     "(a read/write mount, owned by PUID/PGID)."
@@ -2812,6 +2875,7 @@ def test_a_moved_poster_whose_folder_is_renamed_leaves_no_old_folder(tmp_path, m
 @pytest.mark.parametrize("action", ["copy", "hardlink", "move"])
 def test_a_symlinked_poster_becomes_a_file_once_the_action_is_not_symlink(tmp_path, monkeypatch, action):
     m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    poster = _real_poster(tmp_path)
     m.config.action_type = "symlink"
     m.run()
     placed = posters / "Dune (2021).jpg"
@@ -2819,7 +2883,7 @@ def test_a_symlinked_poster_becomes_a_file_once_the_action_is_not_symlink(tmp_pa
     assert placed.is_symlink()
     m.config.action_type = action
     m.run()
-    assert (placed.is_symlink(), placed.read_bytes(), src.exists()) == (False, b"poster", action != "move")
+    assert (placed.is_symlink(), placed.read_bytes(), src.exists()) == (False, poster, action != "move")
     assert (src.exists() and os.path.samefile(placed, src)) == (action == "hardlink")
     before = os.lstat(placed)
     m.run()
@@ -2846,6 +2910,7 @@ def test_a_symlinked_poster_whose_folder_is_renamed_leaves_no_old_link(tmp_path,
     from tests.conftest import StubLogger
 
     m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    poster = _real_poster(tmp_path)
     m.config.action_type = "symlink"
     m.run()
     placed = posters / "Dune (2021).jpg"
@@ -2855,7 +2920,7 @@ def test_a_symlinked_poster_whose_folder_is_renamed_leaves_no_old_link(tmp_path,
     m.run()
     landed = posters / "Dune (2021) [renamed].jpg"
     src = tmp_path / "src" / "Dune (2021) {tmdb-438631}.jpg"
-    assert (landed.is_symlink(), os.path.lexists(placed), src.read_bytes()) == (True, False, b"poster")
+    assert (landed.is_symlink(), os.path.lexists(placed), src.read_bytes()) == (True, False, poster)
     assert m.logger.messages["warning"] == []
 
 
@@ -2916,6 +2981,7 @@ def test_a_dry_run_after_a_folder_rename_leaves_the_old_folder_for_the_real_run_
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes to a 0o555 folder")
 def test_a_move_from_a_read_only_source_places_both_and_warns_once_per_module(tmp_path, monkeypatch):
     m, _sent, posters, logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    poster = _real_poster(tmp_path)
     m.config.action_type = "move"
     m.full_config.asset_renamerr.action_type = "move"
     src = tmp_path / "src"
@@ -2935,7 +3001,7 @@ def test_a_move_from_a_read_only_source_places_both_and_warns_once_per_module(tm
     assert m.logger.messages["warning"] == first_run, "the next run must not move them again"
     assert m.logger.messages["error"] == []
     assert [p.read_bytes() for p in (posters / "Dune (2021).jpg", logos / "Dune (2021)_logo.png")] == [
-        b"poster",
+        poster,
         b"logo",
     ]
     assert sorted(os.listdir(src)) == [
