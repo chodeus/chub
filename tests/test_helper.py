@@ -216,6 +216,11 @@ def test_generate_title_variants_does_not_add_collection_if_present():
     assert "Star Wars Collection Collection" not in variants["alternate_titles"]
 
 
+def test_a_collection_title_is_not_its_own_variant():
+    variants = generate_title_variants("The Matrix Collection")
+    assert "The Matrix Collection" not in variants["alternate_titles"]
+
+
 def test_generate_title_variants_alignment():
     variants = generate_title_variants("The Matrix")
     assert len(variants["alternate_titles"]) == len(

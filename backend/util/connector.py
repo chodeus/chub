@@ -3,7 +3,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from backend.util.arr import (
@@ -20,6 +20,7 @@ from backend.util.database import ChubDB
 from backend.util.helper import as_list
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
+from backend.util.plex_index import warn_title_only
 from backend.util.public_error import PublicError, failure_text, public_reason
 
 
@@ -58,6 +59,7 @@ class SyncResult:
     items_processed: int = 0
     error_message: Optional[str] = None
     duration: float = 0.0
+    libraries_read: List[str] = field(default_factory=list)  # Plex: read in full
 
 
 @dataclass
@@ -673,6 +675,7 @@ class Connector:
         """Sync a single Plex instance"""
         start_time = time.time()
         total_items = 0
+        libraries_read = []
 
         try:
             with self.connection_manager.get_plex_client(instance_config) as client:
@@ -681,6 +684,9 @@ class Connector:
                     all_libraries = client.get_libraries()
                 except Exception as e:
                     raise ConnectionPoolError(f"Failed to fetch libraries: {e}")
+                self._drop_gone_libraries(
+                    self.db.plex, instance_config.name, all_libraries, logger
+                )
 
                 # Apply the instance-level opt-in allow-list BEFORE any per-caller
                 # (plex_scope) selection, so a non-opted library is invisible to
@@ -707,20 +713,29 @@ class Connector:
                 # Sync each library
                 for library_name in target_libraries:
                     try:
-                        fresh_media = client.get_all_plex_media(
+                        fresh_media, unread = client.get_all_plex_media(
                             library_name=library_name,
                             logger=logger,
                             instance_name=instance_config.name,
                         )
-
-                        if fresh_media:
-                            self.db.plex.sync_for_library(
-                                instance_name=instance_config.name,
-                                library_name=library_name,
-                                fresh_media=fresh_media,
-                                logger=logger,
+                        where = f"Plex '{instance_config.name}' '{library_name}'"
+                        # Even empty (emptied in Plex); an unread item prunes nothing
+                        self.db.plex.sync_for_library(
+                            instance_name=instance_config.name,
+                            library_name=library_name,
+                            fresh_media=fresh_media,
+                            logger=logger,
+                            prune=not unread,
+                        )
+                        if unread:
+                            logger.error(
+                                f"{where}: {len(unread)} item(s) could not be read, "
+                                f"so no cached row was removed. First: {unread[0]}"
                             )
-                            total_items += len(fresh_media)
+                        else:
+                            libraries_read.append(library_name)
+                        total_items += len(fresh_media)
+                        warn_title_only(fresh_media, where, logger)
 
                     except Exception as e:
                         logger.warning(f"Failed to sync library '{library_name}': {e}")
@@ -731,6 +746,7 @@ class Connector:
                     success=True,
                     items_processed=total_items,
                     duration=time.time() - start_time,
+                    libraries_read=libraries_read,
                 )
 
         except ConnectionPoolError as e:
@@ -794,6 +810,9 @@ class Connector:
         try:
             with self.connection_manager.get_plex_client(instance_config) as client:
                 all_libraries = client.get_libraries()
+                self._drop_gone_libraries(
+                    self.db.collection, instance_config.name, all_libraries, logger
+                )
                 allowed_libraries = self._apply_instance_opt_in(
                     instance_config.name, all_libraries, logger
                 )
@@ -806,12 +825,13 @@ class Connector:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
-
-                        if collections:
-                            self.db.collection.sync_collections_cache(
-                                instance_config.name, library_name, collections, logger
-                            )
-                            total_collections += len(collections)
+                        if collections is None:
+                            continue  # gone since listed: its rows stay
+                        # Even empty: a deleted last collection leaves the cache.
+                        self.db.collection.sync_collections_cache(
+                            instance_config.name, library_name, collections, logger
+                        )
+                        total_collections += len(collections)
 
                     except Exception as e:
                         logger.warning(
@@ -852,6 +872,23 @@ class Connector:
                         {**row, "instance_name": instance_config.name} for row in found
                     ]
         return rows
+
+    @staticmethod
+    def _drop_gone_libraries(cache, instance: str, live: List[str], logger) -> None:
+        """Clear ``cache`` rows of each library Plex no longer lists, with a warning."""
+        if not live:
+            return  # no library listed at all: keep the cache (errors raise first)
+        warn = logger.warning if logger else lambda _msg: None
+        try:
+            cached = cache.get_library_names_for_instance(instance)
+            for lib in sorted(set(cached) - set(live)):
+                cleared = cache.clear_library(instance, lib) or 0
+                warn(
+                    f"Plex '{instance}' no longer lists '{lib}': cleared {cleared} "
+                    "cached row(s). If it was renamed, opt in its new name"
+                )
+        except Exception as e:
+            warn(f"Could not clear Plex '{instance}' libraries it no longer lists: {e}")
 
     def _apply_instance_opt_in(
         self, instance_name: str, all_libraries: List[str], logger=None
@@ -1515,10 +1552,9 @@ def resync_media(
     db: ChubDB,
     logger: Any,
     names: List[str],
-    include_collections: bool = False,
     purpose: str = "this check",
 ) -> bool:
-    """Re-sync media_cache (and Plex collections) for `names` now; False = do not trust the cache."""
+    """Re-sync media_cache for the ARR names in `names`; False = do not trust it."""
     from backend.util.config import load_config  # call-time lookup, so tests can patch it
 
     try:
@@ -1533,35 +1569,26 @@ def resync_media(
     }
     plex_defs = known.plex or {}
     arrs = [name for name in names if name in arr_defs]
-    plex = (
-        {name: [] for name in names if name in plex_defs} if include_collections else {}
-    )
     # Cached rows of a name that cannot be re-synced (renamed, removed or disabled
     # instance) stay stale, so a check built on them would act on old data
     stuck = [name for name in names if name not in arr_defs and name not in plex_defs]
-    stuck += [
-        name
-        for name in arrs + list(plex)
-        if not getattr(arr_defs.get(name) or plex_defs.get(name), "enabled", True)
-    ]
+    stuck += [name for name in arrs if not getattr(arr_defs[name], "enabled", True)]
     if stuck:
         logger.error(
             f"Cannot refresh {', '.join(stuck)}: not a configured, enabled instance. "
             f"Skipping {purpose} rather than using stale data."
         )
         return False
-    if not arrs and not plex:
+    if not arrs:
         return True
     try:
         with Connector(
-            db=db, logger=logger, instance_map={"arrs": arrs, "plex": plex}
+            db=db, logger=logger, instance_map={"arrs": arrs, "plex": {}}
         ) as connector:
-            results = connector.update_arr_database() if arrs else []
-            if plex:
-                results += connector.update_collections_database()
+            results = connector.update_arr_database()
     except Exception as e:
         logger.error(
-            f"Could not refresh {', '.join(arrs + list(plex))} for {purpose} ({e}); "
+            f"Could not refresh {', '.join(arrs)} for {purpose} ({e}); "
             "skipping it rather than using stale data."
         )
         return False

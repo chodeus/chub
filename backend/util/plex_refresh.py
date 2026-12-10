@@ -14,7 +14,6 @@ on the per-library freshness check so a never-walked library is always refreshed
 
 from __future__ import annotations
 
-import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 
@@ -88,16 +87,7 @@ def walk_plex_libraries(
     """Walk ``libraries`` now, ignoring the TTL; return the (instance, library) pairs it refreshed."""
     from backend.util.connector import Connector
 
-    started = time.monotonic()
     with Connector(db=db, logger=logger, instance_map={"plex": libraries}) as connector:
-        connector.update_plex_database()
-    # update_plex_database reports success even when a library fails, but a walked
-    # library has every row stamped with this walk's updated_at.
-    window = time.monotonic() - started + 1
-    refreshed = set()
-    for name, names in libraries.items():
-        for library in names:
-            age = db.plex.last_synced_age_seconds(name, library)
-            if age is not None and age <= window:
-                refreshed.add((name, library))
-    return refreshed
+        results = connector.update_plex_database()
+    read = {(r.instance_name, lib) for r in results for lib in r.libraries_read}
+    return read & {(name, lib) for name, names in libraries.items() for lib in names}

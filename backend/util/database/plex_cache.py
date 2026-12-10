@@ -124,14 +124,7 @@ class PlexCache(DatabaseBase):
         instance_name: Optional[str] = None,
         library_name: Optional[str] = None,
     ) -> Optional[float]:
-        """Seconds since the most recent upsert into plex_media_cache (optionally
-        scoped to one instance, and within it one library), or None if the cache
-        is empty / has no timestamp for that scope. Used by the TTL guard to skip
-        a redundant Plex re-walk when the snapshot is already fresh. Scoping to a
-        library lets the guard detect a never-walked library (age None) even when
-        the instance's other libraries are fresh. Uses SQLite's clock so it can't
-        drift from the CURRENT_TIMESTAMP values written on upsert.
-        """
+        """Seconds since the newest upsert in scope (SQLite's clock); None if none."""
         base = (
             "SELECT CAST(strftime('%s','now') - strftime('%s', MAX(updated_at)) AS REAL) AS age "
             "FROM plex_media_cache"
@@ -179,13 +172,7 @@ class PlexCache(DatabaseBase):
         return [r["library_name"] for r in (rows or []) if r["library_name"]]
 
     def clear_library(self, instance_name: str, library_name: str) -> int:
-        """Delete all rows for one (instance, library) from plex_media_cache.
-
-        Called when a library is opted OUT so its stale rows stop surfacing in
-        stats/search/matching (sync_for_library only ever runs for libraries it
-        is told to walk, so it never removes a de-selected library on its own).
-        Returns the number of rows deleted.
-        """
+        """Delete one (instance, library)'s media cache rows; returns rows deleted."""
         return self.execute_query(
             "DELETE FROM plex_media_cache WHERE instance_name=? AND library_name=?",
             (instance_name, library_name),
@@ -300,11 +287,9 @@ class PlexCache(DatabaseBase):
         library_name: str,
         fresh_media: list,
         logger: Optional[Any] = None,
+        prune: bool = True,
     ) -> None:
-        """
-        Sync the plex_media_cache table for a specific instance and library
-        to match fresh_media. Deletes stale, adds/updates changed.
-        """
+        """Upsert ``fresh_media`` into one library's rows; ``prune`` drops the rest."""
         db_rows = (
             self.execute_query(
                 "SELECT * FROM plex_media_cache WHERE instance_name=? AND library_name=?",
@@ -333,7 +318,7 @@ class PlexCache(DatabaseBase):
                     )
 
         # Remove items that are no longer present
-        keys_to_remove = set(db_map.keys()) - set(fresh_map.keys())
+        keys_to_remove = set(db_map) - set(fresh_map) if prune else set()
         self._write_in_chunks((self._DELETE_SQL, key) for key in keys_to_remove)
         if logger:
             for key in keys_to_remove:
@@ -346,5 +331,6 @@ class PlexCache(DatabaseBase):
 
         if logger:
             logger.debug(
-                f"[SYNC] Plex media cache for {instance_name} ({library_name}) synchronized. {len(fresh_media)} items present."
+                f"[SYNC] Plex media cache for {instance_name} ({library_name}): "
+                f"{len(fresh_media)} items read, {len(keys_to_remove)} removed."
             )

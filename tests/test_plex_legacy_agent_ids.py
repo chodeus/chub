@@ -52,7 +52,9 @@ def _indexed(item):
     client.fetch_all_plex_media_with_paging = lambda logger, sec: [item]
     noop = lambda *a, **k: None  # noqa: E731
     log = SimpleNamespace(debug=noop, info=noop, warning=noop, error=noop)
-    return client.get_all_plex_media("Films", log, "Plex")
+    rows, unread = client.get_all_plex_media("Films", log, "Plex")
+    assert unread == []
+    return rows
 
 
 def test_snapshot_rows_carry_legacy_agent_ids():

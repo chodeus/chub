@@ -4,7 +4,7 @@ import re
 import sys
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import plexapi
 import plexapi.utils as plexutils
@@ -225,19 +225,15 @@ class PlexClient:
         self,
         library_name: str,
         include_smart: bool = False,
-    ) -> List[Dict[str, Any]]:
-        """
-        Retrieves all collections (optionally including smart) from the specified library,
-        with a progress bar.
-        Returns a list of dicts (one per collection).
-        """
+    ) -> Optional[List[Dict[str, Any]]]:
+        """``library_name``'s collections as dicts; None if the library is missing."""
         try:
             library = self.plex.library.section(library_name)
         except NotFound:
             self.logger.error(
                 f"Error: Library '{library_name}' not found, check your settings and try again."
             )
-            return []
+            return None
         return self.section_collections(library, library_name, include_smart)
 
     def section_collections(
@@ -301,15 +297,13 @@ class PlexClient:
         library_name: str,
         logger: Any,
         instance_name: str,
-    ) -> list:
-        """
-        Indexes and caches a single Plex library for a Plex instance.
-        Returns a list of dicts ready for DB upsert, matching the latest schema.
-        """
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """One library's rows for the cache, and a line per item it could not read."""
         section = self.plex.library.section(library_name)
         typ = section.type
         all_entries = self.fetch_all_plex_media_with_paging(logger, section)
         items = []
+        unread: List[str] = []
 
         with progress(
             all_entries,
@@ -407,6 +401,8 @@ class PlexClient:
                                         for label in getattr(item, "labels", [])
                                     ],
                                     "file_paths": show_paths,
+                                    # Not stored: the title-only count folds seasons in.
+                                    "series_plex_id": str(item.ratingKey),
                                 }
                             )
                     elif typ == "artist":
@@ -466,11 +462,10 @@ class PlexClient:
                                 }
                             )
                 except Exception as e:
-                    logger.error(
-                        f"Error processing item '{getattr(item, 'title', '')}': {e}"
-                    )
+                    unread.append(f"'{getattr(item, 'title', '')}': {e}")
+                    logger.debug(f"Error processing item {unread[-1]}")
 
-        return items
+        return items, unread
 
     def fetch_all_plex_media_with_paging(self, logger, section):
         all_entries = []

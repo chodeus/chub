@@ -673,59 +673,40 @@ def parse_alternate_titles(raw: Any) -> List[str]:
     return [t for t in json_list(raw) if isinstance(t, str) and t]
 
 
-def generate_title_variants(title: str) -> Dict[str, List[str]]:
-    """Produce alternate title candidates plus their normalized forms.
-
-    Variants are formed by removing a single leading article/prefix (e.g.
-    "The", "A") and/or a trailing suffix such as "Collection" based on
-    project-wide lists (``prefixes``/``suffixes``). The function then appends a
-    "<title> Collection" variant **unless** the original title already ends
-    with "Collection". Normalized variants are created with
-    :func:`util.normalization.normalize_titles`.
-
-    Deduplication preserves the first occurrence of each variant while keeping
-    order stable.
-
-    Args:
-        title: Original display title.
-
-    Returns:
-        Dict with two lists:
-            * ``alternate_titles``: human-readable candidates
-            * ``normalized_alternate_titles``: normalized versions aligned by
-              index to ``alternate_titles``
-
-    Example:
-        >>> generate_title_variants("The Matrix Collection")
-        {
-            'alternate_titles': ['Matrix Collection', 'The Matrix', 'Matrix'],
-            'normalized_alternate_titles': ['matrixcollection', 'thematrix', 'matrix']
-        }
-    """
-
-    stripped_prefix = next(
+def _stripped(title: str) -> List[str]:
+    """``title`` without its prefix, without its suffix, and without both."""
+    no_prefix = next(
         (title[len(p) + 1 :].strip() for p in prefixes if title.startswith(p + " ")),
         title,
     )
-
-    stripped_suffix = next(
+    no_suffix = next(
         (title[: -(len(s) + 1)].strip() for s in suffixes if title.endswith(" " + s)),
         title,
     )
-
-    stripped_both = next(
+    no_both = next(
         (
-            stripped_prefix[: -(len(s) + 1)].strip()
+            no_prefix[: -(len(s) + 1)].strip()
             for s in suffixes
-            if stripped_prefix.endswith(" " + s)
+            if no_prefix.endswith(" " + s)
         ),
-        stripped_prefix,
+        no_prefix,
     )
+    return [no_prefix, no_suffix, no_both]
 
-    alternate_titles = [stripped_prefix, stripped_suffix, stripped_both]
 
-    if not title.lower().endswith("collection"):
-        alternate_titles.append(f"{title} Collection")
+def generate_title_variants(title: str) -> Dict[str, List[str]]:
+    """Title variants: prefix or suffix stripped, and "<name> Collection" if new.
+
+    Returns:
+        ``alternate_titles`` and ``normalized_alternate_titles``, aligned by index.
+    """
+
+    base = re.sub(r"\s+collections?$", " Collection", title, flags=re.I)
+    alternate_titles = _stripped(title) + _stripped(base)
+
+    singular = base if base.lower().endswith("collection") else f"{base} Collection"
+    if singular != title:
+        alternate_titles.append(singular)
 
     normalized_alternate_titles = [normalize_titles(alt) for alt in alternate_titles]
 
