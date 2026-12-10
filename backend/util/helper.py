@@ -674,33 +674,10 @@ def parse_alternate_titles(raw: Any) -> List[str]:
 
 
 def generate_title_variants(title: str) -> Dict[str, List[str]]:
-    """Produce alternate title candidates plus their normalized forms.
-
-    Variants are formed by removing a single leading article/prefix (e.g.
-    "The", "A") and/or a trailing suffix such as "Collection" based on
-    project-wide lists (``prefixes``/``suffixes``). The function then appends
-    "<title> Collection", a trailing "Collection(s)" in any case replaced,
-    unless that is the title itself. Normalized variants are created with
-    :func:`util.normalization.normalize_titles`.
-
-    Deduplication preserves the first occurrence of each variant while keeping
-    order stable.
-
-    Args:
-        title: Original display title.
+    """Title variants: prefix or suffix stripped, and "<title> Collection".
 
     Returns:
-        Dict with two lists:
-            * ``alternate_titles``: human-readable candidates
-            * ``normalized_alternate_titles``: normalized versions aligned by
-              index to ``alternate_titles``
-
-    Example:
-        >>> generate_title_variants("The Matrix Collection")
-        {
-            'alternate_titles': ['Matrix Collection', 'The Matrix', 'Matrix'],
-            'normalized_alternate_titles': ['matrixcollection', 'thematrix', 'matrix']
-        }
+        ``alternate_titles`` and ``normalized_alternate_titles``, aligned by index.
     """
 
     stripped_prefix = next(
