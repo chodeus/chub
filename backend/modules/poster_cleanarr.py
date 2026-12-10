@@ -217,6 +217,14 @@ def _disk_size(path: str) -> int:
     return size
 
 
+def _unlisted_text(scan: str, errors: List[OSError], what: str) -> str:
+    """The ``scan`` could not list ``errors``' folders: how many, the first and why."""
+    return (
+        f"The {scan} scan could not list {len(errors)} {what}, such as "
+        f"{errors[0].filename} ({errors[0].strerror}); their assets were not checked."
+    )
+
+
 def _unused_path(path: str, is_dir: bool) -> str:
     """``path``, or the first free ``<name> (n)`` beside it, so a move never replaces an earlier restore copy."""
     stem, ext = (path, "") if is_dir else os.path.splitext(path)
@@ -225,6 +233,37 @@ def _unused_path(path: str, is_dir: bool) -> str:
         n += 1
         path = f"{stem} ({n}){ext}"
     return path
+
+
+class _PassLog:
+    """Item errors go to debug, one ERROR for all; after it, a new cause is an ERROR."""
+
+    def __init__(self, logger: Logger) -> None:
+        self._logger = logger
+        self._first = ""
+        self._reported = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._logger, name)
+
+    def error(self, message: str, *args: Any, **kwargs: Any) -> None:
+        if self._reported and message != self._first:
+            self._logger.error(message, *args, **kwargs)
+            return
+        self._first = self._first or message
+        self._logger.debug(message, *args, **kwargs)
+
+    def left(self, what: str, left: int) -> bool:
+        """One ERROR quoting the first error behind the ``left`` assets; True if any."""
+        # Refused paths log no error here: _report_refusals gives them their line
+        if self._first:
+            self._logger.error(
+                f"{what} left {left} asset(s) in place, such as: "
+                f"{self._first.rstrip('.')}; "
+                "per-item detail at debug level."
+            )
+        self._reported = True
+        return left > 0
 
 
 class CleanupFailed(PublicError):
@@ -280,11 +319,31 @@ class AssetsLeft(CleanupFailed):
     public = "the orphan or stale-duplicate pass could not finish"
 
 
+class PlexUnreadableAssetsLeft(PlexUnreadable):
+    """PlexUnreadable, and an orphan or stale-duplicate pass fell short too."""
+
+    public = f"{PlexUnreadable.public}, and {AssetsLeft.public}"
+
+
+class FilesAndAssetsLeft(FilesLeft):
+    """FilesLeft, and an orphan or stale-duplicate pass fell short too."""
+
+    public = f"{FilesLeft.public}, and {AssetsLeft.public}"
+
+
+# The bloat pass falls short with one of these; each names the asset passes too
+_AND_ASSETS_LEFT = {
+    PlexUnreadable: PlexUnreadableAssetsLeft,
+    FilesLeft: FilesAndAssetsLeft,
+}
+
+
 class PosterCleanarr(ChubModule):
     # Per-pass refusal tally behind _refuse/_report_refusals. Class level because
     # shim callers build the module with object.__new__, skipping __init__.
     _refused_paths = 0
-    _dirs_refused = False  # an asset dir refused, or the live config unreadable
+    _dirs_refused = False  # a refused or unlisted asset dir, or no live config
+    _cancel_event: Optional[threading.Event] = None
 
     def __init__(self, logger: Optional[Logger] = None) -> None:
         super().__init__(logger=logger)
@@ -434,7 +493,7 @@ class PosterCleanarr(ChubModule):
 
             # === Orphan + stale-duplicate asset cleanup ===
             orphan_stats, stale_stats = self._run_asset_passes()
-            shortfall = shortfall or self._assets_left(orphan_stats, stale_stats)
+            shortfall = self._shortfall(shortfall, orphan_stats, stale_stats)
 
             # === Clean empty directories ===
             empty_dirs = 0
@@ -1040,11 +1099,13 @@ class PosterCleanarr(ChubModule):
     # Orphan asset cleanup
     # =========================================================================
 
-    def _assets_left(self, *stats: Dict[str, Any]) -> Optional[AssetsLeft]:
-        """AssetsLeft if a pass left work undone or could not authorize an asset dir."""
-        if self._dirs_refused or any(s.get("incomplete") for s in stats):
-            return AssetsLeft()
-        return None
+    def _shortfall(
+        self, bloat: Optional[CleanupFailed], *stats: Dict[str, Any]
+    ) -> Optional[CleanupFailed]:
+        """The run's failure: the bloat pass's, the asset passes', or both in one."""
+        if not (self._dirs_refused or any(s.get("incomplete") for s in stats)):
+            return bloat
+        return _AND_ASSETS_LEFT[type(bloat)]() if bloat else AssetsLeft()
 
     def _run_asset_passes(self) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Orphan and stale-duplicate passes, after refreshing the media they compare against."""
@@ -1317,6 +1378,44 @@ class PosterCleanarr(ChubModule):
             logger.error(f"Failed to move {src}: {e}")
             return False
 
+    def _clear_asset(
+        self,
+        path: str,
+        asset_dir: str,
+        is_dir: bool,
+        mode: str,
+        log: _PassLog,
+        tag: str,
+    ) -> bool:
+        """Move ``path`` into its restore folder, or remove it; False when it stays."""
+        # Re-read per item, not once per batch: a root dropped from config
+        # mid-run must stop the REST of the batch. load_config is mtime-cached.
+        config = self._live_config(log)
+        if config is None:  # logged through log, so left() names the cause
+            return False
+        if mode == "remove":
+            remove = self._rmtree_confined if is_dir else self._remove_confined
+            if not remove(path, config, log):
+                return False
+            log.info(f"  [{tag}REMOVED] {path}")
+            return True
+        rel = os.path.relpath(path, asset_dir)
+        dest = _unused_path(
+            os.path.join(asset_dir, ORPHAN_RESTORE_DIR_NAME, rel), is_dir
+        )
+        if self._confined_target(path, config, log) is None:
+            return False
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+        except OSError as e:
+            log.error(f"Failed to move {path}: {e}")
+            return False
+        if not self._move_confined(path, dest, config, log):
+            return False
+        # Destructive ops stay at INFO: an audit trail without debug mode.
+        log.info(f"  [{tag}MOVED] {path} -> {dest}")
+        return True
+
     def _authorized_asset_dirs(
         self, asset_dirs: List[str], logger: Logger
     ) -> List[str]:
@@ -1343,6 +1442,23 @@ class PosterCleanarr(ChubModule):
                 continue
             authorized.append(str(real))
         return authorized
+
+    def _report_unlisted(
+        self, unlisted: List[OSError], scan: str, asset_dirs: List[str]
+    ) -> None:
+        """Unlisted asset dirs: ERROR + _dirs_refused; folders inside them: WARNING."""
+        # A folder gone since it was found holds nothing left to check
+        unread = [e for e in unlisted if not isinstance(e, FileNotFoundError)]
+        roots = [e for e in unread if e.filename in asset_dirs]
+        if roots:
+            self.logger.error(_unlisted_text(scan, roots, "asset dir(s)"))
+            self._dirs_refused = True
+        inner = [e for e in unread if e.filename not in asset_dirs]
+        # A locked recycle bin or lost+found inside one must not fail every run
+        if inner:
+            self.logger.warning(
+                _unlisted_text(scan, inner, "folder(s) inside the asset dirs")
+            )
 
     def _run_orphan_pass(
         self,
@@ -1544,12 +1660,14 @@ class PosterCleanarr(ChubModule):
     ) -> List[Dict[str, Any]]:
         """Stale-duplicate entries for the top-level folders and flat files in ``asset_dirs`` (see _stale_entry)."""
         out: List[Dict[str, Any]] = []
+        unlisted: List[OSError] = []
         for asset_dir in asset_dirs:
             if not os.path.isdir(asset_dir):
                 continue
             try:
                 entries = sorted(os.listdir(asset_dir))
-            except OSError:
+            except OSError as e:
+                unlisted.append(e)
                 continue
             names: Dict[str, List[str]] = {}
             for n in entries:
@@ -1558,6 +1676,7 @@ class PosterCleanarr(ChubModule):
                 entry = self._stale_entry(asset_dir, name, canonical_by_id, names)
                 if entry is not None:
                     out.append(entry)
+        self._report_unlisted(unlisted, "stale-duplicate", asset_dirs)
         return out
 
     @staticmethod
@@ -1616,10 +1735,13 @@ class PosterCleanarr(ChubModule):
         self, dupes: List[Dict[str, Any]], mode: str, logger: Logger
     ) -> Dict[str, Any]:
         """report/move/remove stale duplicates; move/remove keep one with no separate current copy on disk."""
-        count = kept = 0
+        count = left = 0
         total_size = 0
         touched: Set[str] = set()
+        log = _PassLog(logger)
         for d in dupes:
+            if self.is_cancelled():  # the rest wait for the next run
+                break
             folder = d["folder"]
             size = d.get("size", 0)
             if mode == "report":
@@ -1632,45 +1754,23 @@ class PosterCleanarr(ChubModule):
                     f"  [STALE KEPT] {folder} — no separate copy of "
                     f"'{d['canonical']}' on disk; keeping it"
                 )
-                kept += 1
                 continue
-            # Re-read per item, not once per batch: a root dropped from config
-            # mid-run must stop the REST of the batch. load_config is mtime-cached.
-            config = self._live_config(logger)
-            if config is None:
-                self._refuse(logger, f"No live config, refusing to {mode}: {folder}")
+            if not self._clear_asset(
+                folder, d["asset_dir"], d["is_dir"], mode, log, "STALE "
+            ):
+                left += 1
                 continue
-            if mode == "move":
-                dest_root = os.path.join(d["asset_dir"], ORPHAN_RESTORE_DIR_NAME)
-                dest = _unused_path(os.path.join(dest_root, d["name"]), d["is_dir"])
-                if self._confined_target(folder, config, logger) is None:
-                    continue
-                try:
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                except OSError as e:
-                    logger.error(f"Failed to move {folder}: {e}")
-                    continue
-                if not self._move_confined(folder, dest, config, logger):
-                    continue
-                logger.info(f"  [STALE MOVED] {folder} -> {dest}")
-                count += 1
-                total_size += size
-                touched.add(d["asset_dir"])
-            elif mode == "remove":
-                remove = self._rmtree_confined if d["is_dir"] else self._remove_confined
-                if not remove(folder, config, logger):
-                    continue
-                logger.info(f"  [STALE REMOVED] {folder}")
-                count += 1
-                total_size += size
-                touched.add(d["asset_dir"])
+            count += 1
+            total_size += size
+            touched.add(d["asset_dir"])
+        incomplete = log.left("Stale-duplicate cleanup", left)
         self._report_refusals(logger, "Stale-duplicate cleanup")
         empty = 0
         if touched:
             invalidate_kometa_assets_cache()
             # Re-read before the sweep too, and skip it entirely on None: the
             # weaker base_dir-only floor is for the bloat pass, not for this one.
-            sweep_config = self._live_config(logger)
+            sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
                 empty = sum(self._clean_empty_dirs(d, sweep_config) for d in touched)
         logger.info(
@@ -1681,7 +1781,7 @@ class PosterCleanarr(ChubModule):
             "count": count,
             "total_size": total_size,
             "mode": mode,
-            "incomplete": count + kept < len(dupes),
+            "incomplete": incomplete,
         }
 
     def _run_stale_pass(
@@ -1772,12 +1872,13 @@ class PosterCleanarr(ChubModule):
         ignore_keys = ignore_keys or set()
         orphans: List[Dict[str, Any]] = []
         dead_links: List[Dict[str, Any]] = []
+        unlisted: List[OSError] = []
         total_links = 0
         for asset_dir in asset_dirs:
             restore_real = os.path.realpath(
                 os.path.join(asset_dir, ORPHAN_RESTORE_DIR_NAME)
             )
-            for root, dirs, files in os.walk(asset_dir):
+            for root, dirs, files in os.walk(asset_dir, onerror=unlisted.append):
                 # Don't scan the restore subdir itself.
                 root_real = os.path.realpath(root)
                 if root_real == restore_real or root_real.startswith(
@@ -1851,6 +1952,7 @@ class PosterCleanarr(ChubModule):
                             "size": _disk_size(fpath),
                         }
                     )
+        self._report_unlisted(unlisted, "orphan", asset_dirs)
 
         # Fold in confirmed dead links — unless an implausibly large share of
         # links are broken, which means the target volume is likely unmounted
@@ -1877,11 +1979,14 @@ class PosterCleanarr(ChubModule):
         self, orphans: List[Dict[str, Any]], mode: str, logger: Logger
     ) -> Dict[str, Any]:
         """Dispatch report/move/remove on the orphan-asset list."""
-        count = 0
+        count = left = 0
         total_size = 0
         touched_dirs: Set[str] = set()
+        log = _PassLog(logger)
 
         for item in orphans:
+            if self.is_cancelled():  # the rest wait for the next run
+                break
             path = item["path"]
             size = item["size"]
             if mode == "report":
@@ -1890,50 +1995,22 @@ class PosterCleanarr(ChubModule):
                 count += 1
                 total_size += size
                 continue
-
-            # Re-read per item, not once per batch: a root dropped from config
-            # mid-run must stop the REST of the batch. load_config is mtime-cached.
-            config = self._live_config(logger)
-            if config is None:
-                self._refuse(logger, f"No live config, refusing to {mode}: {path}")
+            # Orphans are files: the walk lists a folder link under dirs
+            if not self._clear_asset(path, item["asset_dir"], False, mode, log, ""):
+                left += 1
                 continue
+            count += 1
+            total_size += size
+            touched_dirs.add(item["asset_dir"])
 
-            if mode == "move":
-                dest_root = os.path.join(item["asset_dir"], ORPHAN_RESTORE_DIR_NAME)
-                rel = os.path.relpath(path, item["asset_dir"])
-                dest = _unused_path(os.path.join(dest_root, rel), os.path.isdir(path))
-                if self._confined_target(path, config, logger) is None:
-                    continue
-                try:
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                except OSError as e:
-                    logger.error(f"Failed to move {path}: {e}")
-                    continue
-                if not self._move_confined(path, dest, config, logger):
-                    continue
-                # Destructive ops stay at INFO deliberately — audit trail
-                # without debug mode (mirrors the bloat-cleanup pass).
-                logger.info(f"  [MOVED] {path} -> {dest}")
-                count += 1
-                total_size += size
-                touched_dirs.add(item["asset_dir"])
-                continue
-
-            if mode == "remove":
-                if not self._remove_confined(path, config, logger):
-                    continue
-                logger.info(f"  [REMOVED] {path}")
-                count += 1
-                total_size += size
-                touched_dirs.add(item["asset_dir"])
-
+        incomplete = log.left("Orphan cleanup", left)
         self._report_refusals(logger, "Orphan cleanup")
         # Prune empty dirs left behind by move/remove, on a re-read config: the
         # loop above can run for minutes, and None must skip the sweep entirely.
         empty_dirs = 0
         if touched_dirs:
             invalidate_kometa_assets_cache()
-            sweep_config = self._live_config(logger)
+            sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
                 empty_dirs = sum(
                     self._clean_empty_dirs(d, sweep_config) for d in touched_dirs
@@ -1948,7 +2025,7 @@ class PosterCleanarr(ChubModule):
             "total_size": total_size,
             "mode": mode,
             "found": len(orphans),
-            "incomplete": count < len(orphans),
+            "incomplete": incomplete,
         }
 
     # =========================================================================
