@@ -10,7 +10,8 @@ import pytest
 
 from backend.modules.poster_cleanarr import (
     AssetsLeft,
-    BloatAndAssetsLeft,
+    FilesAndAssetsLeft,
+    PlexUnreadableAssetsLeft,
     PosterCleanarr,
     delete_orphan_asset,
     invalidate_kometa_assets_cache,
@@ -23,8 +24,8 @@ from backend.util.database import ChubDB
 from backend.util.job_processor import _process_kometa_assets_scan_job
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
-from tests.conftest import StubLogger
 from backend.util.run_summary import _orphans_text
+from tests.conftest import StubLogger
 from tests.test_plex_collections import plex_server
 
 
@@ -850,37 +851,88 @@ def test_a_cancel_stops_a_pass_between_assets(env, monkeypatch, pass_, tag):
 
 
 @_ROOT
-def test_a_folder_the_orphan_scan_cannot_list_fails_the_run(env, monkeypatch):
+def test_a_folder_inside_an_asset_dir_the_scan_cannot_list_is_a_warning(
+    env, monkeypatch
+):
+    """A locked recycle bin in the asset dir must not fail every run."""
     gone = _asset(env, "Gone Movie (2019).jpg")
-    unread = env.assets / "Locked"
+    unread = env.assets / "#recycle"
     unread.mkdir()
     (unread / "Other (2001).jpg").write_bytes(b"x")
     m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
     m.mode, m.plex_path, m.logger = "nothing", "", StubLogger()
     _no_notifications(monkeypatch)
-    with _locked([unread], 0), pytest.raises(AssetsLeft):
+    with _locked([unread], 0):
         m.run()
 
-    assert m.logger.messages["error"] == [
-        f"The orphan scan could not list 1 folder(s), such as {unread} "
-        "(Permission denied); their assets were not checked."
-    ]
+    assert m.logger.messages["error"] == []
+    assert (
+        "The orphan scan could not list 1 folder(s) inside the asset dirs, such as "
+        f"{unread} (Permission denied); their assets were not checked."
+    ) in m.logger.messages["warning"]
     assert not gone.exists()  # the folders it could read are still cleaned
     assert (unread / "Other (2001).jpg").exists()
 
 
 @_ROOT
-def test_an_asset_dir_the_stale_scan_cannot_list_fails_the_run(env):
+@pytest.mark.parametrize(
+    "pass_, scan",
+    [("orphan_assets", "orphan"), ("stale_duplicates", "stale-duplicate")],
+    ids=["orphan", "stale"],
+)
+def test_an_asset_dir_a_scan_cannot_list_fails_the_run(env, pass_, scan):
     _seed(env.db, "k3", "Some Film (2024)", tmdb=500, folder="New (2024) {tmdb-500}")
-    m = _module(env, stale_duplicates_enabled=True, stale_duplicates_mode="remove")
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
     m.mode, m.plex_path, m.logger = "nothing", "", StubLogger()
     with _locked([env.assets], 0), pytest.raises(AssetsLeft):
         m.run()
 
     assert m.logger.messages["error"] == [
-        f"The stale-duplicate scan could not list 1 folder(s), such as {env.assets} "
+        f"The {scan} scan could not list 1 asset dir(s), such as {env.assets} "
         "(Permission denied); their assets were not checked."
     ]
+
+
+class _ConfigLostOnceFound(StubLogger):
+    """config.yml turns unreadable once the scan has found the assets to clean."""
+
+    lost = False
+
+    def info(self, *args, **kwargs):
+        super().info(*args, **kwargs)
+        self.lost = self.lost or bool(args and args[0].startswith("Found 3 "))
+
+
+@pytest.mark.parametrize(
+    "pass_, what",
+    [
+        ("orphan_assets", "Orphan cleanup"),
+        ("stale_duplicates", "Stale-duplicate cleanup"),
+    ],
+    ids=["orphan", "stale"],
+)
+def test_a_config_lost_mid_pass_is_one_error_naming_it(env, monkeypatch, pass_, what):
+    left, _ = _stuck_three(env, pass_, "remove")
+    m = _module(env, **{f"{pass_}_enabled": True, f"{pass_}_mode": "remove"})
+    m.logger = log = _ConfigLostOnceFound()
+
+    def load_config():
+        if log.lost:
+            raise ConfigError("config.yml: mapping values are not allowed here")
+        return env.cfg
+
+    monkeypatch.setattr("backend.util.config.load_config", load_config)
+
+    stats = m._run_asset_passes()
+
+    assert log.messages["error"] == [
+        f"{what} left 3 asset(s) in place, such as: Cannot authorize paths against "
+        "the allowed roots (config.yml: mapping values are not allowed here); "
+        "skipping cleanup instead of acting on unverified paths; per-item detail "
+        "at debug level."
+    ]
+    assert True in [s.get("incomplete") for s in stats]
+    assert all(p.exists() for p in left)
 
 
 def test_a_folder_gone_before_the_orphan_scan_reaches_it_is_no_error(env, monkeypatch):
@@ -902,7 +954,8 @@ def test_a_folder_gone_before_the_orphan_scan_reaches_it_is_no_error(env, monkey
 
     m.run()
 
-    assert m.logger.messages["error"] == []
+    logged = m.logger.messages["error"] + m.logger.messages["warning"]
+    assert [line for line in logged if "could not list" in line] == []
     assert not renamed.exists()
 
 
@@ -924,11 +977,18 @@ def test_a_run_whose_bloat_and_asset_passes_both_fall_short_names_both(
         monkeypatch.setattr(m, "_get_plex_server", object)
         monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
         monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"x"})
-    phrase = "the bloat pass and the orphan or stale-duplicate pass could not finish"
-    with (
-        _locked([env.assets, posters]),
-        pytest.raises(BloatAndAssetsLeft, match=f"^{phrase}$"),
-    ):
+    both, phrase = {
+        "plex-unreadable": (PlexUnreadableAssetsLeft, "Plex data could not be read"),
+        "files-left": (
+            FilesAndAssetsLeft,
+            "some files could not be moved, restored or removed",
+        ),
+    }[bloat]
+    with _locked([env.assets, posters]), pytest.raises(both) as raised:
         m.run()
+
+    assert str(raised.value) == (
+        f"{phrase}, and the orphan or stale-duplicate pass could not finish"
+    )
 
     assert (gone.exists(), (posters / "q").exists()) == (True, True)

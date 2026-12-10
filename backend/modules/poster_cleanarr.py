@@ -217,6 +217,14 @@ def _disk_size(path: str) -> int:
     return size
 
 
+def _unlisted_text(scan: str, errors: List[OSError], what: str) -> str:
+    """The ``scan`` could not list ``errors``' folders: how many, the first and why."""
+    return (
+        f"The {scan} scan could not list {len(errors)} {what}, such as "
+        f"{errors[0].filename} ({errors[0].strerror}); their assets were not checked."
+    )
+
+
 def _unused_path(path: str, is_dir: bool) -> str:
     """``path``, or the first free ``<name> (n)`` beside it, so a move never replaces an earlier restore copy."""
     stem, ext = (path, "") if is_dir else os.path.splitext(path)
@@ -246,7 +254,8 @@ class _PassLog:
         # Refused paths log no error here: _report_refusals gives them their line
         if self._first:
             self._logger.error(
-                f"{what} left {left} asset(s) in place, such as: {self._first}; "
+                f"{what} left {left} asset(s) in place, such as: "
+                f"{self._first.rstrip('.')}; "
                 "per-item detail at debug level."
             )
         return left > 0
@@ -305,17 +314,30 @@ class AssetsLeft(CleanupFailed):
     public = "the orphan or stale-duplicate pass could not finish"
 
 
-class BloatAndAssetsLeft(CleanupFailed):
-    """The bloat pass and an orphan or stale-duplicate pass both fell short."""
+class PlexUnreadableAssetsLeft(PlexUnreadable):
+    """PlexUnreadable, and an orphan or stale-duplicate pass fell short too."""
 
-    public = "the bloat pass and the orphan or stale-duplicate pass could not finish"
+    public = f"{PlexUnreadable.public}, and {AssetsLeft.public}"
+
+
+class FilesAndAssetsLeft(FilesLeft):
+    """FilesLeft, and an orphan or stale-duplicate pass fell short too."""
+
+    public = f"{FilesLeft.public}, and {AssetsLeft.public}"
+
+
+# The bloat pass falls short with one of these; each names the asset passes too
+_AND_ASSETS_LEFT = {
+    PlexUnreadable: PlexUnreadableAssetsLeft,
+    FilesLeft: FilesAndAssetsLeft,
+}
 
 
 class PosterCleanarr(ChubModule):
     # Per-pass refusal tally behind _refuse/_report_refusals. Class level because
     # shim callers build the module with object.__new__, skipping __init__.
     _refused_paths = 0
-    _dirs_refused = False  # a refused asset dir, an unlisted folder, or no live config
+    _dirs_refused = False  # a refused or unlisted asset dir, or no live config
     _cancel_event: Optional[threading.Event] = None
 
     def __init__(self, logger: Optional[Logger] = None) -> None:
@@ -1078,7 +1100,7 @@ class PosterCleanarr(ChubModule):
         """The run's failure: the bloat pass's, the asset passes', or both in one."""
         if not (self._dirs_refused or any(s.get("incomplete") for s in stats)):
             return bloat
-        return BloatAndAssetsLeft() if bloat else AssetsLeft()
+        return _AND_ASSETS_LEFT[type(bloat)]() if bloat else AssetsLeft()
 
     def _run_asset_passes(self) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Orphan and stale-duplicate passes, after refreshing the media they compare against."""
@@ -1364,8 +1386,7 @@ class PosterCleanarr(ChubModule):
         # Re-read per item, not once per batch: a root dropped from config
         # mid-run must stop the REST of the batch. load_config is mtime-cached.
         config = self._live_config(log)
-        if config is None:
-            self._refuse(log, f"No live config, refusing to {mode}: {path}")
+        if config is None:  # logged through log, so left() names the cause
             return False
         if mode == "remove":
             remove = self._rmtree_confined if is_dir else self._remove_confined
@@ -1417,17 +1438,22 @@ class PosterCleanarr(ChubModule):
             authorized.append(str(real))
         return authorized
 
-    def _report_unlisted(self, unlisted: List[OSError], scan: str) -> None:
-        """One ERROR for the folders the ``scan`` could not list; sets _dirs_refused."""
+    def _report_unlisted(
+        self, unlisted: List[OSError], scan: str, asset_dirs: List[str]
+    ) -> None:
+        """Unlisted asset dirs: ERROR + _dirs_refused; folders inside them: WARNING."""
         # A folder gone since it was found holds nothing left to check
         unread = [e for e in unlisted if not isinstance(e, FileNotFoundError)]
-        if unread:
-            self.logger.error(
-                f"The {scan} scan could not list {len(unread)} folder(s), such as "
-                f"{unread[0].filename} ({unread[0].strerror}); their assets were "
-                "not checked."
-            )
+        roots = [e for e in unread if e.filename in asset_dirs]
+        if roots:
+            self.logger.error(_unlisted_text(scan, roots, "asset dir(s)"))
             self._dirs_refused = True
+        inner = [e for e in unread if e.filename not in asset_dirs]
+        # A locked recycle bin or lost+found inside one must not fail every run
+        if inner:
+            self.logger.warning(
+                _unlisted_text(scan, inner, "folder(s) inside the asset dirs")
+            )
 
     def _run_orphan_pass(
         self,
@@ -1645,7 +1671,7 @@ class PosterCleanarr(ChubModule):
                 entry = self._stale_entry(asset_dir, name, canonical_by_id, names)
                 if entry is not None:
                     out.append(entry)
-        self._report_unlisted(unlisted, "stale-duplicate")
+        self._report_unlisted(unlisted, "stale-duplicate", asset_dirs)
         return out
 
     @staticmethod
@@ -1921,7 +1947,7 @@ class PosterCleanarr(ChubModule):
                             "size": _disk_size(fpath),
                         }
                     )
-        self._report_unlisted(unlisted, "orphan")
+        self._report_unlisted(unlisted, "orphan", asset_dirs)
 
         # Fold in confirmed dead links — unless an implausibly large share of
         # links are broken, which means the target volume is likely unmounted
