@@ -761,7 +761,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: true,
                 placeholder: '26',
                 description:
-                    'Width of the new border in pixels. Each edge is first cropped by 26px, the white border TPDB-standard posters ship with, or by this width if wider; 0 crops nothing and adds no border. Posters without that white border lose this much real artwork.',
+                    'Width of the new border in pixels. Each edge is first cropped by 26px, the white border TPDB-standard posters ship with, or by this width if wider; 0 crops nothing and adds no border. Posters without that white border lose this much real artwork. Themed border art ignores this setting: it is laid over the whole poster, uncropped.',
             },
             {
                 key: 'border_colors',

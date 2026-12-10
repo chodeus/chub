@@ -182,8 +182,15 @@ def _shade(rgb) -> str:
 def test_a_colour_border_replaces_the_whole_white_edge(tmp_path, width, shades):
     src, out = tmp_path / "src.png", tmp_path / "out.png"
     _edged_poster(src)
-    assert _make_br().replace_borders(str(src), str(out), (255, 0, 0), width)
-    assert [_shade(_pixel(out, (x, 750))) for x in (4, 18, 40)] == shades
+    wrote = _make_br().replace_borders(str(src), str(out), (255, 0, 0), width)
+    edges = {
+        "left": [(d, 750) for d in (4, 18, 40)],
+        "right": [(999 - d, 750) for d in (4, 18, 40)],
+        "top": [(500, d) for d in (4, 18, 40)],
+        "bottom": [(500, 1499 - d) for d in (4, 18, 40)],
+    }
+    seen = {e: [_shade(_pixel(out, p)) for p in points] for e, points in edges.items()}
+    assert (wrote, seen) == (True, dict.fromkeys(edges, shades))
 
 
 @pytest.mark.parametrize(
@@ -194,8 +201,8 @@ def test_a_colour_border_replaces_the_whole_white_edge(tmp_path, width, shades):
 def test_removing_a_border_crops_the_whole_white_edge(tmp_path, width, shades):
     src, out = tmp_path / "src.png", tmp_path / "out.png"
     _edged_poster(src)
-    assert _make_br().remove_borders(str(src), str(out), width)
-    assert [_shade(_pixel(out, (x, 750))) for x in (4, 40)] == shades
+    wrote = _make_br().remove_borders(str(src), str(out), width)
+    assert (wrote, [_shade(_pixel(out, (x, 750))) for x in (4, 40)]) == (True, shades)
 
 
 def test_a_thin_colour_border_keeps_the_artwork_in_proportion(tmp_path):
@@ -204,7 +211,8 @@ def test_a_thin_colour_border_keeps_the_artwork_in_proportion(tmp_path):
     with Image.open(src) as img:
         img.paste((250, 250, 250), (200, 450, 800, 1050))
         img.save(src)
-    assert _make_br().replace_borders(str(src), str(out), (255, 0, 0), 10)
+    wrote = _make_br().replace_borders(str(src), str(out), (255, 0, 0), 10)
+    assert wrote
     with Image.open(out) as img:
         rgb = img.convert("RGB")
         across = sum(min(rgb.getpixel((x, 750))) > 200 for x in range(rgb.width))
@@ -1452,7 +1460,7 @@ def test_only_a_border_thinner_than_the_edge_is_redone_after_the_crop_change(
     assert len(encodes) == redone
 
 
-def test_the_preview_shows_each_poster_in_the_colour_a_run_gives_it(
+def test_the_preview_picks_the_colour_a_run_borders_each_poster_with(
     tmp_path, monkeypatch
 ):
     from backend.api import border_replacerr as api
@@ -1514,6 +1522,15 @@ def test_a_poster_gets_the_same_variant_in_every_process():
     }
     here = [pick_variant(k, variants) for k in keys]
     assert (printed, set(here)) == ({f"{here}\n"}, set(variants))
+
+
+@pytest.mark.parametrize("colours, seasons", [(2, 7), (4, 16)])
+def test_the_season_posters_of_one_show_use_every_colour(colours, seasons):
+    """Paths one digit apart get unrelated picks (crc32 gave Seasons 1-7 one colour)."""
+    keys = [f"/posters/Show (2020)/Season{i:02d}.jpg" for i in range(1, seasons + 1)]
+    palette = [f"colour {n}" for n in range(colours)]
+
+    assert {pick_variant(k, palette) for k in keys} == set(palette)
 
 
 @pytest.mark.parametrize(

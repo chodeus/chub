@@ -6,7 +6,6 @@ import logging
 import os
 import re
 import tempfile
-import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -72,7 +71,9 @@ def pick_variant(key: str, variants: Sequence[_V]) -> Optional[_V]:
     """The variant for the poster made from source ``key``, the same on every run."""
     if not variants:
         return None
-    return variants[zlib.crc32(os.fsencode(key)) % len(variants)]
+    # Not crc32: it is linear, so paths one digit apart (Season01, Season02) cluster
+    digest = hashlib.blake2b(os.fsencode(key), digest_size=8).digest()
+    return variants[int.from_bytes(digest, "big") % len(variants)]
 
 
 class NoPosterWritten(PublicError):
@@ -178,7 +179,7 @@ class BorderReplacerr(ChubModule):
         For each name, check /config/borders/<holiday>/<name>.png first
         (user customs), then assets/borders/<holiday>/<name>.png
         (bundled). Drop unresolvable entries with a warning so the rest
-        of the rotation still works.
+        still work.
         """
         folder = self._holiday_folder(holiday_name)
         if not folder or not names:

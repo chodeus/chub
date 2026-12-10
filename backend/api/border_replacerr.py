@@ -421,7 +421,7 @@ def generate_preview(
         token = uuid.uuid4().hex
         output_path = PREVIEW_DIR / f"{token}.jpg"
 
-        # What a run gives this poster: its image, else its colour, else no border.
+        # A run's pick for a poster it borders: its image, else its colour, else none.
         key = asset["original_file"]
         border_image: Optional[str] = pick_variant(key, border_paths)
         color: Optional[tuple[int, int, int]] = (

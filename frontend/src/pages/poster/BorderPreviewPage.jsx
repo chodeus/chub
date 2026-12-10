@@ -241,7 +241,7 @@ const DEFAULT_COLOR_FIELD = {
     key: 'border_colors',
     label: 'Default border colors',
     description:
-        'Used when no holiday is active. Leave empty to just strip the existing border (poster keeps cropped artwork). Multiple colors cycle per poster.',
+        "Used when no holiday is active. Leave empty to just strip the existing border (poster keeps cropped artwork). With several colors, a poster's color depends only on its source file and this list.",
     output_format: 'array',
     add_button_text: 'Add color',
 };
@@ -312,7 +312,7 @@ const HolidayCard = ({ holiday, onChange, disabled }) => {
             key: `holiday-${holiday.name}-colors`,
             label: 'Colors',
             description:
-                'Used when no themed borders are selected below. Multiple colors cycle per poster.',
+                "Used when no themed borders are selected below. With several colors, a poster's color depends only on its source file and this list.",
             output_format: 'array',
             add_button_text: 'Add color',
         }),
@@ -448,8 +448,8 @@ const BordersPicker = ({ holidayName, selected, onChange, disabled }) => {
             const set = new Set(selected || []);
             if (set.has(name)) set.delete(name);
             else set.add(name);
-            // Preserve insertion order (new ones append) — variants cycle in
-            // that order at render time.
+            // Preserve insertion order (new ones append): a poster's pick is an
+            // index into this list, so reordering changes picks.
             const next = [];
             for (const existing of selected || []) {
                 if (set.has(existing)) next.push(existing);
