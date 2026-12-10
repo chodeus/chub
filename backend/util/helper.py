@@ -680,14 +680,16 @@ def generate_title_variants(title: str) -> Dict[str, List[str]]:
         ``alternate_titles`` and ``normalized_alternate_titles``, aligned by index.
     """
 
+    base = re.sub(r"\s+collections?$", " Collection", title, flags=re.I)
+
     stripped_prefix = next(
-        (title[len(p) + 1 :].strip() for p in prefixes if title.startswith(p + " ")),
-        title,
+        (base[len(p) + 1 :].strip() for p in prefixes if base.startswith(p + " ")),
+        base,
     )
 
     stripped_suffix = next(
-        (title[: -(len(s) + 1)].strip() for s in suffixes if title.endswith(" " + s)),
-        title,
+        (base[: -(len(s) + 1)].strip() for s in suffixes if base.endswith(" " + s)),
+        base,
     )
 
     stripped_both = next(
@@ -701,7 +703,7 @@ def generate_title_variants(title: str) -> Dict[str, List[str]]:
 
     alternate_titles = [stripped_prefix, stripped_suffix, stripped_both]
 
-    singular = re.sub(r"\s+collections?$", "", title, flags=re.I) + " Collection"
+    singular = base if base.lower().endswith("collection") else f"{base} Collection"
     if singular != title:
         alternate_titles.append(singular)
 

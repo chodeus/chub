@@ -193,7 +193,6 @@ prefixes: List[str] = [
 
 suffixes: List[str] = [
     "Collection",
-    "Collections",
     "Saga",
 ]
 

@@ -167,16 +167,16 @@ def test_a_sync_prunes_cached_rows_only_when_no_item_failed(db, items, titles, e
 
 @pytest.mark.parametrize(
     "items, refreshed",
-    [([_Movie(), _Unreadable()], set()), ([_Movie()], {("plex1", "Movies")})],
-    ids=["read-in-part", "read-in-full"],
+    [
+        ([_Movie(), _Unreadable()], set()),
+        ([_Movie()], {("plex1", "Movies")}),
+        ([], {("plex1", "Movies")}),
+    ],
+    ids=["read-in-part", "read-in-full", "empty-library"],
 )
 def test_only_a_library_read_in_full_counts_as_refreshed(
     db, monkeypatch, items, refreshed
 ):
-    db.plex.execute_query(
-        "INSERT INTO plex_media_cache (plex_id, instance_name, library_name, title, "
-        "updated_at) VALUES ('8', 'plex1', 'Movies', 'Alien', '2020-01-01 00:00:00')"
-    )
     client = _client(["Movies"], items)
 
     @contextmanager

@@ -3,7 +3,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from backend.util.arr import (
@@ -59,6 +59,7 @@ class SyncResult:
     items_processed: int = 0
     error_message: Optional[str] = None
     duration: float = 0.0
+    libraries_read: List[str] = field(default_factory=list)  # Plex: read in full
 
 
 @dataclass
@@ -674,6 +675,7 @@ class Connector:
         """Sync a single Plex instance"""
         start_time = time.time()
         total_items = 0
+        libraries_read = []
 
         try:
             with self.connection_manager.get_plex_client(instance_config) as client:
@@ -730,6 +732,8 @@ class Connector:
                                 f"{where}: {len(unread)} item(s) could not be read, "
                                 f"so no cached row was removed. First: {unread[0]}"
                             )
+                        else:
+                            libraries_read.append(library_name)
                         total_items += len(fresh_media)
                         warn_title_only(fresh_media, where, logger)
 
@@ -742,6 +746,7 @@ class Connector:
                     success=True,
                     items_processed=total_items,
                     duration=time.time() - start_time,
+                    libraries_read=libraries_read,
                 )
 
         except ConnectionPoolError as e:

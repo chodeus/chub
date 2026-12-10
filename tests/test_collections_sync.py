@@ -68,15 +68,23 @@ def test_a_library_plex_no_longer_finds_keeps_its_cached_collections(db):
     assert outcome == (True, ["Marvel", "Pixar"], [])
 
 
-@pytest.mark.parametrize("poster", ["Star Wars Collection", "Star Wars"])
-def test_a_plural_collections_title_finds_its_poster(db, poster):
+@pytest.mark.parametrize(
+    "collection, poster",
+    [
+        ("Star Wars Collections", "Star Wars Collection"),
+        ("Star Wars Collections", "Star Wars"),
+        ("Star Wars collections", "Star Wars"),
+        ("The Matrix Collections", "Matrix Collection"),
+    ],
+)
+def test_a_plural_collections_title_finds_its_poster(db, collection, poster):
     path = f"/posters/{poster}.jpg"
     db.poster.execute_query(
         "INSERT INTO poster_cache (asset_type, title, normalized_title, file, priority)"
         " VALUES ('collection', ?, ?, ?, 0)",
         (poster, normalize_titles(poster), path),
     )
-    _sync(db, ["Star Wars Collections"])
+    _sync(db, [collection])
     row = db.collection.get_by_instance_and_library("plex1", "Movies")[0]
 
     found = PosterRenamerr.find_asset_candidate(dict(row), db, is_collection=True)
