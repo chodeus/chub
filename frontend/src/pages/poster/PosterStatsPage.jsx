@@ -7,6 +7,8 @@ import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
 import { IconButton, PageHeader, SegmentedControl, StatCard } from '../../components/ui/index.js';
 import { BarList, StatGrid } from '../../components/statistics/index.js';
 import Spinner from '../../components/ui/Spinner.jsx';
+import { keyedByValue } from '../../utils/keyedByValue.js';
+import LowResolutionPosters from './LowResolutionPosters.jsx';
 
 const PERIOD_OPTIONS = [
     { value: '', label: 'All Time' },
@@ -218,6 +220,39 @@ const AppliedVariantTable = ({ style }) => {
     );
 };
 
+/** The four headline cards above the breakdowns. */
+const SummaryCards = ({ stats, grandTotal, totalSyncedBytes, gdriveStats }) => (
+    <StatGrid columns={4}>
+        <StatCard
+            label="Cached Assets"
+            value={stats.poster_cache_count || 0}
+            subtext="posters + artwork"
+        />
+        <StatCard
+            label="Matched"
+            value={`${(grandTotal.percent_complete || 0).toFixed(1)}%`}
+            valueColor="success"
+            subtext={
+                grandTotal.total > 0
+                    ? `${(grandTotal.total - (grandTotal.unmatched ?? 0)).toLocaleString()} linked to library`
+                    : undefined
+            }
+        />
+        <StatCard
+            label="Unmatched"
+            value={grandTotal.unmatched ?? 0}
+            valueColor={(grandTotal.unmatched ?? 0) > 0 ? 'warning' : ''}
+            subtext="no library item"
+        />
+        <StatCard
+            label="Synced Size"
+            value={formatSize(totalSyncedBytes)}
+            valueColor="accent"
+            subtext={`${gdriveStats.length} GDrive source${gdriveStats.length === 1 ? '' : 's'}`}
+        />
+    </StatGrid>
+);
+
 const PosterStatsPage = () => {
     const toast = useToast();
     const [period, setPeriod] = useState('');
@@ -252,20 +287,6 @@ const PosterStatsPage = () => {
         apiFunction: postersAPI.fetchGDriveStats,
         options: { showErrorToast: false },
     });
-
-    // Low-resolution posters. 1000px is the existing backend default and
-    // matches what most poster-source guidance considers the minimum for
-    // a 16:9 / 2:3 display without obvious blurring.
-    const [lowResThreshold, setLowResThreshold] = useState(1000);
-    const { data: lowResData } = useApiData({
-        apiFunction: useCallback(
-            () => postersAPI.fetchLowResolutionPosters(lowResThreshold, 100),
-            [lowResThreshold]
-        ),
-        options: { showErrorToast: false },
-        dependencies: [lowResThreshold],
-    });
-    const lowResPosters = useMemo(() => lowResData?.data?.items || [], [lowResData]);
 
     const stats = useMemo(() => statsData?.data || {}, [statsData]);
     // Always land on an ARRAY: the detail endpoints can return a bare object
@@ -335,6 +356,10 @@ const PosterStatsPage = () => {
 
     if (isLoading) return <Spinner size="large" text="Loading statistics..." center />;
 
+    const contributorRows = keyedByValue(contributors, c => c.name);
+    const matchedRows = keyedByValue(matchedStats, s => s.owner);
+    const gdriveRows = keyedByValue(gdriveStats, s => s.location);
+
     return (
         <div className="flex flex-col gap-5">
             <PageHeader
@@ -366,36 +391,12 @@ const PosterStatsPage = () => {
                 }
             />
 
-            {/* Summary Cards */}
-            <StatGrid columns={4}>
-                <StatCard
-                    label="Cached Assets"
-                    value={stats.poster_cache_count || 0}
-                    subtext="posters + artwork"
-                />
-                <StatCard
-                    label="Matched"
-                    value={`${(grandTotal.percent_complete || 0).toFixed(1)}%`}
-                    valueColor="success"
-                    subtext={
-                        grandTotal.total > 0
-                            ? `${(grandTotal.total - (grandTotal.unmatched ?? 0)).toLocaleString()} linked to library`
-                            : undefined
-                    }
-                />
-                <StatCard
-                    label="Unmatched"
-                    value={grandTotal.unmatched ?? 0}
-                    valueColor={(grandTotal.unmatched ?? 0) > 0 ? 'warning' : ''}
-                    subtext="no library item"
-                />
-                <StatCard
-                    label="Synced Size"
-                    value={formatSize(totalSyncedBytes)}
-                    valueColor="accent"
-                    subtext={`${gdriveStats.length} GDrive source${gdriveStats.length === 1 ? '' : 's'}`}
-                />
-            </StatGrid>
+            <SummaryCards
+                stats={stats}
+                grandTotal={grandTotal}
+                totalSyncedBytes={totalSyncedBytes}
+                gdriveStats={gdriveStats}
+            />
 
             {/* By source + By type (left), Top contributors (right) — mock layout */}
             {(sourceBars.length > 0 || typeBars.length > 0 || contributors.length > 0) && (
@@ -428,9 +429,9 @@ const PosterStatsPage = () => {
                                 Top contributors
                             </h2>
                             <div className="rounded-xl bg-surface border border-border overflow-hidden">
-                                {contributors.map((c, i) => (
+                                {contributorRows.map(({ key, item: c, index: i }) => (
                                     <div
-                                        key={`${c.name}-${i}`}
+                                        key={key}
                                         className="flex items-center gap-3 px-4 py-3 border-b border-border-light last:border-0"
                                     >
                                         <span
@@ -507,8 +508,11 @@ const PosterStatsPage = () => {
                         Matched Poster Stats
                     </h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {matchedStats.map((stat, i) => (
-                            <div key={i} className="p-4 rounded-xl bg-surface border border-border">
+                        {matchedRows.map(({ key, item: stat, index: i }) => (
+                            <div
+                                key={key}
+                                className="p-4 rounded-xl bg-surface border border-border"
+                            >
                                 <p className="font-medium text-fg mb-2">
                                     {stat.owner || `Source ${i + 1}`}
                                 </p>
@@ -557,65 +561,7 @@ const PosterStatsPage = () => {
                 </section>
             )}
 
-            {/* Low-resolution Posters */}
-            <section>
-                <h2 className="font-display text-heading font-semibold text-fg mb-3 flex items-center gap-2.5">
-                    <span
-                        className="material-symbols-outlined text-[18px] text-warning"
-                        aria-hidden="true"
-                    >
-                        photo_size_select_small
-                    </span>
-                    Low-resolution posters
-                </h2>
-                <div className="flex flex-wrap items-center gap-3 mb-3">
-                    <label className="flex items-center gap-2 text-sm text-fg-muted">
-                        Below
-                        <input
-                            type="number"
-                            min={100}
-                            step={100}
-                            value={lowResThreshold}
-                            onChange={e =>
-                                setLowResThreshold(Math.max(100, Number(e.target.value) || 100))
-                            }
-                            className="w-20 p-1.5 bg-input border border-border rounded-md text-fg text-sm"
-                        />
-                        px wide
-                    </label>
-                </div>
-                {lowResPosters.length === 0 ? (
-                    <p className="text-sm text-fg-muted">
-                        None found at this threshold. Each full Poster Renamerr run reads the sizes
-                        of new or changed posters.
-                    </p>
-                ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-                        {lowResPosters.slice(0, 30).map(p => (
-                            <div
-                                key={p.id}
-                                className="flex items-center gap-2 p-2 rounded-lg bg-surface border border-border text-sm"
-                                title={p.file || p.folder}
-                            >
-                                <span className="material-symbols-outlined text-warning text-base">
-                                    warning
-                                </span>
-                                <span className="flex-1 min-w-0 truncate text-fg">
-                                    {p.title || p.file || `#${p.id}`}
-                                </span>
-                                <span className="text-xs text-fg-subtle">
-                                    {p.width ? `${p.width}px` : '—'}
-                                </span>
-                            </div>
-                        ))}
-                        {lowResPosters.length > 30 && (
-                            <p className="col-span-full text-xs text-fg-subtle mt-1">
-                                …and {lowResPosters.length - 30} more.
-                            </p>
-                        )}
-                    </div>
-                )}
-            </section>
+            <LowResolutionPosters />
 
             {/* GDrive Sync Status */}
             {gdriveStats.length > 0 && (
@@ -624,9 +570,9 @@ const PosterStatsPage = () => {
                         GDrive Sync Status
                     </h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-                        {gdriveStats.map((stat, i) => (
+                        {gdriveRows.map(({ key, item: stat }) => (
                             <div
-                                key={i}
+                                key={key}
                                 className="flex items-center gap-2 p-2 rounded-lg bg-surface border border-border text-sm"
                                 title={stat.folder_name || stat.owner || stat.location}
                             >
