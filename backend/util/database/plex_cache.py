@@ -124,14 +124,7 @@ class PlexCache(DatabaseBase):
         instance_name: Optional[str] = None,
         library_name: Optional[str] = None,
     ) -> Optional[float]:
-        """Seconds since the most recent upsert into plex_media_cache (optionally
-        scoped to one instance, and within it one library), or None if the cache
-        is empty / has no timestamp for that scope. Used by the TTL guard to skip
-        a redundant Plex re-walk when the snapshot is already fresh. Scoping to a
-        library lets the guard detect a never-walked library (age None) even when
-        the instance's other libraries are fresh. Uses SQLite's clock so it can't
-        drift from the CURRENT_TIMESTAMP values written on upsert.
-        """
+        """Seconds since the newest upsert in scope (SQLite's clock); None if none."""
         base = (
             "SELECT CAST(strftime('%s','now') - strftime('%s', MAX(updated_at)) AS REAL) AS age "
             "FROM plex_media_cache"
