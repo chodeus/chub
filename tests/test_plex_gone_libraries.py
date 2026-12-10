@@ -110,11 +110,12 @@ def test_a_library_renamed_only_in_case_leaves_no_stale_twin(db):
     assert _libraries(db, "plex1")[0] == ["Movies"]
 
 
+@pytest.mark.parametrize("sections", [None, []], ids=["failed", "empty"])
 @pytest.mark.parametrize(
     "sync", ["_sync_single_plex_instance", "_sync_single_plex_collections"]
 )
-def test_a_library_list_plex_fails_to_give_keeps_the_cache(db, sync):
-    getattr(_connector(db, None), sync)(_PLEX1, StubLogger())
+def test_a_library_list_plex_fails_to_give_keeps_the_cache(db, sync, sections):
+    getattr(_connector(db, sections), sync)(_PLEX1, StubLogger())
 
     assert _libraries(db, "plex1") == (["Old Movies"], ["Old Movies"])
 
