@@ -174,6 +174,7 @@ def test_a_poster_replaced_at_the_same_name_gets_its_new_size(tmp_path, monkeypa
     from tests.conftest import StubLogger
 
     monkeypatch.setattr("backend.util.base_module.load_config", ChubConfig)
+    monkeypatch.setattr(SyncGDrive, "get_rclone_path", lambda self: "/usr/bin/rclone")
     loc = tmp_path / "Extras" / "Contributor"
     loc.mkdir(parents=True)
     poster = loc / "Dune (2021).jpg"
