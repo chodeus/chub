@@ -1421,7 +1421,11 @@ ARR_KINDS = ("radarr", "sonarr", "lidarr")
 
 
 def resolve_instance_names(
-    db: ChubDB, logger: Any, names: List[str], purpose: str = "this check"
+    db: ChubDB,
+    logger: Any,
+    names: List[str],
+    purpose: str = "this check",
+    read_live: bool = False,
 ) -> Tuple[List[str], Optional[str]]:
     """Listed names mapped to configured instances: (names, None), or ([], why not)."""
     from backend.util.config import load_config  # call-time lookup: tests patch it
@@ -1447,52 +1451,64 @@ def resolve_instance_names(
         by_folded.setdefault(name.casefold(), []).append(name)
 
     resolved: List[str] = []
-    ignored: List[str] = []
-    removed: List[str] = []
-    cached_folded: Optional[set] = None  # read once, only for an unmatched name
+    unmatched: List[str] = []
     for name in names:
         folded = by_folded.get(str(name).casefold(), [])
         matches = [name] if name in configured else folded
-        if len(matches) == 1:
-            if matches[0] not in resolved:
-                resolved.append(matches[0])
-            continue
         if len(matches) > 1:
             return [], (
                 f"{name} in the instance list for {purpose} matches more than one "
                 f"configured instance ({', '.join(matches)}). Pick the exact one in "
                 "Settings."
             )
-        if cached_folded is None:
-            try:
-                cached = db.media.instance_names() + db.collection.instance_names()
-            except Exception as e:
-                logger.error(f"Cannot read the cached instance names: {e}")
-                return [], (
-                    f"Cannot check what CHUB has cached for {name} "
-                    f"({public_reason(e)}) — see the server log."
-                )
-            cached_folded = {str(n).casefold() for n in cached}
-        # Ignoring case: "OldRadarr" rows belong to a listed "oldradarr"
-        if str(name).casefold() in cached_folded:
-            removed.append(name)
-        else:
-            ignored.append(name)  # matches nothing and holds nothing: leftover config
+        if not matches:
+            unmatched.append(name)
+        elif matches[0] not in resolved:
+            resolved.append(matches[0])
+    refusal = _leftover_refusal(db, logger, unmatched, purpose, read_live)
+    if refusal:
+        return [], refusal
+    if names and not resolved:
+        return [], f"None of the instances listed for {purpose} is configured."
+    return resolved, None
 
+
+def _leftover_refusal(
+    db: ChubDB, logger: Any, names: List[str], purpose: str, read_live: bool
+) -> Optional[str]:
+    """Why names matching no configured instance stop `purpose`; None if they don't."""
+    if not names:
+        return None
+    if read_live:  # an empty cache says nothing about what a live read would find
+        return (
+            f"{', '.join(names)} in the instance list for {purpose} is not a "
+            "configured instance, so CHUB cannot read it. Remove it from that list "
+            "in Settings, or add the instance back."
+        )
+    try:
+        cached = db.media.instance_names() + db.collection.instance_names()
+    except Exception as e:
+        logger.error(f"Cannot read the cached instance names: {e}")
+        return (
+            f"Cannot check what CHUB has cached for {', '.join(names)} "
+            f"({public_reason(e)}) — see the server log."
+        )
+    cached_folded = {str(n).casefold() for n in cached}
+    # Ignoring case: "OldRadarr" rows belong to a listed "oldradarr"
+    removed = [n for n in names if str(n).casefold() in cached_folded]
+    ignored = [n for n in names if n not in removed]  # holds nothing: leftover config
     if ignored:
         logger.warning(
             f"Ignoring {', '.join(ignored)} for {purpose}: not a configured instance, "
             "and CHUB has nothing cached for it."
         )
-    if removed:
-        return [], (
-            f"{', '.join(removed)} in the instance list for {purpose} is not a "
-            "configured instance, but CHUB still has media or collections cached "
-            "for it. Remove it from that list in Settings, or add the instance back."
-        )
-    if names and not resolved:
-        return [], f"None of the instances listed for {purpose} is configured."
-    return resolved, None
+    if not removed:
+        return None
+    return (
+        f"{', '.join(removed)} in the instance list for {purpose} is not a "
+        "configured instance, but CHUB still has media or collections cached "
+        "for it. Remove it from that list in Settings, or add the instance back."
+    )
 
 
 def resync_media(

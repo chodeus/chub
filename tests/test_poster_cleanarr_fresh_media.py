@@ -571,6 +571,10 @@ def _plex_read_fails(env):
     env.sections = {"Movies": RuntimeError("timed out")}
 
 
+def _deleted_plex_still_selected(env):
+    env.cfg.poster_cleanarr.instances = ["plex_main", "plex_old"]
+
+
 def _plex_in_library_instances(env):
     """plex_main typed into Library Instances too; its collections fail to load."""
     env.cfg.poster_cleanarr.orphan_instances = ["radarr_main", "plex_main"]
@@ -583,8 +587,14 @@ _NO_FRESH_COLLECTIONS = pytest.mark.parametrize(
         (_no_plex_selected, "no Plex instance is selected"),
         (_plex_read_fails, "collections of plex_main"),
         (_plex_in_library_instances, "collections of plex_main"),
+        (_deleted_plex_still_selected, "plex_old in the instance list"),
     ],
-    ids=["no-plex-selected", "plex-read-fails", "plex-in-library-instances"],
+    ids=[
+        "no-plex-selected",
+        "plex-read-fails",
+        "plex-in-library-instances",
+        "deleted-plex-still-selected",
+    ],
 )
 
 

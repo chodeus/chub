@@ -1,4 +1,4 @@
-"""Listed instance names resolve to configured ones; leftovers are dropped, removed ones refused."""
+"""Names resolve to configured instances; leftovers drop unless read live or cached."""
 
 from types import SimpleNamespace
 
@@ -64,6 +64,18 @@ def test_a_leftover_name_with_nothing_cached_is_dropped_with_a_warning(db, confi
 
     assert (names, refusal) == (["Radarr"], None)
     assert len(log.warned) == 1 and "oldradarr" in log.warned[0]
+
+
+def test_a_leftover_name_read_live_is_refused_with_nothing_cached(db, configured):
+    log = _logger()
+
+    names, refusal = resolve_instance_names(
+        db, log, ["Radarr", "oldradarr"], "the scan", read_live=True
+    )
+
+    assert names == []
+    assert "oldradarr in the instance list for the scan is not a configured" in refusal
+    assert log.warned == []
 
 
 def test_a_removed_instance_with_cached_media_is_refused_by_name(db, configured):

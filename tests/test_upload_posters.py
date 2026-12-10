@@ -1196,7 +1196,7 @@ def test_a_failed_library_read_is_retried_by_the_next_asset(fails):
     client.plex = SimpleNamespace(
         library=SimpleNamespace(
             sections=lambda: read("sections", [movies]),
-            section=lambda name: read("section", movies),
+            section=lambda name: read("section", {"Movies": movies}[name]),
         )
     )
     uploader = object.__new__(PosterUploader)

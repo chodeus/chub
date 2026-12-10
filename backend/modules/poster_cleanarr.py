@@ -2222,7 +2222,7 @@ def _with_collections(
     if not scope["include_collections"]:
         return scope, ""
     names, refusal = (
-        resolve_instance_names(db, logger, plex, purpose)
+        resolve_instance_names(db, logger, plex, purpose, read_live=True)
         if plex
         else (
             [],
