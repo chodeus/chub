@@ -2,6 +2,37 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.58.0](https://github.com/chodeus/chub/compare/v2.57.0...v2.58.0) (2026-12-11)
+
+
+### Features
+
+* **gdrive-presets:** add LionCityGaming artwork drive ([9df032d](https://github.com/chodeus/chub/commit/9df032d47dc7fd1837a0743f11d2ce81107f1ca5))
+* **posters:** each run reads poster sizes for the low-resolution report ([#843](https://github.com/chodeus/chub/issues/843)) ([684b212](https://github.com/chodeus/chub/commit/684b212cf2c5f2f1bfaa9488c8bbc406d9527eb6))
+* **renameinatorr:** hold renames that change more than the title ([#835](https://github.com/chodeus/chub/issues/835)) ([e706f31](https://github.com/chodeus/chub/commit/e706f31d34b9ccd4f85d627d7e12637710a200b4))
+
+
+### Bug Fixes
+
+* **assets:** a pick at a path two instances share is kept ([#839](https://github.com/chodeus/chub/issues/839)) ([d010a3f](https://github.com/chodeus/chub/commit/d010a3f051413966f39351a99227ab7fbe7ebbe0))
+* **borders:** each poster keeps its border colour, thin borders crop the whole white edge, and the narrowest holiday wins ([#841](https://github.com/chodeus/chub/issues/841)) ([5f5d4d3](https://github.com/chodeus/chub/commit/5f5d4d3003393ffc96d7f058b674cfc9b8d66234))
+* **deps:** update all non-major dependencies ([15b260c](https://github.com/chodeus/chub/commit/15b260c2df7e746d876b3827496b6130cb75ac5a))
+* **deps:** update all non-major dependencies ([962c4a7](https://github.com/chodeus/chub/commit/962c4a79c5e4eeafa50c56bf16ace1f50d5b2c21))
+* **deps:** update all non-major dependencies (minor) ([#831](https://github.com/chodeus/chub/issues/831)) ([15b260c](https://github.com/chodeus/chub/commit/15b260c2df7e746d876b3827496b6130cb75ac5a))
+* **deps:** update all non-major dependencies (patch) ([#828](https://github.com/chodeus/chub/issues/828)) ([962c4a7](https://github.com/chodeus/chub/commit/962c4a79c5e4eeafa50c56bf16ace1f50d5b2c21))
+* **deps:** update dependency @tanstack/react-virtual to ^3.14.29 ([#832](https://github.com/chodeus/chub/issues/832)) ([6bb37a9](https://github.com/chodeus/chub/commit/6bb37a91fa1635f8081165895edccc69806a1fe2))
+* **plex-maintenance:** the run summary shows its values, not only the labels ([#837](https://github.com/chodeus/chub/issues/837)) ([12959ad](https://github.com/chodeus/chub/commit/12959adf15fb4277a29f4c7594750c6182754381))
+* **plex:** syncs clear what Plex deleted, plural collection titles match, and title-only items are named ([#842](https://github.com/chodeus/chub/issues/842)) ([d87e485](https://github.com/chodeus/chub/commit/d87e485f5cd6a59f4a3e14114c735e9290873ef4))
+* **poster-cleanarr:** a run that cannot do its mode fails its job once ([#836](https://github.com/chodeus/chub/issues/836)) ([82dddaa](https://github.com/chodeus/chub/commit/82dddaa90935f331d686c7d42d2f6ccda803ed82))
+* **poster-cleanarr:** the orphan and stale passes fail once, stop on cancel and name what they cannot list ([#840](https://github.com/chodeus/chub/issues/840)) ([8d9db71](https://github.com/chodeus/chub/commit/8d9db71a477eda483e88b379f2519e6951cc04fb))
+* **poster-cleanarr:** the orphan pass keeps the collection posters of the selected Plex instances ([#838](https://github.com/chodeus/chub/issues/838)) ([4e154d8](https://github.com/chodeus/chub/commit/4e154d8cf058e69417f5318fe8e60c66ca673a94))
+* **renameinatorr:** rename the previewed files by id with RenameFiles ([#833](https://github.com/chodeus/chub/issues/833)) ([0585cb8](https://github.com/chodeus/chub/commit/0585cb8a4c53a1aadace84a66b25e1387edbeae7))
+
+
+### Refactoring
+
+* **renameinatorr:** read file names with the arr's parser ([#834](https://github.com/chodeus/chub/issues/834)) ([05052f8](https://github.com/chodeus/chub/commit/05052f83d309f7dd0df7aeac1ef99c28cec5a4a6))
+
 ## [2.57.0](https://github.com/chodeus/chub/compare/v2.56.0...v2.57.0) (2026-11-27)
 
 
