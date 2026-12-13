@@ -1350,8 +1350,8 @@ class RadarrClient(BaseARRClient):
         params = {
             "page": page,
             "pageSize": page_size,
-            "sortKey": "releaseDate",
-            "sortDirection": "desc",
+            "sortKey": "movieMetadata.digitalRelease",
+            "sortDirection": "descending",
             "monitored": "true",
         }
         return self._requester(threadsafe)(endpoint, params=params)
@@ -1364,8 +1364,8 @@ class RadarrClient(BaseARRClient):
         params = {
             "page": page,
             "pageSize": page_size,
-            "sortKey": "releaseDate",
-            "sortDirection": "desc",
+            "sortKey": "movieMetadata.digitalRelease",
+            "sortDirection": "descending",
             "monitored": "true",
         }
         return self._requester(threadsafe)(endpoint, params=params)
@@ -1731,8 +1731,8 @@ class SonarrClient(BaseARRClient):
         params = {
             "page": page,
             "pageSize": page_size,
-            "sortKey": "releaseDate",
-            "sortDirection": "desc",
+            "sortKey": "episodes.airDateUtc",
+            "sortDirection": "descending",
             "monitored": "true",
             "includeSeries": "true",
         }
@@ -1746,8 +1746,8 @@ class SonarrClient(BaseARRClient):
         params = {
             "page": page,
             "pageSize": page_size,
-            "sortKey": "releaseDate",
-            "sortDirection": "desc",
+            "sortKey": "episodes.airDateUtc",
+            "sortDirection": "descending",
             "monitored": "true",
             "includeSeries": "true",
         }
