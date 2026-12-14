@@ -1013,3 +1013,35 @@ def test_a_run_whose_bloat_and_asset_passes_both_fall_short_names_both(
     )
 
     assert (gone.exists(), (posters / "q").exists()) == (True, True)
+
+
+@_ROOT
+def test_scan_names_a_folder_it_could_not_list(env):
+    """The page warns that its stale and orphan lists skipped that folder."""
+    locked = env.assets / "Locked (2020)"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        result = scan_kometa_assets(env.db, _logger(), force=True)
+    finally:
+        locked.chmod(0o755)
+
+    assert result["unlisted"] == [
+        f"The orphan scan could not list 1 folder(s) inside the asset dirs, such as "
+        f"{locked} (Permission denied); their assets were not checked."
+    ]
+
+
+@_ROOT
+def test_scan_names_an_asset_dir_it_could_not_list(env):
+    env.assets.chmod(0o000)
+    try:
+        result = scan_kometa_assets(env.db, _logger(), force=True)
+    finally:
+        env.assets.chmod(0o755)
+
+    assert result["unlisted"] == [
+        f"The {scan} scan could not list 1 asset dir(s), such as {env.assets} "
+        "(Permission denied); their assets were not checked."
+        for scan in ("stale-duplicate", "orphan")
+    ]

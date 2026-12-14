@@ -343,6 +343,7 @@ class PosterCleanarr(ChubModule):
     # shim callers build the module with object.__new__, skipping __init__.
     _refused_paths = 0
     _dirs_refused = False  # a refused or unlisted asset dir, or no live config
+    _unlisted_notes: Tuple[str, ...] = ()  # each unlisted-folder message, for the page
     _cancel_event: Optional[threading.Event] = None
 
     def __init__(self, logger: Optional[Logger] = None) -> None:
@@ -361,7 +362,8 @@ class PosterCleanarr(ChubModule):
     # Main entry
     # =========================================================================
 
-    def run(self) -> None:
+    def run(self) -> Optional[Dict[str, Any]]:
+        """Run the cleanup; its counts, as the report and notification show them."""
         try:
             start_time = time.time()
             metadata_dir = (
@@ -523,6 +525,7 @@ class PosterCleanarr(ChubModule):
                     self.logger.error(f"Failed to send notification: {e}")
             if shortfall is not None:
                 raise shortfall
+            return output
 
         except KeyboardInterrupt:
             self.logger.info("Keyboard Interrupt detected. Exiting...")
@@ -1451,14 +1454,16 @@ class PosterCleanarr(ChubModule):
         unread = [e for e in unlisted if not isinstance(e, FileNotFoundError)]
         roots = [e for e in unread if e.filename in asset_dirs]
         if roots:
-            self.logger.error(_unlisted_text(scan, roots, "asset dir(s)"))
+            text = _unlisted_text(scan, roots, "asset dir(s)")
+            self.logger.error(text)
+            self._unlisted_notes += (text,)
             self._dirs_refused = True
         inner = [e for e in unread if e.filename not in asset_dirs]
         # A locked recycle bin or lost+found inside one must not fail every run
         if inner:
-            self.logger.warning(
-                _unlisted_text(scan, inner, "folder(s) inside the asset dirs")
-            )
+            text = _unlisted_text(scan, inner, "folder(s) inside the asset dirs")
+            self.logger.warning(text)
+            self._unlisted_notes += (text,)
 
     def _run_orphan_pass(
         self,
@@ -2377,6 +2382,7 @@ def scan_kometa_assets(
         "stale": stale,
         "orphans": orphans,
         "orphan_error": orphan_error,
+        "unlisted": list(ca._unlisted_notes),
         "stats": {"stale_count": len(stale), "orphan_count": _count(orphans)},
     }
     with _kometa_cache_lock:

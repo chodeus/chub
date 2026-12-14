@@ -7,8 +7,11 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from backend.modules.poster_cleanarr import (
+    KOMETA_OVERLAY_EXIF_TAG,
+    KOMETA_OVERLAY_EXIF_VALUE,
     RESTORE_DIR_NAME,
     CleanupFailed,
     FilesLeft,
@@ -647,3 +650,25 @@ def test_a_clear_stopped_by_a_locked_folder_claims_nothing_cleared(
 
     cleared = [i for i in m.logger.messages["info"] if i.startswith("Cleared")]
     assert ((locked / "p.jpg").read_bytes(), sent, cleared) == (b"x", [], [])
+
+
+def test_a_run_returns_the_counts_it_reports(tmp_path, monkeypatch):
+    """Overlays only: the tagged file goes, the untagged one is counted as skipped."""
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    m.config.overlays_only = True
+    movies = tmp_path / "plex" / "Metadata" / "Movies"
+    movies.mkdir()
+    for name, tagged in (("overlay", True), ("upload", False)):
+        img = Image.new("RGB", (4, 4))
+        exif = img.getexif()
+        if tagged:
+            exif[KOMETA_OVERLAY_EXIF_TAG] = KOMETA_OVERLAY_EXIF_VALUE
+        img.save(movies / name, format="JPEG", exif=exif.tobytes())
+    _bloat(m, monkeypatch, {"live"}, [movies / "overlay", movies / "upload"])
+
+    output = m.run()
+
+    assert (output["mode"], output["bloat"]["count"]) == ("remove", 1)
+    assert output["bloat"]["ignored_non_overlay"] == 1
+    assert not (movies / "overlay").exists()
+    assert (movies / "upload").exists()

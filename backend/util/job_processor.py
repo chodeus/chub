@@ -881,8 +881,8 @@ def _process_media_sync_job(
         lock.release()
 
 
-def _run_module_once(module_instance, module_args: dict, log, label: str) -> None:
-    """Call run() once; module_args it cannot bind are dropped, never retried."""
+def _run_module_once(module_instance, module_args: dict, log, label: str) -> Any:
+    """Call run() once and return its result; unbindable module_args are dropped."""
     if module_args:
         try:
             inspect.signature(module_instance.run).bind(**module_args)
@@ -892,7 +892,7 @@ def _run_module_once(module_instance, module_args: dict, log, label: str) -> Non
                 f"{list(module_args)}; running without"
             )
             module_args = {}
-    module_instance.run(**module_args)
+    return module_instance.run(**module_args)
 
 
 def _record_run_finish(run_state, log, module_name: str, **finish) -> None:
@@ -1032,7 +1032,7 @@ def _process_module_run_job(
             module_args = payload.get("module_args") or {}
 
             try:
-                _run_module_once(
+                outcome = _run_module_once(
                     module_instance, module_args, log, f"[JOB:{job_id}] {module_name}"
                 )
 
@@ -1097,6 +1097,8 @@ def _process_module_run_job(
                         "module": module_name,
                         "duration": duration,
                         "origin": origin,
+                        # The run's own counts, for the page that started it
+                        **({"result": outcome} if isinstance(outcome, dict) else {}),
                     },
                 }
 
