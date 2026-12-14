@@ -599,28 +599,40 @@ def test_delete_poster_route_leaves_rows_alone_for_a_poster_with_no_path(db):
     assert row["match_reason"] == "No movie poster with this title or id"
 
 
-def test_delete_poster_route_unmatches_a_collection_using_it(db):
-    poster = _seed_poster(
-        db, "Marvel", file="/src/Marvel Collection.jpg", asset_type="collection"
-    )
-    db.collection.upsert({"title": "Marvel", "library_name": "Movies"}, "plex1")
-    cid = db.collection.get_by_title_and_instance("Marvel", "plex1", "Movies")["id"]
+def _matched_collection(db, library, file):
+    db.collection.upsert({"title": "Marvel", "library_name": library}, "plex1")
+    cid = db.collection.get_by_title_and_instance("Marvel", "plex1", library)["id"]
     db.collection.update(
         title="Marvel",
         year=None,
-        library_name="Movies",
+        library_name=library,
         instance_name="plex1",
         matched_value=1,
-        original_file="/src/Marvel Collection.jpg",
+        original_file=file,
         match_status="matched",
         match_reason="Asset title equals media title",
         id=cid,
     )
+    return cid
+
+
+def test_delete_poster_route_unmatches_a_collection_using_it(db):
+    poster = _seed_poster(
+        db, "Marvel", file="/src/Marvel Collection.jpg", asset_type="collection"
+    )
+    cid = _matched_collection(db, "Movies", "/src/Marvel Collection.jpg")
+    # Same file name in another folder: a different poster, so it stays matched
+    other = _matched_collection(db, "4K Movies", "/src2/Marvel Collection.jpg")
 
     body = _client(db).delete(f"/api/posters/{poster}").json()
 
     row = db.collection.get_by_id(cid)
+    kept = db.collection.get_by_id(other)
     assert body["data"]["collections_unmatched"] == 1
+    assert (kept["matched"], kept["original_file"]) == (
+        1,
+        "/src2/Marvel Collection.jpg",
+    )
     assert (row["matched"], row["original_file"]) == (0, "")
     assert (row["match_status"], row["match_reason"]) == (
         "unmatched",
