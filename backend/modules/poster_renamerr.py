@@ -1294,7 +1294,7 @@ class PosterRenamerr(ChubModule):
         return item.get("original_file") if now == item["_adopted_over"] else None
 
     def _record_staged(self, item: dict, db: ChubDB, new_file_path: str) -> None:
-        """Write where ``item`` is now staged, and from what source, to its cache row; a media row also gets its rename history on a real run."""
+        """Save ``item``'s staged path and source, plus media history on a real run."""
         asset_type = item.get("asset_type")
         original_file = self._adopted_source(item, db)
         source = item.get("original_file") or item.get("file")

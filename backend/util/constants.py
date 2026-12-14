@@ -61,7 +61,7 @@ episode_card_regex = re.compile(
     r"(?<![^\W_])S\d{1,4}\s{0,2}E\d{1,4}(?![^\W_])", re.IGNORECASE
 )
 
-# A drive's per-kind folder names the kind of an untagged file inside it.
+# A drive's per-kind folder names the kind of a file whose own name does not.
 KIND_FOLDERS = {
     "logos": "logo",
     "backgrounds": "background",
