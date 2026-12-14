@@ -181,6 +181,48 @@ describe('Unmatched tab — row actions', () => {
     });
 });
 
+/** The Why cell of the row that shows `title`: the fifth column. */
+const whyCell = title => within(screen.getByText(title).closest('tr')).getAllByRole('cell')[4];
+
+describe('Unmatched tab — Why column', () => {
+    it("shows a movie's stored reason", () => {
+        unmatchedPayload = payload({
+            movies: [{ ...A_MOVIE, match_reason: 'No movie poster with this title or id' }],
+        });
+        render(<UnmatchedAssetsPage />);
+        expect(whyCell('Blade Runner 2049')).toHaveTextContent(
+            /^No movie poster with this title or id$/
+        );
+    });
+
+    it("leads a series with its show poster's reason and lists every reason on hover", () => {
+        const year = 'Foundation (2019): Year differs (poster 2019, item 2021)';
+        const s1 = 'No Season 1 poster with this title or id';
+        unmatchedPayload = payload({
+            series: [
+                {
+                    ...A_SERIES,
+                    targets: [
+                        { id: 21, season_number: 1, match_reason: s1 },
+                        { id: 22, season_number: 2, match_reason: year },
+                        { id: 20, season_number: null, match_reason: year },
+                    ],
+                },
+            ],
+        });
+        render(<UnmatchedAssetsPage />);
+        const cell = whyCell('Foundation');
+        expect(cell).toHaveTextContent(`${year}+1 more`);
+        expect(cell.querySelector('[title]')).toHaveAttribute('title', `${year}\n${s1}`);
+    });
+
+    it('shows a dash for a row with no stored reason', () => {
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        render(<UnmatchedAssetsPage />);
+        expect(whyCell('Blade Runner 2049')).toHaveTextContent(/^—$/);
+    });
+});
+
 describe('Unmatched tab — per-target ignore', () => {
     it('opens a picker listing every target on a multi-target row', async () => {
         const user = userEvent.setup();

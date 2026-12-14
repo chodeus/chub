@@ -285,7 +285,7 @@ def get_artwork_candidates(
                 "owner": os.path.basename(os.path.dirname(c.get("file") or "")),
                 "would_match": matched,
                 "similarity": round(sim, 2),
-                "reason": reason or "title/year/season did not satisfy the matcher",
+                "reason": reason,
             }
             for c, matched, sim, reason in rank_candidates(
                 db, row, asset_type, image_type=image_type, limit=limit
@@ -571,7 +571,7 @@ def get_match_candidates(
                 "owner": os.path.basename(os.path.dirname(c.get("file") or "")),
                 "would_match": matched,
                 "similarity": round(sim, 2),
-                "reason": reason or "title/year/season did not satisfy the matcher",
+                "reason": reason,
             }
             for c, matched, sim, reason in rank_candidates(
                 db, row, asset_type, limit=limit

@@ -20,6 +20,7 @@ from backend.api.utils import (
 )
 from backend.util.config import ConfigError
 from backend.util.database import ChubDB
+from backend.util.helper import classify_match
 from backend.util.poster_images import (
     build_thumbnail,
     transcode_poster,
@@ -388,9 +389,9 @@ async def delete_poster(
             try:
                 # Find media items that were matched to this poster by original_file
                 if full_path:
-                    media_items = db.media.find_by_original_file_basename(
-                        os.path.basename(full_path)
-                    )
+                    basename = os.path.basename(full_path)
+                    status, confidence = classify_match(False, "")
+                    media_items = db.media.find_by_original_file_basename(basename)
                     for item in media_items:
                         db.media.update(
                             asset_type=item["asset_type"],
@@ -401,6 +402,11 @@ async def delete_poster(
                             matched_value=0,
                             original_file="",
                             renamed_file="",
+                            match_status=status,
+                            match_confidence=confidence,
+                            # By name: the row's own copy may sit in another folder.
+                            match_reason=f"A poster named {basename} was deleted",
+                            conflict_ids="[]",
                         )
                         unmatched_count += 1
             except Exception as unmatched_err:

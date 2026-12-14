@@ -398,12 +398,43 @@ def test_is_match_normalized_title_match():
     assert matched
 
 
-def test_is_match_no_match_returns_empty_reason():
-    matched, reason = is_match(
-        {"title": "A", "year": 1900}, {"title": "B", "year": 2000}
-    )
-    assert matched is False
-    assert reason == ""
+@pytest.mark.parametrize(
+    ("asset", "media", "reason"),
+    [
+        (
+            {"title": "A", "normalized_title": "a", "year": 1900},
+            {"title": "B", "normalized_title": "b", "year": 2000},
+            "No title in common",
+        ),
+        (
+            {"title": "Monster", "year": 2019},
+            {"title": "Monster", "year": 2022, "secondary_year": 2023},
+            "Year differs (poster 2019, item 2022/2023)",
+        ),
+        (
+            {"title": "Monster", "tmdb_id": 1},
+            {"title": "Monster", "tmdb_id": 2},
+            "TMDB id differs (poster 1, item 2)",
+        ),
+        (
+            {"title": "Monster", "imdb_id": "tt1"},
+            {"title": "Monster", "imdb_id": "tt2"},
+            "IMDB id differs (poster tt1, item tt2)",
+        ),
+        (
+            {"title": "Hits", "musicbrainz_id": "a"},
+            {"title": "Hits", "musicbrainz_id": "b"},
+            "MusicBrainz id differs",
+        ),
+        (
+            {"title": "Greatest Hits", "parent_title": "Queen"},
+            {"title": "Greatest Hits", "parent_title": "ABBA"},
+            "Artist differs (poster Queen, item ABBA)",
+        ),
+    ],
+)
+def test_is_match_names_the_check_that_failed(asset, media, reason):
+    assert is_match(asset, media) == (False, reason)
 
 
 def test_is_match_imdb_id_match():

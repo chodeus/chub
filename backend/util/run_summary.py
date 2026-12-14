@@ -48,6 +48,19 @@ def _arr_text(results: List[Any]) -> Line:
     return f"{text}, {failed[0].instance_name}: {failed[0].error_message or 'failed'}{more}", True
 
 
+def _matching_text(counts: Optional[Dict[str, int]]) -> Line:
+    """``counts`` is match_assets_to_media's, None when there was nothing to match."""
+    if counts is None:
+        return "no media or collections to match", False
+    matched, review = counts["matched"], counts["needs_review"]
+    unmatched = counts["unmatched"]
+    text = f"{matched} matched" + (f" ({review} to review)" if review else "")
+    if unmatched:
+        near = plural(counts["near_miss"], "near miss", "near misses")
+        text += f", {unmatched} unmatched ({near})"
+    return text, False
+
+
 def _renames_text(result: Tuple[Dict[str, int], int]) -> Line:
     """``result`` is the renamed count per section and how many posters failed to stage."""
     counts, failed = result
@@ -115,6 +128,9 @@ class RunSummary:
 
     def arr(self, results: List[Any]) -> None:
         self._add("Arr sync", _arr_text, results)
+
+    def matching(self, counts: Optional[Dict[str, int]]) -> None:
+        self._add("Matching", _matching_text, counts)
 
     def renames(self, counts: Dict[str, int], failed: int) -> None:
         self._add("Posters renamed", _renames_text, (counts, failed))

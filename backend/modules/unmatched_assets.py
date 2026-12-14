@@ -171,7 +171,13 @@ class UnmatchedAssets(ChubModule):
                     found["missing_seasons"].append(season)
                 else:
                     found["missing_main_poster"] = True
-                found["targets"].append({"id": entry.get("id"), "season_number": season})
+                found["targets"].append(
+                    {
+                        "id": entry.get("id"),
+                        "season_number": season,
+                        "match_reason": entry.get("match_reason"),
+                    }
+                )
             else:
                 unmatched[key].append(entry)
 

@@ -483,11 +483,28 @@ def test_delete_poster_route_unmatches_the_media_it_was_applied_to(db):
     """Deleting the poster row clears the media rows pointing at that file."""
     poster = _seed_poster(db, "Dune", file="Dune (2021).jpg", folder="/src")
     mid = _seed_media(db, "Dune", original_file="/src/Dune (2021).jpg")
+    db.media.update(
+        asset_type="movie",
+        title="Dune",
+        year=2021,
+        instance_name="radarr",
+        match_status="needs_review",
+        match_confidence=0.55,
+        match_reason="Titles match under loose string comparison",
+        conflict_ids='[{"title": "Dune"}]',
+        id=mid,
+    )
 
     body = _client(db).delete(f"/api/posters/{poster}").json()
     assert body["data"]["media_unmatched"] == 1
     row = db.media.get_by_id(mid)
-    assert row["matched"] == 0 and row["original_file"] == ""
+    assert (row["matched"], row["original_file"]) == (0, "")
+    assert (
+        row["match_status"],
+        row["match_confidence"],
+        row["match_reason"],
+        row["conflict_ids"],
+    ) == ("unmatched", 0.0, "A poster named Dune (2021).jpg was deleted", "[]")
 
 
 def test_delete_poster_route_leaves_lookalike_filenames_matched(db):
@@ -517,6 +534,18 @@ def test_rank_candidates_ranks_matches_first_and_drops_prefix_noise(db):
 
     assert [c["title"] for c, *_ in ranked] == ["Dune"]
     assert ranked[0][1] is True
+
+
+def test_match_candidates_route_says_why_a_poster_would_not_match(db):
+    """The picker's hover text names the failed check, not a generic line."""
+    _seed_poster(db, "Dune", file="/src/Dune (2018).jpg", year=2018)
+    media_id = _seed_media(db, "Dune")
+
+    body = _client(db).get(f"/api/posters/match/{media_id}/candidates").json()
+
+    assert [(c["would_match"], c["reason"]) for c in body["data"]["candidates"]] == [
+        (False, "Year differs (poster 2018, item 2021)")
+    ]
 
 
 def test_rank_candidates_caps_the_pool_across_alternate_titles(db):

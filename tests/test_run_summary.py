@@ -36,6 +36,28 @@ def test_a_drive_sync_line(summary, line):
     assert lines[0] == line
 
 
+@pytest.mark.parametrize(
+    ("counts", "line"),
+    [
+        (None, "Matching         : no media or collections to match"),
+        (
+            {"matched": 5, "needs_review": 0, "unmatched": 0, "near_miss": 0},
+            "Matching         : 5 matched",
+        ),
+        (
+            {"matched": 5, "needs_review": 2, "unmatched": 3, "near_miss": 1},
+            "Matching         : 5 matched (2 to review), 3 unmatched (1 near miss)",
+        ),
+        (
+            {"matched": 0, "needs_review": 0, "unmatched": 3, "near_miss": 0},
+            "Matching         : 0 matched, 3 unmatched (0 near misses)",
+        ),
+    ],
+)
+def test_a_matching_line(counts, line):
+    assert _lines("matching", counts)[0] == line
+
+
 def _arr(name, error=None):
     return SyncResult(instance_name=name, instance_type="radarr", success=error is None, error_message=error)
 

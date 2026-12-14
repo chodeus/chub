@@ -289,6 +289,23 @@ def _show_key(asset: Dict[str, Any]) -> Tuple[Any, Any, Any]:
     return (asset.get("title"), asset.get("year"), asset.get("folder"))
 
 
+def _miss_reason(media: dict, missed: list) -> str:
+    """Why nothing matched ``media``: the top near miss, else what no poster has."""
+    if missed:
+        poster, reason = max(
+            missed, key=lambda p: (p[0].get("priority") or 0, p[0].get("id") or 0)
+        )
+        year = f" ({poster['year']})" if poster.get("year") else ""
+        return f"{poster.get('title')}{year}: {reason}"
+    season = media.get("season_number")
+    kind = media.get("asset_type")
+    if season is not None:
+        kind = "Specials" if season == 0 else f"Season {season}"
+    elif kind == "show":
+        kind = "series"
+    return f"No {kind} poster with this title or id"
+
+
 class PosterRenamerr(ChubModule):
     def __init__(self, logger: Optional[Logger] = None) -> None:
         super().__init__(logger=logger)
@@ -542,7 +559,8 @@ class PosterRenamerr(ChubModule):
 
         Returns:
             candidate (best row or None), matched, win_reason, conflicting,
-            matched_candidates (accepted matches, best first), candidates, reasons.
+            matched_candidates (accepted matches, best first), candidates, reasons,
+            miss_reason ("" on a match), near_miss (no match; a poster shared id/title).
         """
         asset_type = media.get("asset_type")
         title = media.get("title")
@@ -556,6 +574,8 @@ class PosterRenamerr(ChubModule):
         seen_files = set()
         # (poster, is_match reason) for every poster accepted as a match.
         passed = []
+        # The same for posters that shared an id or a title but failed is_match.
+        missed = []
 
         for id_field in ["imdb_id", "tmdb_id", "tvdb_id", "musicbrainz_id"]:
             id_val = media.get(id_field)
@@ -574,11 +594,14 @@ class PosterRenamerr(ChubModule):
                 seen_files.add(c.get("file"))
                 candidates.append(c)
                 m, reason = is_match(c, media)
-                if m:
-                    reasons.append(
-                        f"Matched by {id_field}: {id_val} (season {season_number}) [{reason}]"
-                    )
-                    passed.append((c, reason))
+                if not m:
+                    missed.append((c, reason))
+                    continue
+                reasons.append(
+                    f"Matched by {id_field}: {id_val} "
+                    f"(season {season_number}) [{reason}]"
+                )
+                passed.append((c, reason))
 
         id_hits = [c for c, r in passed if is_id_match_reason(r)]
         # Title posters at or below the best id hit's priority aren't fetched,
@@ -597,18 +620,16 @@ class PosterRenamerr(ChubModule):
         )
         candidates.extend(title_candidates)
 
-        all_titles = {normalize_titles(t) for t in alt_titles}
-        if media.get("normalized_title"):
-            all_titles.add(media["normalized_title"])
-        for cand in title_candidates:
-            reason = PosterRenamerr._title_match_reason(
-                cand, media, all_titles, id_hits
-            )
-            if reason:
-                reasons.append(
-                    f"Prefix/name candidate: {cand.get('title')} (season {cand.get('season_number')}) [{reason}]"
-                )
-                passed.append((cand, reason))
+        title_passed, title_missed = PosterRenamerr._title_verdicts(
+            media, alt_titles, title_candidates, id_hits
+        )
+        reasons.extend(
+            f"Prefix/name candidate: {c.get('title')} "
+            f"(season {c.get('season_number')}) [{r}]"
+            for c, r in title_passed
+        )
+        passed.extend(title_passed)
+        missed.extend(title_missed)
 
         passed.sort(
             key=lambda p: PosterRenamerr._match_rank(p, beside_id_hit=bool(id_hits)),
@@ -630,6 +651,8 @@ class PosterRenamerr(ChubModule):
             "matched_candidates": matched_rows,
             "candidates": candidates,
             "reasons": reasons,
+            "miss_reason": "" if passed else _miss_reason(media, missed),
+            "near_miss": bool(missed) and not passed,
         }
 
     @staticmethod
@@ -650,22 +673,36 @@ class PosterRenamerr(ChubModule):
         return found
 
     @staticmethod
-    def _title_match_reason(
+    def _title_verdicts(
+        media: dict, alt_titles: list, title_candidates: list, id_hits: list
+    ) -> Tuple[list, list]:
+        """(passed, missed) (poster, reason) pairs of the qualifying title posters."""
+        all_titles = {normalize_titles(t) for t in alt_titles}
+        if media.get("normalized_title"):
+            all_titles.add(media["normalized_title"])
+        passed, missed = [], []
+        for cand in title_candidates:
+            verdict = PosterRenamerr._title_verdict(cand, media, all_titles, id_hits)
+            if verdict is not None:
+                (passed if verdict[0] else missed).append((cand, verdict[1]))
+        return passed, missed
+
+    @staticmethod
+    def _title_verdict(
         cand: dict, media: dict, all_titles: set, id_hits: list
-    ) -> str:
-        """is_match()'s reason when a title-lookup poster belongs to ``media``, else ""."""
+    ) -> Optional[Tuple[bool, str]]:
+        """is_match() for a poster of ``media``'s season sharing a title; else None."""
         if cand.get("season_number") != media.get("season_number"):
-            return ""
+            return None
         cand_alt_titles = set(parse_alternate_titles(cand.get("normalized_alternate_titles")))
         if (
             cand.get("normalized_title", "") not in all_titles
             and not all_titles & cand_alt_titles
         ):
-            return ""
+            return None
         if PosterRenamerr._contradicts_id_hits(cand, id_hits):
-            return ""
-        m, reason = is_match(cand, media)
-        return reason if m else ""
+            return None
+        return is_match(cand, media)
 
     @staticmethod
     def _match_rank(
@@ -701,6 +738,8 @@ class PosterRenamerr(ChubModule):
                 "match": None,
                 "candidates": [],
                 "reasons": ["user_confirmed: manual match preserved"],
+                "status": media.get("match_status"),
+                "near_miss": False,
             }
 
         found = self.find_asset_candidate(
@@ -744,17 +783,18 @@ class PosterRenamerr(ChubModule):
         # predicate mirrors update()'s write set, identical for media_cache and
         # collections_cache: matched / match_status / match_confidence(float) /
         # conflict_ids are always written; original_file only when a candidate
-        # matched; match_reason only when a reason exists. If update()'s written
+        # matched; match_reason is always written. If update()'s written
         # fields change, update this predicate too — guarded by
         # test_match_item_skips_unchanged_write.
         new_original = candidate.get("file") if candidate else None
+        match_reason = win_reason or found["miss_reason"]
         update_is_noop = (
             int(bool(matched)) == media.get("matched")
             and match_status == media.get("match_status")
             and float(match_confidence) == media.get("match_confidence")
             and conflict_json == media.get("conflict_ids")
             and (new_original is None or new_original == media.get("original_file"))
-            and (not win_reason or win_reason == media.get("match_reason"))
+            and match_reason == media.get("match_reason")
         )
         if not update_is_noop:
             if is_collection:
@@ -767,7 +807,7 @@ class PosterRenamerr(ChubModule):
                     original_file=new_original,
                     match_status=match_status,
                     match_confidence=match_confidence,
-                    match_reason=win_reason or None,
+                    match_reason=match_reason,
                     conflict_ids=conflict_json,
                     id=media.get("id"),
                 )
@@ -782,7 +822,7 @@ class PosterRenamerr(ChubModule):
                     original_file=new_original,
                     match_status=match_status,
                     match_confidence=match_confidence,
-                    match_reason=win_reason or None,
+                    match_reason=match_reason,
                     conflict_ids=conflict_json,
                     id=media.get("id"),
                 )
@@ -849,6 +889,8 @@ class PosterRenamerr(ChubModule):
             "match": candidate,
             "candidates": candidates,
             "reasons": reasons,
+            "status": match_status,
+            "near_miss": found["near_miss"],
         }
 
     # Job-progress slice for match_assets_to_media. Picks up from
@@ -857,7 +899,8 @@ class PosterRenamerr(ChubModule):
     _MATCH_PROGRESS_CEILING_PCT = 90
     _MATCH_PROGRESS_EVERY = 250
 
-    def match_assets_to_media(self, db: ChubDB):
+    def match_assets_to_media(self, db: ChubDB) -> Optional[Dict[str, int]]:
+        """Match every item; the run summary's counts, None when nothing is there."""
         self.logger.info("Matching assets to media and collections, please wait...")
         from backend.util.connector import gather_media_and_collections
 
@@ -868,10 +911,9 @@ class PosterRenamerr(ChubModule):
                 "No media or collections found in database for matching."
             )
             self._report_progress(self._MATCH_PROGRESS_CEILING_PCT)
-            return
+            return None
 
-        matches = 0
-        non_matches = 0
+        counts = {"matched": 0, "needs_review": 0, "unmatched": 0, "near_miss": 0}
         match_span = self._MATCH_PROGRESS_CEILING_PCT - self._MERGE_PROGRESS_CEILING_PCT
 
         with progress(
@@ -886,10 +928,9 @@ class PosterRenamerr(ChubModule):
                     break
                 is_collection = media.get("asset_type") == "collection"
                 result = self.match_item(media, db, is_collection)
-                if result["matched"]:
-                    matches += 1
-                else:
-                    non_matches += 1
+                counts["matched" if result["matched"] else "unmatched"] += 1
+                counts["needs_review"] += result["status"] == "needs_review"
+                counts["near_miss"] += result["near_miss"]
 
                 if idx % self._MATCH_PROGRESS_EVERY == 0 and idx != total_items:
                     self._report_progress(
@@ -899,8 +940,9 @@ class PosterRenamerr(ChubModule):
 
         self._report_progress(self._MATCH_PROGRESS_CEILING_PCT)
         self.logger.debug(f"Completed matching for all assets: {total_items} items")
-        self.logger.debug(f"{matches} total_matches")
-        self.logger.debug(f"{non_matches} non_matches")
+        self.logger.debug(f"{counts['matched']} total_matches")
+        self.logger.debug(f"{counts['unmatched']} non_matches")
+        return counts
 
     def _staged_dest(self, item: dict) -> Optional[str]:
         """Absolute path rename_file() stages *item* to under the CURRENT
@@ -2163,7 +2205,8 @@ class PosterRenamerr(ChubModule):
                 # matching reads poster_cache per item; hold the rebuild lock so
                 # a webhook clear() can't wipe it mid-match.
                 with self._phase("match"), _POSTER_CACHE_REBUILD_LOCK:
-                    self.match_assets_to_media(db=db)
+                    match_counts = self.match_assets_to_media(db=db)
+                self._run_summary.matching(match_counts)
                 with self._phase("match-quality"):
                     self._run_match_quality_pass(db)
                 # Post-rename tail allocation. rename always runs (small slice);

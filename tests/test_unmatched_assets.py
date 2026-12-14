@@ -208,6 +208,33 @@ def test_group_assets_series_combines_seasons():
     assert unmatched["series"][0]["missing_main_poster"] is False
 
 
+def test_group_assets_series_targets_keep_their_own_reasons():
+    m = make_module()
+    m.unmatched_media = [
+        {
+            "id": 11,
+            "asset_type": "show",
+            "title": "Show",
+            "year": 2020,
+            "season_number": 1,
+            "match_reason": "No Season 1 poster with this title or id",
+        },
+        {
+            "id": 12,
+            "asset_type": "show",
+            "title": "Show",
+            "year": 2020,
+            "season_number": None,
+            "match_reason": "Show (2018): Year differs (poster 2018, item 2020)",
+        },
+    ]
+    unmatched, _, _ = m.group_assets()
+    assert {t["id"]: t["match_reason"] for t in unmatched["series"][0]["targets"]} == {
+        11: "No Season 1 poster with this title or id",
+        12: "Show (2018): Year differs (poster 2018, item 2020)",
+    }
+
+
 def test_group_assets_series_missing_main_poster():
     m = make_module()
     m.unmatched_media = [
