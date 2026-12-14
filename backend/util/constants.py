@@ -105,14 +105,10 @@ foldered_season_regex: Pattern = re.compile(
 
 
 def parse_asset_type(filename: str, folder: str = "") -> Tuple[str, str]:
-    """(image_type, filename with any type tag stripped). Untagged files are posters,
-    or the kind their folder names (KIND_FOLDERS).
-
-    An EMPTY base means a foldered Kometa stem: the identity is on the parent
-    folder, so callers must not key on the filename.
-    """
+    """(kind, name minus its type tag); untagged: card, its folder's kind or poster."""
     foldered = FOLDERED_ASSET_STEMS.get(filename.strip().lower())
     if foldered is not None:
+        # Empty base: a foldered Kometa stem, named by its folder; never key on it.
         return foldered, ""
     match = asset_type_regex.search(filename)
     if not match:
