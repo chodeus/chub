@@ -519,6 +519,18 @@ def test_rank_candidates_ranks_matches_first_and_drops_prefix_noise(db):
     assert ranked[0][1] is True
 
 
+def test_match_candidates_route_says_why_a_poster_would_not_match(db):
+    """The picker's hover text names the failed check, not a generic line."""
+    _seed_poster(db, "Dune", file="/src/Dune (2018).jpg", year=2018)
+    media_id = _seed_media(db, "Dune")
+
+    body = _client(db).get(f"/api/posters/match/{media_id}/candidates").json()
+
+    assert [(c["would_match"], c["reason"]) for c in body["data"]["candidates"]] == [
+        (False, "Year differs (poster 2018, item 2021)")
+    ]
+
+
 def test_rank_candidates_caps_the_pool_across_alternate_titles(db):
     """The 800 cap is absolute: extra alternate titles must not each add another 800."""
     from backend.util.asset_candidates import rank_candidates

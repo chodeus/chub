@@ -1105,6 +1105,148 @@ def test_find_asset_candidate_queries_each_title_prefix_once(tmp_path, monkeypat
         db.__exit__(None, None, None)
 
 
+_MISS_COLS = (
+    "asset_type,title,normalized_title,year,tmdb_id,season_number,file,priority"
+)
+
+
+def _miss(tmp_path, posters, **media):
+    """find_asset_candidate's (miss_reason, near_miss) for ``media`` over ``posters`` in a real cache."""
+    m = make_module()
+    db = _open_db(tmp_path, m.logger)
+    try:
+        for values in posters:
+            _insert_poster(db, _MISS_COLS, values)
+        item = {"asset_type": "movie", "season_number": None, "alternate_titles": "[]"}
+        found = PosterRenamerr.find_asset_candidate({**item, **media}, db)
+        return found["miss_reason"], found["near_miss"]
+    finally:
+        db.__exit__(None, None, None)
+
+
+_MONSTER = {"title": "Monster", "normalized_title": "monster", "year": 2022}
+
+
+@pytest.mark.parametrize(
+    ("posters", "media", "expected"),
+    [
+        (
+            ["'movie','Monster','monster',2019,NULL,NULL,'/d/a.jpg',0"],
+            _MONSTER,
+            ("Monster (2019): Year differs (poster 2019, item 2022)", True),
+        ),
+        (
+            ["'movie','Monster','monster',2022,1,NULL,'/d/a.jpg',0"],
+            {**_MONSTER, "tmdb_id": 2},
+            ("Monster (2022): TMDB id differs (poster 1, item 2)", True),
+        ),
+        (
+            ["'movie','Other','other',NULL,5,NULL,'/d/a.jpg',0"],
+            {"title": "Dune", "normalized_title": "dune", "year": 2021, "tmdb_id": 5},
+            ("Other: No title in common", True),
+        ),
+        (
+            [
+                "'movie','Monster','monster',2019,NULL,NULL,'/d/a.jpg',0",
+                "'movie','Monster','monster',2015,NULL,NULL,'/d/b.jpg',5",
+            ],
+            _MONSTER,
+            ("Monster (2015): Year differs (poster 2015, item 2022)", True),
+        ),
+        (
+            [
+                "'movie','Monster','monster',2022,NULL,NULL,'/d/a.jpg',0",
+                "'movie','Monster','monster',2015,NULL,NULL,'/d/b.jpg',5",
+            ],
+            _MONSTER,
+            ("", False),
+        ),
+        ([], _MONSTER, ("No movie poster with this title or id", False)),
+        (
+            ["'show','Severance','severance',2022,NULL,1,'/d/s1.jpg',0"],
+            {
+                "asset_type": "show",
+                "title": "Severance",
+                "normalized_title": "severance",
+                "year": 2022,
+                "season_number": 3,
+            },
+            ("No Season 3 poster with this title or id", False),
+        ),
+        (
+            ["'show','Severance','severance',2022,NULL,1,'/d/s1.jpg',0"],
+            {
+                "asset_type": "show",
+                "title": "Severance",
+                "normalized_title": "severance",
+                "year": 2022,
+            },
+            ("No series poster with this title or id", False),
+        ),
+        (
+            [],
+            {"asset_type": "show", "title": "Severance", "season_number": 0},
+            ("No Specials poster with this title or id", False),
+        ),
+        (
+            [],
+            {"asset_type": "collection", "title": "Alien Collection"},
+            ("No collection poster with this title or id", False),
+        ),
+    ],
+    ids=[
+        "year",
+        "ids",
+        "id-lookup",
+        "top-ranked",
+        "matched",
+        "nothing",
+        "other-season",
+        "season-posters-only",
+        "specials",
+        "collection",
+    ],
+)
+def test_find_asset_candidate_says_why_nothing_matched(
+    tmp_path, posters, media, expected
+):
+    assert _miss(tmp_path, posters, **media) == expected
+
+
+def test_match_item_replaces_the_reason_of_a_match_that_went_away(tmp_path):
+    """An item that stops matching shows why, not its old "ID match" reason."""
+    m = make_module()
+    db = _open_db(tmp_path, m.logger)
+    try:
+        _insert_poster(
+            db, _MISS_COLS, "'movie','Inception','inception',2010,27205,NULL,'/a.jpg',0"
+        )
+        db.media.execute_query(
+            "INSERT INTO media_cache (identity_key,asset_type,title,normalized_title,year,tmdb_id,instance_name) "
+            "VALUES ('mk','movie','Inception','inception','2010',27205,'radarr')"
+        )
+
+        def reason():
+            m.match_item(
+                dict(
+                    db.media.execute_query("SELECT * FROM media_cache", fetch_one=True)
+                ),
+                db,
+            )
+            return db.media.execute_query(
+                "SELECT match_reason FROM media_cache", fetch_one=True
+            )["match_reason"]
+
+        before = reason()
+        db.poster.execute_query("DELETE FROM poster_cache")
+        assert (before, reason()) == (
+            "ID match: tmdb_id",
+            "No movie poster with this title or id",
+        )
+    finally:
+        db.__exit__(None, None, None)
+
+
 def test_match_item_loose_tmdb_row_sets_no_floor_over_a_title_poster(tmp_path):
     """A tmdb row that only passed on a loose title is no id hit, so it sets no floor."""
     m = make_module()
@@ -1421,6 +1563,10 @@ def test_match_item_skips_unchanged_write(tmp_path):
         assert counts["update"] == 2, "a real change must write the row again"
         assert counts["prov"] == 2, "clearing the match must write provenance"
         assert media_row()["matched"] == 0
+
+        # Still unmatched, for the same reason -> skipped again.
+        m.match_item(media_row(), db)
+        assert counts == {"update": 2, "prov": 2}
     finally:
         db.__exit__(None, None, None)
 
@@ -3145,6 +3291,7 @@ def test_the_log_ends_with_an_in_sync_drive_and_what_the_run_renamed(tmp_path, m
     assert _run_summary(m) == [
         "GDrive sync      : 1/1 folders, already in sync, no changes",
         "Arr sync         : 1/1 instances synced",
+        "Matching         : 1 matched",
         "Posters renamed  : 0 collections, 1 movie, 0 shows",
         "Asset renamerr   : 1 logo applied",
         "Result           : ✅ finished",
@@ -3236,6 +3383,7 @@ def test_border_replacerr_counts_a_poster_it_could_not_border(tmp_path, monkeypa
     assert _run_summary(m) == [
         "GDrive sync      : off",
         "Arr sync         : 1/1 instances synced",
+        "Matching         : 1 matched",
         "Posters renamed  : 0 collections, 1 movie, 0 shows",
         "Border replacerr : ❌ 0 changed of 1 processed, 1 failed",
         "Asset renamerr   : 1 logo applied",
@@ -3250,7 +3398,7 @@ def test_a_chained_module_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     m.full_config.asset_renamerr.dry_run = True
     m.run()
     landed = [f for _root, _dirs, files in os.walk(posters) for f in files]
-    assert (landed, os.listdir(logos), _run_summary(m)[3:]) == (
+    assert (landed, os.listdir(logos), _run_summary(m)[-3:]) == (
         [],
         [],
         [
@@ -3345,10 +3493,50 @@ def test_a_fault_in_the_summary_never_replaces_the_runs_own_error(tmp_path, monk
     assert m.logger.messages["warning"][-1] == "Could not log the run summary: summary bug"
 
 
-def test_title_match_reason_skips_a_poster_with_unreadable_alternate_titles():
-    poster = {"season_number": None, "normalized_title": "other", "normalized_alternate_titles": "matrix"}
-    reason = PosterRenamerr._title_match_reason(poster, {"season_number": None}, {"matrix"}, [])
-    assert reason == ""
+def test_title_verdict_skips_a_poster_with_unreadable_alternate_titles():
+    poster = {
+        "season_number": None,
+        "normalized_title": "other",
+        "normalized_alternate_titles": "matrix",
+    }
+    assert (
+        PosterRenamerr._title_verdict(poster, {"season_number": None}, {"matrix"}, [])
+        is None
+    )
+
+
+def test_the_summary_counts_unmatched_items_and_near_misses(tmp_path, monkeypatch):
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
+
+    m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    # Two Heat posters with different ids: matched, but flagged for review.
+    for name in ("Monster (2019)", "Heat (1995) {tmdb-1}", "Heat (1995) {tmdb-2}"):
+        (tmp_path / "src" / f"{name}.jpg").write_bytes(b"poster")
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        for title, year in (("Monster", 2022), ("Heat", 1995)):
+            db.media.upsert(
+                {
+                    "title": title,
+                    "normalized_title": title.lower(),
+                    "year": year,
+                    "folder": f"{title} ({year})",
+                    "status": "released",
+                    "has_content": 1,
+                },
+                "movie",
+                "radarr",
+                "radarr1",
+            )
+    m.run()
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        row = db.media.execute_query(
+            "SELECT match_reason FROM media_cache WHERE title='Monster'", fetch_one=True
+        )
+    assert (_run_summary(m)[2], row["match_reason"]) == (
+        "Matching         : 2 matched (1 to review), 1 unmatched (1 near miss)",
+        "Monster (2019): Year differs (poster 2019, item 2022)",
+    )
 
 
 def _add_dune(tmp_path, instance, folder):

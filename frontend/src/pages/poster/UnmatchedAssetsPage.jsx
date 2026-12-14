@@ -349,6 +349,21 @@ const rowTargets = item => {
 /** A target's display label — the show's own poster, or the season it covers. */
 const targetLabel = t => (t.season_number == null ? 'Show poster' : formatSeason(t.season_number));
 
+/** Why a row has no poster: the distinct reasons its targets stored, show poster first. */
+const UnmatchedWhy = ({ item }) => {
+    const sources = item.targets?.length ? rowTargets(item) : [item];
+    const reasons = [...new Set(sources.map(t => t.match_reason).filter(Boolean))];
+    if (!reasons.length) return <span className="text-fg-subtle">—</span>;
+    return (
+        <span title={reasons.join('\n')}>
+            {reasons[0]}
+            {reasons.length > 1 && (
+                <span className="ml-1 text-fg-subtle">+{reasons.length - 1} more</span>
+            )}
+        </span>
+    );
+};
+
 /** Pick which of a grouped row's targets to ignore. Only opened for rows with
  *  more than one; a single-target row ignores straight from the button. */
 const IgnoreTargetsModal = ({ item, targets, busy, onClose, onIgnore }) => {
@@ -568,6 +583,7 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                         onSort={onSort}
                                         mono
                                     />
+                                    <th className="px-4 py-2.5 text-left eyebrow">Why</th>
                                     <th className="px-4 py-2.5 text-left eyebrow">External ID</th>
                                     <th className="px-4 py-2.5 text-right eyebrow">Action</th>
                                 </tr>
@@ -630,6 +646,9 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                             </td>
                                             <td className="px-4 py-2.5">
                                                 <MissingPosterChips item={item} />
+                                            </td>
+                                            <td className="px-4 py-2.5 text-dense text-fg-muted max-w-xs">
+                                                <UnmatchedWhy item={item} />
                                             </td>
                                             <td
                                                 className="px-4 py-2.5 font-mono text-xs text-accent whitespace-nowrap align-top"

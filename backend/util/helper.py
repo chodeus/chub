@@ -397,10 +397,9 @@ def is_match(
         * ``normalized_folder_title``: normalized folder title
 
     Year rule:
-        If the asset year is present, it must equal at least one of
-        ``media['year']``, ``media['secondary_year']``, or ``media['folder_year']``
-        when those values exist. If **no** years are provided on either side,
-        the year check passes by default.
+        If the asset year is present, it must be within ``YEAR_MATCH_TOLERANCE``
+        of at least one of ``media['year']``, ``media['secondary_year']``, or
+        ``media['folder_year']`` that exists. A year missing on either side passes.
 
     Args:
         asset: Dict describing the poster asset. Common keys:
@@ -417,7 +416,7 @@ def is_match(
         Tuple ``(matched, reason)`` where ``matched`` is a boolean and
         ``reason`` is a short diagnostic string such as ``"ID match: tmdb_id"``
         or ``"Asset normalized title equals media normalized title"``. When no
-        rule matches, returns ``(False, "")``.
+        rule matches, ``reason`` names the check that failed (``"Year differs ..."``).
 
     Caveats:
         * The first agreeing ID source wins; a later source that disagrees does
@@ -513,7 +512,7 @@ def is_match(
     if asset_mbid and media_mbid:
         if asset_mbid == media_mbid:
             return True, "ID match: musicbrainz_id"
-        return False, ""
+        return False, "MusicBrainz id differs"
 
     # Album parent (artist) scoping: when an MBID isn't available on both sides,
     # title-only matching must not let two artists' identically-titled albums
@@ -546,10 +545,12 @@ def is_match(
             # Agreement we can't trust — not evidence of a *different* entity
             # either, so let the title checks decide instead of rejecting.
             continue
-        shared_id_sources.append(key)
+        shared_id_sources.append((key, asset_id, media_id))
 
     if shared_id_sources:
-        return False, ""
+        key, asset_id, media_id = shared_id_sources[0]
+        source = key.split("_")[0].upper()
+        return False, f"{source} id differs (poster {asset_id}, item {media_id})"
 
     match_criteria = [
         (asset.get("title") == media.get("title"), "Asset title equals media title"),
@@ -608,10 +609,18 @@ def is_match(
         ),
     ]
 
-    for condition, reason in match_criteria:
-        if condition and year_matches() and not parent_mismatch:
-            return True, reason
-    return False, ""
+    title_reason = next((reason for held, reason in match_criteria if held), "")
+    if not title_reason:
+        return False, "No title in common"
+    if parent_mismatch:
+        theirs = asset.get("parent_title") or asset_parent
+        ours = media.get("parent_title") or media_parent
+        return False, f"Artist differs (poster {theirs}, item {ours})"
+    if not year_matches():
+        asset_year, media_years = known_years()
+        item_years = "/".join(str(y) for y in sorted(set(media_years)))
+        return False, f"Year differs (poster {asset_year}, item {item_years})"
+    return True, title_reason
 
 
 # Confidence tiers for a successful is_match(), keyed by the kind of evidence.
