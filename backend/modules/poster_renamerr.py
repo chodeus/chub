@@ -185,30 +185,13 @@ def build_asset_record(
     search_only: int = 0,
     music_root: Optional[str] = None,
 ) -> dict:
-    """Parse one image file into a poster_cache record.
-
-    Shared by poster_renamerr's scan and asset_renamerr's scan. Detects an
-    additional-asset-type suffix (logo/squareart/background/banner) via
-    ``asset_type_regex`` and stamps ``image_type`` accordingly; suffix-less
-    files are plain posters. For asset files the suffix is stripped BEFORE the
-    title/normalized_title are computed so the asset's match key equals the same
-    media's poster key (e.g. "Movie (2023) - Logo.png" keys on "movie", exactly
-    like "Movie (2023).png"). The poster path (no suffix) is byte-identical to
-    the original inline logic — do not let it drift. ``asset_type``
-    (movie/show/collection) is NOT set here; it is classified across the full
-    record set by the caller (it needs cross-record show_keys).
-
-    When ``music_root`` is set (the file lives under a configured music source
-    dir) or the file/folder carries an ``{mbid-<uuid>}`` tag, the record is
-    built as MUSIC (artist poster / album cover) via _build_music_asset_record
-    and stamped with ``music_kind`` so the caller classifies it as artist/album.
-    """
+    """One image file as a poster_cache record; the caller classifies ``asset_type``."""
     folder = os.path.basename(root)
     filename, ext = os.path.splitext(fname)
 
     # base has the tag stripped; re-attach the real extension so splitext
     # targets it, not a dot inside a title like "8 A.M. Metro".
-    image_type, base = parse_asset_type(filename)
+    image_type, base = parse_asset_type(filename, folder)
 
     # Music: a configured music_root, or an {mbid-} tag anywhere, routes to the
     # music builder.
@@ -235,7 +218,7 @@ def build_asset_record(
     if bare_stem and parent_identifies:
         title = parse_asset_filename(folder)
         normalized_title = normalize_titles(folder)
-    elif not base:
+    elif not base and image_type != "card":
         # Flat file literally named after a stem — keep the pre-existing
         # behaviour and let its own name be the title.
         image_type = "poster"
@@ -1110,9 +1093,11 @@ class PosterRenamerr(ChubModule):
         return bool(current) and current == stored
 
     def _needs_staging(self, row: dict) -> bool:
-        """True when a matched asset must be (re)staged: none on disk, a path a folder rename left stale, or a stale link Kometa would read."""
+        """True when the staged file is missing, stale or not the match's."""
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
+            return True
+        if self._staged_from_elsewhere(row):
             return True
         cfg = self.config
         # Plex uploads read through a link; border replacerr's full pass replaces links itself.
@@ -1123,6 +1108,25 @@ class PosterRenamerr(ChubModule):
         return bool(expected) and os.path.normpath(current) != os.path.normpath(
             expected
         )
+
+    def _staged_from_elsewhere(self, row: dict) -> bool:
+        """True when the file staged for ``row`` may not be its match's."""
+        staged_from = row.get("staged_source")
+        if not staged_from:
+            # Staged before the upgrade: restage, which compares first. Not under move,
+            # where the staged poster may be the only copy left.
+            return self.config.action_type != "move"
+        if staged_from == row.get("original_file"):
+            return False
+        # A source still there was matched over; a card never stays.
+        return os.path.lexists(staged_from) or self._is_card(staged_from)
+
+    @staticmethod
+    def _is_card(path: str) -> bool:
+        """True for an episode title card, never a poster to keep."""
+        folder = os.path.basename(os.path.dirname(path))
+        name = os.path.splitext(os.path.basename(path))[0]
+        return parse_asset_type(name, folder)[0] == "card"
 
     def _moved_source(self, row: dict) -> Optional[str]:
         """Under move, the file staged last time once its source is gone: the only copy left to stage from."""
@@ -1272,9 +1276,10 @@ class PosterRenamerr(ChubModule):
         return item.get("original_file") if now == item["_adopted_over"] else None
 
     def _record_staged(self, item: dict, db: ChubDB, new_file_path: str) -> None:
-        """Write where ``item`` is now staged to its cache row; a media row also gets its rename history on a real run."""
+        """Save ``item``'s staged path and source, plus media history on a real run."""
         asset_type = item.get("asset_type")
         original_file = self._adopted_source(item, db)
+        source = item.get("original_file") or item.get("file")
         if asset_type == "collection":
             db.collection.update(
                 title=item.get("title"),
@@ -1284,15 +1289,14 @@ class PosterRenamerr(ChubModule):
                 matched_value=None,
                 original_file=original_file,
                 renamed_file=new_file_path,
+                staged_source=source,
                 id=item.get("id"),
             )
         else:
             history_json = None
             if not self.config.dry_run:
                 history_json = self._append_rename_history(
-                    item.get("rename_history"),
-                    item.get("original_file") or item.get("file"),
-                    new_file_path,
+                    item.get("rename_history"), source, new_file_path
                 )
             db.media.update(
                 asset_type=asset_type,
@@ -1303,6 +1307,7 @@ class PosterRenamerr(ChubModule):
                 season_number=item.get("season_number"),
                 original_file=original_file,
                 renamed_file=new_file_path,
+                staged_source=source,
                 rename_history=history_json,
                 id=item.get("id"),
             )
@@ -1691,24 +1696,7 @@ class PosterRenamerr(ChubModule):
         search_only: int = 0,
         music: bool = False,
     ):
-        """Walk source_dir and parse each image into a cache record.
-
-        `priority` is stamped on every returned record and used by the
-        match-phase queries to enforce bottom-wins source_dir ordering.
-        See CONTRACT block in backend/util/database/poster_cache.py.
-        Defaults to 0 for callers that don't care about priority (e.g.
-        ad-hoc tests, single-folder refresh paths that don't know their
-        position in source_dirs).
-
-        Each record carries an `image_type` ("poster" for a plain poster, or
-        logo/squareart/background/banner for a suffixed asset file). When
-        `include_assets` is False (the default), suffixed asset files are
-        skipped entirely so a poster_renamerr run by a user who hasn't enabled
-        Asset Renamerr stores ZERO asset rows — no poster_cache bloat and no
-        chance of an asset file being mis-handled as a poster. When True (the
-        feature is on) the one walk feeds both poster matching and the asset
-        pipeline. See build_asset_record().
-        """
+        """Parse source_dir's images: no cards, and assets only with include_assets."""
         style_map = self._build_gdrive_style_map()
         asset_records = []
         for root, dirs, files in os.walk(source_dir):
@@ -1725,7 +1713,9 @@ class PosterRenamerr(ChubModule):
                     search_only=search_only,
                     music_root=source_dir if music else None,
                 )
-                if not include_assets and record.get("image_type") != "poster":
+                kind = record.get("image_type")
+                # Episode cards are neither posters nor assets: keep them out.
+                if kind == "card" or (not include_assets and kind != "poster"):
                     continue
                 asset_records.append(record)
 

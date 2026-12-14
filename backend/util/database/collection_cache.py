@@ -383,6 +383,7 @@ class CollectionCache(DatabaseBase):
         match_reason: Optional[Any] = None,
         ignored: Optional[Any] = None,
         conflict_ids: Optional[Any] = None,
+        staged_source: Optional[Any] = None,
         id: Optional[Any] = None,
     ) -> None:
         """Update fields for a given collection."""
@@ -400,6 +401,10 @@ class CollectionCache(DatabaseBase):
         if renamed_file is not None:
             set_clauses.append("renamed_file=?")
             params.append(renamed_file)
+
+        if staged_source is not None:
+            set_clauses.append("staged_source=?")
+            params.append(staged_source)
 
         if file_hash is not None:
             set_clauses.append("file_hash=?")

@@ -1674,6 +1674,7 @@ def test_needs_staging_when_folder_renamed(tmp_path):
         "matched": 1,
         "folder": "Dune Prophecy (2024) {tvdb-367118}",  # corrected media folder
         "original_file": "/src/Dune Prophecy.jpg",
+        "staged_source": "/src/Dune Prophecy.jpg",
         "season_number": None,
         "renamed_file": str(staged),  # still points at the old hyphen folder
     }
@@ -1691,7 +1692,9 @@ def test_a_staged_link_is_restaged_only_where_kometa_reads_it(tmp_path, apply_me
     staged = tmp_path / folder / "poster.jpg"
     staged.symlink_to(src)
     row = {"asset_type": "movie", "matched": 1, "folder": folder, "original_file": str(src), "season_number": None}
-    needs = m._needs_staging(dict(row, renamed_file=str(staged)))
+    needs = m._needs_staging(
+        dict(row, renamed_file=str(staged), staged_source=str(src))
+    )
     assert needs is restage
 
 
@@ -1707,6 +1710,7 @@ def test_needs_staging_false_when_path_current(tmp_path):
         "matched": 1,
         "folder": folder,
         "original_file": "/src/Dune Prophecy.jpg",
+        "staged_source": "/src/Dune Prophecy.jpg",
         "season_number": None,
         "renamed_file": str(staged),
     }

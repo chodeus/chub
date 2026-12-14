@@ -55,6 +55,21 @@ asset_type_regex = re.compile(
     r"(?:\s{0,8}-\s{0,8}|_)(Logo|SquareArt|Square|Background|Banner)\b", re.IGNORECASE
 )
 
+# An episode title card: "S01E01" with no letter or digit beside it (" - S01E01",
+# "_S01E01_title", a foldered "S01E01"). Never a poster.
+episode_card_regex = re.compile(
+    r"(?<![^\W_])S\d{1,4}\s{0,2}E\d{1,4}(?![^\W_])", re.IGNORECASE
+)
+
+# A drive's per-kind folder names the kind of a file whose own name does not.
+KIND_FOLDERS = {
+    "logos": "logo",
+    "backgrounds": "background",
+    "squareart": "squareart",
+    "banners": "banner",
+    "cards": "card",
+}
+
 # Spelling variants -> CHUB's image_type. Kometa names the file "square"; the
 # Drazzilb-scheme source files say "SquareArt". They are one type.
 _ASSET_TYPE_ALIASES = {"square": "squareart"}
@@ -90,18 +105,17 @@ foldered_season_regex: Pattern = re.compile(
 )
 
 
-def parse_asset_type(filename: str) -> Tuple[str, str]:
-    """(image_type, filename with any type tag stripped). Untagged files are posters.
-
-    An EMPTY base means a foldered Kometa stem: the identity is on the parent
-    folder, so callers must not key on the filename.
-    """
+def parse_asset_type(filename: str, folder: str = "") -> Tuple[str, str]:
+    """(kind, name minus its type tag); untagged: card, its folder's kind or poster."""
     foldered = FOLDERED_ASSET_STEMS.get(filename.strip().lower())
     if foldered is not None:
+        # Empty base: a foldered Kometa stem, named by its folder; never key on it.
         return foldered, ""
     match = asset_type_regex.search(filename)
     if not match:
-        return "poster", filename
+        if episode_card_regex.search(filename):
+            return "card", episode_card_regex.sub("", filename).strip(" -_")
+        return KIND_FOLDERS.get(folder.strip().lower(), "poster"), filename
     image_type = match.group(1).lower()
     return (
         _ASSET_TYPE_ALIASES.get(image_type, image_type),

@@ -183,6 +183,8 @@ class SchemaManager:
                 ColumnDefinition("source", "TEXT"),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),
+                # The source file renamed_file was staged from
+                ColumnDefinition("staged_source", "TEXT"),
                 ColumnDefinition("file_hash", "TEXT"),
                 ColumnDefinition("poster_url", "TEXT"),
                 ColumnDefinition(
@@ -332,6 +334,8 @@ class SchemaManager:
                 ColumnDefinition("matched", "INTEGER", default=0),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),
+                # The source file renamed_file was staged from
+                ColumnDefinition("staged_source", "TEXT"),
                 # Match transparency / lifecycle — mirrors media_cache. See the
                 # media_cache definition above for column semantics.
                 ColumnDefinition("match_status", "TEXT"),
@@ -1167,6 +1171,41 @@ class SchemaManager:
                 f"DROP INDEX IF EXISTS {idx}",
                 requires_table="poster_cache",
             )
+        # Pre-staged_source rows: the one file their last rename names; NULL when none
+        # or several do ('' marks several), which a run that does not move compares.
+        self._apply_once(
+            conn,
+            "20261215_backfill_media_staged_source",
+            """
+            UPDATE media_cache AS m SET staged_source = CASE
+                WHEN substr(m.original_file, -length(o.old) - 1) <> '/' || o.old
+                THEN NULLIF(o.other, '')
+                WHEN o.other IS NULL THEN m.original_file
+            END
+            FROM (
+                SELECT c.id, c.old, (
+                    SELECT CASE COUNT(DISTINCT p.file)
+                        WHEN 0 THEN NULL WHEN 1 THEN MIN(p.file) ELSE ''
+                    END
+                    FROM poster_cache AS p
+                    WHERE (p.tmdb_id = c.tmdb_id OR p.tvdb_id = c.tvdb_id
+                        OR p.imdb_id = c.imdb_id
+                        OR p.normalized_title = c.normalized_title)
+                    AND substr(p.file, -length(c.old) - 1) = '/' || c.old
+                    AND p.file IS NOT c.original_file
+                ) AS other
+                FROM (
+                    SELECT id, tmdb_id, tvdb_id, imdb_id, normalized_title,
+                        original_file,
+                        json_extract(rename_history, '$[#-1].old') AS old
+                    FROM media_cache
+                ) AS c
+                WHERE c.old IS NOT NULL
+            ) AS o
+            WHERE m.id = o.id
+            """,
+            requires_table="poster_cache",
+        )
 
     def _apply_once(
         self,
