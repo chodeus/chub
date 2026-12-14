@@ -1171,8 +1171,8 @@ class SchemaManager:
                 f"DROP INDEX IF EXISTS {idx}",
                 requires_table="poster_cache",
             )
-        # Pre-staged_source rows: their last rename's file. NULL, which Poster Renamerr
-        # compares, when none is found or another drive has the match's name too.
+        # Pre-staged_source rows: their last rename's file; NULL if none is found or the
+        # match's name is in another drive too (compared on a run that does not move).
         self._apply_once(
             conn,
             "20261215_backfill_media_staged_source",

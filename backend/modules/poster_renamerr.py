@@ -1110,7 +1110,7 @@ class PosterRenamerr(ChubModule):
         return bool(current) and current == stored
 
     def _needs_staging(self, row: dict) -> bool:
-        """True when a matched asset must be (re)staged: none on disk, a new match, a path a folder rename left stale, or a stale link Kometa would read."""
+        """True when the staged file is missing, stale or not the match's."""
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
             return True

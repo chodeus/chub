@@ -261,11 +261,13 @@ def test_a_card_the_old_parser_placed_gives_way_to_the_real_poster(
         old_parser.setattr(constants, "episode_card_regex", re.compile("(?!)"))
         old_parser.setattr(constants, "KIND_FOLDERS", {})
         m.run()
-    assert _show() == "green"
+    first = _show()
+    assert first == "green"
 
     m.run()
 
-    assert _show() == "red"
+    shown_now = _show()
+    assert shown_now == "red"
 
 
 def _renames(tmp_path):
@@ -443,7 +445,8 @@ def _legacy_db(tmp_path, original, history, cached):
         "no-history",
     ],
 )
-def test_an_upgrade_records_what_each_poster_was_staged_from(
+def test_an_upgrade_records_the_known_staged_sources(
     tmp_path, history, cached, expected
 ):
-    assert _legacy_db(tmp_path, "/CL2K/Agency.jpg", history, cached) == expected
+    staged = _legacy_db(tmp_path, "/CL2K/Agency.jpg", history, cached)
+    assert staged == expected
