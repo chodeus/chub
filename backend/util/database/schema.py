@@ -776,7 +776,8 @@ class SchemaManager:
         self._add_table(upgradinatorr_inflight)
 
         # TMDB external-ID lookup cache — maps (tvdb_id|imdb_id, media_type)
-        # → tmdb_id resolved via TMDB's /3/find endpoint. Negative-cache rows
+        # → tmdb_id resolved via TMDB's /3/find endpoint, and a collection title
+        # → its TMDB collection id (source "collection_name"). Negative-cache rows
         # (tmdb_id NULL) prevent re-querying known-missing IDs. Expiration is
         # enforced in the TMDBClient code, not by SQL. Critical for staying
         # within TMDB's rate limits across repeated syncs.

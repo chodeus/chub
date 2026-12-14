@@ -218,6 +218,19 @@ class CollectionCache(DatabaseBase):
             or []
         )
 
+    def unmatched_in_movie_libraries(self) -> list:
+        """Id and title of unmatched, not-ignored collections in movie libraries."""
+        return (
+            self.execute_query(
+                "SELECT id, title FROM collections_cache"
+                " WHERE matched=0 AND (ignored IS NULL OR ignored=0)"
+                " AND (instance_name, library_name) IN (SELECT instance_name,"
+                " library_name FROM plex_media_cache WHERE asset_type='movie')",
+                fetch_all=True,
+            )
+            or []
+        )
+
     def reset_match_state(self) -> int:
         """Reset poster-match coverage to all-missing for collections the user
         hasn't curated. Mirrors MediaCache.reset_match_state — preserves

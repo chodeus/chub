@@ -7,6 +7,7 @@ from backend.util.database import ChubDB
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.release_readiness import is_release_ready
+from backend.util.tmdb import collection_links
 
 
 class UnmatchedAssets(ChubModule):
@@ -29,7 +30,11 @@ class UnmatchedAssets(ChubModule):
 
     def fetch_data(self, db: ChubDB) -> None:
         self.unmatched_media = db.media.get_unmatched()
-        self.unmatched_collections = db.collection.get_unmatched()
+        links = collection_links(db, self.full_config.tmdb)
+        self.unmatched_collections = [
+            {**row, "tmdb_collection_id": links.get(row["id"])}
+            for row in db.collection.get_unmatched()
+        ]
         self.all_media = db.media.get_all()
         self.all_collections = db.collection.get_all()
 

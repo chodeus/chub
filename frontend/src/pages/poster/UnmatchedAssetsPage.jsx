@@ -316,19 +316,23 @@ const MissingPosterChips = ({ item }) => {
     );
 };
 
-/** Every external id present on the item, as short display labels — tmdb and
- *  tvdb are shown together (both matter for series); imdb is rendered raw as
- *  it's self-identifying. */
+/** Every external id present on the item, as short display labels; imdb is rendered
+ *  raw as it's self-identifying. A collection's TMDB id links to its TMDB page. */
 const externalIdList = item =>
     [
-        item.tmdb_id && `tmdb ${item.tmdb_id}`,
-        item.tvdb_id && `tvdb ${item.tvdb_id}`,
-        item.imdb_id && String(item.imdb_id),
+        item.tmdb_id && { label: `tmdb ${item.tmdb_id}` },
+        item.tmdb_collection_id && {
+            label: `tmdb collection ${item.tmdb_collection_id}`,
+            href: `https://www.themoviedb.org/collection/${item.tmdb_collection_id}`,
+        },
+        item.tvdb_id && { label: `tvdb ${item.tvdb_id}` },
+        item.imdb_id && { label: String(item.imdb_id) },
     ].filter(Boolean);
 
 const externalIdTitle = item =>
     [
         item.tmdb_id && `TMDB ${item.tmdb_id}`,
+        item.tmdb_collection_id && `TMDB collection ${item.tmdb_collection_id}`,
         item.imdb_id && `IMDB ${item.imdb_id}`,
         item.tvdb_id && `TVDB ${item.tvdb_id}`,
     ]
@@ -656,9 +660,23 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                             >
                                                 {extIds.length ? (
                                                     <div className="flex flex-col gap-0.5">
-                                                        {extIds.map(id => (
-                                                            <span key={id}>{id}</span>
-                                                        ))}
+                                                        {extIds.map(id =>
+                                                            id.href ? (
+                                                                <a
+                                                                    key={id.label}
+                                                                    href={id.href}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="hover:underline"
+                                                                >
+                                                                    {id.label}
+                                                                </a>
+                                                            ) : (
+                                                                <span key={id.label}>
+                                                                    {id.label}
+                                                                </span>
+                                                            )
+                                                        )}
                                                     </div>
                                                 ) : (
                                                     '—'

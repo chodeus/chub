@@ -23,7 +23,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: false,
                 placeholder: 'TMDB v3 API key',
                 description:
-                    'TMDB v3 API key. Get one free at themoviedb.org/settings/api. When set, Chub resolves missing TMDB IDs for unmatched assets and improves poster matching across the app.',
+                    'TMDB v3 API key. Get one free at themoviedb.org/settings/api. When set, Chub resolves missing TMDB IDs for unmatched assets, links unmatched movie collections to the TMDB collection of the same name, and improves poster matching across the app.',
             },
             {
                 key: 'cache_expiration',
