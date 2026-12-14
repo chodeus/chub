@@ -1114,10 +1114,7 @@ class PosterRenamerr(ChubModule):
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
             return True
-        # Matched elsewhere while the staged source is still there; a moved one is gone.
-        staged_from = row.get("staged_source")
-        moved_on = staged_from and staged_from != row.get("original_file")
-        if moved_on and os.path.lexists(staged_from):
+        if self._staged_from_elsewhere(row):
             return True
         cfg = self.config
         # Plex uploads read through a link; border replacerr's full pass replaces links itself.
@@ -1128,6 +1125,25 @@ class PosterRenamerr(ChubModule):
         return bool(expected) and os.path.normpath(current) != os.path.normpath(
             expected
         )
+
+    def _staged_from_elsewhere(self, row: dict) -> bool:
+        """True when the file staged for ``row`` may not be its match's."""
+        staged_from = row.get("staged_source")
+        if not staged_from:
+            # Staged before the upgrade: restage, which compares first. Not under move,
+            # where the staged poster may be the only copy left.
+            return self.config.action_type != "move"
+        if staged_from == row.get("original_file"):
+            return False
+        # A source still there was matched over; a card never stays.
+        return os.path.lexists(staged_from) or self._is_card(staged_from)
+
+    @staticmethod
+    def _is_card(path: str) -> bool:
+        """True for an episode title card, never a poster to keep."""
+        folder = os.path.basename(os.path.dirname(path))
+        name = os.path.splitext(os.path.basename(path))[0]
+        return parse_asset_type(name, folder)[0] == "card"
 
     def _moved_source(self, row: dict) -> Optional[str]:
         """Under move, the file staged last time once its source is gone: the only copy left to stage from."""

@@ -55,9 +55,9 @@ asset_type_regex = re.compile(
     r"(?:\s{0,8}-\s{0,8}|_)(Logo|SquareArt|Square|Background|Banner)\b", re.IGNORECASE
 )
 
-# An episode title card: " - S01E01" or "_S01E01". Never a series or season poster.
+# An episode title card: " - S01E01", "_S01E01" or a foldered "S01E01". Never a poster.
 episode_card_regex = re.compile(
-    r"(?:\s{0,8}-\s{0,8}|_)S\d{1,4}\s{0,2}E\d{1,4}\b", re.IGNORECASE
+    r"(?:^|\s{0,8}-\s{0,8}|_)S\d{1,4}\s{0,2}E\d{1,4}\b", re.IGNORECASE
 )
 
 # A drive's per-kind folder names the kind of an untagged file inside it.

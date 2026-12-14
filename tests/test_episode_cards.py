@@ -34,6 +34,7 @@ FOLDER = "The Agency (2024) {tmdb-219971}"
         ("Solen", f"{SHOW}.jpg", "poster"),
         ("Solen", f"{SHOW} - Season 1.jpg", "poster"),
         ("Solen", "Open Season 2 (2008).jpg", "poster"),
+        (FOLDER, "S02E10.jpg", "card"),
     ],
 )
 def test_each_file_takes_its_own_kind(folder, name, kind):
@@ -138,9 +139,13 @@ def test_a_drive_on_top_with_only_cards_leaves_the_real_poster(tmp_path, monkeyp
     assert _cached_kinds(tmp_path) == ["logo", "poster"]
 
 
-@pytest.mark.parametrize("borders", [False, True], ids=["borders-off", "borders-on"])
+@pytest.mark.parametrize(
+    "borders, action",
+    [(False, "copy"), (True, "copy"), (False, "move")],
+    ids=["borders-off", "borders-on", "move"],
+)
 def test_a_card_the_old_parser_placed_gives_way_to_the_real_poster(
-    tmp_path, monkeypatch, borders
+    tmp_path, monkeypatch, borders, action
 ):
     m, staged, cfg = _show_run(
         tmp_path,
@@ -151,6 +156,7 @@ def test_a_card_the_old_parser_placed_gives_way_to_the_real_poster(
         },
     )
     cfg.poster_renamerr.run_border_replacerr = borders
+    cfg.poster_renamerr.action_type = action
     cfg.border_replacerr.border_workers = 1
     with monkeypatch.context() as old_parser:
         old_parser.setattr(constants, "episode_card_regex", re.compile("(?!)"))
@@ -187,7 +193,54 @@ def test_a_better_poster_added_later_replaces_the_staged_one(tmp_path, monkeypat
     assert (staged.read_bytes(), _renames(tmp_path)) == (b"new", 2)
 
 
-def test_a_moved_poster_stays_when_a_lesser_one_matches_next(tmp_path, monkeypatch):
+def _forget_staged_source(tmp_path):
+    """As an upgrade leaves a row it cannot tell the source of."""
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query("UPDATE media_cache SET staged_source = NULL")
+
+
+def test_a_poster_staged_before_the_upgrade_is_compared_once(tmp_path, monkeypatch):
+    m, staged, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {"CL2K": {f"{SHOW}.jpg": b"old"}, "MM2K": {}},
+    )
+    m.run()
+    _forget_staged_source(tmp_path)
+    (tmp_path / "MM2K" / f"{SHOW}.jpg").write_bytes(b"new")
+
+    m.run()
+
+    assert staged.read_bytes() == b"new"
+
+
+def test_with_borders_an_upgraded_poster_is_not_listed_again(
+    tmp_path, monkeypatch
+):
+    m, staged, cfg = _show_run(
+        tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": _solid_jpeg((255, 0, 0))}}
+    )
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.border_replacerr.border_workers = 1
+    sent = []
+    monkeypatch.setattr(
+        "backend.modules.poster_renamerr.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+    m.run()
+    assert any(sent[0].values())
+    _forget_staged_source(tmp_path)
+    sent.clear()
+
+    m.run()
+
+    assert not any(sent[0].values())  # no poster listed as renamed again
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["recorded", "upgraded"])
+def test_a_moved_poster_stays_when_a_lesser_one_matches_next(
+    tmp_path, monkeypatch, upgraded
+):
     m, staged, cfg = _show_run(
         tmp_path,
         monkeypatch,
@@ -196,6 +249,8 @@ def test_a_moved_poster_stays_when_a_lesser_one_matches_next(tmp_path, monkeypat
     cfg.poster_renamerr.action_type = "move"
     m.run()
     assert staged.read_bytes() == b"best"
+    if upgraded:
+        _forget_staged_source(tmp_path)
 
     m.run()
 
@@ -262,6 +317,8 @@ def _legacy_db(tmp_path, original, history, cached):
     "history, cached, expected",
     [
         (["x.jpg", "Agency.jpg"], [], "/CL2K/Agency.jpg"),
+        (["Agency.jpg"], [("/CL2K/Agency.jpg", 219971, "x")], "/CL2K/Agency.jpg"),
+        (["Agency.jpg"], [("/MM2K/Agency.jpg", 219971, "x")], None),
         (
             ["Old Agency.jpg"],
             [("/MM2K/Old Agency.jpg", 219971, "x")],
@@ -279,6 +336,8 @@ def _legacy_db(tmp_path, original, history, cached):
     ],
     ids=[
         "same-file",
+        "same-file-cached",
+        "same-name-elsewhere",
         "by-id",
         "by-title",
         "other-title",
