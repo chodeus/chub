@@ -377,53 +377,8 @@ def is_match(
     asset: Dict[str, Any],
     media: Dict[str, Any],
 ) -> Tuple[bool, str]:
-    """Determine whether a poster *asset* refers to the same media item as *media*.
-
-    The matcher prioritizes **ID equality** (TMDB/TVDB/IMDB). When **both**
-    sides provide at least one valid ID, we **only** accept an ID match; title
-    similarity is *not* considered in that branch. TVDB and IMDB ids are
-    globally unique; TMDB ids are media-type scoped, so a TMDB-only agreement
-    also needs year corroboration. When IDs are missing on either side, we fall
-    back to increasingly permissive title checks
-    (exact, normalized, alternate titles, and a loose alphanumeric compare),
-    gated by a year check.
-
-    Side effects:
-        If ``media['folder']`` is present and matches the configured
-        ``folder_year_regex``, the function annotates ``media`` in-place with:
-
-        * ``folder_title``: title parsed from the folder name
-        * ``folder_year``: optional year parsed from the folder name
-        * ``normalized_folder_title``: normalized folder title
-
-    Year rule:
-        If the asset year is present, it must be within ``YEAR_MATCH_TOLERANCE``
-        of at least one of ``media['year']``, ``media['secondary_year']``, or
-        ``media['folder_year']`` that exists. A year missing on either side passes.
-
-    Args:
-        asset: Dict describing the poster asset. Common keys:
-            ``title``, ``normalized_title``, ``alternate_titles``,
-            ``normalized_alternate_titles``, ``year``, ``tmdb_id``, ``tvdb_id``,
-            ``imdb_id``.
-        media: Dict from the media index. Common keys:
-            ``title``, ``normalized_title``, ``original_title``,
-            ``alternate_titles``, ``normalized_alternate_titles``, ``year``,
-            ``secondary_year``, ``tmdb_id``, ``tvdb_id``, ``imdb_id``, and
-            optionally ``folder`` (e.g., "Movie (1999)").
-
-    Returns:
-        Tuple ``(matched, reason)`` where ``matched`` is a boolean and
-        ``reason`` is a short diagnostic string such as ``"ID match: tmdb_id"``
-        or ``"Asset normalized title equals media normalized title"``. When no
-        rule matches, ``reason`` names the check that failed (``"Year differs ..."``).
-
-    Caveats:
-        * The first agreeing ID source wins; a later source that disagrees does
-          NOT veto it — a shared source blocks only when NO source agrees.
-        * If no source agrees and at least one is shared, title/year heuristics
-          are skipped and the result is ``False``.
-    """
+    """(matched, reason) for poster ``asset`` vs ``media``; a miss names its check."""
+    # Side effect: sets folder_title, folder_year, normalized_folder_title on media.
     if media.get("folder"):
         folder_base_name = os.path.basename(media["folder"])
         match = re.search(folder_year_regex, folder_base_name)
@@ -533,6 +488,7 @@ def is_match(
         asset_parent and media_parent and asset_parent != media_parent
     )
 
+    # The first agreeing id wins; an id that differs rejects only when none agrees.
     shared_id_sources = []
     for key in ["tvdb_id", "tmdb_id", "imdb_id"]:
         asset_id = normalized_id(key, asset)

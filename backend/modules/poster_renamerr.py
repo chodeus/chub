@@ -782,9 +782,10 @@ class PosterRenamerr(ChubModule):
         # is never dropped (a mismatched type just means "don't skip"). The
         # predicate mirrors update()'s write set, identical for media_cache and
         # collections_cache: matched / match_status / match_confidence(float) /
-        # conflict_ids / match_reason are always written; original_file only when
-        # a candidate matched. If update()'s written fields change, update this
-        # predicate too — guarded by test_match_item_skips_unchanged_write.
+        # conflict_ids are always written; original_file only when a candidate
+        # matched; match_reason is always written. If update()'s written
+        # fields change, update this predicate too — guarded by
+        # test_match_item_skips_unchanged_write.
         new_original = candidate.get("file") if candidate else None
         match_reason = win_reason or found["miss_reason"]
         update_is_noop = (
