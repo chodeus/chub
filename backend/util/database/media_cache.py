@@ -1254,15 +1254,13 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             or []
         )
 
-    def find_by_original_file_basename(self, basename: str) -> list:
-        """Return the identity fields of rows whose original_file holds `basename`."""
-        # Escape LIKE metacharacters so a filename carrying %/_ can't reach
-        # rows belonging to a different poster.
+    def find_by_original_file(self, file: str) -> list:
+        """Identity fields of the rows whose poster is ``file``, the path stored."""
         return (
             self.execute_query(
                 "SELECT id, title, instance_name, asset_type, year, season_number "
-                "FROM media_cache WHERE original_file LIKE ? ESCAPE '\\'",
-                (f"%{escape_like(basename)}%",),
+                "FROM media_cache WHERE original_file = ?",
+                (file,),
                 fetch_all=True,
             )
             or []

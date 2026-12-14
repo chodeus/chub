@@ -1,7 +1,7 @@
 """Single-poster endpoints under the `/{poster_id}` catch-all family."""
 
 import os
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -288,6 +288,49 @@ def download_poster(
         )
 
 
+def _release(table: Any, row_id: int) -> None:
+    """Drop a row's manual-pick lock and poster record so a run can match it again."""
+    table.set_user_confirmed(row_id, False)
+    table.set_match_provenance(row_id, None, None)
+
+
+def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
+    """Unmatch the media and collection rows whose poster is ``file``, counting each."""
+    status, confidence = classify_match(False, "")
+    unmatched = dict(
+        matched_value=0,
+        original_file="",
+        renamed_file="",
+        match_status=status,
+        match_confidence=confidence,
+        match_reason=f"Its poster {os.path.basename(file)} was deleted",
+        conflict_ids="[]",
+    )
+    for item in db.media.find_by_original_file(file):
+        db.media.update(
+            asset_type=item["asset_type"],
+            title=item["title"],
+            year=item["year"],
+            instance_name=item["instance_name"],
+            season_number=item.get("season_number"),
+            id=item["id"],
+            **unmatched,
+        )
+        _release(db.media, item["id"])
+        counts["media_unmatched"] += 1
+    for row in db.collection.find_by_original_file(file):
+        db.collection.update(
+            title=row["title"],
+            year=row["year"],
+            library_name=row["library_name"],
+            instance_name=row["instance_name"],
+            id=row["id"],
+            **unmatched,
+        )
+        _release(db.collection, row["id"])
+        counts["collections_unmatched"] += 1
+
+
 @router.delete(
     "/{poster_id}",
     summary="Delete poster",
@@ -304,6 +347,7 @@ def download_poster(
                             "deleted_id": 123,
                             "file_deleted": False,
                             "media_unmatched": 1,
+                            "collections_unmatched": 0,
                         },
                     }
                 }
@@ -382,42 +426,22 @@ async def delete_poster(
                 file_deleted = True
                 logger.info(f"Deleted poster file: {real}")
 
-        # Mark associated media items as unmatched
-        unmatched_count = 0
-        poster_title = record.get("normalized_title")
-        if poster_title:
+        counts = {"media_unmatched": 0, "collections_unmatched": 0}
+        if file_path:
             try:
-                # Find media items that were matched to this poster by original_file
-                if full_path:
-                    basename = os.path.basename(full_path)
-                    status, confidence = classify_match(False, "")
-                    media_items = db.media.find_by_original_file_basename(basename)
-                    for item in media_items:
-                        db.media.update(
-                            asset_type=item["asset_type"],
-                            title=item["title"],
-                            year=item["year"],
-                            instance_name=item["instance_name"],
-                            season_number=item.get("season_number"),
-                            matched_value=0,
-                            original_file="",
-                            renamed_file="",
-                            match_status=status,
-                            match_confidence=confidence,
-                            # By name: the row's own copy may sit in another folder.
-                            match_reason=f"A poster named {basename} was deleted",
-                            conflict_ids="[]",
-                        )
-                        unmatched_count += 1
+                _unmatch_users(db, file_path, counts)
             except Exception as unmatched_err:
-                logger.debug(f"Could not update unmatched media: {unmatched_err}")
+                logger.warning(
+                    f"Poster {poster_id} deleted, but unmatching the items that "
+                    f"used it failed: {unmatched_err}"
+                )
 
         return ok(
             f"Poster {poster_id} deleted",
             {
                 "deleted_id": poster_id,
                 "file_deleted": file_deleted,
-                "media_unmatched": unmatched_count,
+                **counts,
             },
         )
     except ConfigError:

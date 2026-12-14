@@ -331,23 +331,24 @@ def test_collection_transitions_carry_the_lock_too(db):
     assert db.collection.get_by_id(cid)["user_confirmed"] == 0
 
 
-# --- MediaCache.find_by_original_file_basename -----------------------------
+# --- MediaCache.find_by_original_file ---------------------------------------
 
 
-def test_find_by_original_file_basename_escapes_like_metacharacters(db):
-    """`_` in a filename must be literal, not a single-character wildcard."""
-    _seed_media(db, "Dune", original_file="/src/Dune_2021.jpg")
-    _seed_media(db, "Sicario", original_file="/src/DuneX2021.jpg")
+def test_find_by_original_file_matches_the_whole_path(db):
+    """A same-named copy elsewhere, or a name containing it, is another poster."""
+    _seed_media(db, "Dune", original_file="/src/Dune (2021).jpg")
+    _seed_media(db, "Sicario", original_file="/drive2/Dune (2021).jpg")
+    _seed_media(db, "Arrival", original_file="/src/Old Dune (2021).jpg")
 
-    rows = db.media.find_by_original_file_basename("Dune_2021.jpg")
+    rows = db.media.find_by_original_file("/src/Dune (2021).jpg")
     assert [r["title"] for r in rows] == ["Dune"]
 
 
-def test_find_by_original_file_basename_returns_the_unmatch_fields(db):
+def test_find_by_original_file_returns_the_unmatch_fields(db):
     """The caller re-keys media_cache.update from these columns."""
     _seed_media(db, "Dune", original_file="/src/Dune (2021).jpg")
 
-    rows = db.media.find_by_original_file_basename("Dune (2021).jpg")
+    rows = db.media.find_by_original_file("/src/Dune (2021).jpg")
     assert set(rows[0]) == {
         "id",
         "title",
@@ -481,7 +482,7 @@ def test_approve_route_writes_to_collections_when_kind_is_collection(db):
 
 def test_delete_poster_route_unmatches_the_media_it_was_applied_to(db):
     """Deleting the poster row clears the media rows pointing at that file."""
-    poster = _seed_poster(db, "Dune", file="Dune (2021).jpg", folder="/src")
+    poster = _seed_poster(db, "Dune", file="/src/Dune (2021).jpg", folder="/src")
     mid = _seed_media(db, "Dune", original_file="/src/Dune (2021).jpg")
     db.media.update(
         asset_type="movie",
@@ -504,12 +505,144 @@ def test_delete_poster_route_unmatches_the_media_it_was_applied_to(db):
         row["match_confidence"],
         row["match_reason"],
         row["conflict_ids"],
-    ) == ("unmatched", 0.0, "A poster named Dune (2021).jpg was deleted", "[]")
+    ) == ("unmatched", 0.0, "Its poster Dune (2021).jpg was deleted", "[]")
+
+
+def test_delete_poster_route_keeps_a_same_named_copy_in_another_folder_matched(db):
+    """Two drives carry Dune (2021).jpg; deleting one leaves the item on the other."""
+    poster = _seed_poster(db, "Dune", file="/src/Dune (2021).jpg", folder="/src")
+    gone = _seed_media(db, "Dune", original_file="/src/Dune (2021).jpg")
+    kept = _seed_media(
+        db, "Dune", instance_name="radarr4k", original_file="/drive2/Dune (2021).jpg"
+    )
+
+    body = _client(db).delete(f"/api/posters/{poster}").json()
+
+    assert body["data"]["media_unmatched"] == 1
+    gone_row, kept_row = db.media.get_by_id(gone), db.media.get_by_id(kept)
+    assert (gone_row["matched"], kept_row["matched"]) == (0, 1)
+    assert kept_row["original_file"] == "/drive2/Dune (2021).jpg"
+
+
+def test_delete_poster_route_unmatches_users_of_a_poster_with_no_normalized_title(db):
+    poster = _seed_poster(db, "!!!", file="/src/!!!.jpg", normalized_title="")
+    mid = _seed_media(db, "!!!", original_file="/src/!!!.jpg")
+
+    body = _client(db).delete(f"/api/posters/{poster}").json()
+
+    assert body["data"]["media_unmatched"] == 1
+    assert db.media.get_by_id(mid)["matched"] == 0
+
+
+@pytest.mark.parametrize("kind", ["media", "collection"])
+def test_delete_poster_route_frees_a_hand_picked_match(db, kind):
+    """Once its hand-picked poster is gone, a run may match the row again."""
+    poster = _seed_poster(db, "Marvel", file="/src/Marvel.jpg")
+    if kind == "media":
+        table, rid = db.media, _seed_media(db, "Marvel")
+    else:
+        db.collection.upsert({"title": "Marvel", "library_name": "Movies"}, "plex1")
+        table = db.collection
+        rid = table.get_by_title_and_instance("Marvel", "plex1", "Movies")["id"]
+    client = _client(db)
+    applied = client.post(
+        f"/api/posters/match/{rid}/apply?poster_id={poster}&kind={kind}"
+    )
+    assert applied.status_code == 200, applied.text
+    assert table.get_by_id(rid)["user_confirmed"] == 1
+
+    client.delete(f"/api/posters/{poster}")
+
+    row = table.get_by_id(rid)
+    assert (row["user_confirmed"], row["matched_poster_file"], row["matched_at"]) == (
+        0,
+        None,
+        None,
+    )
+
+
+def test_delete_poster_route_leaves_rows_alone_for_a_poster_with_no_path(db):
+    """Unmatched rows store original_file "": a pathless poster must not reach them."""
+    mid = _seed_media(db, "Dune")
+    db.media.update(
+        asset_type="movie",
+        title="Dune",
+        year=2021,
+        instance_name="radarr",
+        matched_value=0,
+        original_file="",
+        match_reason="No movie poster with this title or id",
+        id=mid,
+    )
+    db.poster.upsert(
+        {
+            "title": "Blank",
+            "normalized_title": "blank",
+            "year": 2021,
+            "tmdb_id": None,
+            "tvdb_id": None,
+            "imdb_id": None,
+            "season_number": None,
+            "folder": "/src",
+            "file": "",
+            "asset_type": "movie",
+        }
+    )
+    pid = db.poster.execute_query(
+        "SELECT id FROM poster_cache WHERE file=''", fetch_one=True
+    )["id"]
+
+    body = _client(db).delete(f"/api/posters/{pid}").json()
+
+    assert body["data"]["media_unmatched"] == 0
+    row = db.media.get_by_id(mid)
+    assert row["match_reason"] == "No movie poster with this title or id"
+
+
+def _matched_collection(db, library, file):
+    db.collection.upsert({"title": "Marvel", "library_name": library}, "plex1")
+    cid = db.collection.get_by_title_and_instance("Marvel", "plex1", library)["id"]
+    db.collection.update(
+        title="Marvel",
+        year=None,
+        library_name=library,
+        instance_name="plex1",
+        matched_value=1,
+        original_file=file,
+        match_status="matched",
+        match_reason="Asset title equals media title",
+        id=cid,
+    )
+    return cid
+
+
+def test_delete_poster_route_unmatches_a_collection_using_it(db):
+    poster = _seed_poster(
+        db, "Marvel", file="/src/Marvel Collection.jpg", asset_type="collection"
+    )
+    cid = _matched_collection(db, "Movies", "/src/Marvel Collection.jpg")
+    # Same file name in another folder: a different poster, so it stays matched
+    other = _matched_collection(db, "4K Movies", "/src2/Marvel Collection.jpg")
+
+    body = _client(db).delete(f"/api/posters/{poster}").json()
+
+    row = db.collection.get_by_id(cid)
+    kept = db.collection.get_by_id(other)
+    assert body["data"]["collections_unmatched"] == 1
+    assert (kept["matched"], kept["original_file"]) == (
+        1,
+        "/src2/Marvel Collection.jpg",
+    )
+    assert (row["matched"], row["original_file"]) == (0, "")
+    assert (row["match_status"], row["match_reason"]) == (
+        "unmatched",
+        "Its poster Marvel Collection.jpg was deleted",
+    )
 
 
 def test_delete_poster_route_leaves_lookalike_filenames_matched(db):
     """`_` in the deleted poster's name must not wildcard onto another row."""
-    poster = _seed_poster(db, "Dune", file="Dune_2021.jpg", folder="/src")
+    poster = _seed_poster(db, "Dune", file="/src/Dune_2021.jpg", folder="/src")
     literal = _seed_media(db, "Dune", original_file="/src/Dune_2021.jpg")
     lookalike = _seed_media(db, "Sicario", original_file="/src/DuneX2021.jpg")
 
