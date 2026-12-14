@@ -343,6 +343,7 @@ class PosterCleanarr(ChubModule):
     # shim callers build the module with object.__new__, skipping __init__.
     _refused_paths = 0
     _dirs_refused = False  # a refused or unlisted asset dir, or no live config
+    _unlisted_notes: Tuple[str, ...] = ()  # each unlisted-folder message, for the page
     _cancel_event: Optional[threading.Event] = None
 
     def __init__(self, logger: Optional[Logger] = None) -> None:
@@ -361,7 +362,8 @@ class PosterCleanarr(ChubModule):
     # Main entry
     # =========================================================================
 
-    def run(self) -> None:
+    def run(self) -> Optional[Dict[str, Any]]:
+        """Run the cleanup; its counts, as the report and notification show them."""
         try:
             start_time = time.time()
             metadata_dir = (
@@ -523,10 +525,11 @@ class PosterCleanarr(ChubModule):
                     self.logger.error(f"Failed to send notification: {e}")
             if shortfall is not None:
                 raise shortfall
+            return output
 
         except KeyboardInterrupt:
             self.logger.info("Keyboard Interrupt detected. Exiting...")
-            return
+            return None
         except CleanupFailed:
             raise  # logged where it was found
         except Exception as e:
@@ -1451,14 +1454,16 @@ class PosterCleanarr(ChubModule):
         unread = [e for e in unlisted if not isinstance(e, FileNotFoundError)]
         roots = [e for e in unread if e.filename in asset_dirs]
         if roots:
-            self.logger.error(_unlisted_text(scan, roots, "asset dir(s)"))
+            text = _unlisted_text(scan, roots, "asset dir(s)")
+            self.logger.error(text)
+            self._unlisted_notes += (text,)
             self._dirs_refused = True
         inner = [e for e in unread if e.filename not in asset_dirs]
         # A locked recycle bin or lost+found inside one must not fail every run
         if inner:
-            self.logger.warning(
-                _unlisted_text(scan, inner, "folder(s) inside the asset dirs")
-            )
+            text = _unlisted_text(scan, inner, "folder(s) inside the asset dirs")
+            self.logger.warning(text)
+            self._unlisted_notes += (text,)
 
     def _run_orphan_pass(
         self,
@@ -1795,22 +1800,23 @@ class PosterCleanarr(ChubModule):
         """Detect + act on stale-duplicate asset folders. Mirrors
         _run_orphan_pass's guards: invalid mode / empty asset_dirs / no
         instances all abort to a no-op."""
+        skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
         if mode not in VALID_STALE_MODES:
             logger.error(
                 f"Invalid stale_duplicates_mode '{mode}'. "
                 f"Must be one of: {', '.join(sorted(VALID_STALE_MODES))}"
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
 
         if not asset_dirs:
             logger.warning(
                 "Stale-duplicate cleanup enabled but asset_dirs is empty; skipping."
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
 
         valid_dirs = self._authorized_asset_dirs(asset_dirs, logger)
         if not valid_dirs:
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
 
         if not instances:
             logger.error(
@@ -1824,7 +1830,7 @@ class PosterCleanarr(ChubModule):
                 "No canonical folders for the configured instances — check that "
                 "the orphan instances name your Radarr/Sonarr instances."
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
         dupes = self._scan_stale_duplicates(valid_dirs, canonical)
         total = sum(d["size"] for d in dupes)
         logger.info(
@@ -2096,16 +2102,28 @@ class PosterCleanarr(ChubModule):
                 "size": orphan_stats.get("total_size", 0),
                 "size_human": format_bytes(orphan_stats.get("total_size", 0)),
                 "mode": orphan_stats.get("mode", ""),
+                "skipped": bool(orphan_stats.get("skipped")),
             },
             "stale": {
                 "count": stale_stats.get("count", 0),
                 "size": stale_stats.get("total_size", 0),
                 "size_human": format_bytes(stale_stats.get("total_size", 0)),
                 "mode": stale_stats.get("mode", ""),
+                "skipped": bool(stale_stats.get("skipped")),
             },
             "empty_dirs": empty_dirs,
             "elapsed": round(elapsed, 1),
         }
+
+    @staticmethod
+    def _pass_row(name: str, stats: Dict[str, Any]) -> Optional[List[str]]:
+        """The report row of an asset pass; None when the pass is off."""
+        if not (stats["count"] > 0 or stats.get("mode")):
+            return None
+        if stats.get("skipped"):
+            return [f"{name} (Skipped)", "—", "—"]
+        label = MODE_LABELS.get(stats.get("mode", "report"), {}).get("ed", "Processed")
+        return [f"{name} ({label})", str(stats["count"]), stats["size_human"]]
 
     def _print_report(self, output: Dict[str, Any]) -> None:
         """Print formatted summary report."""
@@ -2120,29 +2138,10 @@ class PosterCleanarr(ChubModule):
             ],
         ]
 
-        if output["orphan"]["count"] > 0 or output["orphan"].get("mode"):
-            orphan_label = MODE_LABELS.get(
-                output["orphan"].get("mode", "report"), {}
-            ).get("ed", "Processed")
-            summary_rows.append(
-                [
-                    f"Orphan Assets ({orphan_label})",
-                    str(output["orphan"]["count"]),
-                    output["orphan"]["size_human"],
-                ]
-            )
-
-        if output["stale"]["count"] > 0 or output["stale"].get("mode"):
-            stale_label = MODE_LABELS.get(
-                output["stale"].get("mode", "report"), {}
-            ).get("ed", "Processed")
-            summary_rows.append(
-                [
-                    f"Stale Duplicates ({stale_label})",
-                    str(output["stale"]["count"]),
-                    output["stale"]["size_human"],
-                ]
-            )
+        for name, key in (("Orphan Assets", "orphan"), ("Stale Duplicates", "stale")):
+            row = self._pass_row(name, output[key])
+            if row:
+                summary_rows.append(row)
 
         if output["empty_dirs"] > 0:
             summary_rows.append(
@@ -2377,6 +2376,7 @@ def scan_kometa_assets(
         "stale": stale,
         "orphans": orphans,
         "orphan_error": orphan_error,
+        "unlisted": list(ca._unlisted_notes),
         "stats": {"stale_count": len(stale), "orphan_count": _count(orphans)},
     }
     with _kometa_cache_lock:

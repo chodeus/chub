@@ -5,6 +5,7 @@ Covers the routing safety net: an unknown job type returns a structured error
 than propagating out of the worker.
 """
 
+import json
 import os
 from types import SimpleNamespace
 
@@ -849,3 +850,48 @@ def test_a_module_run_job_that_raises_reports_only_the_kind(monkeypatch):
     res = jp._process_module_run_job({"module_name": "fake"}, _logger(), 0, None)
 
     assert res["message"] == "Module run job failed: unexpected error — see the server log"
+
+
+@pytest.mark.parametrize(
+    "returned, kept",
+    [({"bloat": {"count": 10, "ignored_non_overlay": 2073}}, True), (None, False)],
+    ids=["counts", "none"],
+)
+def test_a_module_run_job_keeps_the_counts_run_returns(
+    monkeypatch, tmp_path, returned, kept
+):
+    """The page reads them back from GET /api/jobs/{id} once the job ends."""
+    pytest.importorskip("httpx")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api import jobs as jobs_router
+    from backend.util.database import ChubDB
+
+    class _Module:
+        def __init__(self, logger):
+            pass
+
+        def set_job_context(self, job_id, db):
+            pass
+
+        def run(self):
+            return returned
+
+    monkeypatch.setattr("backend.modules.MODULES", {"fake": _Module})
+    monkeypatch.setattr("backend.util.config.load_config", _raise)
+    with ChubDB(_logger(), db_path=str(tmp_path / "chub.db"), quiet=True) as db:
+        db.worker.enqueue_job("jobs", {"module_name": "fake"}, job_type="module_run")
+        job = db.worker.claim_next_job("jobs")
+        res = jp._process_module_run_job({"module_name": "fake"}, _logger(), 0, db)
+        db.worker.mark_job_complete("jobs", job["id"], res)
+        app = FastAPI()
+        app.state.logger = _logger()
+        app.state.db = db
+        app.include_router(jobs_router.router)
+
+        body = TestClient(app).get(f"/api/jobs/{job['id']}").json()
+
+    data = json.loads(body["data"]["job"]["result"])["data"]
+    assert data.get("result") == (returned if kept else None)
+    assert ("result" in data) is kept
