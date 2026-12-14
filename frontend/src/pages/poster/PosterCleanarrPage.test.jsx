@@ -18,7 +18,7 @@ const mockPostersAPI = {
     deleteKometaOrphan: vi.fn(),
 };
 vi.mock('../../utils/api/posters.js', () => ({ postersAPI: mockPostersAPI }));
-const mockJobsAPI = { tailJobLog: vi.fn() };
+const mockJobsAPI = { tailJobLog: vi.fn(), getJob: vi.fn() };
 vi.mock('../../utils/api/jobs.js', () => ({ jobsAPI: mockJobsAPI }));
 vi.mock('../../hooks/useStreamToken.js', () => ({ useStreamToken: () => null }));
 vi.mock('react-router', () => ({
@@ -104,6 +104,12 @@ beforeEach(() => {
     mockJobsAPI.tailJobLog.mockResolvedValue({
         data: { status: 'success', lines: '', next_offset: 0 },
     });
+    mockJobsAPI.getJob.mockResolvedValue({ data: { job: { result: null } } });
+});
+
+/** getJob's answer for a cleanup that kept these run counts. */
+const jobWith = counts => ({
+    data: { job: { result: JSON.stringify({ data: { result: counts } }) } },
 });
 
 describe('Poster Cleanarr — unanchored bundle identity', () => {
@@ -657,6 +663,18 @@ describe('Poster Cleanarr — stale and orphan lists stay current', () => {
         expect(screen.getByText(ORPHAN.path)).toBeInTheDocument();
     });
 
+    it('warns that the lists skipped a folder the scan could not list', async () => {
+        const why =
+            'The orphan scan could not list 1 folder(s) inside the asset dirs, such as /assets/Locked (Permission denied); their assets were not checked.';
+        mockPostersAPI.scanKometaAssets.mockResolvedValue({
+            data: { stale: [], orphans: [ORPHAN], unlisted: [why] },
+        });
+        render(<PosterCleanarrPage />);
+
+        expect(await screen.findByText(ORPHAN.path)).toBeInTheDocument();
+        expect(toast.warning).toHaveBeenCalledWith(why);
+    });
+
     it('a rescan that could not check the orphans keeps them and says why', async () => {
         const user = userEvent.setup();
         const why = 'Include Collections is on, but no Plex instance is selected';
@@ -749,7 +767,10 @@ describe('Poster Cleanarr — stale and orphan lists stay current', () => {
                 expect.stringMatching(/already running \(job #9\)/)
             )
         );
-        expect(toast.success).not.toHaveBeenCalled();
+        // This request never started a run; the joined run's end is still reported.
+        await waitFor(() =>
+            expect(toast.success.mock.calls).toEqual([['Poster Cleanarr finished (job #9)']])
+        );
     });
 
     it('Delete all runs only the orphan pass in remove mode, then rescans', async () => {
@@ -909,6 +930,67 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
         await waitFor(() => expect(screen.queryByAltText('only_a')).not.toBeInTheDocument());
         expect(screen.getByAltText('stuck_a')).toBeInTheDocument();
         expect(mockPostersAPI.enqueuePlexMetadataScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('a whole-library Remove says what it removed and skipped, then rescans', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        mockJobsAPI.getJob.mockResolvedValue(
+            jobWith({
+                mode: 'remove',
+                bloat: { count: 10, size_human: '3.3 MB', ignored_non_overlay: 2073 },
+                stale: { count: 0, size_human: '0.0 B', mode: '' },
+                orphan: { count: 0, size_human: '0.0 B', mode: '' },
+            })
+        );
+        render(<PosterCleanarrPage />);
+        await chooseMode(user, 'remove');
+        await tick(user, 'Overlays only');
+        await user.click(screen.getByRole('button', { name: 'Delete bloat permanently' }));
+        const confirm = await screen.findByRole('dialog');
+        await user.click(within(confirm).getByRole('button', { name: 'Delete bloat permanently' }));
+
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith(
+                'Removed 10 bloat images (3.3 MB). Skipped 2,073 bloat images without the Kometa overlay tag (Overlays only is on).'
+            )
+        );
+        expect(mockJobsAPI.getJob).toHaveBeenCalledWith(1, { useCache: false });
+        await waitFor(() =>
+            expect(mockPostersAPI.enqueuePlexMetadataScan).toHaveBeenCalledTimes(1)
+        );
+    });
+
+    it('a finished run whose counts cannot be read still says it finished', async () => {
+        const user = userEvent.setup();
+        mockJobsAPI.getJob.mockRejectedValue(new Error('offline'));
+        render(<PosterCleanarrPage />);
+        await chooseMode(user, 'restore');
+        await user.click(screen.getByRole('button', { name: 'Restore files' }));
+
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith('Restore finished (job #1)')
+        );
+    });
+
+    it('selected variants an Overlays only Move may skip stay until a rescan', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('(unknown)'));
+        expect(await screen.findByAltText('only_a')).toBeInTheDocument();
+        await user.click(await screen.findByRole('button', { name: 'Select all bloat' }));
+        await chooseMode(user, 'move');
+        await tick(user, 'Overlays only');
+        // On disk after the run: only_a had no overlay tag, so it stayed.
+        refresh.mockResolvedValue(true);
+        await user.click(screen.getByRole('button', { name: 'Move bloat to restore' }));
+
+        await waitFor(() =>
+            expect(mockPostersAPI.enqueuePlexMetadataScan).toHaveBeenCalledTimes(1)
+        );
+        await waitFor(() => expect(refresh).toHaveBeenCalled());
+        expect(screen.getByAltText('only_a')).toBeInTheDocument();
     });
 
     it.each([

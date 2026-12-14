@@ -12,6 +12,7 @@ import { Button, IconButton, LoadingButton } from '../../components/ui/index.js'
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
+import { cleanupSummary, readCleanupResult } from './cleanarrSummary.js';
 
 const PAGE_SIZE = 500; // master-detail needs the full bundle list client-side
 
@@ -482,6 +483,7 @@ const PosterCleanarrPage = () => {
                     token.settled = true;
                     if (token.cancelled || !data) return;
                     setStaleItems(data.stale || []);
+                    if (data.unlisted?.length) toast.warning(data.unlisted.join(' '));
                     // null: the orphans could not be checked, so the old list stays
                     if (data.orphans === null) toast.error(data.orphan_error);
                     else setOrphans(data.orphans || []);
@@ -566,6 +568,13 @@ const PosterCleanarrPage = () => {
                 // have moved or removed stale and orphaned assets.
                 if (assetsTouched) loadKometaAssets(true);
                 onEnd?.(status);
+                if (status === 'success')
+                    readCleanupResult(jobId).then(result =>
+                        toast.success(
+                            (result && cleanupSummary(result)) ||
+                                `${label} finished (job #${jobId})`
+                        )
+                    );
                 if (status === 'error')
                     toast.error(`${label} failed (job #${jobId}): see the Jobs page`);
                 else if (status === 'cancelled')
@@ -907,17 +916,15 @@ const PosterCleanarrPage = () => {
         // Overlays-only narrows the bloat pass to Kometa overlay images;
         // only meaningful when bloat is actually running.
         body.overlays_only = cleanBloat && cleanOverlaysOnly;
-        // The targeted paths leave the UI once the job succeeds; after any other
-        // end only a fresh scan knows which went, so rescan.
-        // Null = full-library run; we don't know what got deleted, so we
-        // leave deletedPaths alone (user re-scans for a fresh count).
-        // Only the bloat pass touches the selected variants; with bloat off the
-        // mode is 'nothing', so nothing was deleted and nothing may be hidden.
-        const targets = cleanBloat ? body.target_paths || null : null;
-        const onEnd = targets
+        // Selected variants leave the list on success unless Overlays only could skip
+        // some; any other bloat run rescans a held scan, the one record of what is left.
+        const targets = body.target_paths;
+        const exact = targets && !body.overlays_only;
+        const onEnd = cleanBloat
             ? status => {
-                  if (status === 'success') setDeletedPaths(prev => new Set([...prev, ...targets]));
-                  else refreshScan();
+                  if (exact && status === 'success')
+                      setDeletedPaths(prev => new Set([...prev, ...targets]));
+                  else if (hasScannedRef.current) refreshScan();
               }
             : null;
         if (await startCleanupJob(body, meta.label, onEnd)) setSelectedPaths(new Set());
@@ -928,6 +935,7 @@ const PosterCleanarrPage = () => {
         cleanOrphan,
         cleanOverlaysOnly,
         selectedPaths,
+        hasScannedRef,
         refreshScan,
         startCleanupJob,
         runRestoreDir,

@@ -7,8 +7,11 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from backend.modules.poster_cleanarr import (
+    KOMETA_OVERLAY_EXIF_TAG,
+    KOMETA_OVERLAY_EXIF_VALUE,
     RESTORE_DIR_NAME,
     CleanupFailed,
     FilesLeft,
@@ -647,3 +650,79 @@ def test_a_clear_stopped_by_a_locked_folder_claims_nothing_cleared(
 
     cleared = [i for i in m.logger.messages["info"] if i.startswith("Cleared")]
     assert ((locked / "p.jpg").read_bytes(), sent, cleared) == (b"x", [], [])
+
+
+def test_a_run_returns_the_counts_it_reports(tmp_path, monkeypatch):
+    """Overlays only: the tagged file goes, the untagged one is counted as skipped."""
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    m.config.overlays_only = True
+    movies = tmp_path / "plex" / "Metadata" / "Movies"
+    movies.mkdir()
+    for name, tagged in (("overlay", True), ("upload", False)):
+        img = Image.new("RGB", (4, 4))
+        exif = img.getexif()
+        if tagged:
+            exif[KOMETA_OVERLAY_EXIF_TAG] = KOMETA_OVERLAY_EXIF_VALUE
+        img.save(movies / name, format="JPEG", exif=exif.tobytes())
+    _bloat(m, monkeypatch, {"live"}, [movies / "overlay", movies / "upload"])
+
+    output = m.run()
+
+    assert (output["mode"], output["bloat"]["count"]) == ("remove", 1)
+    assert output["bloat"]["ignored_non_overlay"] == 1
+    assert not (movies / "overlay").exists()
+    assert (movies / "upload").exists()
+
+
+def test_a_run_says_which_asked_for_check_it_skipped(tmp_path, monkeypatch):
+    """Both checks are on but the asset dirs are empty, so neither can run."""
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    _bloat(m, monkeypatch, set(), [])
+    log = StubLogger()
+    monkeypatch.setattr(
+        m,
+        "_run_asset_passes",
+        lambda: (
+            m._orphan_pass_skip("remove", [], log),
+            m._run_stale_pass(None, ["sonarr"], [], "remove", log),
+        ),
+    )
+
+    output = m.run()
+
+    assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (True, True)
+    assert output["bloat"]["count"] == 0
+    [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
+    assert "Orphan Assets (Skipped)" in table
+    assert "Stale Duplicates (Skipped)" in table
+
+
+def test_a_run_reports_each_check_that_ran_by_its_mode(tmp_path, monkeypatch):
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    _bloat(m, monkeypatch, set(), [])
+    monkeypatch.setattr(
+        m,
+        "_run_asset_passes",
+        lambda: (
+            {"count": 2, "total_size": 2048, "mode": "remove"},
+            {"count": 0, "total_size": 0, "mode": "report"},
+        ),
+    )
+
+    m.run()
+
+    [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
+    assert "Orphan Assets (Removed)" in table
+    assert "Stale Duplicates (Reported)" in table
+    assert "Skipped" not in table
+
+
+def test_a_run_with_the_checks_off_skipped_none(tmp_path, monkeypatch):
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    _bloat(m, monkeypatch, set(), [])
+
+    output = m.run()
+
+    assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (False, False)
+    [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
+    assert ("Orphan Assets" in table, "Stale Duplicates" in table) == (False, False)

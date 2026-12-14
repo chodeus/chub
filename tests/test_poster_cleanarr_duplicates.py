@@ -289,6 +289,33 @@ def test_run_stale_pass_aborts_when_no_instances(db, tmp_path, monkeypatch):
     assert res["count"] == 0
 
 
+@pytest.mark.parametrize(
+    "mode, allowed, seeded",
+    [("bogus", True, True), ("remove", False, True), ("remove", True, False)],
+    ids=["invalid-mode", "dir-not-allowed", "no-canonical-folders"],
+)
+def test_a_stale_pass_that_cannot_run_says_it_skipped(
+    db, tmp_path, monkeypatch, mode, allowed, seeded
+):
+    """The run's toast tells the user the check they asked for did not run."""
+    m = _make(tmp_path)
+    _live(monkeypatch, *([tmp_path] if allowed else []))
+    stale = _seed_stale_pair(tmp_path / "assets")
+    if seeded:
+        _seed(db, "sonarr", "Dune Prophecy (2024) {tvdb-367118}", tvdb=367118)
+
+    res = m._run_stale_pass(
+        db=db,
+        instances=["sonarr"],
+        asset_dirs=[str(tmp_path / "assets")],
+        mode=mode,
+        logger=_logger(),
+    )
+
+    assert (res["count"], res.get("skipped")) == (0, True)
+    assert stale.exists()
+
+
 def test_run_stale_pass_reports(db, tmp_path, monkeypatch):
     m = _make(tmp_path)
     _live(monkeypatch, tmp_path)
