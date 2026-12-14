@@ -529,7 +529,7 @@ class PosterCleanarr(ChubModule):
 
         except KeyboardInterrupt:
             self.logger.info("Keyboard Interrupt detected. Exiting...")
-            return
+            return None
         except CleanupFailed:
             raise  # logged where it was found
         except Exception as e:
