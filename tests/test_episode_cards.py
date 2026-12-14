@@ -29,6 +29,7 @@ FOLDER = "The Agency (2024) {tmdb-219971}"
         ("Solen", f"{SHOW} - S02E10.jpg", "card"),
         ("Solen", f"{SHOW}_s1e2.jpg", "card"),
         ("Solen", f"{SHOW} S01E01.jpg", "card"),
+        ("Solen", f"{SHOW}_S02E10_Pilot.jpg", "card"),
         ("cards", f"{SHOW} - Season 1.jpg", "card"),
         ("logos", "Lionsgate Collection.png", "logo"),
         ("backgrounds", "Studio Ghibli Collection.jpg", "background"),
@@ -332,10 +333,13 @@ def test_with_borders_an_upgraded_poster_is_not_listed_again(tmp_path, monkeypat
     assert any(sent[0].values())
     _forget_staged_source(tmp_path)
     sent.clear()
+    before = (staged.read_bytes(), staged.stat().st_mtime_ns)
 
     m.run()
 
     assert not any(sent[0].values())  # no poster listed as renamed again
+    after = (staged.read_bytes(), staged.stat().st_mtime_ns)
+    assert after == before  # nothing new for Kometa to upload
 
 
 @pytest.mark.parametrize("upgraded", [False, True], ids=["recorded", "upgraded"])
@@ -432,6 +436,14 @@ def _legacy_db(tmp_path, original, history, cached):
         ),
         (["Old Agency.jpg"], [("/MM2K/Old Agency.jpg", 5, "other")], None),
         (["Old Agency.jpg"], [("/MM2K/New Agency.jpg", 219971, "x")], None),
+        (
+            ["Old Agency.jpg"],
+            [
+                ("/MM2K/Old Agency.jpg", 219971, "x"),
+                ("/BZ/Old Agency.jpg", 219971, "x"),
+            ],
+            None,
+        ),
         (["Old Agency.jpg"], [], None),
         ([], [], None),
     ],
@@ -443,6 +455,7 @@ def _legacy_db(tmp_path, original, history, cached):
         "by-title",
         "other-title",
         "other-name",
+        "renamed-in-two-drives",
         "gone",
         "no-history",
     ],

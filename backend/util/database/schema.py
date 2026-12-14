@@ -1171,26 +1171,28 @@ class SchemaManager:
                 f"DROP INDEX IF EXISTS {idx}",
                 requires_table="poster_cache",
             )
-        # Pre-staged_source rows: their last rename's file; NULL if none is found or the
-        # match's name is in another drive too (compared on a run that does not move).
+        # Pre-staged_source rows: the one file their last rename names; NULL when none
+        # or several do ('' marks several), which a run that does not move compares.
         self._apply_once(
             conn,
             "20261215_backfill_media_staged_source",
             """
             UPDATE media_cache AS m SET staged_source = CASE
                 WHEN substr(m.original_file, -length(o.old) - 1) <> '/' || o.old
-                THEN o.other
+                THEN NULLIF(o.other, '')
                 WHEN o.other IS NULL THEN m.original_file
             END
             FROM (
                 SELECT c.id, c.old, (
-                    SELECT p.file FROM poster_cache AS p
+                    SELECT CASE COUNT(DISTINCT p.file)
+                        WHEN 0 THEN NULL WHEN 1 THEN MIN(p.file) ELSE ''
+                    END
+                    FROM poster_cache AS p
                     WHERE (p.tmdb_id = c.tmdb_id OR p.tvdb_id = c.tvdb_id
                         OR p.imdb_id = c.imdb_id
                         OR p.normalized_title = c.normalized_title)
                     AND substr(p.file, -length(c.old) - 1) = '/' || c.old
                     AND p.file IS NOT c.original_file
-                    LIMIT 1
                 ) AS other
                 FROM (
                     SELECT id, tmdb_id, tvdb_id, imdb_id, normalized_title,
