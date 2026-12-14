@@ -560,7 +560,7 @@ class PosterRenamerr(ChubModule):
         Returns:
             candidate (best row or None), matched, win_reason, conflicting,
             matched_candidates (accepted matches, best first), candidates, reasons,
-            miss_reason ("" on a match), near_miss (a poster shared an id or title).
+            miss_reason ("" on a match), near_miss (no match; a poster shared id/title).
         """
         asset_type = media.get("asset_type")
         title = media.get("title")

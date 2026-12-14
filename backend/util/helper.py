@@ -378,7 +378,7 @@ def is_match(
     media: Dict[str, Any],
 ) -> Tuple[bool, str]:
     """(matched, reason) for poster ``asset`` vs ``media``; a miss names its check."""
-    # Side effect: sets folder_title, folder_year, normalized_folder_title on media.
+    # Side effect: a folder matching folder_year_regex sets media's folder_* keys.
     if media.get("folder"):
         folder_base_name = os.path.basename(media["folder"])
         match = re.search(folder_year_regex, folder_base_name)
