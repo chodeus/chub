@@ -38,10 +38,13 @@ FOLDER = "The Agency (2024) {tmdb-219971}"
         ("Solen", f"{SHOW} - Season 1.jpg", "poster"),
         ("Solen", "Open Season 2 (2008).jpg", "poster"),
         (FOLDER, "S02E10.jpg", "card"),
+        ("cards", "S02E10.jpg", "card"),
+        ("Solen", "S02E10.jpg", "card"),
     ],
 )
 def test_each_file_takes_its_own_kind(folder, name, kind):
-    assert build_asset_record(name, f"/drives/{folder}")["image_type"] == kind
+    record = build_asset_record(name, f"/drives/{folder}")
+    assert record["image_type"] == kind
 
 
 def _show_run(tmp_path, monkeypatch, drives):
@@ -224,8 +227,9 @@ def test_a_drive_on_top_with_only_cards_leaves_the_real_poster(tmp_path, monkeyp
 
     m.run()
 
+    kinds = _cached_kinds(tmp_path)
     assert staged.read_bytes() == b"poster"
-    assert _cached_kinds(tmp_path) == ["logo", "poster"]
+    assert kinds == ["logo", "poster"]
 
 
 @pytest.mark.parametrize(
@@ -289,12 +293,14 @@ def test_a_better_poster_added_later_replaces_the_staged_one(tmp_path, monkeypat
     )
     m.run()
     m.run()  # nothing new: no second rename
-    assert (staged.read_bytes(), _renames(tmp_path)) == (b"old", 1)
+    renames = _renames(tmp_path)
+    assert (staged.read_bytes(), renames) == (b"old", 1)
     (tmp_path / "MM2K" / f"{SHOW}.jpg").write_bytes(b"new")
 
     m.run()
 
-    assert (staged.read_bytes(), _renames(tmp_path)) == (b"new", 2)
+    renames = _renames(tmp_path)
+    assert (staged.read_bytes(), renames) == (b"new", 2)
 
 
 def _forget_staged_source(tmp_path):

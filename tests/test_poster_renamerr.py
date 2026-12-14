@@ -1674,6 +1674,7 @@ def test_needs_staging_when_folder_renamed(tmp_path):
         "matched": 1,
         "folder": "Dune Prophecy (2024) {tvdb-367118}",  # corrected media folder
         "original_file": "/src/Dune Prophecy.jpg",
+        "staged_source": "/src/Dune Prophecy.jpg",
         "season_number": None,
         "renamed_file": str(staged),  # still points at the old hyphen folder
     }

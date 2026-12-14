@@ -189,8 +189,9 @@ def build_asset_record(
 
     Shared by poster_renamerr's scan and asset_renamerr's scan. Detects an
     additional-asset-type suffix (logo/squareart/background/banner) via
-    ``asset_type_regex`` and stamps ``image_type`` accordingly; suffix-less
-    files are plain posters. For asset files the suffix is stripped BEFORE the
+    ``asset_type_regex`` and stamps ``image_type`` accordingly; an untagged
+    file is an episode card, its kind folder's type (logos/, cards/) or a
+    poster. For asset files the suffix is stripped BEFORE the
     title/normalized_title are computed so the asset's match key equals the same
     media's poster key (e.g. "Movie (2023) - Logo.png" keys on "movie", exactly
     like "Movie (2023).png"). The poster path (no suffix) is byte-identical to
@@ -235,7 +236,7 @@ def build_asset_record(
     if bare_stem and parent_identifies:
         title = parse_asset_filename(folder)
         normalized_title = normalize_titles(folder)
-    elif not base:
+    elif not base and image_type != "card":
         # Flat file literally named after a stem — keep the pre-existing
         # behaviour and let its own name be the title.
         image_type = "poster"
@@ -1722,12 +1723,13 @@ class PosterRenamerr(ChubModule):
         ad-hoc tests, single-folder refresh paths that don't know their
         position in source_dirs).
 
-        Each record carries an `image_type` ("poster" for a plain poster, or
-        logo/squareart/background/banner for a suffixed asset file). When
-        `include_assets` is False (the default), suffixed asset files are
-        skipped entirely so a poster_renamerr run by a user who hasn't enabled
-        Asset Renamerr stores ZERO asset rows — no poster_cache bloat and no
-        chance of an asset file being mis-handled as a poster. When True (the
+        Each record carries an `image_type`: "poster", "card" (an episode
+        card, always skipped) or logo/squareart/background/banner from a
+        suffix, a kind folder or a Kometa stem. When `include_assets` is False
+        (the default), asset files are skipped entirely so a poster_renamerr
+        run by a user who hasn't enabled Asset Renamerr stores ZERO asset
+        rows — no poster_cache bloat and no chance of an asset file being
+        mis-handled as a poster. When True (the
         feature is on) the one walk feeds both poster matching and the asset
         pipeline. See build_asset_record().
         """
