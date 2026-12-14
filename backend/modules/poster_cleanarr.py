@@ -2115,6 +2115,16 @@ class PosterCleanarr(ChubModule):
             "elapsed": round(elapsed, 1),
         }
 
+    @staticmethod
+    def _pass_row(name: str, stats: Dict[str, Any]) -> Optional[List[str]]:
+        """The report row of an asset pass; None when the pass is off."""
+        if not (stats["count"] > 0 or stats.get("mode")):
+            return None
+        if stats.get("skipped"):
+            return [f"{name} (Skipped)", "—", "—"]
+        label = MODE_LABELS.get(stats.get("mode", "report"), {}).get("ed", "Processed")
+        return [f"{name} ({label})", str(stats["count"]), stats["size_human"]]
+
     def _print_report(self, output: Dict[str, Any]) -> None:
         """Print formatted summary report."""
         mode_label = MODE_LABELS.get(output["mode"], {}).get("ed", "Processed")
@@ -2128,29 +2138,10 @@ class PosterCleanarr(ChubModule):
             ],
         ]
 
-        if output["orphan"]["count"] > 0 or output["orphan"].get("mode"):
-            orphan_label = MODE_LABELS.get(
-                output["orphan"].get("mode", "report"), {}
-            ).get("ed", "Processed")
-            summary_rows.append(
-                [
-                    f"Orphan Assets ({orphan_label})",
-                    str(output["orphan"]["count"]),
-                    output["orphan"]["size_human"],
-                ]
-            )
-
-        if output["stale"]["count"] > 0 or output["stale"].get("mode"):
-            stale_label = MODE_LABELS.get(
-                output["stale"].get("mode", "report"), {}
-            ).get("ed", "Processed")
-            summary_rows.append(
-                [
-                    f"Stale Duplicates ({stale_label})",
-                    str(output["stale"]["count"]),
-                    output["stale"]["size_human"],
-                ]
-            )
+        for name, key in (("Orphan Assets", "orphan"), ("Stale Duplicates", "stale")):
+            row = self._pass_row(name, output[key])
+            if row:
+                summary_rows.append(row)
 
         if output["empty_dirs"] > 0:
             summary_rows.append(

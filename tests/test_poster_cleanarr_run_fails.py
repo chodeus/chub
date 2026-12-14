@@ -692,6 +692,29 @@ def test_a_run_says_which_asked_for_check_it_skipped(tmp_path, monkeypatch):
 
     assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (True, True)
     assert output["bloat"]["count"] == 0
+    [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
+    assert "Orphan Assets (Skipped)" in table
+    assert "Stale Duplicates (Skipped)" in table
+
+
+def test_a_run_reports_each_check_that_ran_by_its_mode(tmp_path, monkeypatch):
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    _bloat(m, monkeypatch, set(), [])
+    monkeypatch.setattr(
+        m,
+        "_run_asset_passes",
+        lambda: (
+            {"count": 2, "total_size": 2048, "mode": "remove"},
+            {"count": 0, "total_size": 0, "mode": "report"},
+        ),
+    )
+
+    m.run()
+
+    [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
+    assert "Orphan Assets (Removed)" in table
+    assert "Stale Duplicates (Reported)" in table
+    assert "Skipped" not in table
 
 
 def test_a_run_with_the_checks_off_skipped_none(tmp_path, monkeypatch):
@@ -701,3 +724,5 @@ def test_a_run_with_the_checks_off_skipped_none(tmp_path, monkeypatch):
     output = m.run()
 
     assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (False, False)
+    [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
+    assert ("Orphan Assets" in table, "Stale Duplicates" in table) == (False, False)
