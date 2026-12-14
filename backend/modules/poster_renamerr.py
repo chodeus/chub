@@ -208,7 +208,7 @@ def build_asset_record(
 
     # base has the tag stripped; re-attach the real extension so splitext
     # targets it, not a dot inside a title like "8 A.M. Metro".
-    image_type, base = parse_asset_type(filename)
+    image_type, base = parse_asset_type(filename, folder)
 
     # Music: a configured music_root, or an {mbid-} tag anywhere, routes to the
     # music builder.
@@ -1110,9 +1110,14 @@ class PosterRenamerr(ChubModule):
         return bool(current) and current == stored
 
     def _needs_staging(self, row: dict) -> bool:
-        """True when a matched asset must be (re)staged: none on disk, a path a folder rename left stale, or a stale link Kometa would read."""
+        """True when a matched asset must be (re)staged: none on disk, a new match, a path a folder rename left stale, or a stale link Kometa would read."""
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
+            return True
+        # Matched elsewhere while the staged source is still there; a moved one is gone.
+        staged_from = row.get("staged_source")
+        moved_on = staged_from and staged_from != row.get("original_file")
+        if moved_on and os.path.lexists(staged_from):
             return True
         cfg = self.config
         # Plex uploads read through a link; border replacerr's full pass replaces links itself.
@@ -1272,9 +1277,10 @@ class PosterRenamerr(ChubModule):
         return item.get("original_file") if now == item["_adopted_over"] else None
 
     def _record_staged(self, item: dict, db: ChubDB, new_file_path: str) -> None:
-        """Write where ``item`` is now staged to its cache row; a media row also gets its rename history on a real run."""
+        """Write where ``item`` is now staged, and from what source, to its cache row; a media row also gets its rename history on a real run."""
         asset_type = item.get("asset_type")
         original_file = self._adopted_source(item, db)
+        source = item.get("original_file") or item.get("file")
         if asset_type == "collection":
             db.collection.update(
                 title=item.get("title"),
@@ -1284,15 +1290,14 @@ class PosterRenamerr(ChubModule):
                 matched_value=None,
                 original_file=original_file,
                 renamed_file=new_file_path,
+                staged_source=source,
                 id=item.get("id"),
             )
         else:
             history_json = None
             if not self.config.dry_run:
                 history_json = self._append_rename_history(
-                    item.get("rename_history"),
-                    item.get("original_file") or item.get("file"),
-                    new_file_path,
+                    item.get("rename_history"), source, new_file_path
                 )
             db.media.update(
                 asset_type=asset_type,
@@ -1303,6 +1308,7 @@ class PosterRenamerr(ChubModule):
                 season_number=item.get("season_number"),
                 original_file=original_file,
                 renamed_file=new_file_path,
+                staged_source=source,
                 rename_history=history_json,
                 id=item.get("id"),
             )
@@ -1725,7 +1731,9 @@ class PosterRenamerr(ChubModule):
                     search_only=search_only,
                     music_root=source_dir if music else None,
                 )
-                if not include_assets and record.get("image_type") != "poster":
+                kind = record.get("image_type")
+                # Episode cards are neither posters nor assets: keep them out.
+                if kind == "card" or (not include_assets and kind != "poster"):
                     continue
                 asset_records.append(record)
 

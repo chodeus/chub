@@ -183,6 +183,8 @@ class SchemaManager:
                 ColumnDefinition("source", "TEXT"),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),
+                # The source file renamed_file was staged from
+                ColumnDefinition("staged_source", "TEXT"),
                 ColumnDefinition("file_hash", "TEXT"),
                 ColumnDefinition("poster_url", "TEXT"),
                 ColumnDefinition(
@@ -332,6 +334,8 @@ class SchemaManager:
                 ColumnDefinition("matched", "INTEGER", default=0),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),
+                # The source file renamed_file was staged from
+                ColumnDefinition("staged_source", "TEXT"),
                 # Match transparency / lifecycle — mirrors media_cache. See the
                 # media_cache definition above for column semantics.
                 ColumnDefinition("match_status", "TEXT"),
@@ -1167,6 +1171,32 @@ class SchemaManager:
                 f"DROP INDEX IF EXISTS {idx}",
                 requires_table="poster_cache",
             )
+        # Rows staged before staged_source: the source named by their last rename,
+        # the matched file or a cached poster of that name and identity.
+        self._apply_once(
+            conn,
+            "20261215_backfill_media_staged_source",
+            """
+            UPDATE media_cache AS m SET staged_source = CASE
+                WHEN substr(m.original_file, -length(o.old) - 1) = '/' || o.old
+                THEN m.original_file
+                ELSE (
+                    SELECT p.file FROM poster_cache AS p
+                    WHERE (p.tmdb_id = m.tmdb_id OR p.tvdb_id = m.tvdb_id
+                        OR p.imdb_id = m.imdb_id
+                        OR p.normalized_title = m.normalized_title)
+                    AND substr(p.file, -length(o.old) - 1) = '/' || o.old
+                    LIMIT 1
+                )
+            END
+            FROM (
+                SELECT id, json_extract(rename_history, '$[#-1].old') AS old
+                FROM media_cache
+            ) AS o
+            WHERE m.id = o.id AND o.old IS NOT NULL
+            """,
+            requires_table="poster_cache",
+        )
 
     def _apply_once(
         self,
