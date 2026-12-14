@@ -289,7 +289,7 @@ def download_poster(
 
 
 def _release(table: Any, row_id: int) -> None:
-    """Drop a row's manual-pick lock and poster record so later runs match it again."""
+    """Drop a row's manual-pick lock and poster record so a run can match it again."""
     table.set_user_confirmed(row_id, False)
     table.set_match_provenance(row_id, None, None)
 
@@ -432,8 +432,8 @@ async def delete_poster(
                 _unmatch_users(db, file_path, counts)
             except Exception as unmatched_err:
                 logger.warning(
-                    f"Poster {poster_id} deleted, but items using it may stay matched "
-                    f"until the next run: {unmatched_err}"
+                    f"Poster {poster_id} deleted, but unmatching the items that "
+                    f"used it failed: {unmatched_err}"
                 )
 
         return ok(

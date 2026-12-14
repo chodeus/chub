@@ -561,6 +561,44 @@ def test_delete_poster_route_frees_a_hand_picked_match(db, kind):
     )
 
 
+def test_delete_poster_route_leaves_rows_alone_for_a_poster_with_no_path(db):
+    """Unmatched rows store original_file "": a pathless poster must not reach them."""
+    mid = _seed_media(db, "Dune")
+    db.media.update(
+        asset_type="movie",
+        title="Dune",
+        year=2021,
+        instance_name="radarr",
+        matched_value=0,
+        original_file="",
+        match_reason="No movie poster with this title or id",
+        id=mid,
+    )
+    db.poster.upsert(
+        {
+            "title": "Blank",
+            "normalized_title": "blank",
+            "year": 2021,
+            "tmdb_id": None,
+            "tvdb_id": None,
+            "imdb_id": None,
+            "season_number": None,
+            "folder": "/src",
+            "file": "",
+            "asset_type": "movie",
+        }
+    )
+    pid = db.poster.execute_query(
+        "SELECT id FROM poster_cache WHERE file=''", fetch_one=True
+    )["id"]
+
+    body = _client(db).delete(f"/api/posters/{pid}").json()
+
+    assert body["data"]["media_unmatched"] == 0
+    row = db.media.get_by_id(mid)
+    assert row["match_reason"] == "No movie poster with this title or id"
+
+
 def test_delete_poster_route_unmatches_a_collection_using_it(db):
     poster = _seed_poster(
         db, "Marvel", file="/src/Marvel Collection.jpg", asset_type="collection"
