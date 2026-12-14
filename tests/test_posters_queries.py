@@ -483,11 +483,28 @@ def test_delete_poster_route_unmatches_the_media_it_was_applied_to(db):
     """Deleting the poster row clears the media rows pointing at that file."""
     poster = _seed_poster(db, "Dune", file="Dune (2021).jpg", folder="/src")
     mid = _seed_media(db, "Dune", original_file="/src/Dune (2021).jpg")
+    db.media.update(
+        asset_type="movie",
+        title="Dune",
+        year=2021,
+        instance_name="radarr",
+        match_status="needs_review",
+        match_confidence=0.55,
+        match_reason="Titles match under loose string comparison",
+        conflict_ids='[{"title": "Dune"}]',
+        id=mid,
+    )
 
     body = _client(db).delete(f"/api/posters/{poster}").json()
     assert body["data"]["media_unmatched"] == 1
     row = db.media.get_by_id(mid)
-    assert row["matched"] == 0 and row["original_file"] == ""
+    assert (row["matched"], row["original_file"]) == (0, "")
+    assert (
+        row["match_status"],
+        row["match_confidence"],
+        row["match_reason"],
+        row["conflict_ids"],
+    ) == ("unmatched", 0.0, "A poster named Dune (2021).jpg was deleted", "[]")
 
 
 def test_delete_poster_route_leaves_lookalike_filenames_matched(db):
