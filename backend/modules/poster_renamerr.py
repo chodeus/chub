@@ -185,25 +185,7 @@ def build_asset_record(
     search_only: int = 0,
     music_root: Optional[str] = None,
 ) -> dict:
-    """Parse one image file into a poster_cache record.
-
-    Shared by poster_renamerr's scan and asset_renamerr's scan. Detects an
-    additional-asset-type suffix (logo/squareart/background/banner) via
-    ``asset_type_regex`` and stamps ``image_type`` accordingly; an untagged
-    file is an episode card, its kind folder's type (logos/, cards/) or a
-    poster. For asset files the suffix is stripped BEFORE the
-    title/normalized_title are computed so the asset's match key equals the same
-    media's poster key (e.g. "Movie (2023) - Logo.png" keys on "movie", exactly
-    like "Movie (2023).png"). The poster path (no suffix) is byte-identical to
-    the original inline logic — do not let it drift. ``asset_type``
-    (movie/show/collection) is NOT set here; it is classified across the full
-    record set by the caller (it needs cross-record show_keys).
-
-    When ``music_root`` is set (the file lives under a configured music source
-    dir) or the file/folder carries an ``{mbid-<uuid>}`` tag, the record is
-    built as MUSIC (artist poster / album cover) via _build_music_asset_record
-    and stamped with ``music_kind`` so the caller classifies it as artist/album.
-    """
+    """One image file as a poster_cache record; the caller classifies ``asset_type``."""
     folder = os.path.basename(root)
     filename, ext = os.path.splitext(fname)
 
@@ -1714,25 +1696,7 @@ class PosterRenamerr(ChubModule):
         search_only: int = 0,
         music: bool = False,
     ):
-        """Walk source_dir and parse each image into a cache record.
-
-        `priority` is stamped on every returned record and used by the
-        match-phase queries to enforce bottom-wins source_dir ordering.
-        See CONTRACT block in backend/util/database/poster_cache.py.
-        Defaults to 0 for callers that don't care about priority (e.g.
-        ad-hoc tests, single-folder refresh paths that don't know their
-        position in source_dirs).
-
-        Each record carries an `image_type`: "poster", "card" (an episode
-        card, always skipped) or logo/squareart/background/banner from a
-        suffix, a kind folder or a Kometa stem. When `include_assets` is False
-        (the default), asset files are skipped entirely so a poster_renamerr
-        run by a user who hasn't enabled Asset Renamerr stores ZERO asset
-        rows — no poster_cache bloat and no chance of an asset file being
-        mis-handled as a poster. When True (the
-        feature is on) the one walk feeds both poster matching and the asset
-        pipeline. See build_asset_record().
-        """
+        """Parse source_dir's images: no cards, and assets only with include_assets."""
         style_map = self._build_gdrive_style_map()
         asset_records = []
         for root, dirs, files in os.walk(source_dir):
