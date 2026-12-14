@@ -288,6 +288,12 @@ def download_poster(
         )
 
 
+def _release(table: Any, row_id: int) -> None:
+    """Drop a row's manual-pick lock and poster record so later runs match it again."""
+    table.set_user_confirmed(row_id, False)
+    table.set_match_provenance(row_id, None, None)
+
+
 def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
     """Unmatch the media and collection rows whose poster is ``file``, counting each."""
     status, confidence = classify_match(False, "")
@@ -310,6 +316,7 @@ def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
             id=item["id"],
             **unmatched,
         )
+        _release(db.media, item["id"])
         counts["media_unmatched"] += 1
     for row in db.collection.find_by_original_file(file):
         db.collection.update(
@@ -320,6 +327,7 @@ def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
             id=row["id"],
             **unmatched,
         )
+        _release(db.collection, row["id"])
         counts["collections_unmatched"] += 1
 
 

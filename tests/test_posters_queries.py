@@ -534,6 +534,33 @@ def test_delete_poster_route_unmatches_users_of_a_poster_with_no_normalized_titl
     assert db.media.get_by_id(mid)["matched"] == 0
 
 
+@pytest.mark.parametrize("kind", ["media", "collection"])
+def test_delete_poster_route_frees_a_hand_picked_match(db, kind):
+    """Once its hand-picked poster is gone, a run may match the row again."""
+    poster = _seed_poster(db, "Marvel", file="/src/Marvel.jpg")
+    if kind == "media":
+        table, rid = db.media, _seed_media(db, "Marvel")
+    else:
+        db.collection.upsert({"title": "Marvel", "library_name": "Movies"}, "plex1")
+        table = db.collection
+        rid = table.get_by_title_and_instance("Marvel", "plex1", "Movies")["id"]
+    client = _client(db)
+    applied = client.post(
+        f"/api/posters/match/{rid}/apply?poster_id={poster}&kind={kind}"
+    )
+    assert applied.status_code == 200, applied.text
+    assert table.get_by_id(rid)["user_confirmed"] == 1
+
+    client.delete(f"/api/posters/{poster}")
+
+    row = table.get_by_id(rid)
+    assert (row["user_confirmed"], row["matched_poster_file"], row["matched_at"]) == (
+        0,
+        None,
+        None,
+    )
+
+
 def test_delete_poster_route_unmatches_a_collection_using_it(db):
     poster = _seed_poster(
         db, "Marvel", file="/src/Marvel Collection.jpg", asset_type="collection"
