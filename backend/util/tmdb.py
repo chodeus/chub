@@ -305,8 +305,8 @@ class TMDBClient:
     def _search_collection(self, title: str) -> Any:
         """GET /3/search/collection, first page, for title or "<title> Collection".
 
-        Returns the one id that fits, _TMDB_NOT_FOUND (none or several), or None
-        (transient).
+        Returns:
+            The one fitting id, _TMDB_NOT_FOUND (none or several), or None (transient).
         """
         resp = self._request_with_retry(
             f"{self.BASE}/search/collection",
