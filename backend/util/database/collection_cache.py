@@ -157,6 +157,18 @@ class CollectionCache(DatabaseBase):
         )
         return [r["library_name"] for r in (rows or []) if r["library_name"]]
 
+    def find_by_original_file(self, file: str) -> list:
+        """Identity fields of the rows whose poster is ``file``, the path stored."""
+        return (
+            self.execute_query(
+                "SELECT id, title, year, library_name, instance_name "
+                "FROM collections_cache WHERE original_file = ?",
+                (file,),
+                fetch_all=True,
+            )
+            or []
+        )
+
     def get_by_id(self, id: int) -> Optional[dict]:
         """Return a single collection row by its unique integer ID."""
         return self.execute_query(
