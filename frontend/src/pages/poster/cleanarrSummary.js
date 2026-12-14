@@ -13,7 +13,7 @@ const passText = (verb, pass, one, many) =>
 const skipText = (pass, check) =>
     pass?.skipped ? `Skipped the ${check} check (see the log).` : '';
 
-/** What a finished cleanup did, from the run counts its job kept; '' when it did nothing. */
+/** What a finished cleanup did and skipped, from the run counts its job kept; '' when neither. */
 export const cleanupSummary = result => {
     const { bloat, stale, orphan } = result;
     const skipped = bloat?.ignored_non_overlay;
