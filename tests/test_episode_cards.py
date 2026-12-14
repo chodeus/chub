@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -27,6 +28,7 @@ FOLDER = "The Agency (2024) {tmdb-219971}"
         ("cards", f"{SHOW} - S02E10.jpg", "card"),
         ("Solen", f"{SHOW} - S02E10.jpg", "card"),
         ("Solen", f"{SHOW}_s1e2.jpg", "card"),
+        ("Solen", f"{SHOW} S01E01.jpg", "card"),
         ("cards", f"{SHOW} - Season 1.jpg", "card"),
         ("logos", "Lionsgate Collection.png", "logo"),
         ("backgrounds", "Studio Ghibli Collection.jpg", "background"),
@@ -137,11 +139,11 @@ def _apply_through(tmp_path, monkeypatch, cfg, poster_apply, asset_apply):
             return "show"
 
         def upload_poster(self, **kw):
-            uploads.append(("poster", open(kw["poster_path"], "rb").read()))
+            uploads.append(("poster", Path(kw["poster_path"]).read_bytes()))
             return True
 
         def upload_logo(self, library_name, item_title, *, filepath=None, **kw):
-            uploads.append(("logo", open(filepath, "rb").read()))
+            uploads.append(("logo", Path(filepath).read_bytes()))
             return True
 
         def remove_label(self, *a, **k):
