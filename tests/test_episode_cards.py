@@ -120,6 +120,92 @@ def _cached_kinds(tmp_path):
     return sorted(r["image_type"] for r in rows)
 
 
+def _apply_through(tmp_path, monkeypatch, cfg, poster_apply, asset_apply):
+    """Each module's apply method as given; Plex stubbed at its client. Returns uploads."""
+    from backend.util.config import InstanceDetail, PlexScope
+
+    uploads = []
+
+    class FakePlex:
+        def __init__(self, *a, **k):
+            pass
+
+        def is_connected(self):
+            return True
+
+        def section_type(self, library_name):
+            return "show"
+
+        def upload_poster(self, **kw):
+            uploads.append(("poster", open(kw["poster_path"], "rb").read()))
+            return True
+
+        def upload_logo(self, library_name, item_title, *, filepath=None, **kw):
+            uploads.append(("logo", open(filepath, "rb").read()))
+            return True
+
+        def remove_label(self, *a, **k):
+            return True
+
+    cfg.instances.plex["plex1"] = InstanceDetail(url="http://plex:32400", api="x")
+    scope = [PlexScope(instance="plex1", library_names=["TV"], add_posters=True)]
+    cfg.poster_renamerr.apply_method = poster_apply
+    cfg.poster_renamerr.plex_scope = scope
+    cfg.asset_renamerr.apply_method = asset_apply
+    cfg.asset_renamerr.plex_scope = scope
+    monkeypatch.setattr("backend.util.upload_posters.load_config", lambda: cfg)
+    for module in ("backend.util.upload_posters", "backend.modules.asset_renamerr"):
+        monkeypatch.setattr(f"{module}.PlexClient", FakePlex)
+    monkeypatch.setattr(
+        "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *a, **k: None
+    )
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.plex.upsert(
+            {
+                "plex_id": "101",
+                "instance_name": "plex1",
+                "library_name": "TV",
+                "asset_type": "show",
+                "title": "The Agency",
+                "normalized_title": "theagency",
+                "year": 2024,
+                "season_number": None,
+                "guids": {"tvdb": "430769", "tmdb": "219971", "imdb": "tt26656917"},
+                "labels": [],
+            }
+        )
+    return uploads
+
+
+@pytest.mark.parametrize("asset_apply", ["kometa", "plex"])
+@pytest.mark.parametrize("poster_apply", ["kometa", "plex"])
+def test_each_apply_path_gets_the_poster_and_the_logo_never_a_card(
+    tmp_path, monkeypatch, poster_apply, asset_apply
+):
+    m, staged, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {
+            "CL2K": {f"{SHOW}.jpg": b"poster"},
+            "Artwork": {
+                f"cards/{SHOW} - S02E10.jpg": b"card",
+                f"{SHOW} - S01E01.jpg": b"card",
+                f"logos/{SHOW}.png": b"logo",
+            },
+        },
+    )
+    applied = _apply_through(tmp_path, monkeypatch, cfg, poster_apply, asset_apply)
+
+    m.run()
+
+    if poster_apply == "kometa":
+        applied.append(("poster", staged.read_bytes()))
+    if asset_apply == "kometa":
+        logos = (tmp_path / "logos").rglob("*")
+        applied += [("logo", p.read_bytes()) for p in logos if p.is_file()]
+    assert sorted(applied) == [("logo", b"logo"), ("poster", b"poster")]
+
+
 def test_a_drive_on_top_with_only_cards_leaves_the_real_poster(tmp_path, monkeypatch):
     m, staged, _cfg = _show_run(
         tmp_path,
@@ -140,12 +226,17 @@ def test_a_drive_on_top_with_only_cards_leaves_the_real_poster(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize(
-    "borders, action",
-    [(False, "copy"), (True, "copy"), (False, "move")],
-    ids=["borders-off", "borders-on", "move"],
+    "borders, action, apply",
+    [
+        (False, "copy", "kometa"),
+        (True, "copy", "kometa"),
+        (False, "move", "kometa"),
+        (False, "copy", "plex"),
+    ],
+    ids=["borders-off", "borders-on", "move", "plex"],
 )
 def test_a_card_the_old_parser_placed_gives_way_to_the_real_poster(
-    tmp_path, monkeypatch, borders, action
+    tmp_path, monkeypatch, borders, action, apply
 ):
     m, staged, cfg = _show_run(
         tmp_path,
@@ -158,15 +249,23 @@ def test_a_card_the_old_parser_placed_gives_way_to_the_real_poster(
     cfg.poster_renamerr.run_border_replacerr = borders
     cfg.poster_renamerr.action_type = action
     cfg.border_replacerr.border_workers = 1
+    uploads = _apply_through(tmp_path, monkeypatch, cfg, apply, "kometa")
+    shown = staged if apply == "kometa" else tmp_path / "uploaded.jpg"
+
+    def _show():
+        if uploads:
+            shown.write_bytes(uploads[-1][1])
+        return _centre(shown)
+
     with monkeypatch.context() as old_parser:
         old_parser.setattr(constants, "episode_card_regex", re.compile("(?!)"))
         old_parser.setattr(constants, "KIND_FOLDERS", {})
         m.run()
-    assert _centre(staged) == "green"
+    assert _show() == "green"
 
     m.run()
 
-    assert _centre(staged) == "red"
+    assert _show() == "red"
 
 
 def _renames(tmp_path):
@@ -214,9 +313,7 @@ def test_a_poster_staged_before_the_upgrade_is_compared_once(tmp_path, monkeypat
     assert staged.read_bytes() == b"new"
 
 
-def test_with_borders_an_upgraded_poster_is_not_listed_again(
-    tmp_path, monkeypatch
-):
+def test_with_borders_an_upgraded_poster_is_not_listed_again(tmp_path, monkeypatch):
     m, staged, cfg = _show_run(
         tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": _solid_jpeg((255, 0, 0))}}
     )
