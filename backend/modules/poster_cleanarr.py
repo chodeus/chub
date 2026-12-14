@@ -1800,22 +1800,23 @@ class PosterCleanarr(ChubModule):
         """Detect + act on stale-duplicate asset folders. Mirrors
         _run_orphan_pass's guards: invalid mode / empty asset_dirs / no
         instances all abort to a no-op."""
+        skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
         if mode not in VALID_STALE_MODES:
             logger.error(
                 f"Invalid stale_duplicates_mode '{mode}'. "
                 f"Must be one of: {', '.join(sorted(VALID_STALE_MODES))}"
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
 
         if not asset_dirs:
             logger.warning(
                 "Stale-duplicate cleanup enabled but asset_dirs is empty; skipping."
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
 
         valid_dirs = self._authorized_asset_dirs(asset_dirs, logger)
         if not valid_dirs:
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
 
         if not instances:
             logger.error(
@@ -1829,7 +1830,7 @@ class PosterCleanarr(ChubModule):
                 "No canonical folders for the configured instances — check that "
                 "the orphan instances name your Radarr/Sonarr instances."
             )
-            return {"count": 0, "total_size": 0, "mode": mode}
+            return skipped
         dupes = self._scan_stale_duplicates(valid_dirs, canonical)
         total = sum(d["size"] for d in dupes)
         logger.info(
@@ -2101,12 +2102,14 @@ class PosterCleanarr(ChubModule):
                 "size": orphan_stats.get("total_size", 0),
                 "size_human": format_bytes(orphan_stats.get("total_size", 0)),
                 "mode": orphan_stats.get("mode", ""),
+                "skipped": bool(orphan_stats.get("skipped")),
             },
             "stale": {
                 "count": stale_stats.get("count", 0),
                 "size": stale_stats.get("total_size", 0),
                 "size_human": format_bytes(stale_stats.get("total_size", 0)),
                 "mode": stale_stats.get("mode", ""),
+                "skipped": bool(stale_stats.get("skipped")),
             },
             "empty_dirs": empty_dirs,
             "elapsed": round(elapsed, 1),

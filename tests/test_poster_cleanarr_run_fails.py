@@ -672,3 +672,32 @@ def test_a_run_returns_the_counts_it_reports(tmp_path, monkeypatch):
     assert output["bloat"]["ignored_non_overlay"] == 1
     assert not (movies / "overlay").exists()
     assert (movies / "upload").exists()
+
+
+def test_a_run_says_which_asked_for_check_it_skipped(tmp_path, monkeypatch):
+    """Both checks are on but the asset dirs are empty, so neither can run."""
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    _bloat(m, monkeypatch, set(), [])
+    log = StubLogger()
+    monkeypatch.setattr(
+        m,
+        "_run_asset_passes",
+        lambda: (
+            m._orphan_pass_skip("remove", [], log),
+            m._run_stale_pass(None, ["sonarr"], [], "remove", log),
+        ),
+    )
+
+    output = m.run()
+
+    assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (True, True)
+    assert output["bloat"]["count"] == 0
+
+
+def test_a_run_with_the_checks_off_skipped_none(tmp_path, monkeypatch):
+    m, _ = _module(tmp_path, monkeypatch, "remove")
+    _bloat(m, monkeypatch, set(), [])
+
+    output = m.run()
+
+    assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (False, False)

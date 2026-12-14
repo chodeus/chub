@@ -30,6 +30,16 @@ describe('cleanupSummary', () => {
             'Restored 3 bloat images (1.0 MB).',
         ],
         [
+            'a run whose stale and orphan checks could not run',
+            {
+                mode: 'remove',
+                bloat: pass(0, '0.0 B'),
+                stale: { ...pass(0, '0.0 B', 'remove'), skipped: true },
+                orphan: { ...pass(0, '0.0 B', 'remove'), skipped: true },
+            },
+            'Skipped the stale-duplicate check (see the log). Skipped the orphan check (see the log).',
+        ],
+        [
             'a run that acted on nothing',
             { mode: 'remove', bloat: pass(0, '0.0 B'), stale: pass(0, ''), orphan: pass(0, '') },
             '',
