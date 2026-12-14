@@ -47,7 +47,7 @@ export default {
         // Shown whenever the row has ANY of tmdb/tvdb/imdb, so a TVDB-only Sonarr show
         // still gets the link. The optional `asset` arg picks the maker tab to open.
         'unmatchedAssets.rowAction': (item, asset) => {
-            // A collection's TMDB id is tmdb_collection_id; tmdb_id is a movie's
+            // A collection's TMDB id is tmdb_collection_id; tmdb_id names a movie or show
             const tmdbId = item._type === 'collection' ? item.tmdb_collection_id : item.tmdb_id;
             if (!(tmdbId || item.tvdb_id || item.imdb_id)) return null;
             const ASSET_TAB = { background: 'background', logo: 'logo', squareart: 'square' };

@@ -330,6 +330,8 @@ class SchemaManager:
                 ColumnDefinition("imdb_id", "TEXT"),
                 ColumnDefinition("folder", "TEXT"),
                 ColumnDefinition("library_name", "TEXT"),
+                # The Plex section type (movie, show, artist), set by each sync
+                ColumnDefinition("library_type", "TEXT"),
                 ColumnDefinition("instance_name", "TEXT"),
                 ColumnDefinition("matched", "INTEGER", default=0),
                 ColumnDefinition("original_file", "TEXT"),

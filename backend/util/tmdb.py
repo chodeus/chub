@@ -25,6 +25,7 @@ from backend.util.config import TMDBConfig
 from backend.util.database import ChubDB
 from backend.util.helper import json_list
 from backend.util.normalization import normalize_titles
+from backend.util.rename_checks import fold
 
 
 # Sentinel returned by _fetch_details for a genuine HTTP 404 (TMDB truly has
@@ -685,26 +686,24 @@ def backfill_missing_tmdb_ids(
 
 
 def collection_key(title: Any) -> str:
-    """A collection title as its tmdb_id_cache key: trimmed and case folded."""
-    return str(title or "").strip().casefold()
+    """A collection title as its tmdb_id_cache key: trimmed, NFC and case folded."""
+    return fold(str(title or "").strip())
 
 
 def link_unmatched_collections(db: ChubDB, cfg: TMDBConfig, logger) -> None:
     """Look up each unmatched movie collection on TMDB; drop every other cached name."""
-    titles = {
-        collection_key(r["title"]): r["title"]
-        for r in db.collection.unmatched_in_movie_libraries()
-    }
+    rows = db.collection.unmatched_in_movie_libraries()
+    titles = {collection_key(r["title"]): r["title"] for r in rows}
     # Before the key check, so a removed key still clears names no longer unmatched
     db.tmdb_id_cache.keep_only(COLLECTION_SOURCE, COLLECTION_TYPE, set(titles))
     if not cfg.apikey or not titles:
         return
     client = TMDBClient(cfg, db, logger)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        found = pool.map(client.find_collection_id, titles.values())
-        linked = sum(1 for tmdb_id in found if tmdb_id)
+        found = dict(zip(titles, pool.map(client.find_collection_id, titles.values())))
+    linked = sum(1 for r in rows if found[collection_key(r["title"])])
     logger.info(
-        f"TMDB collection found for {linked} of {len(titles)} unmatched collection(s)"
+        f"TMDB collection found for {linked} of {len(rows)} unmatched collection(s)"
     )
     if client.breaker_tripped:
         logger.warning(

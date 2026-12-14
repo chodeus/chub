@@ -59,8 +59,9 @@ class CollectionCache(DatabaseBase):
             """
             INSERT INTO collections_cache
                 (asset_type, title, normalized_title, alternate_titles, normalized_alternate_titles, year,
-                tmdb_id, tvdb_id, imdb_id, folder, library_name, instance_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tmdb_id, tvdb_id, imdb_id, folder, library_name, library_type,
+                instance_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(title, library_name, instance_name)
             DO UPDATE SET
                 year=excluded.year,
@@ -68,6 +69,7 @@ class CollectionCache(DatabaseBase):
                 alternate_titles=excluded.alternate_titles,
                 normalized_alternate_titles=excluded.normalized_alternate_titles,
                 folder=excluded.folder,
+                library_type=excluded.library_type,
                 -- Refresh ids too (a collection can be re-linked to a different
                 -- TMDb id); otherwise a stale id breaks id-based matching.
                 tmdb_id=excluded.tmdb_id,
@@ -86,6 +88,7 @@ class CollectionCache(DatabaseBase):
                 record.get("imdb_id"),
                 record.get("folder"),
                 record.get("library_name"),
+                record.get("library_type"),
                 record.get("instance_name"),
             ),
         )
@@ -224,8 +227,7 @@ class CollectionCache(DatabaseBase):
             self.execute_query(
                 "SELECT id, title FROM collections_cache"
                 " WHERE matched=0 AND (ignored IS NULL OR ignored=0)"
-                " AND (instance_name, library_name) IN (SELECT instance_name,"
-                " library_name FROM plex_media_cache WHERE asset_type='movie')",
+                " AND library_type='movie'",
                 fetch_all=True,
             )
             or []

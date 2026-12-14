@@ -3,11 +3,13 @@
 import types
 
 import pytest
+import requests
 
 from backend.modules.unmatched_assets import UnmatchedAssets
 from backend.util import tmdb
 from backend.util.config import TMDBConfig
 from backend.util.database import ChubDB
+from backend.util.plex import PlexClient
 from tests.conftest import StubLogger
 
 KEY = TMDBConfig(apikey="k")
@@ -54,33 +56,28 @@ def db(tmp_path):
     d.__exit__(None, None, None)
 
 
-def _library(db, library, asset_type):
-    db.plex.upsert(
-        {
-            "plex_id": f"{library}-1",
-            "instance_name": "plex",
-            "asset_type": asset_type,
-            "library_name": library,
-            "title": "Some item",
-            "normalized_title": "someitem",
-            "year": 2020,
-            "guids": "{}",
-            "labels": "[]",
-            "season_number": None,
-        }
+def _sync(db, library, kind, *titles):
+    """Cache a Plex library's collections: the real reader, then the real sync."""
+    client = object.__new__(PlexClient)
+    client.logger = StubLogger()
+    found = [types.SimpleNamespace(title=t, smart=False, minYear=None) for t in titles]
+    section = types.SimpleNamespace(
+        title=library, type=kind, search=lambda libtype: found
     )
+    rows = client.section_collections(section, library, include_smart=True)
+    db.collection.sync_collections_cache("plex", library, rows, StubLogger())
+    cached = db.collection.execute_query(
+        "SELECT id, title FROM collections_cache WHERE library_name=?",
+        (library,),
+        fetch_all=True,
+    )
+    return {r["title"]: r["id"] for r in cached}
 
 
-def _collection(db, title, library="Films", matched=0, ignored=0):
-    db.collection.upsert({"title": title, "library_name": library}, "plex")
-    where = "WHERE title=? AND library_name=?"
+def _matched(db, row_id):
     db.collection.execute_query(
-        f"UPDATE collections_cache SET matched=?, ignored=? {where}",
-        (matched, ignored, title, library),
+        "UPDATE collections_cache SET matched=1 WHERE id=?", (row_id,)
     )
-    return db.collection.execute_query(
-        f"SELECT id FROM collections_cache {where}", (title, library), fetch_one=True
-    )["id"]
 
 
 def _cached(db):
@@ -110,15 +107,21 @@ def _client(db):
 def test_pick_is_the_one_exact_name(db, http, title, results, expected):
     http.table[title] = _found(*results)
     assert _client(db).find_collection_id(title) == expected
-    assert _cached(db) == {title.casefold(): expected}
+    assert _cached(db) == {tmdb.collection_key(title): expected}
     assert _client(db).find_collection_id(title) == expected
     assert http.queries == [title]  # the second client read the cache
 
 
 @pytest.mark.parametrize(
     "answer",
-    [_Resp(503), None, _Resp(200, ["not", "a", "dict"])],
-    ids=["server-error", "unreachable", "bad-shape"],
+    [
+        _Resp(503),
+        None,
+        _Resp(200, ["not", "a", "dict"]),
+        _Resp(200, {"page": 1}),
+        "not-json",
+    ],
+    ids=["server-error", "unreachable", "bad-shape", "no-results-key", "not-json"],
 )
 def test_transient_failure_is_not_cached(db, http, monkeypatch, answer):
     if answer is None:
@@ -127,6 +130,10 @@ def test_transient_failure_is_not_cached(db, http, monkeypatch, answer):
             raise tmdb.requests.ConnectionError("down")
 
         monkeypatch.setattr(tmdb.requests.Session, "get", down)
+    elif answer == "not-json":  # a proxy's HTML page, as a real Response
+        page = requests.Response()
+        page.status_code, page._content = 200, b"<html>gateway</html>"
+        http.table["Alien"] = page
     else:
         http.table["Alien"] = answer
     assert _client(db).find_collection_id("Alien") is None
@@ -134,12 +141,10 @@ def test_transient_failure_is_not_cached(db, http, monkeypatch, answer):
 
 
 def test_run_looks_up_unmatched_movie_collections_only(db, http):
-    _library(db, "Films", "movie")
-    _library(db, "TV", "show")
-    alien = _collection(db, "Alien")
-    _collection(db, "Star Trek", library="TV")
-    _collection(db, "Matched One", matched=1)
-    _collection(db, "Hidden One", ignored=1)
+    films = _sync(db, "Films", "movie", "Alien", "Matched One", "Hidden One")
+    _sync(db, "TV", "show", "Star Trek")
+    _matched(db, films["Matched One"])
+    db.collection.set_ignored(films["Hidden One"], True)
     http.table["Alien"] = _found(("Alien Collection", 8091))
     log = StubLogger()
 
@@ -150,12 +155,47 @@ def test_run_looks_up_unmatched_movie_collections_only(db, http):
     assert log.messages["info"] == [
         "TMDB collection found for 1 of 1 unmatched collection(s)"
     ]
-    assert tmdb.collection_links(db, KEY) == {alien: 8091}
+    assert tmdb.collection_links(db, KEY) == {films["Alien"]: 8091}
+
+
+def test_rows_cached_before_the_library_type_get_it_at_the_next_sync(db, http):
+    db.collection.upsert({"title": "Alien", "library_name": "Films"}, "plex")
+    assert db.collection.unmatched_in_movie_libraries() == []
+
+    alien = _sync(db, "Films", "movie", "Alien")["Alien"]
+
+    assert db.collection.unmatched_in_movie_libraries() == [
+        {"id": alien, "title": "Alien"}
+    ]
+
+
+def test_one_title_in_two_libraries_is_one_lookup_and_two_links(db, http):
+    films = _sync(db, "Films", "movie", "Alien")
+    uhd = _sync(db, "4K Films", "movie", "ALIEN")
+    http.table["Alien"] = _found(("Alien Collection", 8091))
+    http.table["ALIEN"] = _found(("Alien Collection", 8091))
+    log = StubLogger()
+
+    tmdb.link_unmatched_collections(db, KEY, log)
+
+    assert len(http.queries) == 1
+    assert log.messages["info"] == [
+        "TMDB collection found for 2 of 2 unmatched collection(s)"
+    ]
+    assert tmdb.collection_links(db, KEY) == {
+        films["Alien"]: 8091,
+        uhd["ALIEN"]: 8091,
+    }
+
+
+def test_a_name_in_another_unicode_form_still_fits(db, http):
+    nfd = "Ame\u0301lie"
+    http.table[nfd] = _found(("Am\u00e9lie Collection", 777))
+    assert _client(db).find_collection_id(nfd) == 777
 
 
 def test_run_without_unmatched_collections_stays_quiet(db, http):
-    _library(db, "Films", "movie")
-    _collection(db, "Alien", matched=1)
+    _matched(db, _sync(db, "Films", "movie", "Alien")["Alien"])
     log = StubLogger()
 
     tmdb.link_unmatched_collections(db, KEY, log)
@@ -170,9 +210,12 @@ def test_tmdb_outage_stops_the_lookups_and_caches_nothing(db, monkeypatch):
 
     monkeypatch.setattr(tmdb.requests.Session, "get", down)
     monkeypatch.setattr(tmdb.TMDBClient, "BACKOFF_SECONDS", (0, 0))
-    _library(db, "Films", "movie")
-    for n in range(tmdb.TMDBClient.BREAKER_THRESHOLD):
-        _collection(db, f"Saga {n}")
+    _sync(
+        db,
+        "Films",
+        "movie",
+        *(f"Saga {n}" for n in range(tmdb.TMDBClient.BREAKER_THRESHOLD)),
+    )
     log = StubLogger()
 
     tmdb.link_unmatched_collections(db, KEY, log)
@@ -185,8 +228,7 @@ def test_tmdb_outage_stops_the_lookups_and_caches_nothing(db, monkeypatch):
 
 
 def test_run_drops_names_no_longer_unmatched_and_keeps_other_lookups(db, http):
-    _library(db, "Films", "movie")
-    _collection(db, "Alien")
+    _sync(db, "Films", "movie", "Alien")
     db.tmdb_id_cache.put("renamed away", tmdb.COLLECTION_SOURCE, "collection", 5)
     db.tmdb_id_cache.put("alien", tmdb.COLLECTION_SOURCE, "collection", 8091)
     db.tmdb_id_cache.put("tt0078748", "imdb_id", "movie", 348)
@@ -198,9 +240,19 @@ def test_run_drops_names_no_longer_unmatched_and_keeps_other_lookups(db, http):
     assert db.tmdb_id_cache.get("tt0078748", "imdb_id", "movie", 60) == (True, 348)
 
 
+def test_without_a_key_an_unmatched_link_stays_and_nothing_is_asked(db, http):
+    _sync(db, "Films", "movie", "Alien")
+    db.tmdb_id_cache.put("alien", tmdb.COLLECTION_SOURCE, "collection", 8091)
+    log = StubLogger()
+
+    tmdb.link_unmatched_collections(db, TMDBConfig(), log)
+
+    assert (http.queries, log.messages["info"]) == ([], [])
+    assert _cached(db) == {"alien": 8091}
+
+
 def test_matched_collection_leaves_the_cache_without_a_key(db, http):
-    _library(db, "Films", "movie")
-    _collection(db, "Alien", matched=1)
+    _matched(db, _sync(db, "Films", "movie", "Alien")["Alien"])
     db.tmdb_id_cache.put("alien", tmdb.COLLECTION_SOURCE, "collection", 8091)
 
     tmdb.link_unmatched_collections(db, TMDBConfig(), StubLogger())
@@ -210,8 +262,7 @@ def test_matched_collection_leaves_the_cache_without_a_key(db, http):
 
 
 def test_expired_link_is_looked_up_again_and_hidden_until_then(db, http):
-    _library(db, "Films", "movie")
-    alien = _collection(db, "Alien")
+    alien = _sync(db, "Films", "movie", "Alien")["Alien"]
     db.tmdb_id_cache.put("alien", tmdb.COLLECTION_SOURCE, "collection", 1)
     db.tmdb_id_cache.execute_query(
         "UPDATE tmdb_id_cache SET cached_at='2020-01-01 00:00:00'"
@@ -225,10 +276,8 @@ def test_expired_link_is_looked_up_again_and_hidden_until_then(db, http):
 
 
 def test_page_rows_carry_the_link_apart_from_tmdb_id(db):
-    _library(db, "Films", "movie")
-    _library(db, "TV", "show")
-    alien = _collection(db, "Alien")
-    trek = _collection(db, "Alien", library="TV")  # same name, TV library
+    alien = _sync(db, "Films", "movie", "Alien")["Alien"]
+    trek = _sync(db, "TV", "show", "Alien")["Alien"]  # same name, TV library
     db.tmdb_id_cache.put("alien", tmdb.COLLECTION_SOURCE, "collection", 8091)
     page = UnmatchedAssets.__new__(UnmatchedAssets)
     page.full_config = types.SimpleNamespace(tmdb=KEY)
@@ -254,8 +303,7 @@ def _renamerr(monkeypatch, cfg):
 
 
 def test_run_step_links_collections(db, http, monkeypatch):
-    _library(db, "Films", "movie")
-    _collection(db, "Alien")
+    _sync(db, "Films", "movie", "Alien")
     http.table["Alien"] = _found(("Alien Collection", 8091))
     run = _renamerr(monkeypatch, KEY)
 
