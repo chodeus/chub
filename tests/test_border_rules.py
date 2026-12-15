@@ -451,16 +451,22 @@ def _plex_down(*a, **k):
     raise AssertionError("asked Plex")
 
 
-@pytest.mark.parametrize("posters", [POSTERS, [{"asset_type": "collection", "title": "Mann"}]], ids=["empty-manifest", "collections-only"])
-def test_a_run_with_no_film_or_series_to_border_never_asks_plex(tmp_path, monkeypatch, posters):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME], posters=posters)
+def test_a_run_with_nothing_to_border_never_asks_plex(tmp_path, monkeypatch):
+    br, _, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _plex_down)
 
-    if posters is POSTERS:
-        assert br.run(manifest={"media_cache": [], "collections_cache": []}) is None
-    else:
-        br.run(process_all=True)
-        assert _shades(dests) == ["red"]
+    counts = br.run(manifest={"media_cache": [], "collections_cache": []})
+
+    assert counts is None
+
+
+def test_collection_posters_alone_never_ask_plex(tmp_path, monkeypatch):
+    posters = [{"asset_type": "collection", "title": "Mann"}]
+    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME], posters=posters)
+    monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _plex_down)
+    br.run(process_all=True)
+
+    assert _shades(dests) == ["red"]
 
 
 @pytest.mark.parametrize(
