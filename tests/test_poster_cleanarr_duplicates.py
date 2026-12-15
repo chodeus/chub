@@ -810,7 +810,6 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
     live.instances.plex["plex"] = InstanceDetail(url="http://plex:32400", api="token")
     monkeypatch.setattr("backend.util.config.load_config", lambda: live)
     m.config = SimpleNamespace(
-        local_db=True,
         orphan_assets_enabled=True,
         orphan_assets_mode="report",
         stale_duplicates_enabled=True,

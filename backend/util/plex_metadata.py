@@ -39,10 +39,13 @@ Public surface:
 
 from __future__ import annotations
 
+import contextlib
 import os
+import re
 import shutil
 import sqlite3
 import stat
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -52,6 +55,24 @@ from urllib.parse import urlparse
 from backend.util.paths import get_config_dir
 
 PLEX_DB_NAME = "com.plexapp.plugins.library.db"
+# The mount table filesystem_of reads; tests point it at their own.
+MOUNTINFO = "/proc/self/mountinfo"
+# Disks whose locks and shared memory every process on the host sees, as a live SQLite read needs.
+LOCAL_FILESYSTEMS = frozenset(
+    {
+        "bcachefs",
+        "btrfs",
+        "ext2",
+        "ext3",
+        "ext4",
+        "f2fs",
+        "jfs",
+        "reiserfs",
+        "xfs",
+        "zfs",
+    }
+)
+_MOUNT_ESCAPE = re.compile(r"\\([0-7]{3})")
 
 # metadata_items columns that reference an *in-use* (currently-applied) image.
 # Canonical list shared by every "what artwork is Plex actively using" scan so
@@ -117,21 +138,82 @@ def walk_metadata(metadata_dir: str) -> Iterator[Tuple[str, List[str], List[str]
         yield root, dirs, files
 
 
+def plex_db_file(plex_path: str) -> str:
+    """Plex's library database inside its data folder."""
+    return os.path.join(plex_path, "Plug-in Support", "Databases", PLEX_DB_NAME)
+
+
+def filesystem_of(path: str) -> Optional[str]:
+    """The filesystem type of the deepest mount holding ``path``; None when unknown."""
+    real = os.path.realpath(path)
+    found: Optional[str] = None
+    deepest = ""
+    try:
+        with open(MOUNTINFO, encoding="utf-8", errors="replace") as table:
+            for line in table:
+                head, sep, tail = line.partition(" - ")
+                fields, kind = head.split(), tail.split()
+                if not sep or len(fields) < 5 or not kind:
+                    continue
+                point = _MOUNT_ESCAPE.sub(lambda m: chr(int(m.group(1), 8)), fields[4])
+                # >=: a later mount on the same point hides the earlier one
+                if _holds(point, real) and len(point) >= len(deepest):
+                    found, deepest = kind[0], point
+    except OSError:
+        return None
+    return found
+
+
+def _holds(point: str, path: str) -> bool:
+    """Whether the mount point ``point`` holds ``path``."""
+    return point == "/" or path == point or path.startswith(f"{point}/")
+
+
+def _live_uri(db: str) -> str:
+    """A read-only SQLite URI for a database another process may be writing."""
+    # No -wal: Plex had it closed, and a plain read-only open would leave -wal/-shm beside it
+    flags = "mode=ro" if os.path.exists(f"{db}-wal") else "mode=ro&immutable=1"
+    return f"{Path(db).absolute().as_uri()}?{flags}"
+
+
+def snapshot_db(src: str, dest: str) -> None:
+    """Copy the SQLite database ``src`` to ``dest`` whole, even while another process writes it."""
+    folder = os.path.dirname(dest) or "."
+    os.makedirs(folder, exist_ok=True)
+    fd, part = tempfile.mkstemp(
+        prefix=f"{os.path.basename(dest)}.", suffix=".part", dir=folder
+    )
+    os.close(fd)
+    try:
+        with (
+            contextlib.closing(
+                sqlite3.connect(_live_uri(src), uri=True, timeout=30)
+            ) as source,
+            contextlib.closing(sqlite3.connect(part)) as copy,
+        ):
+            source.backup(copy)
+        for stale in (f"{dest}-wal", f"{dest}-shm"):  # an old -wal would replay onto it
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(stale)
+        os.replace(part, dest)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(part)
+
+
 def copy_plex_db(plex_path: str, dest: str) -> Optional[str]:
-    """
-    Copy Plex's live SQLite DB to `dest` for read-only querying.
-    Returns dest on success, None on failure. Safe when Plex is running —
-    SQLite's WAL mode allows concurrent reads, but we still copy to avoid
-    holding a lock for the duration of long queries.
-    """
-    src = os.path.join(plex_path, "Plug-in Support", "Databases", PLEX_DB_NAME)
-    if not os.path.exists(src):
+    """Copy Plex's database to ``dest`` for read-only querying; None when that fails."""
+    src = plex_db_file(plex_path)
+    if not os.path.isfile(src):
         return None
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copy2(src, dest)
+        if filesystem_of(src) in LOCAL_FILESYSTEMS:
+            snapshot_db(src, dest)
+        else:  # no shared locks off a local disk: a plain copy, which can miss Plex's last writes
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(src, dest)
         return dest
-    except Exception:
+    except (OSError, sqlite3.Error):
         return None
 
 
@@ -863,13 +945,13 @@ def get_cached_transcoder(plex_path: str) -> Optional[Dict[str, int]]:
 
 def variant_in_use(plex_path: str, filename: str) -> Optional[bool]:
     """Whether Plex's live DB references `filename` now; None when it can't be read."""
-    db = os.path.join(plex_path, "Plug-in Support", "Databases", PLEX_DB_NAME)
+    db = plex_db_file(plex_path)
     if not filename or not os.path.isfile(db):
         return None
     escaped = filename.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     try:
-        # mode=ro on the live file: copying an ~800 MB DB per delete is too slow
-        conn = sqlite3.connect(f"{Path(db).as_uri()}?mode=ro", uri=True, timeout=5)
+        # Read in place: copying an ~800 MB DB per delete is too slow
+        conn = sqlite3.connect(_live_uri(db), uri=True, timeout=5)
         try:
             cur = conn.cursor()
             _require_artwork_columns(cur)
