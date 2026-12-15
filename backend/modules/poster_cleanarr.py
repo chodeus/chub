@@ -260,7 +260,7 @@ class _PassLog:
 
     def left(self, what: str, left: int) -> bool:
         """One ERROR quoting the first error behind the ``left`` assets; True if any."""
-        # Refused paths log no error here: report_refusals gives them their line
+        # Tallied refusals log no error here: report_refusals gives them their line
         if self._first:
             self._logger.error(
                 f"{what} left {left} asset(s) in place, such as: "
