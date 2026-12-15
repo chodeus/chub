@@ -356,7 +356,7 @@ async def delete_kometa_orphan(
 ):
     """Delete one orphaned Kometa asset. Body: `{path: str}`; 409 unless it is still an orphan."""
     try:
-        from backend.modules.poster_cleanarr import delete_orphan_asset
+        from backend.modules.asset_passes import delete_orphan_asset
 
         body = await read_json_object(request)
         if body is BODY_TOO_LARGE:

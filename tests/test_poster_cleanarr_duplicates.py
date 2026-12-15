@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.asset_passes import ORPHAN_RESTORE_DIR_NAME
+from backend.modules.asset_passes import ORPHAN_RESTORE_DIR_NAME, AssetPasses
 from backend.modules.poster_cleanarr import PosterCleanarr
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.database import ChubDB
@@ -23,9 +23,8 @@ def _logger():
 
 
 def _make(*allowed_roots):
-    """Bare instance; `allowed_roots` seed the construction-time snapshot only."""
-    m = object.__new__(PosterCleanarr)
-    m.logger = _logger()
+    """Passes instance; `allowed_roots` seed a construction-time snapshot it must ignore."""
+    m = AssetPasses(_logger())
     m.full_config = ChubConfig()
     m.full_config.poster_renamerr.source_dirs = [str(r) for r in allowed_roots]
     return m
@@ -599,8 +598,7 @@ def test_run_stale_pass_skips_asset_dir_outside_allowed_roots(
 
 def test_run_stale_pass_fails_closed_when_config_unavailable(db, tmp_path, monkeypatch):
     """Without a loadable config nothing can be authorized, so nothing is removed."""
-    m = object.__new__(PosterCleanarr)  # shim entry point's shape: no full_config
-    m.logger = _logger()
+    m = AssetPasses(_logger())  # as run_orphan_assets_pass builds it: no full_config
 
     def _boom():
         raise ConfigError("corrupt config")
@@ -784,7 +782,7 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
             return False
 
     monkeypatch.setattr(
-        "backend.modules.poster_cleanarr.ChubDB", lambda *a, **k: _FakeDB()
+        "backend.modules.asset_passes.ChubDB", lambda *a, **k: _FakeDB()
     )
 
     def _sched_logger():
@@ -821,14 +819,14 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
     )
     calls = []
     monkeypatch.setattr(
-        m,
+        AssetPasses,
         "_run_orphan_pass",
-        lambda **k: calls.append("orphan") or {"count": 0, "total_size": 0},
+        lambda self, **k: calls.append("orphan") or {"count": 0, "total_size": 0},
     )
     monkeypatch.setattr(
-        m,
+        AssetPasses,
         "_run_stale_pass",
-        lambda **k: calls.append("stale") or {"count": 0, "total_size": 0},
+        lambda self, **k: calls.append("stale") or {"count": 0, "total_size": 0},
     )
     m.run()
     assert "orphan" in calls

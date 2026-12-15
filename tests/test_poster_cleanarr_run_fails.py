@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_cleanarr import (
     KOMETA_OVERLAY_EXIF_TAG,
     KOMETA_OVERLAY_EXIF_VALUE,
@@ -320,7 +321,7 @@ def test_a_run_that_crashes_after_moving_fails_once_and_names_why(
     _config_for(monkeypatch, plex)
     monkeypatch.setattr(PosterCleanarr, "_plex_db_path", lambda self: "p.db")
     monkeypatch.setattr(PosterCleanarr, "_query_in_use_images", lambda self, d: {"x"})
-    monkeypatch.setattr("backend.modules.poster_cleanarr.ChubDB", _LockedDB)
+    monkeypatch.setattr("backend.modules.asset_passes.ChubDB", _LockedDB)
     payload = {
         "module_name": "poster_cleanarr",
         "overrides": {"mode": "move", "orphan_assets_enabled": True},
@@ -679,8 +680,8 @@ def test_a_run_says_which_asked_for_check_it_skipped(tmp_path, monkeypatch):
         m,
         "_run_asset_passes",
         lambda: (
-            m._orphan_pass_skip("remove", [], log),
-            m._run_stale_pass(None, ["sonarr"], [], "remove", log),
+            AssetPasses._orphan_pass_skip("remove", [], log),
+            AssetPasses(log)._run_stale_pass(None, ["sonarr"], [], "remove", log),
         ),
     )
 

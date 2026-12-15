@@ -6,11 +6,15 @@ import re
 import stat
 import threading
 import time
-from functools import cached_property
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple
 
 from backend.util.config import ChubConfig
 from backend.util.confined_fs import ConfinedFS
+from backend.util.connector import (
+    plex_collections,
+    resolve_instance_names,
+    resync_media,
+)
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
     asset_type_regex,
@@ -240,23 +244,84 @@ class _PassLog:
 
 
 class AssetPasses:
-    """The stale and orphan passes; a base of PosterCleanarr, which supplies logger and is_cancelled."""
+    """The Kometa stale and orphan passes for one run, scan or delete."""
 
-    # Class level because shim callers build the module with object.__new__,
-    # skipping __init__.
-    _dirs_refused = False  # a refused or unlisted asset dir, or no live config
-    _unlisted_notes: Tuple[str, ...] = ()  # each unlisted-folder message, for the page
-    logger: Logger
+    def __init__(
+        self, logger: Logger, is_cancelled: Callable[[], bool] = lambda: False
+    ) -> None:
+        self.logger = logger
+        self.is_cancelled = is_cancelled
+        self._fs = ConfinedFS()  # confined file ops and their refusal tally
+        self.dirs_refused = False  # a refused or unlisted asset dir, or no live config
+        # Each unlisted-folder message, for the page
+        self._unlisted_notes: Tuple[str, ...] = ()
 
-    @cached_property
-    def _fs(self) -> ConfinedFS:
-        """Confined file ops and their refusal tally, built on first use (shims too)."""
-        return ConfinedFS()
+    def run(self, config: Any, mode: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Orphan and stale-duplicate passes, after refreshing the media they compare against."""
+        orphan_stats: Dict[str, Any] = {"count": 0, "total_size": 0}
+        stale_stats: Dict[str, Any] = {"count": 0, "total_size": 0}
+        orphans_on = getattr(config, "orphan_assets_enabled", False)
+        stale_on = getattr(config, "stale_duplicates_enabled", False)
+        # Restore, Clear and a run already cancelled skip both passes, whatever is set.
+        if (
+            mode in ("restore", "clear")
+            or self.is_cancelled()
+            or not (orphans_on or stale_on)
+        ):
+            return orphan_stats, stale_stats
+        # Selection from this run's config, so per-run overrides survive
+        scope = self._orphan_scope(config)
+        with ChubDB(logger=self.logger) as db:
+            scope, _ = _refresh_libraries(db, self.logger, scope, "the asset check")
+            if scope is None:  # why is logged where the refresh failed
+                return (
+                    {**orphan_stats, "incomplete": orphans_on},
+                    {**stale_stats, "incomplete": stale_on},
+                )
+            if orphans_on and not self.is_cancelled():
+                orphan_stats = self._orphan_pass_with_collections(db, scope, config)
+            if stale_on and not self.is_cancelled():
+                stale_stats = self._run_stale_pass(
+                    db=db,
+                    instances=scope["instances"],
+                    asset_dirs=scope["asset_dirs"],
+                    mode=getattr(config, "stale_duplicates_mode", "report"),
+                    logger=self.logger,
+                )
+        return orphan_stats, stale_stats
+
+    def _orphan_pass_with_collections(
+        self, db: ChubDB, scope: Dict[str, Any], config: Any
+    ) -> Dict[str, Any]:
+        """Orphan pass; with Include Collections, incomplete if Plex can't be read."""
+        mode = getattr(config, "orphan_assets_mode", "report")
+        # First, so a pass that cannot run is skipped, not failed by the Plex read
+        skip = self._orphan_pass_skip(mode, scope["asset_dirs"], self.logger)
+        if skip:
+            return skip
+        scope, _ = _with_collections(db, self.logger, scope, "the asset check")
+        if scope is None:
+            skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+            return {**skipped, "incomplete": True}
+        if self.is_cancelled():  # cancelled during the collections read
+            return {"count": 0, "total_size": 0}
+        return self._run_orphan_pass(db=db, mode=mode, logger=self.logger, **scope)
+
+    @staticmethod
+    def _orphan_scope(config: Any) -> Dict[str, Any]:
+        """Orphan-pass inputs from a cleanarr config: the job, UI scan and UI delete must agree."""
+        return {
+            "instances": list(getattr(config, "orphan_instances", []) or []),
+            "plex_instances": list(getattr(config, "instances", []) or []),
+            "asset_dirs": list(getattr(config, "asset_dirs", []) or []),
+            "include_collections": bool(getattr(config, "include_collections", True)),
+            "ignore_titles": list(getattr(config, "orphan_ignore_titles", []) or []),
+        }
 
     def _live_config(self, logger: Logger) -> Optional[ChubConfig]:
         """Config as it is on disk now, or None (logged) so callers fail closed."""
-        # Never self.full_config: that snapshot is taken at construction, so a
-        # root removed since would still authorize. Lazy import keeps it patchable.
+        # Never a config kept from construction: a root removed since would still
+        # authorize. Lazy import keeps it patchable.
         from backend.util.config import load_config
 
         try:
@@ -314,7 +379,7 @@ class AssetPasses:
         # acts later; an unloadable config returns [] so nothing is deleted.
         config = self._live_config(logger)
         if config is None:
-            self._dirs_refused = True
+            self.dirs_refused = True
             return []
 
         authorized: List[str] = []
@@ -328,7 +393,7 @@ class AssetPasses:
                     f"asset_dir resolves outside the allowed roots, "
                     f"refusing to clean it: {d}"
                 )
-                self._dirs_refused = True
+                self.dirs_refused = True
                 continue
             authorized.append(str(real))
         return authorized
@@ -336,7 +401,7 @@ class AssetPasses:
     def _report_unlisted(
         self, unlisted: List[OSError], scan: str, asset_dirs: List[str]
     ) -> None:
-        """Unlisted asset dirs: ERROR + _dirs_refused; folders inside them: WARNING."""
+        """Unlisted asset dirs: ERROR + dirs_refused; folders inside them: WARNING."""
         # A folder gone since it was found holds nothing left to check
         unread = [e for e in unlisted if not isinstance(e, FileNotFoundError)]
         roots = [e for e in unread if e.filename in asset_dirs]
@@ -344,7 +409,7 @@ class AssetPasses:
             text = _unlisted_text(scan, roots, "asset dir(s)")
             self.logger.error(text)
             self._unlisted_notes += (text,)
-            self._dirs_refused = True
+            self.dirs_refused = True
         inner = [e for e in unread if e.filename not in asset_dirs]
         # A locked recycle bin or lost+found inside one must not fail every run
         if inner:
@@ -889,3 +954,221 @@ class AssetPasses:
             "found": len(orphans),
             "incomplete": incomplete,
         }
+
+
+def run_orphan_assets_pass(
+    db: ChubDB,
+    instances: List[str],
+    asset_dirs: List[str],
+    mode: str,
+    logger: Logger,
+    include_collections: bool = True,
+    ignore_titles: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """The orphan pass on its own, as poster_renamerr runs it after a rename."""
+    cleanarr = AssetPasses(logger)
+    return cleanarr._run_orphan_pass(
+        db=db,
+        instances=instances,
+        asset_dirs=asset_dirs,
+        mode=mode,
+        include_collections=include_collections,
+        logger=logger,
+        ignore_titles=ignore_titles,
+    )
+
+
+def _refresh_orphan_scope(
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`scope` with instances resolved and re-synced, or (None, why not)."""
+    scope, why = _refresh_libraries(db, logger, scope, purpose)
+    if scope is None:
+        return None, why
+    return _with_collections(db, logger, scope, purpose)
+
+
+def _refresh_libraries(
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`scope` with its Library Instances resolved and re-synced, or (None, why not)."""
+    names, refusal = (
+        resolve_instance_names(db, logger, scope["instances"], purpose)
+        if scope["instances"]
+        else (
+            [],
+            f"No Library Instances are selected for {purpose}: pick your "
+            "Radarr/Sonarr instances under Library Instances in the Poster "
+            "Cleanarr settings.",
+        )
+    )
+    if refusal:
+        logger.error(refusal)
+        return None, refusal
+    if not resync_media(db, logger, names, purpose=purpose):
+        return None, (
+            f"Could not refresh {', '.join(names)} for {purpose}; check that each "
+            "instance is enabled and reachable."
+        )
+    return {**scope, "instances": names}, ""
+
+
+def _with_collections(
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`scope` plus its Plex instances' live collections when kept, or (None, why)."""
+    scope = dict(scope)
+    plex = scope.pop("plex_instances")
+    if not scope["include_collections"]:
+        return scope, ""
+    names, refusal = (
+        resolve_instance_names(db, logger, plex, purpose, read_live=True)
+        if plex
+        else (
+            [],
+            f"Include Collections is on, but no Plex instance is selected for "
+            f"{purpose}: pick one under Plex Instance(s) in the Poster Cleanarr "
+            "settings, or turn Include Collections off.",
+        )
+    )
+    if refusal:
+        logger.error(refusal)
+        return None, refusal
+    collections = plex_collections(db, logger, names, purpose)
+    if collections is None:
+        return None, (
+            f"Could not read the collections of {', '.join(names)} for {purpose}; "
+            "check that each instance is enabled and reachable."
+        )
+    instances = scope["instances"] + names
+    return {**scope, "instances": instances, "collections": collections}, ""
+
+
+def scan_kometa_assets(
+    db: ChubDB, logger: Logger, *, force: bool = False
+) -> Dict[str, Any]:
+    """Scan the Kometa asset dirs read-only; ``force`` skips the cached result."""
+    # Walks the asset dirs: call it on a worker thread (the kometa_assets_scan job), never the event loop
+    if not force:
+        cached = get_cached_kometa_assets()
+        if cached is not None:
+            return cached
+
+    from backend.util.config import load_config
+
+    started_generation = kometa_cache_generation()
+    scope = AssetPasses._orphan_scope(load_config().poster_cleanarr)
+    # The page keeps its old lists on a failed scan; an empty one would read as "all cleaned up"
+    scope, why = _refresh_libraries(db, logger, scope, "the Kometa scan")
+    if scope is None:
+        raise RuntimeError(why)
+    instances = scope["instances"]
+    asset_dirs = scope["asset_dirs"]
+    ca = AssetPasses(logger)
+
+    canonical = ca._build_canonical_folder_map(db, instances)
+    stale_raw = ca._scan_stale_duplicates(asset_dirs, canonical)
+    match = _stale_plex_match_map(db, [d["id"] for d in stale_raw])
+    stale = [
+        {
+            "rating_key": (match.get(d["id"]) or {}).get("rating_key"),
+            "plex_title": (match.get(d["id"]) or {}).get("title", ""),
+            "plex_year": (match.get(d["id"]) or {}).get("year"),
+            "name": d["name"],
+            "canonical": d["canonical"],
+            "canonical_folder": d["canonical_folder"],
+            "canonical_present": d["canonical_present"],
+            "size": d["size"],
+            "folder": d["folder"],
+            "asset_dir": d["asset_dir"],
+            # d["id"] is a ("tvdb"|"tmdb", int) tuple — flatten to the same
+            # "<src>:<id>" form find_duplicates emits as `identity`.
+            "identity": f"{d['id'][0]}:{d['id'][1]}",
+        }
+        for d in stale_raw
+    ]
+
+    orphans, orphan_error = _scan_orphans(ca, db, logger, scope)
+    result = {
+        "stale": stale,
+        "orphans": orphans,
+        "orphan_error": orphan_error,
+        "unlisted": list(ca._unlisted_notes),
+        "stats": {"stale_count": len(stale), "orphan_count": _count(orphans)},
+    }
+    cache_kometa_scan(result, started_generation)
+    return result
+
+
+def _scan_orphans(
+    ca: AssetPasses, db: ChubDB, logger: Logger, scope: Dict[str, Any]
+) -> Tuple[Optional[List[Dict[str, Any]]], str]:
+    """The job's orphan set, which the UI deletes from, or (None, why) without it."""
+    scope, why = _with_collections(db, logger, scope, "the Kometa scan")
+    if scope is None:
+        return None, why
+    orphans = ca._find_orphans(db, logger=logger, **scope)
+    if orphans is None:  # why is logged where the comparison set failed
+        return None, (
+            "Could not check the orphans: no asset directory could be read, or "
+            "there were no titles to compare against. See the server log."
+        )
+    return _orphan_rows(orphans), ""
+
+
+def _count(rows: Optional[List[Dict[str, Any]]]) -> Optional[int]:
+    """How many ``rows``; None when they could not be scanned."""
+    return None if rows is None else len(rows)
+
+
+def _orphan_rows(orphans: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Orphans in the shape the Poster Cleanarr page lists them."""
+    return [
+        {"path": o["path"], "parsed": o.get("parsed"), "size": o["size"]}
+        for o in orphans
+    ]
+
+
+def delete_orphan_asset(
+    db: ChubDB, path: str, config: ChubConfig, logger: Logger
+) -> Tuple[
+    Literal["deleted", "not_orphan", "failed", "unavailable"],
+    Optional[List[Dict[str, Any]]],
+]:
+    """Remove one file only if the cleanup job would flag it now; also returns the orphans left."""
+    ca = AssetPasses(logger)
+    scope = AssetPasses._orphan_scope(config.poster_cleanarr)
+    scope, _ = _refresh_orphan_scope(db, logger, scope, "the orphan delete")
+    if scope is None:
+        return "unavailable", None
+    orphans = ca._find_orphans(db, logger=logger, **scope)
+    # An untrusted comparison set gives no verdict and no list: an empty one would
+    # read as "nothing left" and wipe the page's list.
+    if orphans is None:
+        return "unavailable", None
+    # Exact match against a fresh scan, never a confinement check alone: the
+    # allowed roots also cover media dirs.
+    item = next((o for o in orphans if o["path"] == path), None)
+    if item is None:
+        # This re-check is fresher than a cached scan that may still list the path.
+        invalidate_kometa_assets_cache()
+        return "not_orphan", _orphan_rows(orphans)
+    removed = ca._fs.remove_confined(item["path"], config, logger)
+    if removed:
+        logger.info(f"UI orphan delete: {item['path']}")
+        parent = os.path.dirname(item["path"])
+        # Never prune a configured asset dir, including one nested inside another.
+        asset_roots = {
+            os.path.realpath(os.path.expanduser(d)) for d in scope["asset_dirs"]
+        }
+        if parent not in asset_roots:
+            try:
+                ca._fs.rmdir_confined(parent, config, logger)
+            except OSError:
+                pass  # the folder still holds other assets
+    # After the unlink, so a scan straddling it never caches the deleted file.
+    invalidate_kometa_assets_cache()
+    ca._fs.report_refusals(logger, "Orphan delete")
+    if not removed:
+        return "failed", _orphan_rows(orphans)
+    return "deleted", _orphan_rows([o for o in orphans if o["path"] != path])

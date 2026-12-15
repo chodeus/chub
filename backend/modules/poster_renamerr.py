@@ -2250,9 +2250,7 @@ class PosterRenamerr(ChubModule):
                 # Orphan cleanup walks the on-disk destination_dir, so it only
                 # applies to the kometa path (the plex path keeps no files).
                 if apply_method == "kometa" and self.config.clean_orphan_assets:
-                    from backend.modules.poster_cleanarr import (
-                        run_orphan_assets_pass,
-                    )
+                    from backend.modules.asset_passes import run_orphan_assets_pass
 
                     with self._phase("orphan cleanup"):
                         cleanarr_logger = Logger(self.config.log_level, "cleanarr")

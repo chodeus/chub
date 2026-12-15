@@ -14,6 +14,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_cleanarr import (
     KOMETA_OVERLAY_EXIF_TAG,
     KOMETA_OVERLAY_EXIF_VALUE,
@@ -525,7 +526,7 @@ def test_orphan_scan_spares_kometa_asset_files(tmp_path):
     (assets / "Totally Unknown Thing (1999).jpg").write_bytes(b"x")
 
     titles = {"theshow"}  # normalized library title
-    orphans = m._scan_orphan_assets([str(assets)], titles)
+    orphans = AssetPasses(m.logger)._scan_orphan_assets([str(assets)], titles)
     orphan_names = {os.path.basename(o["path"]) for o in orphans}
 
     assert "poster.jpg" not in orphan_names

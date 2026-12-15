@@ -13,12 +13,10 @@ import pytest
 from backend.modules import asset_passes as ap
 from backend.modules.asset_passes import (
     ORPHAN_RESTORE_DIR_NAME,
+    AssetPasses,
+    delete_orphan_asset,
     get_cached_kometa_assets,
     invalidate_kometa_assets_cache,
-)
-from backend.modules.poster_cleanarr import (
-    PosterCleanarr,
-    delete_orphan_asset,
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
@@ -43,9 +41,8 @@ def _logger():
 
 
 def _make(*allowed_roots):
-    """Bare instance; `allowed_roots` seed the construction-time snapshot only."""
-    m = object.__new__(PosterCleanarr)
-    m.logger = _logger()
+    """Passes instance; `allowed_roots` seed a construction-time snapshot it must ignore."""
+    m = AssetPasses(_logger())
     m.full_config = ChubConfig()
     m.full_config.poster_renamerr.source_dirs = [str(r) for r in allowed_roots]
     return m
@@ -137,8 +134,7 @@ def test_orphan_pass_skips_asset_dir_outside_allowed_roots(db, tmp_path, monkeyp
 
 def test_orphan_pass_works_via_the_shim_shape_with_a_live_config(db, tmp_path, monkeypatch):
     """poster_renamerr's post-rename cleanup builds a bare instance — it must still clean."""
-    m = object.__new__(PosterCleanarr)  # shim entry point's shape: no full_config
-    m.logger = _logger()
+    m = AssetPasses(_logger())  # as run_orphan_assets_pass builds it: no full_config
 
     live = ChubConfig()
     live.poster_renamerr.destination_dir = str(tmp_path)
@@ -156,8 +152,7 @@ def test_orphan_pass_works_via_the_shim_shape_with_a_live_config(db, tmp_path, m
 
 def test_orphan_pass_fails_closed_when_config_unavailable(db, tmp_path, monkeypatch):
     """No config means no authorization, so the pass must delete nothing."""
-    m = object.__new__(PosterCleanarr)  # shim entry point's shape: no full_config
-    m.logger = _logger()
+    m = AssetPasses(_logger())  # as run_orphan_assets_pass builds it: no full_config
 
     def _boom():
         raise ConfigError("corrupt config")
@@ -1272,19 +1267,19 @@ def test_a_scan_that_straddles_an_invalidation_leaves_the_cache_empty(
     """Its walk predates the delete, so caching it would resurrect the deleted file."""
     assets, _ = _asset_dir(db, tmp_path, monkeypatch)
     (assets / "Gone Movie (2019).jpg").write_bytes(b"x")
-    real_find = PosterCleanarr._find_orphans
+    real_find = AssetPasses._find_orphans
 
     def _find_then_a_delete_lands(self, *a, **k):
         found = real_find(self, *a, **k)
         invalidate_kometa_assets_cache()
         return found
 
-    monkeypatch.setattr(PosterCleanarr, "_find_orphans", _find_then_a_delete_lands)
+    monkeypatch.setattr(AssetPasses, "_find_orphans", _find_then_a_delete_lands)
     scanned = scan_kometa_assets(db, _logger(), force=True)
     assert len(scanned["orphans"]) == 1
     assert get_cached_kometa_assets() is None
 
-    monkeypatch.setattr(PosterCleanarr, "_find_orphans", real_find)
+    monkeypatch.setattr(AssetPasses, "_find_orphans", real_find)
     scan_kometa_assets(db, _logger(), force=True)
     assert get_cached_kometa_assets() is not None  # an undisturbed scan still caches
 
@@ -1395,7 +1390,7 @@ def test_an_unavailable_check_keeps_the_cached_scan(
 ):
     """No trusted re-check ran, so nothing fresher replaces what the cache holds."""
     assets, cfg = _asset_dir(db, tmp_path, monkeypatch)
-    monkeypatch.setattr(PosterCleanarr, "_find_orphans", lambda *a, **k: None)
+    monkeypatch.setattr(AssetPasses, "_find_orphans", lambda *a, **k: None)
     _warm_kometa_cache()
 
     outcome, _ = delete_orphan_asset(db, str(assets / "x.jpg"), cfg, _logger())
