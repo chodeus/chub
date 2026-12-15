@@ -223,9 +223,9 @@ export const ArrayObjectField = ({
                                 <span className="flex flex-wrap gap-1.5">
                                     {secondary
                                         .filter(s => s != null && s !== '')
-                                        .map((seg, i) => (
+                                        .map(seg => (
                                             <span
-                                                key={i}
+                                                key={seg}
                                                 className="inline-flex items-center px-1.5 py-0.5 rounded bg-surface-alt text-xs text-fg-muted"
                                             >
                                                 {seg}
