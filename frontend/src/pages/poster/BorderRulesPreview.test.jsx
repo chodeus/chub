@@ -13,9 +13,9 @@ vi.mock('../../contexts/ConfirmContext.jsx', () => ({ useConfirm: () => vi.fn() 
 const BorderPreviewPage = (await import('./BorderPreviewPage.jsx')).default;
 const { apiCore } = await import('../../utils/api/core.js');
 
-const json = body =>
+const json = (body, status = 200) =>
     new Response(JSON.stringify(body), {
-        status: 200,
+        status,
         headers: { 'content-type': 'application/json' },
     });
 
@@ -33,16 +33,31 @@ const RULES = [
 
 // Only HTTP is faked: the page, its preview hook and apiCore are real.
 const previewRequests = [];
+let refuseRules = false;
 beforeEach(() => {
     apiCore.clearCache();
     previewRequests.length = 0;
+    refuseRules = false;
     vi.stubGlobal(
         'fetch',
         vi.fn(async (url, init = {}) => {
             const path = String(url).split('?')[0];
             if (path.endsWith('/border-replacerr/preview') && init.method === 'POST') {
-                previewRequests.push(new URL(url, 'http://chub').searchParams.get('rule'));
-                return json({ success: true, data: { previews: [], mode: 'color' } });
+                const params = new URL(url, 'http://chub').searchParams;
+                const rule = params.get('rule');
+                previewRequests.push(rule === null ? null : `${rule}/${params.get('rule_name')}`);
+                if (rule !== null && refuseRules) {
+                    return json(
+                        {
+                            success: false,
+                            message: 'That rule is no longer saved: reload the page.',
+                            error_code: 'BORDER_RULE_NOT_FOUND',
+                        },
+                        404
+                    );
+                }
+                const previews = [{ token: 't1', title: 'Heat', kind: 'movie', color: '#ff0000' }];
+                return json({ success: true, data: { previews, mode: 'color' } });
             }
             if (path.endsWith('/preview/options')) {
                 return json({
@@ -67,12 +82,23 @@ it('previews a rule from its card until the rule chip is cleared; a skip rule ha
     await waitFor(() => expect(previewRequests).toEqual([null]));
 
     fireEvent.click(within(kids).getByRole('button', { name: 'Preview' }));
-    await waitFor(() => expect(previewRequests).toEqual([null, '1']));
+    await waitFor(() => expect(previewRequests).toEqual([null, '1/Kids']));
     const chip = screen.getByRole('button', { name: 'Rule: Kids' });
     fireEvent.click(chip);
 
-    await waitFor(() => expect(previewRequests).toEqual([null, '1', null]));
+    await waitFor(() => expect(previewRequests).toEqual([null, '1/Kids', null]));
     expect(screen.queryByRole('button', { name: 'Rule: Kids' })).toBeNull();
     expect(within(await card('Noir')).queryByRole('button')).toBeNull();
     expect(within(kids).getByText('40px')).toBeTruthy();
+});
+
+it("hides the last previews when the server refuses a rule's preview", async () => {
+    refuseRules = true;
+    render(<BorderPreviewPage />, { wrapper: UIStateProvider });
+    await screen.findByText('Heat');
+
+    fireEvent.click(within(await card('Kids')).getByRole('button', { name: 'Preview' }));
+
+    await screen.findByText('That rule is no longer saved: reload the page.');
+    expect(screen.queryByText('Heat')).toBeNull();
 });

@@ -387,10 +387,11 @@ def generate_preview(
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_logger),
     rule: Annotated[Optional[int], Query(ge=0)] = None,
+    rule_name: Annotated[str, Query()] = "",
 ) -> JSONResponse:
     config = load_config()
     cfg = config.border_replacerr
-    refused = None if rule is None else _refuse_rule(cfg.rules, rule)
+    refused = None if rule is None else _refuse_rule(cfg.rules, rule, rule_name)
     if refused:
         return refused
 
@@ -434,7 +435,7 @@ def generate_preview(
             status_code=502,
         )
     styles = br.poster_styles(cfg, palette, border_paths, rules)
-    summary = _summary(styles, len(palette), len(border_paths), active_holiday)
+    summary = _summary(styles, active_holiday, None if rule is None else cfg.rules[rule])
 
     if not assets:
         return ok(
@@ -447,9 +448,9 @@ def generate_preview(
     )
 
 
-def _refuse_rule(rules: List[BorderRule], index: int) -> Optional[JSONResponse]:
-    """Why saved rule ``index`` has no preview; None when it has one."""
-    if index >= len(rules):
+def _refuse_rule(rules: List[BorderRule], index: int, name: str) -> Optional[JSONResponse]:
+    """Why saved rule ``index``, named ``name`` on the page, has no preview; None when it has one."""
+    if index >= len(rules) or rules[index].name != name:
         return error(
             "That rule is no longer saved: reload the page.",
             code="BORDER_RULE_NOT_FOUND",
@@ -465,16 +466,17 @@ def _refuse_rule(rules: List[BorderRule], index: int) -> Optional[JSONResponse]:
 
 
 def _summary(
-    styles: PosterStyles, palette_size: int, border_count: int, holiday: Optional[str]
+    styles: PosterStyles, holiday: Optional[str], rule: Optional[BorderRule] = None
 ) -> dict:
-    """The preview header: the poster style, and the seasons' when they have their own mode."""
+    """The preview header: the posters' style (``rule``'s when it is previewed), and the seasons' when they have their own mode."""
+    main = styles.main if rule is None else styles.by_rule[id(rule)]
     season = styles.season
     return {
         "active_holiday": holiday,
-        "border_width": styles.main.width,
-        "palette_size": palette_size,
-        "border_count": border_count,
-        "mode": styles.main.mode,
+        "border_width": main.width,
+        "palette_size": len(main.colors),
+        "border_count": len(main.art),
+        "mode": main.mode,
         "season": None
         if season is styles.main
         else {

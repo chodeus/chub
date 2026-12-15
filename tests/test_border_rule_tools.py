@@ -170,7 +170,7 @@ def test_previewing_a_rule_draws_it_on_films_and_series_alone_without_asking_ple
     monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _plex_down)
     api = _api(monkeypatch, tmp_path, plex, [KIDS, {**KIDS, "name": "Wide", "width": 60}])
 
-    response = api.generate_preview(4, "default", _samples(tmp_path), StubLogger(), rule=1)
+    response = api.generate_preview(4, "default", _samples(tmp_path), StubLogger(), rule=1, rule_name="Wide")
 
     cards = json.loads(response.body)["data"]["previews"]
     bordered = [tmp_path / "previews" / f"{c['token']}.jpg" for c in cards]
@@ -184,10 +184,32 @@ def test_previewing_a_rule_draws_it_on_films_and_series_alone_without_asking_ple
     assert shades == ["green", "green", "poster", "green"]
 
 
+def test_the_preview_header_describes_the_rule_it_draws(tmp_path, monkeypatch):
+    api = _api(monkeypatch, tmp_path, _plex_with(monkeypatch), [{**KIDS, "width": 60}])
+    api.load_config().border_replacerr.border_colors = []
+
+    response = api.generate_preview(4, "default", _samples(tmp_path), StubLogger(), rule=0, rule_name="Kids")
+
+    data = json.loads(response.body)["data"]
+    assert [data[k] for k in ("mode", "border_width", "palette_size", "border_count")] == [
+        "color",
+        60,
+        1,
+        0,
+    ]
+
+
 @pytest.mark.parametrize(
     "rules, index, status, code, message",
     [
         ([KIDS], 1, 404, "BORDER_RULE_NOT_FOUND", "That rule is no longer saved: reload the page."),
+        (
+            [{**KIDS, "name": "Wide"}, KIDS],
+            0,
+            404,
+            "BORDER_RULE_NOT_FOUND",
+            "That rule is no longer saved: reload the page.",
+        ),
         (
             [{**KIDS, "mode": "skip"}],
             0,
@@ -196,12 +218,14 @@ def test_previewing_a_rule_draws_it_on_films_and_series_alone_without_asking_ple
             "A skip rule draws no border, so it has no preview.",
         ),
     ],
-    ids=["gone", "skip"],
+    ids=["gone", "moved", "skip"],
 )
 def test_a_rule_the_preview_cannot_draw_is_refused(tmp_path, monkeypatch, rules, index, status, code, message):
     api = _api(monkeypatch, tmp_path, _plex_with(monkeypatch), rules)
 
-    response = api.generate_preview(4, "default", _samples(tmp_path), StubLogger(), rule=index)
+    response = api.generate_preview(
+        4, "default", _samples(tmp_path), StubLogger(), rule=index, rule_name="Kids"
+    )
 
     body = json.loads(response.body)
     assert (response.status_code, body["error_code"], body["message"]) == (status, code, message)
@@ -212,7 +236,7 @@ def test_the_preview_of_a_rule_keeps_a_season_with_its_own_mode(tmp_path, monkey
     api = _api(monkeypatch, tmp_path, _plex_with(monkeypatch), [KIDS])
     api.load_config().border_replacerr.season_border_mode = "remove"
 
-    response = api.generate_preview(4, "default", _samples(tmp_path), StubLogger(), rule=0)
+    response = api.generate_preview(4, "default", _samples(tmp_path), StubLogger(), rule=0, rule_name="Kids")
 
     cards = json.loads(response.body)["data"]["previews"]
     assert [(c["title"], c["color"]) for c in cards] == [

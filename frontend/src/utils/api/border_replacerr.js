@@ -30,13 +30,21 @@ export const borderReplacerrAPI = {
     },
 
     /** Generate preview composites. `holiday` is 'default', 'current', or a holiday name;
-     *  `rule` (a saved rule's index) draws that rule on the film and series samples. */
-    generatePreview: async ({ count = 6, holiday = 'current', rule = null } = {}) => {
+     *  `rule` (a saved rule's index, named `ruleName`) draws that rule on the film and series samples. */
+    generatePreview: async ({
+        count = 6,
+        holiday = 'current',
+        rule = null,
+        ruleName = '',
+    } = {}) => {
         const qs = new URLSearchParams({
             count: String(count),
             holiday,
         });
-        if (rule !== null) qs.set('rule', String(rule));
+        if (rule !== null) {
+            qs.set('rule', String(rule));
+            qs.set('rule_name', ruleName);
+        }
         // Plex rules: the server asks Plex first, which can outlast the 30s default.
         return apiCore.post(`/border-replacerr/preview?${qs.toString()}`, {}, { timeout: 120000 });
     },

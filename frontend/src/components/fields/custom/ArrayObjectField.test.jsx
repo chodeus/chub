@@ -241,7 +241,9 @@ describe('Plex rule value suggestions', () => {
             headers: { 'content-type': 'application/json' },
         });
 
-    beforeEach(() => apiCore.clearCache());
+    beforeEach(() => {
+        apiCore.clearCache();
+    });
     afterEach(() => vi.unstubAllGlobals());
 
     const openNewRule = () => {
@@ -270,6 +272,32 @@ describe('Plex rule value suggestions', () => {
 
         await waitFor(() => expect(suggested(input)).toEqual(['Crime']));
         expect(screen.queryByText('Plex values unavailable: type the value.')).toBeNull();
+    });
+
+    it("drops the old match's values while the new ones load, and when they fail", async () => {
+        let failGenre = null;
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(url => {
+                const match = new URL(url, 'http://chub').searchParams.get('match');
+                if (match === 'label') {
+                    return Promise.resolve(json({ success: true, data: { values: ['Kids'] } }));
+                }
+                return new Promise(resolve => {
+                    failGenre = () => resolve(json({ success: false, message: 'down' }, 502));
+                });
+            })
+        );
+        const input = openNewRule();
+        await waitFor(() => expect(suggested(input)).toEqual(['Kids']));
+
+        fireEvent.change(screen.getByLabelText(/^Match/), { target: { value: 'genre' } });
+        await waitFor(() => expect(failGenre).not.toBeNull());
+        const whileLoading = suggested(input);
+        failGenre();
+        await screen.findByText('Plex values unavailable: type the value.');
+
+        expect([whileLoading, suggested(input)]).toEqual([[], []]);
     });
 
     it('says when Plex cannot answer, and the value can still be typed', async () => {

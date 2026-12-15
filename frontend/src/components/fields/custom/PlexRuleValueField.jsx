@@ -14,13 +14,17 @@ export const PlexRuleValueField = ({
     errorMessage = null,
 }) => {
     const match = rowData?.match || 'label';
-    const fetchValues = useCallback(() => borderReplacerrAPI.fetchRuleValues(match), [match]);
+    const fetchValues = useCallback(
+        async () => ({ match, response: await borderReplacerrAPI.fetchRuleValues(match) }),
+        [match]
+    );
     const { data, error } = useApiData({
         apiFunction: fetchValues,
         options: { showErrorToast: false },
         dependencies: [match],
     });
-    const values = data?.data?.values || [];
+    // A previous match's list stays in data while the next loads, and after it fails.
+    const values = data?.match === match ? data.response?.data?.values || [] : [];
     const inputId = field.id || `field-${field.key}`;
     const listId = `${inputId}-plex-values`;
 

@@ -613,8 +613,8 @@ const PreviewSection = ({ isDirty, rule = null, ruleName = null, onClearRule }) 
     const options = useMemo(() => optionsResponse?.data?.options || [], [optionsResponse]);
 
     const fetchPreview = useCallback(
-        () => borderReplacerrAPI.generatePreview({ count: 6, holiday, rule }),
-        [holiday, rule]
+        () => borderReplacerrAPI.generatePreview({ count: 6, holiday, rule, ruleName }),
+        [holiday, rule, ruleName]
     );
     const {
         data: previewResponse,
@@ -624,7 +624,7 @@ const PreviewSection = ({ isDirty, rule = null, ruleName = null, onClearRule }) 
     } = useApiData({
         apiFunction: fetchPreview,
         options: { showErrorToast: true },
-        dependencies: [holiday, rule],
+        dependencies: [holiday, rule, ruleName],
     });
 
     const previewData = previewResponse?.data || null;
@@ -698,8 +698,11 @@ const PreviewSection = ({ isDirty, rule = null, ruleName = null, onClearRule }) 
                 </div>
             )}
 
-            <PreviewSummary previewData={previewData} />
-            <PreviewResults previewData={previewData} isGenerating={isGenerating} />
+            {/* useApiData keeps the last answer after a failure: it is not this request's. */}
+            {!errorMessage && <PreviewSummary previewData={previewData} />}
+            {!errorMessage && (
+                <PreviewResults previewData={previewData} isGenerating={isGenerating} />
+            )}
         </section>
     );
 };
