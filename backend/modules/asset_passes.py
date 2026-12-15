@@ -964,9 +964,10 @@ def run_orphan_assets_pass(
     logger: Logger,
     include_collections: bool = True,
     ignore_titles: Optional[List[str]] = None,
+    is_cancelled: Callable[[], bool] = lambda: False,
 ) -> Dict[str, Any]:
     """The orphan pass on its own, as poster_renamerr runs it after a rename."""
-    cleanarr = AssetPasses(logger)
+    cleanarr = AssetPasses(logger, is_cancelled)
     return cleanarr._run_orphan_pass(
         db=db,
         instances=instances,

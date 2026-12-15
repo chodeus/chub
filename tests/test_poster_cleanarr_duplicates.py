@@ -23,7 +23,7 @@ def _logger():
 
 
 def _make(*allowed_roots):
-    """Passes instance; `allowed_roots` seed a construction-time snapshot it must ignore."""
+    """Passes instance; `allowed_roots` go on a full_config it never reads, so only the live config authorizes."""
     m = AssetPasses(_logger())
     m.full_config = ChubConfig()
     m.full_config.poster_renamerr.source_dirs = [str(r) for r in allowed_roots]

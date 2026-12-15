@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 
+from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
@@ -3372,6 +3373,22 @@ def test_an_orphan_it_could_not_move_fails_the_line(tmp_path, monkeypatch):
         "Asset renamerr   : 1 logo applied",
         "Result           : ⚠ finished, with failures above",
     ]
+
+
+def test_abort_during_the_orphan_pass_leaves_the_orphans_it_found(tmp_path, monkeypatch):
+    m, posters = _orphan_run(tmp_path, monkeypatch, "remove")
+    abort = threading.Event()
+    m.set_cancel_event(abort)
+    find = AssetPasses._find_orphans
+
+    def find_then_abort(self, *a, **k):
+        found = find(self, *a, **k)
+        abort.set()
+        return found
+
+    monkeypatch.setattr(AssetPasses, "_find_orphans", find_then_abort)
+    m.run()
+    assert (posters / "Gone Movie (1999).jpg").exists()
 
 
 def test_an_orphan_pass_that_could_not_run_says_skipped(tmp_path, monkeypatch):

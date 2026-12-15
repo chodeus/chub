@@ -2285,6 +2285,7 @@ class PosterRenamerr(ChubModule):
                             ignore_titles=list(
                                 getattr(cleanarr_cfg, "orphan_ignore_titles", []) or []
                             ),
+                            is_cancelled=self.is_cancelled,
                         )
                     self._run_summary.orphans(orphans)
 
