@@ -952,6 +952,7 @@ const CORE_SETTINGS_SCHEMA = [
                         label: 'Match',
                         type: 'dropdown',
                         options: ['label', 'genre', 'collection'],
+                        default: 'label',
                         required: true,
                         description:
                             'What the value is: a Plex label, a genre, or a collection (its films and series).',

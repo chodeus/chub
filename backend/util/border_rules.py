@@ -1,10 +1,12 @@
 """Plex border rules: which posters a label, genre or collection rule restyles or skips."""
 
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 from backend.util.config import BorderRule
+from backend.util.normalization import normalize_titles
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.public_error import PublicError
 
@@ -12,75 +14,66 @@ from backend.util.public_error import PublicError
 _RULE_TYPES = {"movie": "movie", "show": "show", "tvshow": "show"}
 _SECTION_TYPES = ("movie", "show")
 
-PlexKey = Tuple[str, str]  # (Plex instance, ratingKey)
-
 
 class BorderRulesUnreadable(PublicError):
     """The rules could not be matched against Plex, so the run must change nothing."""
 
-    public = "the border rules could not be read from Plex, so no poster was changed"
+    public = "the border rules could not be read from Plex, so the border pass changed no poster"
 
 
 @dataclass
 class PlexRules:
-    """Each rule with the Plex items it matches, and CHUB's index of each Plex server."""
+    """Each rule's Plex matches; ``known`` (every film and series searched) only when an except rule needs it."""
 
     rules: List[BorderRule]
-    hits: List[Set[PlexKey]]
-    indexes: List[Tuple[str, PlexMediaIndex]]
+    hits: List[PlexMediaIndex]
+    known: Optional[PlexMediaIndex] = None
 
     def pick(self, row: dict) -> Optional[BorderRule]:
-        """The first rule that applies to ``row``; None when none does or Plex doesn't have it."""
-        return self._first(self._plex_keys(row))
-
-    def summary(self, rows: Sequence[dict]) -> str:
-        """Posters per rule, and how many Plex doesn't have."""
-        picked: Counter = Counter()
-        missing = 0
-        for row in rows:
-            keys = self._plex_keys(row)
-            if row.get("asset_type") in _RULE_TYPES and not keys:
-                missing += 1
-            rule = self._first(keys)
-            if rule is not None:
-                picked[rule.name] += 1
-        parts = [f"'{name}' {count}" for name, count in picked.items()] or ["none"]
-        return (
-            f"Border rules: posters per rule: {', '.join(parts)}; "
-            f"{missing} not found in Plex follow no rule."
-        )
-
-    def _first(self, keys: Set[PlexKey]) -> Optional[BorderRule]:
-        if not keys:
+        """The first rule that applies to ``row``; an except rule only to a poster Plex has."""
+        media_type = _RULE_TYPES.get(row.get("asset_type"))
+        if media_type is None:
             return None
         for rule, hits in zip(self.rules, self.hits):
-            if bool(keys & hits) != (rule.mode == "except"):
+            matched = bool(hits.resolve(row, media_type=media_type)[0])
+            if rule.mode != "except":
+                if matched:
+                    return rule
+            elif not matched and self._in_plex(row, media_type):
                 return rule
         return None
 
-    def _plex_keys(self, row: dict) -> Set[PlexKey]:
-        media_type = _RULE_TYPES.get(row.get("asset_type"))
-        if media_type is None:
-            return set()
-        keys: Set[PlexKey] = set()
-        for name, index in self.indexes:
-            entries, _key = index.resolve(row, media_type=media_type)
-            keys.update((name, str(e.get("plex_id"))) for e in entries)
-        return keys
+    def summary(self, used: Sequence[Optional[BorderRule]], bordered: Sequence[dict]) -> str:
+        """Posters per rule, from the rule each poster took; with an except rule, the bordered ones Plex doesn't have."""
+        counts = Counter(id(rule) for rule in used if rule is not None)
+        parts = ", ".join(f"'{rule.name}' {counts[id(rule)]}" for rule in self.rules)
+        line = f"Border rules: posters per rule: {parts}."
+        if self.known is None:
+            return line
+        missing = sum(
+            1
+            for row in bordered
+            if row.get("asset_type") in _RULE_TYPES
+            and not self._in_plex(row, _RULE_TYPES[row["asset_type"]])
+        )
+        return f"{line} {missing} not in CHUB's Plex index take no except rule."
+
+    def _in_plex(self, row: dict, media_type: str) -> bool:
+        return self.known is not None and bool(self.known.resolve(row, media_type=media_type)[0])
 
 
 def load_plex_rules(
-    rules: Sequence[BorderRule], full_config: Any, db: Any, logger: Any
+    rules: Sequence[BorderRule], rows: Sequence[dict], full_config: Any, db: Any, logger: Any
 ) -> Optional[PlexRules]:
-    """Match ``rules`` against Plex; None without rules, BorderRulesUnreadable once the cause is logged."""
-    if not rules:
+    """Match ``rules`` against Plex for ``rows``; None when no rule can apply, BorderRulesUnreadable once the cause is logged."""
+    if not rules or not any(row.get("asset_type") in _RULE_TYPES for row in rows):
         return None
-    hits: List[Set[PlexKey]] = [set() for _ in rules]
+    hit_rows: List[List[dict]] = [[] for _ in rules]
     searched: Dict[str, List[str]] = {}
     for name, server in full_config.instances.plex.items():
         if server.enabled_libraries == []:
             continue  # opted out of every library in Settings → Instances
-        libraries = _search(name, server, rules, hits, logger)
+        libraries = _search(name, server, rules, hit_rows, logger)
         if libraries:  # an empty list would make the index refresh read the whole server
             searched[name] = libraries
     if not searched:
@@ -89,79 +82,99 @@ def load_plex_rules(
             "use: add one in Settings → Instances."
         )
         raise BorderRulesUnreadable()
-    rows = _indexed_rows(db, full_config, logger, searched, set().union(*hits))
-    indexes = [(name, PlexMediaIndex(entries)) for name, entries in rows.items()]
-    return PlexRules(list(rules), hits, indexes)
+    needs_known = any(rule.mode == "except" for rule in rules)
+    return PlexRules(
+        list(rules),
+        [PlexMediaIndex(found) for found in hit_rows],
+        _known(db, full_config, logger, searched) if needs_known else None,
+    )
 
 
 def _search(
-    name: str, server: Any, rules: Sequence[BorderRule], hits: List[Set[PlexKey]], logger: Any
+    name: str, server: Any, rules: Sequence[BorderRule], hit_rows: List[List[dict]], logger: Any
 ) -> List[str]:
-    """Add each rule's matches on Plex ``name`` to ``hits``; returns the libraries searched."""
+    """Add each rule's matches on Plex ``name`` to ``hit_rows``; returns the libraries searched."""
     from backend.util.plex import connect_plex_with_retry
 
     if not server.url or not server.api:
         logger.error(f"Border rules: Plex '{name}' has no URL or token in Settings → Instances.")
         raise BorderRulesUnreadable()
-    plex = connect_plex_with_retry(server.url, server.api, logger, instance_name=name)
+    plex = connect_plex_with_retry(
+        server.url, server.api, logger, instance_name=name, max_retries=2, backoff=15
+    )
     if plex is None:
-        logger.error(f"Border rules: could not connect to Plex '{name}'.")
+        logger.error(
+            f"Border rules: Plex '{name}' could not be used (the error above says why). To leave "
+            "a server out of the rules, turn off all its libraries in Settings → Instances."
+        )
         raise BorderRulesUnreadable()
+    enabled = None if server.enabled_libraries is None else {_name(lib) for lib in server.enabled_libraries}
     where = f"Plex '{name}'"
     try:
         sections = [
             s
             for s in plex.library.sections()
-            if s.type in _SECTION_TYPES
-            and (server.enabled_libraries is None or s.title in server.enabled_libraries)
+            if s.type in _SECTION_TYPES and (enabled is None or _name(s.title) in enabled)
         ]
         for section in sections:
-            for rule, found in zip(rules, hits):
+            for rule, found in zip(rules, hit_rows):
                 where = f"Plex '{name}' library '{section.title}' for {rule.match} '{rule.value}'"
-                found.update((name, str(item.ratingKey)) for item in _matches(section, rule))
+                found.extend(_hit_row(name, section, item) for item in _matches(section, rule))
     except Exception as e:
         logger.error(f"Border rules: could not search {where}: {e}")
         raise BorderRulesUnreadable() from e
     return [s.title for s in sections]
 
 
+def _name(library: str) -> str:
+    """A library name as the connector compares it."""
+    from backend.util.connector import Connector
+
+    return Connector._normalize_library_name(library)
+
+
 def _matches(section: Any, rule: BorderRule) -> list:
-    """The items in ``section`` with the rule's label, genre or collection; none when the library has no such tag."""
-    wanted = rule.value.lower()
-    choice = next(
-        (c for c in section.listFilterChoices(rule.match) if c.title.lower() == wanted),
-        None,
-    )
-    # A tag the library lacks would reach Plex as raw text (plexapi's fallback): ask only for a real one.
-    return section.search(**{rule.match: choice}) if choice else []
+    """The items in ``section`` with the rule's label, genre or collection, in any letter case."""
+    wanted = _fold(rule.value)
+    choices = [c for c in section.listFilterChoices(rule.match) if _fold(c.title) == wanted]
+    # Only real tags: one the library lacks would reach Plex as raw text (plexapi's fallback).
+    return [item for choice in choices for item in section.search(**{rule.match: choice})]
 
 
-def _indexed_rows(
-    db: Any, full_config: Any, logger: Any, searched: Dict[str, List[str]], matched: Set[PlexKey]
-) -> Dict[str, List[dict]]:
-    """CHUB's Plex index rows per server, holding every matched item; BorderRulesUnreadable if one stays missing."""
-    from backend.util.plex_refresh import refresh_plex_cache_if_stale, walk_plex_libraries
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _hit_row(name: str, section: Any, item: Any) -> dict:
+    """A search hit as a Plex index row: plexapi's search carries each item's ids (includeGuids)."""
+    from backend.util.plex import item_guids
+
+    item._autoReload = False  # a None year or no guids would fetch the item again from Plex
+    return {
+        "plex_id": str(item.ratingKey),
+        "instance_name": name,
+        "asset_type": section.type,
+        "library_name": section.title,
+        "title": item.title,
+        "normalized_title": normalize_titles(item.title),
+        "season_number": None,
+        "year": str(getattr(item, "year", None) or ""),
+        "guids": item_guids(item),
+    }
+
+
+def _known(db: Any, full_config: Any, logger: Any, searched: Dict[str, List[str]]) -> PlexMediaIndex:
+    """CHUB's Plex index of the libraries searched, brought up to date; BorderRulesUnreadable if it can't be."""
+    from backend.util.plex_refresh import refresh_plex_cache_if_stale
 
     try:
         refresh_plex_cache_if_stale(db, full_config, logger, searched)
-        rows = {name: db.plex.get_by_instance(name) or [] for name in searched}
-        stale = {name for name, _id in matched - _keys(rows)}
-        if stale:
-            # Matched items the index lacks (added since it was read): read those servers again.
-            walk_plex_libraries(db, logger, {name: searched[name] for name in stale})
-            rows.update({name: db.plex.get_by_instance(name) or [] for name in stale})
+        rows = []
+        for name, libraries in searched.items():
+            wanted = {_name(lib) for lib in libraries}
+            entries = db.plex.get_by_instance(name) or []
+            rows.extend(r for r in entries if _name(r.get("library_name")) in wanted)
     except Exception as e:
         logger.error(f"Border rules: could not update CHUB's Plex index: {e}")
         raise BorderRulesUnreadable() from e
-    missing = matched - _keys(rows)
-    if missing:
-        logger.error(
-            f"Border rules: {len(missing)} Plex item(s) the rules match are not in CHUB's Plex "
-            "index after reading Plex again, so the rules can't tell which posters they are."
-        )
-        raise BorderRulesUnreadable()
-    return rows
-
-
-def _keys(rows: Dict[str, List[dict]]) -> Set[PlexKey]:
-    return {(name, str(r.get("plex_id"))) for name, entries in rows.items() for r in entries}
+    return PlexMediaIndex(rows)

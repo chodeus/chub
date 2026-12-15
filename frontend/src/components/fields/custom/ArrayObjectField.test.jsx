@@ -190,4 +190,17 @@ describe('ArrayObjectField', () => {
         expect(within(row).getByText('genre: Animation')).toBeTruthy();
         expect(within(row).getByText('skip')).toBeTruthy();
     });
+
+    it('starts a new Plex border rule on a label match, as its card says', () => {
+        const rulesList = SETTINGS_SCHEMA.find(m => m.key === 'border_replacerr').fields.find(
+            f => f.key === 'rules'
+        );
+        render(<ArrayObjectField field={rulesList} value={[]} onChange={() => {}} />, {
+            wrapper: UIStateProvider,
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Add new plex rule' }));
+
+        expect(screen.getByLabelText(/^Match/).value).toBe('label');
+    });
 });

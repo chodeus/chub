@@ -157,6 +157,19 @@ def legacy_agent_ids(guid: Any) -> Dict[str, str]:
     return {source: value} if source and valid else {}
 
 
+def item_guids(item: Any) -> Dict[str, str]:
+    """An item's ids: a legacy agent's item.guid, then its Guid children, which win."""
+    guids = legacy_agent_ids(getattr(item, "guid", None))
+    guids.update(
+        {
+            g.id.split("://")[0]: g.id.split("://")[1]
+            for g in getattr(item, "guids", [])
+            if "://" in g.id
+        }
+    )
+    return guids
+
+
 class PlexClient:
     def __init__(self, url: str, api_token: str, logger: Any):
         """
@@ -314,15 +327,7 @@ class PlexClient:
             logger=logger,
         ) as bar:
             for item in bar:
-                # Legacy agents keep their ids in item.guid; Guid children (modern agents) win.
-                guids = legacy_agent_ids(getattr(item, "guid", None))
-                guids.update(
-                    {
-                        g.id.split("://")[0]: g.id.split("://")[1]
-                        for g in getattr(item, "guids", [])
-                        if "://" in g.id
-                    }
-                )
+                guids = item_guids(item)
                 # plexapi exposes `year` even when unset (as None) — coerce to
                 # an empty string so downstream matchers don't compare against
                 # the literal "None". Hits hardest on artists, which never
