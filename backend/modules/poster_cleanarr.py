@@ -372,7 +372,7 @@ class PosterCleanarr(ChubModule):
     @cached_property
     def _fs(self) -> ConfinedFS:
         """Confined file ops and their refusal tally, built on first use (shims too)."""
-        return ConfinedFS(self.logger)
+        return ConfinedFS()
 
     def _get_working_dir(self) -> str:
         """Get working directory for DB storage."""
@@ -523,7 +523,7 @@ class PosterCleanarr(ChubModule):
             # === Clean empty directories ===
             empty_dirs = 0
             if self.mode in ("move", "remove") and metadata_dir:
-                empty_dirs = self._fs.clean_empty_dirs(metadata_dir)
+                empty_dirs = self._fs.clean_empty_dirs(metadata_dir, None, self.logger)
 
             # === Report ===
             elapsed = time.time() - start_time
@@ -1631,7 +1631,10 @@ class PosterCleanarr(ChubModule):
             # weaker base_dir-only floor is for the bloat pass, not for this one.
             sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
-                empty = sum(self._fs.clean_empty_dirs(d, sweep_config) for d in touched)
+                empty = sum(
+                    self._fs.clean_empty_dirs(d, sweep_config, self.logger)
+                    for d in touched
+                )
         logger.info(
             f"   → stale duplicates: {count} {mode}d"
             + (f", {empty} empty dir(s) pruned" if empty else "")
@@ -1873,7 +1876,8 @@ class PosterCleanarr(ChubModule):
             sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
                 empty_dirs = sum(
-                    self._fs.clean_empty_dirs(d, sweep_config) for d in touched_dirs
+                    self._fs.clean_empty_dirs(d, sweep_config, self.logger)
+                    for d in touched_dirs
                 )
 
         logger.info(
@@ -2279,7 +2283,7 @@ def delete_orphan_asset(
         }
         if parent not in asset_roots:
             try:
-                ca._fs.rmdir_confined(parent, config)
+                ca._fs.rmdir_confined(parent, config, logger)
             except OSError:
                 pass  # the folder still holds other assets
     # After the unlink, so a scan straddling it never caches the deleted file.

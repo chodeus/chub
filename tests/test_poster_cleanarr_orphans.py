@@ -367,7 +367,7 @@ def test_clean_empty_dirs_refuses_a_dir_outside_the_roots(tmp_path, monkeypatch)
     m = _make(allowed)
     m.logger, errors = _collecting_logger()
 
-    assert m._fs.clean_empty_dirs(str(swapped), cfg) == 0
+    assert m._fs.clean_empty_dirs(str(swapped), cfg, m.logger) == 0
     assert stray.exists()  # pruning stops at the roots
     assert errors
 
@@ -397,7 +397,7 @@ def test_clean_empty_dirs_refuses_a_dir_outside_base_dir_without_a_config(
 
     monkeypatch.setattr(os, "listdir", _swapping_listdir)
 
-    assert m._fs.clean_empty_dirs(str(base)) == 0
+    assert m._fs.clean_empty_dirs(str(base), None, m.logger) == 0
     assert swapped  # the race window was actually entered
     assert (outside / "empty").is_dir()  # pruning stops at base_dir
     assert errors
@@ -409,7 +409,7 @@ def test_clean_empty_dirs_still_prunes_inside_base_dir_without_a_config(tmp_path
     (base / "Show" / "empty").mkdir(parents=True)
     m = _make()
 
-    assert m._fs.clean_empty_dirs(str(base)) == 2
+    assert m._fs.clean_empty_dirs(str(base), None, m.logger) == 2
     assert not (base / "Show").exists()  # pruned bottom-up, base kept
 
 
@@ -918,7 +918,7 @@ def test_clean_empty_dirs_rmdirs_through_a_parent_descriptor(tmp_path, monkeypat
 
     monkeypatch.setattr(os, "rmdir", _recording_rmdir)
 
-    assert m._fs.clean_empty_dirs(str(allowed), cfg) == 2
+    assert m._fs.clean_empty_dirs(str(allowed), cfg, m.logger) == 2
     assert not (allowed / "Show").exists()  # pruned bottom-up, root kept
     assert [name for name, _fd in calls] == ["empty", "Show"]  # names, not paths
     assert all(fd is not None for _name, fd in calls)
@@ -953,7 +953,7 @@ def test_clean_empty_dirs_refuses_a_parent_swapped_after_the_check(
 
     monkeypatch.setattr(m._fs, "confined_target", _swapping_confined)
 
-    assert m._fs.clean_empty_dirs(str(base), cfg) == 0
+    assert m._fs.clean_empty_dirs(str(base), cfg, m.logger) == 0
     assert swapped  # the race window was actually entered
     assert (outside / "empty").is_dir()  # pruning never reached through the link
     assert errors

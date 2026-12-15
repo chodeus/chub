@@ -11,10 +11,9 @@ from backend.util.path_safety import containing_root, resolve_confined
 
 
 class ConfinedFS:
-    """Confined file ops; each refused path is tallied for one report_refusals ERROR."""
+    """Confined file ops; paths refused as outside the roots or base dir are tallied."""
 
-    def __init__(self, logger: Logger) -> None:
-        self.logger = logger
+    def __init__(self) -> None:
         self._refused_paths = 0  # tallied by _refuse, reported by report_refusals
 
     def _refuse(self, logger: Logger, message: str) -> None:
@@ -146,9 +145,9 @@ class ConfinedFS:
         finally:
             os.close(dir_fd)
 
-    def rmdir_confined(self, dir_path: str, config: ChubConfig) -> bool:
+    def rmdir_confined(self, dir_path: str, config: ChubConfig, logger: Logger) -> bool:
         """rmdir `dir_path` by name through a descriptor on its confined parent."""
-        dir_fd = self._confined_parent_fd(dir_path, config, self.logger)
+        dir_fd = self._confined_parent_fd(dir_path, config, logger)
         if dir_fd is None:
             return False
         try:
@@ -212,7 +211,7 @@ class ConfinedFS:
             return False
 
     def clean_empty_dirs(
-        self, base_dir: str, config: Optional[ChubConfig] = None
+        self, base_dir: str, config: Optional[ChubConfig], logger: Logger
     ) -> int:
         """Remove empty dirs bottom-up, never escaping `base_dir`; `config` confines further."""
         count = 0
@@ -228,7 +227,7 @@ class ConfinedFS:
                     # config), so it is checked before the allowed-roots check.
                     if not os.path.realpath(dir_path).startswith(floor):
                         self._refuse(
-                            self.logger,
+                            logger,
                             f"Refusing to remove {dir_path}: it resolves outside "
                             f"the tree being pruned ({base_dir})",
                         )
@@ -239,12 +238,12 @@ class ConfinedFS:
                         # The bloat pass passes no config, so it has no allowed
                         # root to anchor against — the floor above is its guard.
                         os.rmdir(dir_path)
-                    elif not self.rmdir_confined(dir_path, config):
+                    elif not self.rmdir_confined(dir_path, config, logger):
                         continue
                     count += 1
                 except OSError as e:
                     # Dir vanished, became non-empty, or permissions — skip,
                     # but leave a trace so the count discrepancy is explainable.
-                    self.logger.debug(f"Could not remove empty dir {dir_path}: {e}")
-        self.report_refusals(self.logger, "Empty-dir sweep")
+                    logger.debug(f"Could not remove empty dir {dir_path}: {e}")
+        self.report_refusals(logger, "Empty-dir sweep")
         return count
