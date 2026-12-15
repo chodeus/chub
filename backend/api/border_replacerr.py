@@ -32,7 +32,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Annotated, Any, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse, JSONResponse
@@ -48,8 +48,8 @@ from backend.modules.border_replacerr import (
     hex_color,
     poster_size,
 )
-from backend.util.border_rules import BorderRulesUnreadable, load_plex_rules
-from backend.util.config import ChubConfig, load_config
+from backend.util.border_rules import BorderRulesUnreadable, EveryPoster, load_plex_rules, rule_values
+from backend.util.config import BorderRule, ChubConfig, load_config
 from backend.util.database import ChubDB
 from backend.util.paths import get_config_dir
 
@@ -314,6 +314,29 @@ def _render_composite(
 
 
 @router.get(
+    "/rule-values",
+    summary="Plex values for a border rule",
+    description=(
+        "Every label, genre or collection in the Plex film and series libraries the "
+        "border rules search, for the rule editor's suggestions."
+    ),
+)
+def get_rule_values(
+    match: Literal["label", "genre", "collection"] = Query(...),
+    logger: Any = Depends(get_logger),
+) -> JSONResponse:
+    try:
+        values = rule_values(match, load_config(), logger)
+    except BorderRulesUnreadable:
+        return error(
+            "Plex's values could not be read: see the log.",
+            code="BORDER_RULES_UNREADABLE",
+            status_code=502,
+        )
+    return ok(f"{len(values)} {match} value(s)", {"values": values})
+
+
+@router.get(
     "/preview/options",
     summary="Border preview dropdown options",
     description=(
@@ -363,9 +386,14 @@ def generate_preview(
     holiday: str = Query("current"),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_logger),
+    rule: Annotated[Optional[int], Query(ge=0)] = None,
+    rule_name: Annotated[str, Query()] = "",
 ) -> JSONResponse:
     config = load_config()
     cfg = config.border_replacerr
+    refused = None if rule is None else _refuse_rule(cfg.rules, rule, rule_name)
+    if refused:
+        return refused
 
     try:
         palette, border_paths, active_holiday = _resolve_palette(config, holiday, db)
@@ -395,7 +423,11 @@ def generate_preview(
             status_code=500,
         )
     try:
-        rules = load_plex_rules(cfg.rules, assets, config, logger, tries=1)
+        rules = (
+            EveryPoster([cfg.rules[rule]], [])
+            if rule is not None
+            else load_plex_rules(cfg.rules, assets, config, logger, tries=1)
+        )
     except BorderRulesUnreadable:
         return error(
             "The Plex rules could not be read from Plex, so no preview was made: see the log.",
@@ -403,7 +435,7 @@ def generate_preview(
             status_code=502,
         )
     styles = br.poster_styles(cfg, palette, border_paths, rules)
-    summary = _summary(styles, len(palette), len(border_paths), active_holiday)
+    summary = _summary(styles, active_holiday, None if rule is None else cfg.rules[rule])
 
     if not assets:
         return ok(
@@ -416,17 +448,35 @@ def generate_preview(
     )
 
 
+def _refuse_rule(rules: List[BorderRule], index: int, name: str) -> Optional[JSONResponse]:
+    """Why saved rule ``index``, named ``name`` on the page, has no preview; None when it has one."""
+    if index >= len(rules) or rules[index].name != name:
+        return error(
+            "That rule is no longer saved: reload the page.",
+            code="BORDER_RULE_NOT_FOUND",
+            status_code=404,
+        )
+    if rules[index].mode == "skip":
+        return error(
+            "A skip rule draws no border, so it has no preview.",
+            code="BORDER_RULE_SKIP",
+            status_code=400,
+        )
+    return None
+
+
 def _summary(
-    styles: PosterStyles, palette_size: int, border_count: int, holiday: Optional[str]
+    styles: PosterStyles, holiday: Optional[str], rule: Optional[BorderRule] = None
 ) -> dict:
-    """The preview header: the poster style, and the seasons' when they have their own mode."""
+    """The preview header: the posters' style (``rule``'s when it is previewed), and the seasons' when they have their own mode."""
+    main = styles.main if rule is None else styles.by_rule[id(rule)]
     season = styles.season
     return {
         "active_holiday": holiday,
-        "border_width": styles.main.width,
-        "palette_size": palette_size,
-        "border_count": border_count,
-        "mode": styles.main.mode,
+        "border_width": main.width,
+        "palette_size": len(main.colors),
+        "border_count": len(main.art),
+        "mode": main.mode,
         "season": None
         if season is styles.main
         else {

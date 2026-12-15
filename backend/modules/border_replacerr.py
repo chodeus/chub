@@ -405,11 +405,16 @@ class BorderReplacerr(ChubModule):
         art: Sequence[str],
         rules: Optional[PlexRules] = None,
     ) -> PosterStyles:
-        """The run's styles: ``colors``/``art`` for posters, a rule's colours over them; a season's own mode ignores both."""
+        """The run's styles: ``colors``/``art`` for posters, a rule's colours and width over them; a season's own mode ignores both."""
         look = self.band_look(cfg)
         main = BorderStyle(tuple(art), tuple(colors or ()), cfg.border_width, look)
         by_rule = {
-            id(rule): replace(main, art=(), colors=tuple(self.convert_to_rgb(c) for c in rule.colors))
+            id(rule): replace(
+                main,
+                art=(),
+                colors=tuple(self.convert_to_rgb(c) for c in rule.colors),
+                width=cfg.border_width if rule.width is None else rule.width,
+            )
             for rule in (rules.rules if rules else [])
         }
         mode = cfg.season_border_mode

@@ -410,6 +410,7 @@ class BorderRule(BaseModel):
     mode: Literal["include", "except", "skip"] = "include"
     # include/except: these colours; none = the border is removed.
     colors: List[str] = Field(default_factory=list)
+    width: Optional[int] = Field(default=None, ge=0, le=200)  # None = border_width
 
     @field_validator("name", "value")
     @classmethod

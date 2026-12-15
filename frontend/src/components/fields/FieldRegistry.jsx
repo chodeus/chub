@@ -54,6 +54,7 @@ const FIELD_RESOLVERS = {
     dir_picker: () => CustomFields.DirPickerField,
     poster: () => CustomFields.PosterField,
     action_button: () => CustomFields.ActionButtonField,
+    plex_rule_value: () => CustomFields.PlexRuleValueField,
 };
 
 const FIELD_COMPONENTS = {};
@@ -133,6 +134,7 @@ const IMPLEMENTED_FIELD_TYPES = new Set([
     'tag_display',
     'schedule',
     'action_button',
+    'plex_rule_value',
 ]);
 
 // The set as it stands before any register() call: unregister() restores exactly this.
@@ -225,15 +227,6 @@ export class FieldRegistry {
             IMPLEMENTED_FIELD_TYPES.delete(fieldType);
         }
     }
-}
-
-/**
- * React hook to get a field component
- * @param {string} fieldType - The field type string
- * @returns {React.Component|null} The field component or null if not found
- */
-export function useFieldComponent(fieldType) {
-    return FieldRegistry.getField(fieldType);
 }
 
 /**

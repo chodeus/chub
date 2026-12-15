@@ -17,6 +17,9 @@ import { Modal, Button, LoadingButton } from '../../ui';
 import { postersAPI } from '../../../utils/api/posters';
 import { useToast } from '../../../contexts/ToastContext.jsx';
 
+// Fields that read the rest of their row: an action button sends it, a rule value follows its match.
+const ROW_FIELD_TYPES = new Set(['action_button', 'plex_rule_value']);
+
 let rowIdSeq = 0;
 const newRowIds = count => Array.from({ length: count }, () => `row-${++rowIdSeq}`);
 const alignRowIds = (ids, length) =>
@@ -296,8 +299,7 @@ export const ArrayObjectField = ({
                                 // field key so that lookup hits.
                                 additionalProps.moduleConfig = { [field.key]: value };
                             }
-                            // Action buttons act on the whole row being edited.
-                            if (subField.type === 'action_button') {
+                            if (ROW_FIELD_TYPES.has(subField.type)) {
                                 additionalProps.rowData = editingData;
                             }
 
@@ -398,9 +400,7 @@ export const ArrayObjectField = ({
                 if (subField.type === 'presets') {
                     additionalProps.moduleConfig = { [field.key]: value };
                 }
-                // Action buttons act on the whole row (e.g. test this row's
-                // connection), so hand them the row object.
-                if (subField.type === 'action_button') {
+                if (ROW_FIELD_TYPES.has(subField.type)) {
                     additionalProps.rowData = item;
                 }
                 let enhancedField = subField;
@@ -1047,6 +1047,7 @@ const DISPLAY_TEMPLATES = {
             secondary: [
                 item.value ? `${item.match || 'label'}: ${item.value}` : 'No value',
                 item.mode || 'include',
+                item.width != null && item.mode !== 'skip' ? `${item.width}px` : null,
             ],
             badge: item.mode || 'include',
         }),
