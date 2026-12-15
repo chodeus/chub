@@ -1859,9 +1859,9 @@ def scan_kometa_assets(
     """Walk the Kometa assets dir once and return {stale, orphans, stats}.
 
     Read-only — never deletes. Detection reuses PosterCleanarr so this matches
-    the cleanup job exactly. Cached for `_KOMETA_CACHE_TTL_SEC` unless `force`;
-    the background `kometa_assets_scan` job calls this with force=True on a
-    worker thread so the asset-dir walk never blocks the event loop.
+    the cleanup job exactly. Cached for `asset_passes._KOMETA_CACHE_TTL_SEC`
+    unless `force`; the background `kometa_assets_scan` job calls this with
+    force=True on a worker thread so the asset-dir walk never blocks the event loop.
     """
     if not force:
         cached = get_cached_kometa_assets()
