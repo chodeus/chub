@@ -8,7 +8,7 @@ import re
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import (
@@ -23,7 +23,7 @@ from typing import (
     Union,
 )
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 from backend.util.base_module import ChubModule
 from backend.util.config import BorderReplacerrConfig
@@ -73,8 +73,10 @@ logging.getLogger("PIL").setLevel(logging.WARNING)
 _MIN_CROP = 26
 _V = TypeVar("_V")
 RGB = Tuple[int, int, int]
-# A style's pick for one poster: its art path, its colour, or None.
-Variant = Union[str, RGB, None]
+# A style's pick for one poster: its art path, its colour, a gradient's stops, or None.
+Variant = Union[str, RGB, Tuple[RGB, ...], None]
+# Supersampling of the rounded corners' anti-aliased arcs.
+_ARC_SAMPLES = 4
 
 
 def crop_width(border_width: int) -> int:
@@ -91,9 +93,40 @@ def pick_variant(key: str, variants: Sequence[_V]) -> Optional[_V]:
     return variants[int.from_bytes(digest, "big") % len(variants)]
 
 
+def hex_color(rgb: Sequence[int]) -> str:
+    """``rgb`` as #rrggbb."""
+    return "#" + "".join(f"{c:02x}" for c in rgb)
+
+
 def poster_size(row: dict) -> Tuple[int, int]:
     """Album covers are square; every other poster is 1000x1500."""
     return (1000, 1000) if row.get("asset_type") == "album" else (1000, 1500)
+
+
+@dataclass(frozen=True)
+class BandLook:
+    """How a colour band is drawn: a gradient, an inner edge, rounded inner corners."""
+
+    gradient: str = ""  # its direction; "" = one colour per poster
+    edge: str = ""  # "glow" or "fade"; "" = none
+    edge_width: int = 8
+    glow: RGB = (0, 0, 0)
+    glow_alpha: int = 178
+    radius: int = 0  # how far the app rounds the poster's corners
+
+    def sig(self) -> str:
+        """This look's part of the gate signature; empty for a plain band."""
+        parts = [f"gradient-{self.gradient}"] if self.gradient else []
+        if self.edge == "glow":
+            parts.append(f"glow-{self.edge_width}-{self.glow}-{self.glow_alpha}")
+        elif self.edge:
+            parts.append(f"fade-{self.edge_width}")
+        if self.radius:
+            parts.append(f"r{self.radius}")
+        return ":".join(parts)
+
+
+_PLAIN = BandLook()
 
 
 @dataclass(frozen=True)
@@ -103,13 +136,25 @@ class BorderStyle:
     art: Tuple[str, ...] = ()
     colors: Tuple[RGB, ...] = ()
     width: int = 0
+    look: BandLook = _PLAIN
 
     @property
     def mode(self) -> str:
         return "image" if self.art else "color" if self.colors else "remove"
 
+    @property
+    def band(self) -> BandLook:
+        """The look drawn: plain without a colour band; a gradient needs two colours."""
+        if self.mode != "color" or not self.width:
+            return _PLAIN
+        if len(self.colors) < 2:
+            return replace(self.look, gradient="")
+        return self.look
+
     def variant(self, key: str) -> Variant:
-        """The art or colour for the poster made from source ``key``; None without either."""
+        """The art, colour or gradient stops for the poster made from source ``key``."""
+        if self.band.gradient:
+            return self.colors
         return pick_variant(key, self.art or self.colors)
 
     def sig(self, variant: Variant, png_hash: Dict[str, str]) -> str:
@@ -119,7 +164,80 @@ class BorderStyle:
         crop = crop_width(self.width)
         # Only a crop wider than the band changes the signature (widths 1-25).
         size = f"{self.width}" if crop == self.width else f"{self.width}/{crop}"
-        return f"color:{size}:{variant}" if self.colors else f"remove:{size}"
+        if not self.colors:
+            return f"remove:{size}"
+        look = self.band.sig()
+        return f"color:{size}:{variant}" + (f":{look}" if look else "")
+
+
+def _gradient(
+    size: Tuple[int, int], stops: Sequence[RGB], direction: str
+) -> "Image.Image":
+    """``stops`` spread evenly from the top, the left or the top-left corner."""
+    down = Image.linear_gradient("L")
+    across = down.transpose(Image.Transpose.TRANSPOSE)
+    if direction == "diagonal":
+        ramp = Image.blend(down.resize(size), across.resize(size), 0.5)
+    else:
+        ramp = (across if direction == "horizontal" else down).resize(size)
+    steps = len(stops) - 1
+    luts: List[List[int]] = [[], [], []]
+    for i in range(256):
+        at = i * steps / 255
+        k = min(int(at), steps - 1)
+        for c, lut in enumerate(luts):
+            lut.append(round(stops[k][c] + (stops[k + 1][c] - stops[k][c]) * (at - k)))
+    return Image.merge("RGB", [ramp.point(lut) for lut in luts])
+
+
+def _edge_mask(
+    size: Tuple[int, int], width: int, span: int, peak: int, radius: int
+) -> "Image.Image":
+    """L mask: ``peak`` on the art's rim, falling to 0 ``span`` px in."""
+    w, h = size
+    span = min(span, (min(w, h) - 2 * width) // 2)
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    # Nested boxes 1 px apart tile into rings; the last (alpha 0) clears the middle.
+    for i in range(span + 1):
+        box = (width + i, width + i, w - width - i - 1, h - width - i - 1)
+        alpha = round(peak * (1 - i / span)) if span > 0 else 0
+        draw.rounded_rectangle(box, radius=max(radius - i, 0), fill=alpha)
+    return mask
+
+
+def _art_mask(size: Tuple[int, int], width: int, radius: int) -> "Image.Image":
+    """L mask: 255 over the art inside the band, its corners rounded to ``radius``."""
+    w, h = size
+    mask = Image.new("L", size, 0)
+    mask.paste(255, (width, width, w - width, h - width))
+    big = radius * _ARC_SAMPLES
+    disc = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(disc).ellipse((0, 0, 2 * big - 1, 2 * big - 1), fill=255)
+    arc = disc.reduce(_ARC_SAMPLES)
+    far_x, far_y = w - width - radius, h - width - radius
+    mask.paste(arc, (width, width))
+    mask.paste(arc.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (far_x, width))
+    mask.paste(arc.transpose(Image.Transpose.FLIP_TOP_BOTTOM), (width, far_y))
+    mask.paste(arc.transpose(Image.Transpose.ROTATE_180), (far_x, far_y))
+    return mask
+
+
+def _finish_band(
+    out: "Image.Image", band: "Image.Image", width: int, look: BandLook
+) -> "Image.Image":
+    """``out`` with ``look``'s inner edge and rounded corners over the art's rim."""
+    # The art's corner radius: the app's less the band, at most half the art.
+    radius = min(look.radius - width, (min(out.size) - 2 * width) // 2)
+    if look.edge:
+        glow = look.edge == "glow"
+        paint = Image.new("RGB", out.size, look.glow) if glow else band
+        peak = look.glow_alpha if glow else 255
+        mask = _edge_mask(out.size, width, look.edge_width, peak, max(radius, 0))
+        out = Image.composite(paint, out, mask)
+    if radius > 0:
+        out = Image.composite(out, band, _art_mask(out.size, width, radius))
+    return out
 
 
 class PosterStyles(NamedTuple):
@@ -269,7 +387,8 @@ class BorderReplacerr(ChubModule):
         self, cfg: BorderReplacerrConfig, colors: Optional[Sequence[RGB]], art: Sequence[str]
     ) -> PosterStyles:
         """The run's styles: ``colors``/``art`` for posters; a season's own mode ignores holidays."""
-        main = BorderStyle(tuple(art), tuple(colors or ()), cfg.border_width)
+        look = self.band_look(cfg)
+        main = BorderStyle(tuple(art), tuple(colors or ()), cfg.border_width, look)
         mode = cfg.season_border_mode
         if mode == "inherit":
             return PosterStyles(main, main)
@@ -278,8 +397,20 @@ class BorderReplacerr(ChubModule):
         season = BorderStyle(
             colors=tuple(self.convert_to_rgb(c) for c in own),
             width=cfg.border_width if width is None else width,
+            look=look,
         )
         return PosterStyles(main, season)
+
+    def band_look(self, cfg: BorderReplacerrConfig) -> BandLook:
+        """The look of every colour band ``cfg`` asks for."""
+        return BandLook(
+            gradient="" if cfg.band_style == "solid" else cfg.gradient_direction,
+            edge="" if cfg.inner_edge == "none" else cfg.inner_edge,
+            edge_width=cfg.inner_edge_width,
+            glow=self.convert_to_rgb(cfg.glow_color),
+            glow_alpha=round(cfg.glow_opacity * 255 / 100),
+            radius=cfg.corner_radius,
+        )
 
     @staticmethod
     def _safe_stat(path: str, follow_symlinks: bool = True):
@@ -435,7 +566,9 @@ class BorderReplacerr(ChubModule):
         border_color,
         border_width,
         target_size: Tuple[int, int] = (1000, 1500),
+        look: BandLook = _PLAIN,
     ):
+        """Crop the old edge; paint a ``look`` band of ``border_color`` or stops."""
         try:
             with Image.open(original_file) as image:
                 width, height = image.size
@@ -445,8 +578,13 @@ class BorderReplacerr(ChubModule):
                 if cropped.size != inner:
                     # A crop wider than the band: fill its inside without stretching.
                     cropped = ImageOps.fit(cropped, inner)
-                out_img = Image.new("RGB", (width, height), border_color)
+                if look.gradient:
+                    band = _gradient((width, height), border_color, look.gradient)
+                else:
+                    band = Image.new("RGB", (width, height), border_color)
+                out_img = band.copy() if look.edge or look.radius else band
                 out_img.paste(cropped, (border_width, border_width))
+                out_img = _finish_band(out_img, band, border_width, look)
                 if out_img.size != target_size:
                     out_img = out_img.resize(target_size)
                 out_img = out_img.convert("RGB")
@@ -512,7 +650,9 @@ class BorderReplacerr(ChubModule):
         if style.art:
             return self.replace_borders_with_image(src, dest, variant, size)
         if style.colors:
-            return self.replace_borders(src, dest, variant, style.width, size)
+            return self.replace_borders(
+                src, dest, variant, style.width, size, style.band
+            )
         return self.remove_borders(src, dest, style.width, size)
 
     def _asset_excluded(self, asset: dict) -> bool:
@@ -719,10 +859,11 @@ class BorderReplacerr(ChubModule):
             elif border_colors:
                 self.logger.debug(
                     f"Border mode: color — "
-                    f"{', '.join(f'#{r:02x}{g:02x}{b:02x}' for (r, g, b) in border_colors)}"
+                    f"{', '.join(map(hex_color, border_colors))}"
                 )
             else:
                 self.logger.debug("Border mode: removing borders")
+            self.logger.debug(f"Band look: {styles.main.band.sig() or 'plain'}")
             if styles.season is not styles.main:
                 self.logger.debug(
                     f"Season posters: {styles.season.mode}, {styles.season.width}px"
@@ -807,7 +948,8 @@ class BorderReplacerr(ChubModule):
                     action, detail = "composited", os.path.basename(variant)
                     would = f"composite {detail} onto"
                 elif style.colors:
-                    action, detail, would = "replaced", variant, "replace border for"
+                    detail = "gradient" if style.band.gradient else variant
+                    action, would = "replaced", "replace border for"
                 else:
                     action, detail, would = "removed", "", "remove border for"
                 if dry_run:

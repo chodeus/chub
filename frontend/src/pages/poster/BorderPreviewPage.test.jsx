@@ -96,6 +96,21 @@ describe('BorderPreviewPage preview summary', () => {
         expect(await screen.findByText('Excluded: not bordered')).toBeInTheDocument();
     });
 
+    it('shows a gradient card as a swatch of its colors in order', async () => {
+        const blended = {
+            token: 't3',
+            title: 'Blend',
+            kind: 'movie',
+            gradient: ['#ff0000', '#0000ff'],
+        };
+        preview = { mode: 'color', border_width: 26, palette_size: 2, previews: [blended] };
+        render(<BorderPreviewPage />, { wrapper: UIStateProvider });
+        const swatch = (await screen.findByText('Gradient')).previousSibling;
+        expect(swatch.style.backgroundImage).toBe(
+            'linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))'
+        );
+    });
+
     it('says no poster is matched yet when a preview has none', async () => {
         preview = { mode: 'color', border_width: 26, palette_size: 1, previews: [] };
         render(<BorderPreviewPage />, { wrapper: UIStateProvider });

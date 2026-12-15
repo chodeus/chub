@@ -833,6 +833,18 @@ const PreviewBadge = ({ preview }) => {
             </div>
         );
     }
+    if (preview.gradient) {
+        return (
+            <div className="flex items-center gap-1 text-xs text-fg-muted">
+                <span
+                    className="inline-block w-4 h-4 rounded border border-border-light"
+                    style={{ backgroundImage: `linear-gradient(${preview.gradient.join(', ')})` }}
+                    aria-hidden="true"
+                />
+                <span>Gradient</span>
+            </div>
+        );
+    }
     if (!preview.color) return null;
     return (
         <div className="flex items-center gap-1 text-xs text-fg-muted">
