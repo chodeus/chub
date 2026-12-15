@@ -416,6 +416,11 @@ class BorderReplacerrConfig(BaseModel):
     exclusion_list: Optional[List[str]] = None
     ignore_folders: List[str] = Field(default_factory=list)
     border_colors: List[str] = Field(default_factory=list)
+    # inherit = the poster border (holidays too); remove/colors hold all year.
+    season_border_mode: Literal["inherit", "remove", "colors"] = "inherit"
+    season_border_colors: List[str] = Field(default_factory=list)
+    # None = border_width.
+    season_border_width: Optional[int] = Field(default=None, ge=0, le=200)
     holidays: List[BorderHoliday] = Field(default_factory=list)
     # Thread pool size for the border re-encode pass; None = min(8, cpu count).
     # Without this field pydantic drops the key from config.yml before the
