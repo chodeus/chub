@@ -8,13 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.modules.asset_passes import invalidate_kometa_assets_cache
 from backend.modules.poster_cleanarr import (
     AssetsLeft,
     FilesAndAssetsLeft,
     PlexUnreadableAssetsLeft,
     PosterCleanarr,
     delete_orphan_asset,
-    invalidate_kometa_assets_cache,
     run_orphan_assets_pass,
     scan_kometa_assets,
 )

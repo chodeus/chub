@@ -10,13 +10,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules import poster_cleanarr as pc
-from backend.modules.poster_cleanarr import (
+from backend.modules import asset_passes as ap
+from backend.modules.asset_passes import (
     ORPHAN_RESTORE_DIR_NAME,
-    PosterCleanarr,
-    delete_orphan_asset,
     get_cached_kometa_assets,
     invalidate_kometa_assets_cache,
+)
+from backend.modules.poster_cleanarr import (
+    PosterCleanarr,
+    delete_orphan_asset,
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
@@ -1045,8 +1047,8 @@ def _listed_orphans(db):
 
 def _warm_kometa_cache():
     """Seed the scan cache without walking anything."""
-    with pc._kometa_cache_lock:
-        pc._kometa_cache["kometa"] = {
+    with ap._kometa_cache_lock:
+        ap._kometa_cache["kometa"] = {
             "_ts": time.time(),
             "data": {"stale": [], "orphans": [], "stats": {}},
         }

@@ -544,7 +544,7 @@ def scan_kometa_assets(
     job (POST /plex-metadata/kometa-scan), never on the event loop. When no
     scan is cached the client gets `scan_required` and enqueues one."""
     try:
-        from backend.modules.poster_cleanarr import get_cached_kometa_assets
+        from backend.modules.asset_passes import get_cached_kometa_assets
 
         cached = get_cached_kometa_assets()
         if cached is None:

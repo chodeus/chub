@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.poster_cleanarr import ORPHAN_RESTORE_DIR_NAME, PosterCleanarr
+from backend.modules.asset_passes import ORPHAN_RESTORE_DIR_NAME
+from backend.modules.poster_cleanarr import PosterCleanarr
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.database import ChubDB
 from backend.util.path_safety import resolve_confined
