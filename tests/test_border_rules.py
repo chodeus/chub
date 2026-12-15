@@ -432,8 +432,7 @@ def test_the_preview_tries_plex_once_and_says_when_it_cannot_answer(tmp_path, mo
 
 
 def test_a_search_hit_is_read_as_plex_sent_it_without_asking_plex_again():
-    from xml.etree import ElementTree
-
+    from defusedxml import ElementTree
     from plexapi.video import Movie
 
     from backend.util.border_rules import _hit_row

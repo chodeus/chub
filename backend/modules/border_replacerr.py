@@ -742,17 +742,25 @@ class BorderReplacerr(ChubModule):
             return False  # copy: unreadable dest is replaced, unreadable src fails
 
     def _split_rule_skips(
-        self, assets: list, rules: Optional[PlexRules]
-    ) -> Tuple[list, List[Tuple[dict, BorderRule]]]:
-        """(posters to border, each (poster, rule) a skip rule leaves unbordered)."""
-        kept, skips = [], []
+        self, assets: list, excluded: list, rules: Optional[PlexRules]
+    ) -> Tuple[list, list, List[BorderRule]]:
+        """(posters to border, ``excluded`` plus those a skip rule leaves unbordered, each one's skip rule)."""
+        kept, skipped, skipped_by = [], [], []
         for asset in assets:
             rule = self._rule_skips(asset, rules)
             if rule is None:
                 kept.append(asset)
             else:
-                skips.append((asset, rule))
-        return kept, skips
+                skipped.append(asset)
+                skipped_by.append(rule)
+        return kept, [*excluded, *skipped], skipped_by
+
+    def _log_rule_summary(
+        self, rules: Optional[PlexRules], skipped_by: List[BorderRule], styles: PosterStyles, assets: list
+    ) -> None:
+        """Posters per rule, from each poster's skip rule or style; nothing without rules."""
+        if rules:
+            self.logger.info(rules.summary([*skipped_by, *map(styles.rule_of, assets)], assets))
 
     def _collect_matched_assets(self, db) -> Tuple[list, list]:
         """Matched rows incl. moved posters, one per staged path: (border, excluded)."""
@@ -879,8 +887,7 @@ class BorderReplacerr(ChubModule):
                     (excluded if self._asset_excluded(asset) else assets).append(asset)
             # Before any write: rules Plex can't answer stop the run (BorderRulesUnreadable).
             rules = load_plex_rules(self.config.rules, assets, self.full_config, self.logger)
-            assets, skips = self._split_rule_skips(assets, rules)
-            excluded += [asset for asset, _ in skips]
+            assets, excluded, skipped_by = self._split_rule_skips(assets, excluded, rules)
 
             write_refusals: List[PosterWriteRefused] = []
             # Excluded from borders, not from posters: the raw source still
@@ -896,9 +903,7 @@ class BorderReplacerr(ChubModule):
             border_colors = results["border_colors"]
             border_paths = results.get("border_paths") or []
             styles = self.poster_styles(self.config, border_colors, border_paths, rules)
-            if rules:
-                used = [*(rule for _, rule in skips), *map(styles.rule_of, assets)]
-                self.logger.info(rules.summary(used, assets))
+            self._log_rule_summary(rules, skipped_by, styles, assets)
             dry_run = self.config.dry_run
 
             self.logger.debug(f"Total assets to process: {len(assets)}")
