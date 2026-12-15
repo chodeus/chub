@@ -930,7 +930,6 @@ const CORE_SETTINGS_SCHEMA = [
                     },
                 ],
             },
-            // ─── Plex rules ────────────────────────────────────────────
             {
                 key: 'rules',
                 label: 'Plex Rules',
