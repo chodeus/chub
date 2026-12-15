@@ -26,6 +26,7 @@ from typing import (
 from PIL import Image, ImageDraw, ImageOps
 
 from backend.util.base_module import ChubModule
+from backend.util.border_rules import PlexRules, load_plex_rules
 from backend.util.config import BorderReplacerrConfig
 from backend.util.database import ChubDB
 from backend.util.file_ops import already_in_place, copy_into_place
@@ -402,6 +403,21 @@ class BorderReplacerr(ChubModule):
         )
         return PosterStyles(main, season)
 
+    def rule_styles(
+        self, rules: Optional[PlexRules], styles: PosterStyles
+    ) -> Dict[int, BorderStyle]:
+        """Each rule's style, keyed by id(rule): the main band with the rule's colours."""
+        if rules is None:
+            return {}
+        return {
+            id(rule): replace(
+                styles.main,
+                art=(),
+                colors=tuple(self.convert_to_rgb(c) for c in rule.colors),
+            )
+            for rule in rules.rules
+        }
+
     def band_look(self, cfg: BorderReplacerrConfig) -> BandLook:
         """The look of every colour band ``cfg`` asks for."""
         return BandLook(
@@ -656,9 +672,9 @@ class BorderReplacerr(ChubModule):
             )
         return self.remove_borders(src, dest, style.width, size)
 
-    def _asset_excluded(self, asset: dict) -> bool:
+    def _asset_excluded(self, asset: dict, rules: Optional[PlexRules] = None) -> bool:
         """True if this asset should be skipped per exclusion_list /
-        ignore_folders. Logs a debug line so the user can see why."""
+        ignore_folders / a skip rule. Logs a debug line so the user can see why."""
         title = asset.get("title")
         if self.config.exclusion_list and title in self.config.exclusion_list:
             self.logger.debug(f"Skipping '{title}' (in exclusion_list).")
@@ -668,6 +684,10 @@ class BorderReplacerr(ChubModule):
             and asset.get("folder") in self.config.ignore_folders
         ):
             self.logger.debug(f"Skipping '{title}' (folder in ignore_folders).")
+            return True
+        rule = rules.pick(asset) if rules else None
+        if rule is not None and rule.mode == "skip":
+            self.logger.debug(f"Skipping '{title}' (border rule '{rule.name}').")
             return True
         return False
 
@@ -711,7 +731,9 @@ class BorderReplacerr(ChubModule):
         except OSError:
             return False  # copy: unreadable dest is replaced, unreadable src fails
 
-    def _collect_matched_assets(self, db) -> Tuple[list, list]:
+    def _collect_matched_assets(
+        self, db, rules: Optional[PlexRules] = None
+    ) -> Tuple[list, list]:
         """Matched rows incl. moved posters, one per staged path: (border, excluded)."""
         assets: list = []
         excluded: list = []
@@ -720,7 +742,7 @@ class BorderReplacerr(ChubModule):
         # than crashing the whole library pass.
         rows = [*db.media.get_all(), *db.collection.get_all()]
         for row in _one_per_path([r for r in rows if r.get("matched") == 1]):
-            (excluded if self._asset_excluded(row) else assets).append(row)
+            (excluded if self._asset_excluded(row, rules) else assets).append(row)
         return assets, excluded
 
     @staticmethod
@@ -799,6 +821,8 @@ class BorderReplacerr(ChubModule):
             if self.config.log_level.lower() == "debug":
                 print_settings(self.logger, self.config)
 
+            # Before any write: rules Plex can't answer stop the run (BorderRulesUnreadable).
+            rules = load_plex_rules(self.config.rules, self.full_config, db, self.logger)
             results = self.get_holiday_status(db=db)
             reset_all = results["reset_all"]
             active_holiday = results["active_holiday"]
@@ -818,7 +842,7 @@ class BorderReplacerr(ChubModule):
                     "Full-library border pass: reprocessing all matched media "
                     "and collections (includes already-moved posters)."
                 )
-                assets, excluded = self._collect_matched_assets(db)
+                assets, excluded = self._collect_matched_assets(db, rules)
             else:
                 all_ids = [("media_cache", i) for i in manifest["media_cache"]] + [
                     ("collections_cache", i) for i in manifest["collections_cache"]
@@ -833,7 +857,9 @@ class BorderReplacerr(ChubModule):
                             f"Asset ID {asset_id} not found in {source}. Skipping."
                         )
                         continue
-                    (excluded if self._asset_excluded(asset) else assets).append(asset)
+                    (excluded if self._asset_excluded(asset, rules) else assets).append(asset)
+            if rules:
+                self.logger.info(rules.summary([*assets, *excluded]))
 
             write_refusals: List[PosterWriteRefused] = []
             # Excluded from borders, not from posters: the raw source still
@@ -849,6 +875,7 @@ class BorderReplacerr(ChubModule):
             border_colors = results["border_colors"]
             border_paths = results.get("border_paths") or []
             styles = self.poster_styles(self.config, border_colors, border_paths)
+            by_rule = self.rule_styles(rules, styles)
             dry_run = self.config.dry_run
 
             self.logger.debug(f"Total assets to process: {len(assets)}")
@@ -915,6 +942,8 @@ class BorderReplacerr(ChubModule):
                     skipped += 1
                     continue
                 style = styles.of(asset)
+                if rules and style is styles.main:
+                    style = by_rule.get(id(rules.pick(asset)), style)
                 variant = style.variant(asset["original_file"])
                 sig = style.sig(variant, png_hash)
                 renamed_file = asset["renamed_file"]

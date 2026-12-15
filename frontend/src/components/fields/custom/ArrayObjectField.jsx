@@ -1039,6 +1039,14 @@ const DISPLAY_TEMPLATES = {
             };
         },
     },
+    border_rules: {
+        itemName: 'Plex Rule',
+        display: item => ({
+            primary: item.name || 'Unnamed rule',
+            secondary: item.value ? `${item.match || 'label'}: ${item.value}` : 'No value',
+            badge: item.mode || 'include',
+        }),
+    },
     replacerr: {
         itemName: 'Holiday Mapping',
         display: item => {

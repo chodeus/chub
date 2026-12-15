@@ -172,4 +172,22 @@ describe('ArrayObjectField', () => {
 
         await waitFor(() => expect(probes).toEqual([['/kometa', true]]));
     });
+
+    it('sums up each Plex border rule by what it matches and its mode', () => {
+        const rulesList = SETTINGS_SCHEMA.find(m => m.key === 'border_replacerr').fields.find(
+            f => f.key === 'rules'
+        );
+        render(
+            <ArrayObjectField
+                field={rulesList}
+                value={[{ name: 'Kids', match: 'genre', value: 'Animation', mode: 'skip' }]}
+                onChange={() => {}}
+            />,
+            { wrapper: UIStateProvider }
+        );
+
+        const row = screen.getByRole('button', { name: /Kids/ });
+        expect(within(row).getByText('genre: Animation')).toBeTruthy();
+        expect(within(row).getByText('skip')).toBeTruthy();
+    });
 });
