@@ -1,7 +1,8 @@
-"""What the Kometa stale and orphan passes share, and the cache of their scan."""
+"""The Kometa stale-duplicate pass, the parts the orphan pass shares, and their scan cache."""
 
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -10,13 +11,22 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.config import ChubConfig
 from backend.util.confined_fs import ConfinedFS
-from backend.util.constants import ASSET_IMAGE_EXTENSIONS
+from backend.util.constants import (
+    ASSET_IMAGE_EXTENSIONS,
+    tmdb_id_regex,
+    tvdb_id_regex,
+)
 from backend.util.database import ChubDB
+from backend.util.file_ops import removing_takes
+from backend.util.helper import format_bytes
 from backend.util.logger import Logger
 from backend.util.path_safety import resolve_confined
 
 ASSET_IMAGE_EXTS = ASSET_IMAGE_EXTENSIONS
 ORPHAN_RESTORE_DIR_NAME = ".chub_orphan_restore"
+VALID_STALE_MODES = {"report", "move", "remove"}
+# What a flat placement adds after its folder name: "", "_logo", "_Season01_logo"..., then the extension.
+_FLAT_SUFFIX = re.compile(r"(?:_[A-Za-z0-9]+)*\.\w+$")
 
 # The scan job fills this cache and the API reads it, so the asset-dir walk never runs
 # on the event loop. Mirrors the cache in util/plex_metadata.py.
@@ -93,6 +103,92 @@ def _unused_path(path: str, is_dir: bool) -> str:
     return path
 
 
+def _live_id(
+    name: str, canonical_by_id: Dict[Tuple[str, int], Set[str]]
+) -> Optional[Tuple[str, int]]:
+    """The {tvdb/tmdb} id in ``name`` naming a live media item, tvdb first."""
+    for kind, regex in (("tvdb", tvdb_id_regex), ("tmdb", tmdb_id_regex)):
+        m = regex.search(name)
+        if m and (kind, int(m.group(1))) in canonical_by_id:
+            return kind, int(m.group(1))
+    return None
+
+
+def _ext_key(name: str) -> str:
+    """``name`` with an image extension lower-cased, so ``.PNG`` and ``.png`` meet."""
+    stem, ext = os.path.splitext(name)
+    return stem + ext.lower() if ext.lower() in ASSET_IMAGE_EXTS else name
+
+
+def _flat_folders(name: str, flat: Optional["re.Match[str]"]) -> List[str]:
+    """Every folder name ``name`` can be the placement of: itself, or a flat file's stem cut at each ``_`` of its suffix."""
+    if flat is None:
+        return [name]
+    stem = name[: name.rindex(".")]
+    return [
+        stem[:i]
+        for i in range(flat.start(), len(stem) + 1)
+        if i == len(stem) or stem[i] == "_"
+    ]
+
+
+def _current_copies(
+    asset_dir: str, folder: str, suffix: str, names: Dict[str, List[str]]
+) -> List[str]:
+    """Paths of ``folder``'s placement on disk: the folder, or its flat file under any image extension."""
+    if suffix:
+        stem = folder + suffix.rsplit(".", 1)[0]
+        keys, is_copy = (
+            [_ext_key(folder + suffix), *(stem + ext for ext in ASSET_IMAGE_EXTS)],
+            os.path.isfile,
+        )
+    else:
+        keys, is_copy = [folder], os.path.isdir
+    # An unlisted key is still probed: a case-insensitive mount finds it under another case.
+    entries = dict.fromkeys(e for k in keys for e in names.get(k, [k]))
+    return [p for e in entries if is_copy(p := os.path.join(asset_dir, e))]
+
+
+def _stale_plex_match_map(db: ChubDB, ids: list) -> dict:
+    """{rating_key, title, year} for each of ``ids`` that media_cache maps to a Plex row."""
+    # Title and year let the page match a stale entry whose cached rating_key Plex has since changed
+    out: dict = {}
+    if not ids:
+        return out
+    rows = db.media.execute_query(
+        "SELECT m.tvdb_id AS tvdb_id, m.tmdb_id AS tmdb_id, "
+        "p.plex_id AS plex_id, p.title AS title, p.year AS year "
+        "FROM media_cache m JOIN plex_media_cache p ON m.plex_mapping_id = p.id "
+        "WHERE m.plex_mapping_id IS NOT NULL",
+        fetch_all=True,
+    )
+    wanted = set(ids)
+    for r in rows or []:
+        try:
+            pid = int(r["plex_id"])
+        except (ValueError, TypeError, KeyError):
+            pid = None  # keep the title/year so the UI can still match by name
+        for kind, raw in (("tvdb", r.get("tvdb_id")), ("tmdb", r.get("tmdb_id"))):
+            try:
+                key = (kind, int(raw)) if raw not in (None, "", 0) else None
+            except (ValueError, TypeError):
+                key = None
+            if key in wanted:
+                # plex_media_cache.year is TEXT; coerce to int so it lines up
+                # with the bundle scan's integer year for the UI match.
+                year_raw = r.get("year")
+                try:
+                    year_val = int(year_raw) if year_raw not in (None, "") else None
+                except (ValueError, TypeError):
+                    year_val = None
+                out[key] = {
+                    "rating_key": pid,
+                    "title": r.get("title") or "",
+                    "year": year_val,
+                }
+    return out
+
+
 class _PassLog:
     """Item errors go to debug, one ERROR for all; after it, a new cause is an ERROR."""
 
@@ -125,7 +221,7 @@ class _PassLog:
 
 
 class AssetPasses:
-    """What the stale and orphan passes share; a base of PosterCleanarr, which sets logger."""
+    """The stale pass and shared parts; a base of PosterCleanarr, which supplies logger and is_cancelled."""
 
     # Class level because shim callers build the module with object.__new__,
     # skipping __init__.
@@ -326,3 +422,184 @@ class AssetPasses:
                 except (ValueError, TypeError):
                     continue
         return out
+
+    def _scan_stale_duplicates(
+        self,
+        asset_dirs: List[str],
+        canonical_by_id: Dict[Tuple[str, int], Set[str]],
+    ) -> List[Dict[str, Any]]:
+        """Stale-duplicate entries for the top-level folders and flat files in ``asset_dirs`` (see _stale_entry)."""
+        out: List[Dict[str, Any]] = []
+        unlisted: List[OSError] = []
+        for asset_dir in asset_dirs:
+            if not os.path.isdir(asset_dir):
+                continue
+            try:
+                entries = sorted(os.listdir(asset_dir))
+            except OSError as e:
+                unlisted.append(e)
+                continue
+            names: Dict[str, List[str]] = {}
+            for n in entries:
+                names.setdefault(_ext_key(n), []).append(n)
+            for name in entries:
+                entry = self._stale_entry(asset_dir, name, canonical_by_id, names)
+                if entry is not None:
+                    out.append(entry)
+        self._report_unlisted(unlisted, "stale-duplicate", asset_dirs)
+        return out
+
+    @staticmethod
+    def _stale_entry(
+        asset_dir: str,
+        name: str,
+        canonical_by_id: Dict[Tuple[str, int], Set[str]],
+        names: Dict[str, List[str]],
+    ) -> Optional[Dict[str, Any]]:
+        """The stale-duplicate entry for one top-level name in ``asset_dir`` (listed in ``names`` by _ext_key), or None."""
+        flat = _FLAT_SUFFIX.search(name) if name.lower().endswith(ASSET_IMAGE_EXTS) else None
+        ident = _live_id(name[: flat.start()] if flat else name, canonical_by_id)
+        if ident is None:
+            return None  # no live id match -> orphan-pass territory, not stale
+        folders = canonical_by_id[ident]
+        full = os.path.join(asset_dir, name)
+        cuts = _flat_folders(name, flat)
+        if not folders.isdisjoint(cuts):
+            return None  # a current placement, wherever its suffix starts
+        if not (os.path.isfile if flat else os.path.isdir)(full):
+            return None
+        # Each place the suffix can start names another asset: every one needs a current copy.
+        copies = {
+            cut: [
+                (f, p)
+                for f in sorted(folders)
+                for p in _current_copies(asset_dir, f, name[len(cut) :], names)
+            ]
+            for cut in cuts
+        }
+        # A current name showing this entry (the same entry, or a link to or into it) keeps it.
+        shown = any(
+            removing_takes(full, p) for hits in copies.values() for _f, p in hits
+        )
+        gap = next((c for c in cuts if not copies[c]), None)
+        present = not shown and gap is None
+        if present:
+            folder, path = copies[cuts[0]][0]
+            canonical = os.path.basename(path)
+        else:
+            folder = min(folders)
+            canonical = folder + name[len(gap or cuts[0]) :]
+        return {
+            "folder": full,
+            "asset_dir": asset_dir,
+            "name": name,
+            "canonical": canonical,
+            "canonical_folder": folder,
+            "canonical_present": present,
+            "is_dir": flat is None,
+            "id": ident,
+            "size": _disk_size(full),
+        }
+
+    def _execute_stale_mode(
+        self, dupes: List[Dict[str, Any]], mode: str, logger: Logger
+    ) -> Dict[str, Any]:
+        """report/move/remove stale duplicates; move/remove keep one with no separate current copy on disk."""
+        count = left = 0
+        total_size = 0
+        touched: Set[str] = set()
+        log = _PassLog(logger)
+        for d in dupes:
+            if self.is_cancelled():  # the rest wait for the next run
+                break
+            folder = d["folder"]
+            size = d.get("size", 0)
+            if mode == "report":
+                logger.info(f"  [STALE DUP] {folder} (current: {d['canonical']})")
+                count += 1
+                total_size += size
+                continue
+            if not d.get("canonical_present"):
+                logger.info(
+                    f"  [STALE KEPT] {folder} — no separate copy of "
+                    f"'{d['canonical']}' on disk; keeping it"
+                )
+                continue
+            if not self._clear_asset(
+                folder, d["asset_dir"], d["is_dir"], mode, log, "STALE "
+            ):
+                left += 1
+                continue
+            count += 1
+            total_size += size
+            touched.add(d["asset_dir"])
+        incomplete = log.left("Stale-duplicate cleanup", left)
+        self._fs.report_refusals(logger, "Stale-duplicate cleanup")
+        empty = 0
+        if touched:
+            invalidate_kometa_assets_cache()
+            # Re-read before the sweep too, and skip it entirely on None: the
+            # weaker base_dir-only floor is for the bloat pass, not for this one.
+            sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
+            if sweep_config is not None:
+                empty = sum(
+                    self._fs.clean_empty_dirs(d, sweep_config, self.logger)
+                    for d in touched
+                )
+        logger.info(
+            f"   → stale duplicates: {count} {mode}d"
+            + (f", {empty} empty dir(s) pruned" if empty else "")
+        )
+        return {
+            "count": count,
+            "total_size": total_size,
+            "mode": mode,
+            "incomplete": incomplete,
+        }
+
+    def _run_stale_pass(
+        self,
+        db: ChubDB,
+        instances: List[str],
+        asset_dirs: List[str],
+        mode: str,
+        logger: Logger,
+    ) -> Dict[str, Any]:
+        """Find stale-duplicate assets in ``asset_dirs`` and act on them per ``mode``."""
+        skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        if mode not in VALID_STALE_MODES:
+            logger.error(
+                f"Invalid stale_duplicates_mode '{mode}'. "
+                f"Must be one of: {', '.join(sorted(VALID_STALE_MODES))}"
+            )
+            return skipped
+
+        if not asset_dirs:
+            logger.warning(
+                "Stale-duplicate cleanup enabled but asset_dirs is empty; skipping."
+            )
+            return skipped
+
+        valid_dirs = self._authorized_asset_dirs(asset_dirs, logger)
+        if not valid_dirs:
+            return skipped
+
+        if not instances:
+            logger.error(
+                "Stale-duplicate cleanup enabled but no instances selected; "
+                "cannot build a comparison set."
+            )
+            return {"count": 0, "total_size": 0, "mode": mode, "incomplete": True}
+        canonical = self._build_canonical_folder_map(db, instances)
+        if not canonical:
+            logger.warning(
+                "No canonical folders for the configured instances — check that "
+                "the orphan instances name your Radarr/Sonarr instances."
+            )
+            return skipped
+        dupes = self._scan_stale_duplicates(valid_dirs, canonical)
+        total = sum(d["size"] for d in dupes)
+        logger.info(
+            f"Found {len(dupes)} stale duplicate(s) ({format_bytes(total)})."
+        )
+        return self._execute_stale_mode(dupes, mode, logger)

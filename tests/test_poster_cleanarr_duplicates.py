@@ -1,6 +1,5 @@
-"""Tests for poster_cleanarr stale-duplicate detection — a Kometa asset folder
-whose {tvdb/tmdb} id matches a live media item but whose name != the item's
-canonical folder (media_cache.folder). Safety: never remove the only copy."""
+"""Stale duplicates: a top-level folder or flat image whose id is live but that is not at a current placement."""
+# The pass's safety rule: never remove the only copy
 
 import os
 from types import SimpleNamespace
@@ -253,9 +252,7 @@ def test_execute_stale_move_moves_folder(tmp_path, monkeypatch):
 
 
 def test_scan_stale_both_ids_resolves_via_tvdb(db, tmp_path):
-    """A folder with both {tvdb-N} and {tmdb-M} in the name resolves via the
-    tvdb branch (elif priority in _scan_stale_duplicates) when both ids are
-    in the canonical map."""
+    """With both ids live, a {tvdb-N} {tmdb-M} folder resolves by tvdb, which _live_id checks first."""
     m = _make()
     tvdb_canonical = "Show (2024) {tvdb-1}"
     tmdb_canonical = "Show (2024) {tmdb-2}"
