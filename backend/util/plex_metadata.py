@@ -28,9 +28,6 @@ Public surface:
     get_in_use_hashes(db_path) -> Set[str]
     walk_metadata(metadata_dir) / is_uploaded_theme(path)
     transcoder_root(plex_path) / transcoder_files(plex_path) -> Iterator[(path, size)]
-    plex_db_file(plex_path) -> str
-    filesystem_of(path) -> Optional[str]
-    snapshot_db(src, dest)
     copy_plex_db(plex_path, dest) -> Optional[str]
     scan_bundles(plex_path, *, force=False) -> Dict
     bloat_flat_from_scan(scan) -> List[Dict]
