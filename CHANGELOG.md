@@ -2,6 +2,27 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.59.0](https://github.com/chodeus/chub/compare/v2.58.0...v2.59.0) (2026-12-15)
+
+
+### Features
+
+* **borders:** gradient bands, inner glow or fade, and rounded inner corners ([#855](https://github.com/chodeus/chub/issues/855)) ([209c3e5](https://github.com/chodeus/chub/commit/209c3e59bcbc309e612ed4a24f3ab27c7d1dd275))
+* **borders:** season posters get their own border mode ([#854](https://github.com/chodeus/chub/issues/854)) ([8163bc8](https://github.com/chodeus/chub/commit/8163bc8a9fd3ba89166976e4292d2cb7f19bd6a4))
+* **collections:** link unmatched collections to their TMDB collection ([#853](https://github.com/chodeus/chub/issues/853)) ([547a30f](https://github.com/chodeus/chub/commit/547a30f523c5d6288cac4a415ceb7e71fb2a3e56))
+* **posters:** say why an item has no poster ([#849](https://github.com/chodeus/chub/issues/849)) ([298bf23](https://github.com/chodeus/chub/commit/298bf23567368b84bb8505d2018af783d1ca66b1))
+
+
+### Bug Fixes
+
+* **arr:** send valid sortDirection/sortKey to wanted endpoints ([#846](https://github.com/chodeus/chub/issues/846)) ([a175906](https://github.com/chodeus/chub/commit/a1759065e5460d4edd851f97f6dd08b5bd5ab407))
+* **deps:** update all non-major dependencies ([b08b006](https://github.com/chodeus/chub/commit/b08b0064bff4c2888230e50aec40aa12c77dae2f))
+* **deps:** update all non-major dependencies ([#845](https://github.com/chodeus/chub/issues/845)) ([b08b006](https://github.com/chodeus/chub/commit/b08b0064bff4c2888230e50aec40aa12c77dae2f))
+* **poster-cleanarr:** copy Plex's database instead of asking a busy Plex for it ([#856](https://github.com/chodeus/chub/issues/856)) ([e27cbcb](https://github.com/chodeus/chub/commit/e27cbcb7cb9dddd2e05f1178d975cbafc311a08e))
+* **poster-cleanarr:** say what a cleanup did and what the Kometa scan skipped ([#851](https://github.com/chodeus/chub/issues/851)) ([94c5bcf](https://github.com/chodeus/chub/commit/94c5bcf959e7aeef1a9ce97ea9838a507ee2ae9d))
+* **posters:** deleting a poster unmatches only what used it ([#850](https://github.com/chodeus/chub/issues/850)) ([c5a373a](https://github.com/chodeus/chub/commit/c5a373a6354948d090ecc08411f828a89833bd60))
+* **posters:** episode title cards never stand in for a poster; a changed match restages ([#852](https://github.com/chodeus/chub/issues/852)) ([34dad18](https://github.com/chodeus/chub/commit/34dad18160dd95a746250bc94fd28ce081391edc))
+
 ## [2.58.0](https://github.com/chodeus/chub/compare/v2.57.0...v2.58.0) (2026-12-11)
 
 
