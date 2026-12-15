@@ -692,13 +692,14 @@ const PreviewSummary = ({ previewData }) => {
                 borderWidth={data.border_width}
                 borderCount={data.border_count ?? 0}
             />
+            <SeasonModeLabel season={data.season} />
             {data.active_holiday && (
                 <span>
                     <span className="text-fg-subtle">Active holiday: </span>
                     <span className="text-fg font-medium">{data.active_holiday}</span>
                 </span>
             )}
-            {mode === 'remove' && previewData && (
+            {mode === 'remove' && previewData && data.season?.mode !== 'color' && (
                 <span className="text-warning">
                     No borders or colors configured — previewing the &quot;remove border&quot; path.
                 </span>
@@ -734,6 +735,19 @@ const PreviewModeLabel = ({ mode, borderWidth, borderCount }) => {
         </span>
     );
 };
+
+// Sent only when season posters have their own mode: colors or remove, never themed art.
+const SeasonModeLabel = ({ season }) =>
+    season ? (
+        <span>
+            <span className="text-fg-subtle">Season posters: </span>
+            <span className="text-fg font-medium">
+                {season.mode === 'color'
+                    ? `own colors, ${season.border_width}px`
+                    : `no border, ${season.crop}px crop`}
+            </span>
+        </span>
+    ) : null;
 
 const PreviewResults = ({ previewData, isGenerating }) => {
     const previews = previewData?.previews || [];
@@ -799,26 +813,35 @@ const PreviewCard = ({ preview }) => {
                     </div>
                     <div className="font-mono text-meta text-fg-subtle mt-0.5">{kindLabel}</div>
                 </div>
-                {preview.border ? (
-                    <div
-                        className="text-xs text-fg-muted font-mono truncate max-w-[120px]"
-                        title={preview.border}
-                    >
-                        {preview.border}
-                    </div>
-                ) : (
-                    preview.color && (
-                        <div className="flex items-center gap-1 text-xs text-fg-muted">
-                            <span
-                                className="inline-block w-4 h-4 rounded border border-border-light"
-                                style={{ backgroundColor: preview.color }}
-                                aria-hidden="true"
-                            />
-                            <span className="font-mono">{preview.color.toUpperCase()}</span>
-                        </div>
-                    )
-                )}
+                <PreviewBadge preview={preview} />
             </div>
+        </div>
+    );
+};
+
+const PreviewBadge = ({ preview }) => {
+    if (preview.excluded) {
+        return <div className="text-xs text-fg-muted">Excluded: not bordered</div>;
+    }
+    if (preview.border) {
+        return (
+            <div
+                className="text-xs text-fg-muted font-mono truncate max-w-[120px]"
+                title={preview.border}
+            >
+                {preview.border}
+            </div>
+        );
+    }
+    if (!preview.color) return null;
+    return (
+        <div className="flex items-center gap-1 text-xs text-fg-muted">
+            <span
+                className="inline-block w-4 h-4 rounded border border-border-light"
+                style={{ backgroundColor: preview.color }}
+                aria-hidden="true"
+            />
+            <span className="font-mono">{preview.color.toUpperCase()}</span>
         </div>
     );
 };

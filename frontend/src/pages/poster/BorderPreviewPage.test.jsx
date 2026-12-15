@@ -49,6 +49,30 @@ describe('BorderPreviewPage preview summary', () => {
             'Border width: 26pxNo borders or colors configured — previewing the "remove border" path.',
         ],
         [{ mode: 'color', palette_size: 0, active_holiday: 'Xmas' }, 'Active holiday: Xmas'],
+        [
+            {
+                mode: 'color',
+                border_width: 26,
+                season: { mode: 'remove', border_width: 10, crop: 26 },
+            },
+            'Border width: 26pxSeason posters: no border, 26px crop',
+        ],
+        [
+            {
+                mode: 'remove',
+                border_width: 26,
+                season: { mode: 'remove', border_width: 0, crop: 0 },
+            },
+            'Border width: 26pxSeason posters: no border, 0px cropNo borders or colors configured — previewing the "remove border" path.',
+        ],
+        [
+            {
+                mode: 'remove',
+                border_width: 26,
+                season: { mode: 'color', border_width: 60, crop: 60 },
+            },
+            'Border width: 26pxSeason posters: own colors, 60px',
+        ],
     ])('%j reads %s', async (data, line) => {
         preview = { previews: [card], ...data };
         render(<BorderPreviewPage />, { wrapper: UIStateProvider });
@@ -63,6 +87,13 @@ describe('BorderPreviewPage preview summary', () => {
         await screen.findByText('Preview');
         expect(screen.queryByText(/No borders or colors configured/)).toBeNull();
         expect(screen.queryByText('No matched posters yet')).toBeNull();
+    });
+
+    it('says a poster on the exclusion list is not bordered', async () => {
+        const skipped = { token: 't2', title: 'Skipped', kind: 'movie', excluded: true };
+        preview = { mode: 'color', border_width: 26, palette_size: 1, previews: [skipped] };
+        render(<BorderPreviewPage />, { wrapper: UIStateProvider });
+        expect(await screen.findByText('Excluded: not bordered')).toBeInTheDocument();
     });
 
     it('says no poster is matched yet when a preview has none', async () => {

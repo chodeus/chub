@@ -18,7 +18,7 @@ from backend.modules.border_replacerr import (
     NoPosterWritten,
     pick_variant,
 )
-from backend.util.config import BorderHoliday
+from backend.util.config import BorderHoliday, BorderReplacerrConfig
 from backend.util.public_error import failure_text
 
 from tests.conftest import StubLogger
@@ -526,7 +526,7 @@ def test_full_pass_borders_all_then_skips_unchanged(tmp_path, monkeypatch):
 
     br = _make_br()
     br.full_config = SimpleNamespace()
-    br.config = SimpleNamespace(
+    br.config = BorderReplacerrConfig(
         log_level="info",
         holidays=[],
         border_colors=["#FF0000"],  # color mode
@@ -605,7 +605,7 @@ def test_full_pass_skips_poster_with_missing_source(tmp_path, monkeypatch):
 
     br = _make_br()
     br.full_config = SimpleNamespace()
-    br.config = SimpleNamespace(
+    br.config = BorderReplacerrConfig(
         log_level="info",
         holidays=[],
         border_colors=["#FF0000"],
@@ -698,7 +698,7 @@ def test_subset_pass_only_borders_manifest_items(tmp_path, monkeypatch):
 
     br = _make_br()
     br.full_config = SimpleNamespace()
-    br.config = SimpleNamespace(
+    br.config = BorderReplacerrConfig(
         log_level="info",
         holidays=[],
         border_colors=["#FF0000"],
@@ -781,7 +781,7 @@ def _subset_harness(tmp_path, monkeypatch, exclusion_list=None):
 
     br = _make_br()
     br.full_config = SimpleNamespace()
-    br.config = SimpleNamespace(
+    br.config = BorderReplacerrConfig(
         log_level="info",
         holidays=[],
         border_colors=["#FF0000"],
@@ -985,8 +985,8 @@ def test_prune_survives_a_directory_swap_after_validation(tmp_path, monkeypatch)
 _SKIP_AS_ROOT = pytest.mark.skipif(os.getuid() == 0, reason="root writes to a 0o555 folder")
 
 
-def _colour_run(tmp_path, monkeypatch, renamed_files, source_bytes=None):
-    """A real colour-mode full pass: one source poster per renamed_file."""
+def _colour_run(tmp_path, monkeypatch, renamed_files, source_bytes=None, extra=()):
+    """A real colour-mode full pass: one source poster per renamed_file; ``extra`` fields by position."""
     from backend.modules import border_replacerr as border_mod
     from backend.util.database.border_state import BorderState
 
@@ -1009,6 +1009,8 @@ def _colour_run(tmp_path, monkeypatch, renamed_files, source_bytes=None):
                 "renamed_file": str(renamed),
             }
         )
+    for row, fields in zip(rows, extra):
+        row.update(fields)
     holiday_saves = []
 
     class _FakeDB:
@@ -1037,7 +1039,7 @@ def _colour_run(tmp_path, monkeypatch, renamed_files, source_bytes=None):
     )
     br = _make_br()
     br.full_config = SimpleNamespace()
-    br.config = SimpleNamespace(
+    br.config = BorderReplacerrConfig(
         log_level="info",
         holidays=[],
         border_colors=["#FF0000"],
@@ -1768,3 +1770,246 @@ def test_the_narrowest_active_holiday_window_wins(monkeypatch, target, active, c
         "Skipping holiday 'Broken': invalid schedule 'range(02/30-oops)' "
         "(invalid literal for int() with base 10: 'oops')"
     ]
+
+
+def _season_run(tmp_path, monkeypatch, seasons, mode, colours=(), width=None):
+    """A real full pass over posters named by season (None = a show poster)."""
+    renamed = [
+        tmp_path / "kometa" / ("poster.jpg" if s is None else f"Season{s:02d}.jpg")
+        for s in seasons
+    ]
+    seasons_by_row = [{"season_number": s} for s in seasons]
+    br, encodes, _ = _colour_run(tmp_path, monkeypatch, renamed, extra=seasons_by_row)
+    br.config.season_border_mode = mode
+    br.config.season_border_colors = list(colours)
+    br.config.season_border_width = width
+    return br, encodes, renamed
+
+
+@pytest.mark.parametrize(
+    "mode, colours, season_shade",
+    [
+        ("inherit", ["#00FF00"], "red"),
+        ("remove", ["#00FF00"], "poster"),
+        ("colors", ["#00FF00"], "green"),
+        ("colors", [], "poster"),
+    ],
+    ids=["same-as-posters", "no-border", "own-colours", "own-colours-empty"],
+)
+def test_season_posters_and_specials_get_the_season_border(
+    tmp_path, monkeypatch, mode, colours, season_shade
+):
+    br, _, renamed = _season_run(tmp_path, monkeypatch, [None, 1, 0], mode, colours)
+    br.run(process_all=True)
+    shades = [_shade(_pixel(p, (5, 750))) for p in renamed]
+    assert shades == ["red", season_shade, season_shade]
+
+
+def test_a_holiday_leaves_season_posters_with_their_own_colours_alone(
+    tmp_path, monkeypatch
+):
+    br, _, renamed = _season_run(tmp_path, monkeypatch, [None, 1], "colors", ["#FF0000"])
+    br.config.holidays = [
+        BorderHoliday(name="Frame", schedule="range(01/01-12/31)", colors=["#00FF00"])
+    ]
+    br.run(process_all=True)
+    assert [_shade(_pixel(p, (5, 750))) for p in renamed] == ["green", "red"]
+
+
+@pytest.mark.parametrize(
+    "width, shades",
+    [(None, ["green", "poster"]), (60, ["green", "green"]), (0, ["poster", "poster"])],
+    ids=["blank-is-border-width", "wider", "zero"],
+)
+def test_season_posters_take_their_own_border_width(
+    tmp_path, monkeypatch, width, shades
+):
+    br, _, renamed = _season_run(
+        tmp_path, monkeypatch, [1], "colors", ["#00FF00"], width
+    )
+    br.run(process_all=True)
+    assert [_shade(_pixel(renamed[0], (x, 750))) for x in (5, 40)] == shades
+
+
+@pytest.mark.parametrize(
+    "setting, value",
+    [("season_border_colors", ["#0000FF"]), ("season_border_width", 40)],
+    ids=["colours", "width"],
+)
+def test_changing_the_season_border_redoes_only_season_posters(
+    tmp_path, monkeypatch, setting, value
+):
+    br, encodes, renamed = _season_run(
+        tmp_path, monkeypatch, [None, 1], "colors", ["#00FF00"]
+    )
+    br.run(process_all=True)
+    encodes.clear()
+    setattr(br.config, setting, value)
+    br.run(process_all=True)
+    assert [a[1] for a in encodes] == [str(renamed[1])]
+
+
+def test_a_full_pass_writes_album_covers_square(tmp_path, monkeypatch):
+    covers = [tmp_path / "kometa" / n for n in ("cover.jpg", "poster.jpg")]
+    kinds = [{"asset_type": "album"}, {"asset_type": "movie"}]
+    br, _, _ = _colour_run(tmp_path, monkeypatch, covers, extra=kinds)
+    br.run(process_all=True)
+    sizes = []
+    for cover in covers:
+        with Image.open(cover) as written:
+            sizes.append(written.size)
+    assert sizes == [(1000, 1000), (1000, 1500)]
+
+
+def test_posters_bordered_before_season_modes_are_not_redone(tmp_path, monkeypatch):
+    """The skip-gate rows a previous release stored still match."""
+    from backend.modules import border_replacerr as border_mod
+
+    red = (255, 0, 0)
+    styles = [
+        border_mod.BorderStyle(colors=(red,), width=26),
+        border_mod.BorderStyle(width=10),
+        border_mod.BorderStyle(art=("/b/x.png",)),
+    ]
+    sigs = [st.sig(st.variant("/src/a.jpg"), {"/b/x.png": "abc"}) for st in styles]
+    assert sigs == ["color:26:(255, 0, 0)", "remove:10/26", "image:abc"]
+
+
+def test_the_preview_borders_each_poster_as_a_run_writes_it(tmp_path, monkeypatch):
+    from backend.api import border_replacerr as api
+    from backend.util.config import load_config
+
+    (tmp_path / "src").mkdir()
+
+    def row(title, asset_type, season=None):
+        src = tmp_path / "src" / f"{title}.jpg"
+        Image.new("RGB", (1000, 1500), (10, 20, 30)).save(src, "JPEG")
+        return {
+            "title": title,
+            "asset_type": asset_type,
+            "season_number": season,
+            "original_file": str(src),
+        }
+
+    config = load_config()
+    cfg = config.border_replacerr
+    cfg.border_colors = ["#FF0000"]
+    cfg.exclusion_list = ["Skipped"]
+    cfg.season_border_mode = "colors"
+    cfg.season_border_colors = ["#00FF00"]
+    cfg.season_border_width = 60
+    monkeypatch.setattr(api, "load_config", lambda: config)
+    monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
+    movies = [row("Film", "movie"), row("Skipped", "movie")]
+    others = [row("Show", "show", season=1), row("Album", "album")]
+    db = SimpleNamespace(
+        media=SimpleNamespace(
+            get_matched_with_files=lambda limit, asset_type=None, invert_type=False: (
+                others if invert_type else movies
+            )
+        ),
+        collection=SimpleNamespace(get_matched_with_files=lambda limit: []),
+    )
+
+    data = json.loads(api.generate_preview(4, "default", db, StubLogger()).body)["data"]
+
+    cards = {c["title"]: c for c in data["previews"]}
+    shown = {t: (c["color"], c["excluded"]) for t, c in cards.items()}
+    assert (data["season"], shown) == (
+        {"mode": "color", "border_width": 60, "crop": 60},
+        {
+            "Film": ("#ff0000", False),
+            "Skipped": (None, True),
+            "Show": ("#00ff00", False),
+            "Album": ("#ff0000", False),
+        },
+    )
+    composite = {t: tmp_path / "previews" / f"{c['token']}.jpg" for t, c in cards.items()}
+    with Image.open(composite["Album"]) as album:
+        album_size = album.size
+    right_panels = {
+        "Show": _shade(_pixel(composite["Show"], (1040, 750))),
+        "Skipped": _shade(_pixel(composite["Skipped"], (1005, 750))),
+    }
+    assert (album_size, right_panels) == ((2000, 1000), {"Show": "green", "Skipped": "poster"})
+
+
+def _preview_db(movies, others):
+    return SimpleNamespace(
+        media=SimpleNamespace(
+            get_matched_with_files=lambda limit, asset_type=None, invert_type=False: (
+                others if invert_type else movies
+            )
+        ),
+        collection=SimpleNamespace(get_matched_with_files=lambda limit: []),
+    )
+
+
+def test_the_preview_shows_holiday_art_and_a_season_border_of_its_own(
+    tmp_path, monkeypatch
+):
+    from backend.api import border_replacerr as api
+    from backend.modules import border_replacerr as border_mod
+    from backend.util.config import load_config
+
+    art_dir = tmp_path / "cfg" / "borders" / "frame"
+    art_dir.mkdir(parents=True)
+    ring = Image.new("RGBA", (1000, 1500), (255, 0, 0, 255))
+    ring.paste((0, 0, 0, 0), (40, 40, 960, 1460))
+    ring.save(art_dir / "edge.png")
+    monkeypatch.setattr(border_mod, "get_config_dir", lambda: str(tmp_path / "cfg"))
+    (tmp_path / "src").mkdir()
+
+    def row(title, asset_type, season=None):
+        src = tmp_path / "src" / f"{title}.jpg"
+        Image.new("RGB", (1000, 1500), (10, 20, 30)).save(src, "JPEG")
+        return {
+            "title": title,
+            "asset_type": asset_type,
+            "season_number": season,
+            "original_file": str(src),
+        }
+
+    config = load_config()
+    cfg = config.border_replacerr
+    cfg.border_colors = ["#00FF00"]
+    cfg.holidays = [
+        BorderHoliday(name="Frame", schedule="range(01/01-12/31)", borders=["edge"])
+    ]
+    cfg.season_border_mode = "remove"
+    cfg.season_border_width = 10
+    monkeypatch.setattr(api, "load_config", lambda: config)
+    monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
+    db = _preview_db([row("Film", "movie")], [row("Show", "show", season=1)])
+
+    data = json.loads(api.generate_preview(2, "Frame", db, StubLogger()).body)["data"]
+
+    cards = {c["title"]: c for c in data["previews"]}
+    shown = {t: (c["border"], c["color"]) for t, c in cards.items()}
+    right = {
+        t: _shade(_pixel(tmp_path / "previews" / f"{c['token']}.jpg", (1005, 750)))
+        for t, c in cards.items()
+    }
+    assert (data["mode"], data["season"], shown, right) == (
+        "image",
+        {"mode": "remove", "border_width": 10, "crop": 26},
+        {"Film": ("edge", None), "Show": (None, None)},
+        {"Film": "red", "Show": "poster"},
+    )
+
+
+def test_the_preview_sends_no_season_summary_when_seasons_follow_posters(
+    tmp_path, monkeypatch
+):
+    from backend.api import border_replacerr as api
+    from backend.util.config import load_config
+
+    config = load_config()
+    config.border_replacerr.border_colors = ["#FF0000"]
+    monkeypatch.setattr(api, "load_config", lambda: config)
+    monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
+
+    response = api.generate_preview(2, "default", _preview_db([], []), StubLogger())
+
+    data = json.loads(response.body)["data"]
+    assert (data["mode"], data["season"]) == ("color", None)

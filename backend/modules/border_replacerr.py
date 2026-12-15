@@ -8,13 +8,25 @@ import re
 import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeVar
+from typing import (
+    Any,
+    Dict,
+    List,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    TypeVar,
+    Union,
+)
 
 from PIL import Image, ImageOps
 
 from backend.util.base_module import ChubModule
+from backend.util.config import BorderReplacerrConfig
 from backend.util.database import ChubDB
 from backend.util.file_ops import already_in_place, copy_into_place
 from backend.util.helper import create_table, print_settings, progress
@@ -60,6 +72,9 @@ logging.getLogger("PIL").setLevel(logging.WARNING)
 # Many poster sets carry a white edge this wide; a thinner border still crops it.
 _MIN_CROP = 26
 _V = TypeVar("_V")
+RGB = Tuple[int, int, int]
+# A style's pick for one poster: its art path, its colour, or None.
+Variant = Union[str, RGB, None]
 
 
 def crop_width(border_width: int) -> int:
@@ -74,6 +89,46 @@ def pick_variant(key: str, variants: Sequence[_V]) -> Optional[_V]:
     # Not crc32: it is linear, so paths one digit apart (Season01, Season02) cluster
     digest = hashlib.blake2b(os.fsencode(key), digest_size=8).digest()
     return variants[int.from_bytes(digest, "big") % len(variants)]
+
+
+def poster_size(row: dict) -> Tuple[int, int]:
+    """Album covers are square; every other poster is 1000x1500."""
+    return (1000, 1000) if row.get("asset_type") == "album" else (1000, 1500)
+
+
+@dataclass(frozen=True)
+class BorderStyle:
+    """How a poster is bordered: themed art, else colours, else none."""
+
+    art: Tuple[str, ...] = ()
+    colors: Tuple[RGB, ...] = ()
+    width: int = 0
+
+    @property
+    def mode(self) -> str:
+        return "image" if self.art else "color" if self.colors else "remove"
+
+    def variant(self, key: str) -> Variant:
+        """The art or colour for the poster made from source ``key``; None without either."""
+        return pick_variant(key, self.art or self.colors)
+
+    def sig(self, variant: Variant, png_hash: Dict[str, str]) -> str:
+        """The skip-gate signature of what this style writes with ``variant``."""
+        if self.art:
+            return f"image:{png_hash.get(variant, '')}"
+        crop = crop_width(self.width)
+        # Only a crop wider than the band changes the signature (widths 1-25).
+        size = f"{self.width}" if crop == self.width else f"{self.width}/{crop}"
+        return f"color:{size}:{variant}" if self.colors else f"remove:{size}"
+
+
+class PosterStyles(NamedTuple):
+    main: BorderStyle
+    season: BorderStyle
+
+    def of(self, row: dict) -> BorderStyle:
+        """A season poster's style (Specials too: season 0), else the main one."""
+        return self.season if row.get("season_number") is not None else self.main
 
 
 class NoPosterWritten(PublicError):
@@ -209,6 +264,22 @@ class BorderReplacerr(ChubModule):
             )
             return (255, 255, 255)
         return color_code
+
+    def poster_styles(
+        self, cfg: BorderReplacerrConfig, colors: Optional[Sequence[RGB]], art: Sequence[str]
+    ) -> PosterStyles:
+        """The run's styles: ``colors``/``art`` for posters; a season's own mode ignores holidays."""
+        main = BorderStyle(tuple(art), tuple(colors or ()), cfg.border_width)
+        mode = cfg.season_border_mode
+        if mode == "inherit":
+            return PosterStyles(main, main)
+        own = cfg.season_border_colors if mode == "colors" else []
+        width = cfg.season_border_width
+        season = BorderStyle(
+            colors=tuple(self.convert_to_rgb(c) for c in own),
+            width=cfg.border_width if width is None else width,
+        )
+        return PosterStyles(main, season)
 
     @staticmethod
     def _safe_stat(path: str, follow_symlinks: bool = True):
@@ -434,6 +505,16 @@ class BorderReplacerr(ChubModule):
             )
             return None  # None = failure (vs False = no change needed)
 
+    def render_poster(
+        self, style: BorderStyle, variant: Variant, src: str, dest: str, size: Tuple[int, int]
+    ) -> Optional[bool]:
+        """Write ``dest`` from ``src`` in ``style``: True written, False unchanged, None failed."""
+        if style.art:
+            return self.replace_borders_with_image(src, dest, variant, size)
+        if style.colors:
+            return self.replace_borders(src, dest, variant, style.width, size)
+        return self.remove_borders(src, dest, style.width, size)
+
     def _asset_excluded(self, asset: dict) -> bool:
         """True if this asset should be skipped per exclusion_list /
         ignore_folders. Logs a debug line so the user can see why."""
@@ -626,6 +707,7 @@ class BorderReplacerr(ChubModule):
 
             border_colors = results["border_colors"]
             border_paths = results.get("border_paths") or []
+            styles = self.poster_styles(self.config, border_colors, border_paths)
             dry_run = self.config.dry_run
 
             self.logger.debug(f"Total assets to process: {len(assets)}")
@@ -641,6 +723,10 @@ class BorderReplacerr(ChubModule):
                 )
             else:
                 self.logger.debug("Border mode: removing borders")
+            if styles.season is not styles.main:
+                self.logger.debug(
+                    f"Season posters: {styles.season.mode}, {styles.season.width}px"
+                )
 
             if assets:
                 self.logger.info(f"Processing {len(assets)} posters, please wait...")
@@ -661,22 +747,9 @@ class BorderReplacerr(ChubModule):
                 {p: self._file_digest(p) for p in border_paths} if border_paths else {}
             )
 
-            width = self.config.border_width
-            crop = crop_width(width)
-            # Only a crop wider than the band changes the signature (widths 1-25).
-            size = f"{width}" if crop == width else f"{width}/{crop}"
-
-            def _variant_sig(variant) -> str:
-                if border_paths:
-                    return f"image:{png_hash.get(variant, '')}"
-                if border_colors:
-                    return f"color:{size}:{variant}"
-                return f"remove:{size}"
-
             # Pre-filter: drop assets missing file info (tally skipped), give each
-            # survivor its variant, then apply the skip-gate.
-            variants = border_paths or border_colors
-            work: List[Tuple[dict, object, str]] = []
+            # survivor its style and variant, then apply the skip-gate.
+            work: List[Tuple[dict, BorderStyle, Variant, str]] = []
             # Stat'd before the encode reads it: a source replaced mid-pass is
             # bordered again next run.
             source_stats: Dict[str, os.stat_result] = {}
@@ -699,8 +772,9 @@ class BorderReplacerr(ChubModule):
                     )
                     skipped += 1
                     continue
-                variant = pick_variant(asset["original_file"], variants)
-                sig = _variant_sig(variant)
+                style = styles.of(asset)
+                variant = style.variant(asset["original_file"])
+                sig = style.sig(variant, png_hash)
                 renamed_file = asset["renamed_file"]
                 if gate_enabled and self._unchanged_since(
                     state_map.get(renamed_file), sig, src, renamed_file
@@ -709,7 +783,7 @@ class BorderReplacerr(ChubModule):
                     processed += 1
                     continue
                 source_stats[renamed_file] = src
-                work.append((asset, variant, sig))
+                work.append((asset, style, variant, sig))
 
             attempted = len(work) + stage_tried
             refused, refusal = 0, None
@@ -719,71 +793,46 @@ class BorderReplacerr(ChubModule):
             failed += refused + stage_failed
             processed += refused + stage_tried
 
-            def _process(item: Tuple[dict, object, str]):
-                """Apply the active border op to one poster. Returns
-                (result, title, action, detail, output_stat, renamed_file, sig);
-                result is True (written), False (unchanged) or None (failed)."""
-                asset, variant, sig = item
-                original_file = asset["original_file"]
+            def _process(item: Tuple[dict, BorderStyle, Variant, str]):
+                """Border one poster in its row's style.
+
+                Returns:
+                    (result, title, action, detail, output_stat, renamed_file, sig);
+                    result is True (written), False (unchanged) or None (failed).
+                """
+                asset, style, variant, sig = item
                 renamed_file = asset["renamed_file"]
                 title = asset["title"]
-                # Album covers are square (1:1); everything else stays portrait
-                # 1000×1500. Artist posters are portrait, so only "album" flips.
-                target_size = (
-                    (1000, 1000)
-                    if asset.get("asset_type") == "album"
-                    else (1000, 1500)
-                )
-                if border_paths:
+                if style.art:
                     action, detail = "composited", os.path.basename(variant)
-                    if dry_run:
-                        self.logger.debug(
-                            f"[DRY RUN] Would composite {detail} onto: {renamed_file}"
-                        )
-                        return True, title, action, detail, None, renamed_file, sig
-                    result = self.replace_borders_with_image(
-                        original_file, renamed_file, variant, target_size
-                    )
-                elif border_colors:
-                    action, detail = "replaced", variant
-                    if dry_run:
-                        self.logger.debug(
-                            f"[DRY RUN] Would replace border for: {renamed_file}"
-                        )
-                        return True, title, action, detail, None, renamed_file, sig
-                    result = self.replace_borders(
-                        original_file,
-                        renamed_file,
-                        variant,
-                        self.config.border_width,
-                        target_size,
-                    )
+                    would = f"composite {detail} onto"
+                elif style.colors:
+                    action, detail, would = "replaced", variant, "replace border for"
                 else:
-                    action, detail = "removed", ""
-                    if dry_run:
-                        self.logger.debug(
-                            f"[DRY RUN] Would remove border for: {renamed_file}"
-                        )
-                        return True, title, action, detail, None, renamed_file, sig
-                    result = self.remove_borders(
-                        original_file,
-                        renamed_file,
-                        self.config.border_width,
-                        target_size,
-                    )
+                    action, detail, would = "removed", "", "remove border for"
+                if dry_run:
+                    self.logger.debug(f"[DRY RUN] Would {would}: {renamed_file}")
+                    return True, title, action, detail, None, renamed_file, sig
+                result = self.render_poster(
+                    style,
+                    variant,
+                    asset["original_file"],
+                    renamed_file,
+                    poster_size(asset),
+                )
                 # lstat now, not when the result is read: pool.map can hold a result
                 # behind slower posters while another writer replaces the output.
                 out = self._safe_stat(renamed_file, follow_symlinks=False)
                 return result, title, action, detail, out, renamed_file, sig
 
-            def _process_or_refuse(item: Tuple[dict, object, str]):
+            def _process_or_refuse(item: Tuple[dict, BorderStyle, Variant, str]):
                 """_process, with a refused write kept for the verdict and returned as a failure."""
                 try:
                     return _process(item)
                 except PosterWriteRefused as e:
                     self.logger.debug(str(e))
                     write_refusals.append(e)
-                    asset, _variant, sig = item
+                    asset, _style, _variant, sig = item
                     return None, asset["title"], "", "", None, asset["renamed_file"], sig
 
             # PIL releases the GIL during decode/resize/composite/encode, so a

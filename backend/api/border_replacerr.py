@@ -39,7 +39,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 
 from backend.api.utils import error, get_database, get_logger, ok
-from backend.modules.border_replacerr import BorderReplacerr, pick_variant
+from backend.modules.border_replacerr import (
+    BorderReplacerr,
+    BorderStyle,
+    PosterStyles,
+    Variant,
+    crop_width,
+    poster_size,
+)
 from backend.util.config import ChubConfig, load_config
 from backend.util.database import ChubDB
 from backend.util.paths import get_config_dir
@@ -271,45 +278,28 @@ def _sample_assets(db: ChubDB, count: int) -> list[dict]:
 
 
 def _render_composite(
+    br: BorderReplacerr,
     original_file: str,
     output_path: Path,
-    color: Optional[tuple[int, int, int]],
-    border_width: int,
-    border_image: Optional[str] = None,
+    style: Optional[BorderStyle],
+    variant: Variant,
+    size: tuple[int, int],
 ) -> None:
-    """Write a 2000x1500 side-by-side ``original | bordered`` composite.
-
-    Precedence: ``border_image`` (PNG path) > ``color`` (RGB tuple) >
-    None (remove-border mode). Reusing BorderReplacerr's own helpers
-    keeps the preview faithful to a real run.
-    """
-    br = BorderReplacerr()
-
-    # The bordered side is whatever a real run would write — reuse the
-    # module's own helper so the preview can never drift from production.
+    """Write ``original | bordered`` side by side; ``style`` None (excluded) leaves it unbordered."""
     bordered_tmp = PREVIEW_DIR / f"_bordered_{uuid.uuid4().hex}.jpg"
-    if border_image is not None:
-        br.replace_borders_with_image(original_file, str(bordered_tmp), border_image)
-    elif color is not None:
-        br.replace_borders(original_file, str(bordered_tmp), color, border_width)
-    else:
-        br.remove_borders(original_file, str(bordered_tmp), border_width)
-
     try:
         with Image.open(original_file) as left_src:
-            left = left_src.convert("RGB").resize(
-                (1000, 1500), Image.Resampling.LANCZOS
-            )
-        with Image.open(bordered_tmp) as right_src:
-            right = right_src.convert("RGB")
-            # bordered_tmp is already 1000x1500 from BorderReplacerr, but
-            # be defensive in case future code changes that.
-            if right.size != (1000, 1500):
-                right = right.resize((1000, 1500), Image.Resampling.LANCZOS)
+            left = left_src.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+        right = left
+        if style is not None:
+            # The run's own render, so the preview never drifts from a run.
+            br.render_poster(style, variant, original_file, str(bordered_tmp), size)
+            with Image.open(bordered_tmp) as right_src:
+                right = right_src.convert("RGB")
 
-        composite = Image.new("RGB", (2000, 1500), (0, 0, 0))
+        composite = Image.new("RGB", (2 * size[0], size[1]), (0, 0, 0))
         composite.paste(left, (0, 0))
-        composite.paste(right, (1000, 0))
+        composite.paste(right, (size[0], 0))
         composite.save(output_path, "JPEG", quality=85, optimize=True)
     finally:
         if bordered_tmp.exists():
@@ -386,7 +376,10 @@ def generate_preview(
             code="BORDER_CONFIG_INVALID",
             status_code=400,
         )
-    border_width = cfg.border_width
+    br = BorderReplacerr()
+    br.config = cfg  # exclusions from the same config read as the palette
+    styles = br.poster_styles(cfg, palette, border_paths)
+    summary = _summary(styles, len(palette), len(border_paths), active_holiday)
 
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
     # Bounds /tmp without touching a concurrent refresh's freshly-written files.
@@ -404,73 +397,71 @@ def generate_preview(
 
     if not assets:
         return ok(
-            "No matched assets available for preview",
-            {
-                "previews": [],
-                "active_holiday": active_holiday,
-                "border_width": border_width,
-                "palette_size": len(palette),
-                "border_count": len(border_paths),
-                "mode": "image" if border_paths else ("color" if palette else "remove"),
-            },
+            "No matched assets available for preview", {"previews": [], **summary}
         )
 
-    previews = []
-    mode = "image" if border_paths else ("color" if palette else "remove")
-    for asset in assets:
-        token = uuid.uuid4().hex
-        output_path = PREVIEW_DIR / f"{token}.jpg"
-
-        # A run's pick for a poster it borders: its image, else its colour, else none.
-        key = asset["original_file"]
-        border_image: Optional[str] = pick_variant(key, border_paths)
-        color: Optional[tuple[int, int, int]] = (
-            None if border_paths else pick_variant(key, palette)
-        )
-
-        try:
-            _render_composite(
-                asset["original_file"],
-                output_path,
-                color,
-                border_width,
-                border_image=border_image,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Skipped border preview for %s (%s): %s",
-                asset.get("title"),
-                asset.get("original_file"),
-                exc,
-            )
-            continue
-
-        color_hex = (
-            "#" + "".join(f"{c:02x}" for c in color) if color is not None else None
-        )
-        border_name = Path(border_image).stem if border_image else None
-        previews.append(
-            {
-                "token": token,
-                "title": asset.get("title") or "(untitled)",
-                "kind": asset.get("_kind", "media"),
-                "season_number": asset.get("season_number"),
-                "color": color_hex,
-                "border": border_name,
-            }
-        )
-
+    previews = [p for p in (_preview_one(br, styles, a, logger) for a in assets) if p]
     return ok(
-        f"Generated {len(previews)} preview(s)",
-        {
-            "previews": previews,
-            "active_holiday": active_holiday,
-            "border_width": border_width,
-            "palette_size": len(palette),
-            "border_count": len(border_paths),
-            "mode": mode,
-        },
+        f"Generated {len(previews)} preview(s)", {"previews": previews, **summary}
     )
+
+
+def _summary(
+    styles: PosterStyles, palette_size: int, border_count: int, holiday: Optional[str]
+) -> dict:
+    """The preview header: the poster style, and the seasons' when they have their own mode."""
+    season = styles.season
+    return {
+        "active_holiday": holiday,
+        "border_width": styles.main.width,
+        "palette_size": palette_size,
+        "border_count": border_count,
+        "mode": styles.main.mode,
+        "season": None
+        if season is styles.main
+        else {
+            "mode": season.mode,
+            "border_width": season.width,
+            "crop": crop_width(season.width),
+        },
+    }
+
+
+def _preview_one(
+    br: BorderReplacerr, styles: PosterStyles, asset: dict, logger: Any
+) -> Optional[dict]:
+    """Render one sampled poster as a run would; its card, or None when it fails."""
+    token = uuid.uuid4().hex
+    excluded = br._asset_excluded(asset)
+    style = None if excluded else styles.of(asset)
+    variant = style.variant(asset["original_file"]) if style else None
+    try:
+        _render_composite(
+            br,
+            asset["original_file"],
+            PREVIEW_DIR / f"{token}.jpg",
+            style,
+            variant,
+            poster_size(asset),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Skipped border preview for %s (%s): %s",
+            asset.get("title"),
+            asset.get("original_file"),
+            exc,
+        )
+        return None
+    mode = style.mode if style else None
+    return {
+        "token": token,
+        "title": asset.get("title") or "(untitled)",
+        "kind": asset.get("_kind", "media"),
+        "season_number": asset.get("season_number"),
+        "color": "#" + "".join(f"{c:02x}" for c in variant) if mode == "color" else None,
+        "border": Path(variant).stem if mode == "image" else None,
+        "excluded": excluded,
+    }
 
 
 @router.get(

@@ -771,6 +771,42 @@ const CORE_SETTINGS_SCHEMA = [
                 description:
                     'Default border colors used when no holiday window is active. The color of a poster depends only on its source file and this list, so it stays the same from run to run. Pick richer per-holiday palettes and themed border art on the Border Replacerr page.',
             },
+            {
+                key: 'season_border_mode',
+                label: 'Season Posters',
+                type: 'segmented',
+                section: 'Border',
+                options: [
+                    { value: 'inherit', label: 'Same as posters' },
+                    { value: 'remove', label: 'No border' },
+                    { value: 'colors', label: 'Own colors' },
+                ],
+                description:
+                    'Season posters, Specials included, get the same border as other posters, no border, or colors of their own. No border and Own colors hold all year: a holiday changes only the other posters.',
+            },
+            {
+                key: 'season_border_colors',
+                label: 'Season Border Colors',
+                type: 'color_list',
+                section: 'Border',
+                conditional: { field: 'season_border_mode', condition: 'equals', value: 'colors' },
+                description: 'Colors for season posters. Leave empty for no border.',
+            },
+            {
+                key: 'season_border_width',
+                label: 'Season Border Width (px)',
+                type: 'number',
+                section: 'Border',
+                min: 0,
+                max: 200,
+                conditional: {
+                    field: 'season_border_mode',
+                    condition: 'not_equals',
+                    value: 'inherit',
+                },
+                description:
+                    'Border Width for season posters: each edge is cropped by 26px, or by this width if wider (0 crops nothing), and Own colors fill this width. Blank uses Border Width.',
+            },
             // ─── Holidays ──────────────────────────────────────────────
             {
                 key: 'holidays',
