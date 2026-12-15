@@ -769,7 +769,92 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'color_list',
                 section: 'Border',
                 description:
-                    'Default border colors used when no holiday window is active. The color of a poster depends only on its source file and this list, so it stays the same from run to run. Pick richer per-holiday palettes and themed border art on the Border Replacerr page.',
+                    'Default border colors used when no holiday window is active. With a Solid band, the color of a poster depends only on its source file and this list, so it stays the same from run to run. Pick richer per-holiday palettes and themed border art on the Border Replacerr page.',
+            },
+            {
+                key: 'band_style',
+                label: 'Band Style',
+                type: 'segmented',
+                section: 'Border',
+                options: [
+                    { value: 'solid', label: 'Solid' },
+                    { value: 'gradient', label: 'Gradient' },
+                ],
+                description:
+                    "Solid gives each poster one of the colors. Gradient blends all of them across every poster, in list order: Border Colors, the active holiday's colors, or Season Border Colors. A list of one color stays solid. These band settings apply to every color border, season posters included.",
+            },
+            {
+                key: 'gradient_direction',
+                label: 'Gradient Direction',
+                type: 'segmented',
+                section: 'Border',
+                options: [
+                    { value: 'vertical', label: 'Top to bottom' },
+                    { value: 'horizontal', label: 'Left to right' },
+                    { value: 'diagonal', label: 'Diagonal' },
+                ],
+                conditional: { field: 'band_style', condition: 'equals', value: 'gradient' },
+                description:
+                    'Where the first color sits: the top edge, the left edge, or the top-left corner.',
+            },
+            {
+                key: 'inner_edge',
+                label: 'Inner Edge',
+                type: 'segmented',
+                section: 'Border',
+                options: [
+                    { value: 'none', label: 'None' },
+                    { value: 'glow', label: 'Glow' },
+                    { value: 'fade', label: 'Fade' },
+                ],
+                description:
+                    "Glow shades the artwork just inside the border; Fade blends the border's own colors into it. Color borders only: themed border art and a 0px border are left as they are.",
+            },
+            {
+                key: 'inner_edge_width',
+                label: 'Inner Edge Width (px)',
+                type: 'number',
+                section: 'Border',
+                required: true,
+                min: 1,
+                max: 200,
+                placeholder: '8',
+                conditional: { field: 'inner_edge', condition: 'not_equals', value: 'none' },
+                description: 'How far the glow or fade reaches into the artwork.',
+            },
+            {
+                key: 'glow_color',
+                label: 'Glow Color',
+                type: 'color',
+                section: 'Border',
+                required: true,
+                conditional: { field: 'inner_edge', condition: 'equals', value: 'glow' },
+                description: 'The color of the glow; black darkens the artwork.',
+            },
+            {
+                key: 'glow_opacity',
+                label: 'Glow Opacity (%)',
+                type: 'number',
+                section: 'Border',
+                required: true,
+                min: 0,
+                max: 100,
+                placeholder: '70',
+                conditional: { field: 'inner_edge', condition: 'equals', value: 'glow' },
+                description:
+                    'How strong the glow is beside the border; it fades to nothing across the Inner Edge Width.',
+            },
+            {
+                key: 'corner_radius',
+                label: 'Corner Radius (px)',
+                type: 'number',
+                section: 'Border',
+                required: true,
+                min: 0,
+                max: 500,
+                placeholder: '0',
+                description:
+                    "For apps that round poster corners: enter how far they round them, and the border's inside corners follow the curve so it keeps one width all round. 0, or a radius no wider than the border, keeps square corners. Color borders only.",
             },
             {
                 key: 'season_border_mode',

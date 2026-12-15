@@ -45,6 +45,7 @@ from backend.modules.border_replacerr import (
     PosterStyles,
     Variant,
     crop_width,
+    hex_color,
     poster_size,
 )
 from backend.util.config import ChubConfig, load_config
@@ -453,12 +454,15 @@ def _preview_one(
         )
         return None
     mode = style.mode if style else None
+    blend = mode == "color" and bool(style.band.gradient)
     return {
         "token": token,
         "title": asset.get("title") or "(untitled)",
         "kind": asset.get("_kind", "media"),
         "season_number": asset.get("season_number"),
-        "color": "#" + "".join(f"{c:02x}" for c in variant) if mode == "color" else None,
+        "color": hex_color(variant) if mode == "color" and not blend else None,
+        "gradient": [hex_color(c) for c in variant] if blend else None,
+        "gradient_direction": style.band.gradient if blend else None,
         "border": Path(variant).stem if mode == "image" else None,
         "excluded": excluded,
     }

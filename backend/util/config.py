@@ -421,6 +421,14 @@ class BorderReplacerrConfig(BaseModel):
     season_border_colors: List[str] = Field(default_factory=list)
     # None = border_width.
     season_border_width: Optional[int] = Field(default=None, ge=0, le=200)
+    # The look of every colour band; the defaults add nothing to the gate signature.
+    band_style: Literal["solid", "gradient"] = "solid"
+    gradient_direction: Literal["vertical", "horizontal", "diagonal"] = "vertical"
+    inner_edge: Literal["none", "glow", "fade"] = "none"
+    inner_edge_width: int = Field(default=8, ge=1, le=200)
+    glow_color: str = Field(default="#000000", pattern=r"^#?(?:[0-9a-fA-F]{3}){1,2}$")
+    glow_opacity: int = Field(default=70, ge=0, le=100)
+    corner_radius: int = Field(default=0, ge=0, le=500)
     holidays: List[BorderHoliday] = Field(default_factory=list)
     # Thread pool size for the border re-encode pass; None = min(8, cpu count).
     # Without this field pydantic drops the key from config.yml before the

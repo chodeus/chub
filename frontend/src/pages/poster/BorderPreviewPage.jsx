@@ -819,6 +819,12 @@ const PreviewCard = ({ preview }) => {
     );
 };
 
+const SWATCH_DIRECTION = {
+    vertical: 'to bottom',
+    horizontal: 'to right',
+    diagonal: 'to bottom right',
+};
+
 const PreviewBadge = ({ preview }) => {
     if (preview.excluded) {
         return <div className="text-xs text-fg-muted">Excluded: not bordered</div>;
@@ -830,6 +836,20 @@ const PreviewBadge = ({ preview }) => {
                 title={preview.border}
             >
                 {preview.border}
+            </div>
+        );
+    }
+    if (preview.gradient) {
+        return (
+            <div className="flex items-center gap-1 text-xs text-fg-muted">
+                <span
+                    className="inline-block w-4 h-4 rounded border border-border-light"
+                    style={{
+                        backgroundImage: `linear-gradient(${SWATCH_DIRECTION[preview.gradient_direction]}, ${preview.gradient.join(', ')})`,
+                    }}
+                    aria-hidden="true"
+                />
+                <span>Gradient</span>
             </div>
         );
     }

@@ -96,6 +96,27 @@ describe('BorderPreviewPage preview summary', () => {
         expect(await screen.findByText('Excluded: not bordered')).toBeInTheDocument();
     });
 
+    // The stored style is the browser's normal form: no default 'to bottom', 'to right bottom'.
+    it.each([
+        ['vertical', ''],
+        ['horizontal', 'to right, '],
+        ['diagonal', 'to right bottom, '],
+    ])('shows a %s gradient card as a swatch of its colors that way', async (direction, css) => {
+        const blended = {
+            token: 't3',
+            title: 'Blend',
+            kind: 'movie',
+            gradient: ['#ff0000', '#0000ff'],
+            gradient_direction: direction,
+        };
+        preview = { mode: 'color', border_width: 26, palette_size: 2, previews: [blended] };
+        render(<BorderPreviewPage />, { wrapper: UIStateProvider });
+        const swatch = (await screen.findByText('Gradient')).previousSibling;
+        expect(swatch.style.backgroundImage).toBe(
+            `linear-gradient(${css}rgb(255, 0, 0), rgb(0, 0, 255))`
+        );
+    });
+
     it('says no poster is matched yet when a preview has none', async () => {
         preview = { mode: 'color', border_width: 26, palette_size: 1, previews: [] };
         render(<BorderPreviewPage />, { wrapper: UIStateProvider });
