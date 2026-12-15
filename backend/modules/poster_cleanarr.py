@@ -1856,13 +1856,8 @@ def _with_collections(
 def scan_kometa_assets(
     db: ChubDB, logger: Logger, *, force: bool = False
 ) -> Dict[str, Any]:
-    """Walk the Kometa assets dir once and return {stale, orphans, stats}.
-
-    Read-only — never deletes. Detection reuses PosterCleanarr so this matches
-    the cleanup job exactly. Cached for `asset_passes._KOMETA_CACHE_TTL_SEC`
-    unless `force`; the background `kometa_assets_scan` job calls this with
-    force=True on a worker thread so the asset-dir walk never blocks the event loop.
-    """
+    """Scan the Kometa asset dirs read-only; ``force`` skips the cached result."""
+    # Walks the asset dirs: call it on a worker thread (the kometa_assets_scan job), never the event loop
     if not force:
         cached = get_cached_kometa_assets()
         if cached is not None:

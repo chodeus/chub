@@ -18,10 +18,8 @@ from backend.util.path_safety import resolve_confined
 ASSET_IMAGE_EXTS = ASSET_IMAGE_EXTENSIONS
 ORPHAN_RESTORE_DIR_NAME = ".chub_orphan_restore"
 
-# In-memory TTL cache for the read-only Kometa stale/orphan scan. A background
-# job warms it via `scan_kometa_assets(force=True)`; the API reads it through
-# `get_cached_kometa_assets()` so the (potentially large) asset-dir walk never
-# runs on the FastAPI event loop. Mirrors the cache in util/plex_metadata.py.
+# The scan job fills this cache and the API reads it, so the asset-dir walk never runs
+# on the event loop. Mirrors the cache in util/plex_metadata.py.
 _KOMETA_CACHE_TTL_SEC = 300
 _kometa_cache_lock = threading.Lock()
 _kometa_cache: Dict[str, Any] = {}
@@ -283,10 +281,8 @@ class AssetPasses:
     def _build_library_id_sets(
         self, db: ChubDB, instances: List[str]
     ) -> Tuple[Set[int], Set[int]]:
-        """Sets of (tmdb_ids, tvdb_ids) across media_cache for the configured
-        instances. Collections are deliberately excluded: a collection's
-        tmdb_id is a TMDB *collection* id, a different namespace from a movie's
-        tmdbId, so mixing them risks a false ID match."""
+        """(tmdb_ids, tvdb_ids) of the media rows in ``instances``."""
+        # Never collections: their tmdb_id is a TMDB collection id, which could match a movie's
         wanted = set(instances)
         tmdb_ids: Set[int] = set()
         tvdb_ids: Set[int] = set()
