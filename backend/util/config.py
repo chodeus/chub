@@ -739,9 +739,7 @@ class PosterCleanarrConfig(BaseModel):
     log_level: str = "info"
     mode: str = "report"
     plex_path: str = ""
-    local_db: bool = False
     use_existing_db: bool = False
-    ignore_running: bool = False
     overlays_only: bool = False
     sleep: int = 60
     timeout: int = 600

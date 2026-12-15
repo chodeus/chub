@@ -38,11 +38,10 @@ def _module(tmp_path, monkeypatch, mode):
     m._cancel_event = None
     m.mode = mode
     m.plex_path = str(plex)
+    m.working_dir = str(tmp_path)
     m.full_config = ChubConfig()
     m.config = SimpleNamespace(
-        local_db=False,
         use_existing_db=False,
-        ignore_running=False,
         overlays_only=False,
         target_paths=None,
         excluded_libraries=[],
@@ -197,8 +196,7 @@ def test_a_move_then_restore_puts_every_file_back(tmp_path, monkeypatch):
     (uploads / ".saved" / "p").write_bytes(b"h")
     (uploads / "posters").mkdir()
     (uploads / "posters" / "q").write_bytes(b"b")
-    monkeypatch.setattr(m, "_get_plex_server", object)
-    monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
+    monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"x"})
 
     m.run()
@@ -320,8 +318,7 @@ def test_a_run_that_crashes_after_moving_fails_once_and_names_why(
     bundle.mkdir(parents=True)
     (bundle / "bloat").write_bytes(b"x")
     _config_for(monkeypatch, plex)
-    monkeypatch.setattr(PosterCleanarr, "_get_plex_server", lambda self: object())
-    monkeypatch.setattr(PosterCleanarr, "_get_plex_database", lambda self, s: "p.db")
+    monkeypatch.setattr(PosterCleanarr, "_plex_db_path", lambda self: "p.db")
     monkeypatch.setattr(PosterCleanarr, "_query_in_use_images", lambda self, d: {"x"})
     monkeypatch.setattr("backend.modules.poster_cleanarr.ChubDB", _LockedDB)
     payload = {
@@ -408,7 +405,7 @@ def test_a_run_that_cannot_reach_plex_fails_after_the_asset_passes(
     m, passes = _module(tmp_path, monkeypatch, "remove")
     monkeypatch.setattr(m, "_get_plex_server", lambda: None)
     fetched = []
-    monkeypatch.setattr(m, "_get_plex_database", fetched.append)
+    monkeypatch.setattr(m, "_download_db", lambda *a: fetched.append(a))
 
     with pytest.raises(PlexUnreadable):
         m.run()
@@ -420,8 +417,8 @@ def test_a_run_whose_plex_database_cannot_be_read_fails_after_the_asset_passes(
     tmp_path, monkeypatch
 ):
     m, passes = _module(tmp_path, monkeypatch, "move")
-    monkeypatch.setattr(m, "_get_plex_server", object)
-    monkeypatch.setattr(m, "_get_plex_database", lambda server: None)
+    monkeypatch.setattr(m, "_get_plex_server", lambda: SimpleNamespace(activities=[]))
+    monkeypatch.setattr(m, "_download_db", lambda *a: None)
     executed = []
     monkeypatch.setattr(m, "_execute_mode", lambda *a: executed.append(a))
 
@@ -433,8 +430,7 @@ def test_a_run_whose_plex_database_cannot_be_read_fails_after_the_asset_passes(
 
 def _bloat(m, monkeypatch, in_use, paths):
     """Plex reads as ``in_use`` and flags ``paths`` as bloat."""
-    monkeypatch.setattr(m, "_get_plex_server", object)
-    monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
+    monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: in_use)
     bloat = [{"path": str(p), "size": 1} for p in paths]
     monkeypatch.setattr(m, "_scan_bloat_images", lambda metadata_dir, used: bloat)

@@ -97,6 +97,23 @@ class StubLogger:
         return self
 
 
+@pytest.fixture(autouse=True)
+def _no_mount_table(monkeypatch):
+    """No disk reads as local unless a test lays out its own mount table (``local_disk``)."""
+    monkeypatch.setattr("backend.util.plex_metadata.MOUNTINFO", os.devnull)
+
+
+@pytest.fixture
+def local_disk(tmp_path, monkeypatch):
+    """A mount table that puts tmp_path on a local zfs disk."""
+    table = tmp_path / "mountinfo"
+    table.write_text(
+        f"1 0 0:1 / / rw - overlay overlay rw\n2 1 0:2 / {tmp_path} rw - zfs cache/appdata rw\n"
+    )
+    monkeypatch.setattr("backend.util.plex_metadata.MOUNTINFO", str(table))
+    return table
+
+
 @pytest.fixture
 def stub_logger():
     return StubLogger()

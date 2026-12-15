@@ -1690,28 +1690,12 @@ const CORE_SETTINGS_SCHEMA = [
                     'to /plex and enter /plex here.',
             },
             {
-                key: 'local_db',
-                label: 'Local Database',
-                type: 'check_box',
-                section: 'plex_conn',
-                advanced: true,
-                description: 'Copy the Plex DB locally instead of via API. Requires Plex stopped.',
-            },
-            {
                 key: 'use_existing_db',
                 label: 'Use Existing Database',
                 type: 'check_box',
                 section: 'plex_conn',
                 advanced: true,
                 description: 'Reuse a DB copy less than 2 hours old.',
-            },
-            {
-                key: 'ignore_running',
-                label: 'Ignore Running Check',
-                type: 'check_box',
-                section: 'plex_conn',
-                advanced: true,
-                description: 'Skip the Plex-running check in local-DB mode.',
             },
             {
                 key: 'sleep',

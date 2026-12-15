@@ -138,7 +138,7 @@ def test_scan_bloat_images_skips_uploaded_themes(tmp_path):
     assert [b["name"] for b in bloat] == ["old"]
 
 
-def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch):
+def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch, local_disk):
     """A DB without user_art_url reads 0 in-use: nothing listed, run fails."""
     plex = tmp_path / "plex"
     live = plex / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads" / "posters" / "live_thumb"
@@ -159,8 +159,7 @@ def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch):
     m.plex_path = str(plex)
     m.working_dir = str(tmp_path)
     m.config = SimpleNamespace(
-        local_db=True, use_existing_db=False, ignore_running=False, overlays_only=False,
-        target_paths=None, excluded_libraries=[],
+        use_existing_db=False, overlays_only=False, target_paths=None, excluded_libraries=[],
     )
     executed = []
     monkeypatch.setattr(m, "_execute_mode", lambda *a, **k: executed.append(a) or {"count": 0})
@@ -179,7 +178,7 @@ HELD = os.path.join("Movies", "a", "x.bundle", "Uploads", "posters")
 
 
 def _run_restore_dir_mode(tmp_path, monkeypatch, mode, errors=None):
-    """Run ``mode`` on one held file, local_db on and no Plex database folder."""
+    """Run ``mode`` on one held file, with no Plex database folder."""
     plex = tmp_path / "plex"
     held = plex / RESTORE_DIR_NAME / HELD / "p.jpg"
     held.parent.mkdir(parents=True, exist_ok=True)
@@ -191,9 +190,7 @@ def _run_restore_dir_mode(tmp_path, monkeypatch, mode, errors=None):
     m.plex_path = str(plex)
     m.working_dir = str(tmp_path)
     m.config = SimpleNamespace(
-        local_db=True,
         use_existing_db=False,
-        ignore_running=False,
         overlays_only=False,
         target_paths=None,
         excluded_libraries=[],
@@ -300,26 +297,27 @@ def test_restore_and_clear_leave_metadata_folders_alone(tmp_path, monkeypatch, m
     assert empty.is_dir()
 
 
+def _unreadable():
+    raise PlexUnreadable()
+
+
 @pytest.mark.parametrize("mode", ["move", "remove"])
 def test_move_and_remove_sweep_empty_metadata_folders(tmp_path, monkeypatch, mode):
     """The modes that remove from Metadata prune its empty folders afterwards."""
     plex = tmp_path / "plex"
     empty = plex / "Metadata" / "Movies" / "b" / "y.bundle" / "Uploads" / "art"
     empty.mkdir(parents=True)
-    (plex / "Plug-in Support" / "Databases").mkdir(parents=True)
     m = make_module()
     m.mode = mode
     m.plex_path = str(plex)
     m.working_dir = str(tmp_path)
     m.config = SimpleNamespace(
-        local_db=True,
         use_existing_db=False,
-        ignore_running=False,
         overlays_only=False,
         target_paths=None,
         excluded_libraries=[],
     )
-    monkeypatch.setattr(m, "_get_plex_database", lambda *a: None)
+    monkeypatch.setattr(m, "_plex_db_path", _unreadable)
     monkeypatch.setattr(m, "_run_asset_passes", lambda: ({}, {}))
 
     with pytest.raises(PlexUnreadable):

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import threading
 import time
@@ -135,6 +136,9 @@ ORPHAN_RESTORE_DIR_NAME = ".chub_orphan_restore"
 _FLAT_SUFFIX = re.compile(r"(?:_[A-Za-z0-9]+)*\.\w+$")
 PLEX_DB_NAME = "com.plexapp.plugins.library.db"
 DB_MAX_AGE_HOURS = 2
+# Without a local copy the database comes from Plex, which can stall a busy Plex: wait for idle first.
+PLEX_IDLE_WAIT = 30 * 60
+PLEX_IDLE_POLL = 30
 
 # Dead-symlink sweep circuit-breaker: if at least this many links are scanned
 # and more than this fraction are broken, assume the link target volume is
@@ -325,6 +329,18 @@ class PlexUnreadableAssetsLeft(PlexUnreadable):
     public = f"{PlexUnreadable.public}, and {AssetsLeft.public}"
 
 
+class PlexBusy(PlexUnreadable):
+    """Plex ran tasks for the whole wait, so its database was never asked for."""
+
+    public = "Plex stayed busy, so its database was not downloaded"
+
+
+class PlexBusyAssetsLeft(PlexBusy):
+    """PlexBusy, and an orphan or stale-duplicate pass fell short too."""
+
+    public = f"{PlexBusy.public}, and {AssetsLeft.public}"
+
+
 class FilesAndAssetsLeft(FilesLeft):
     """FilesLeft, and an orphan or stale-duplicate pass fell short too."""
 
@@ -334,6 +350,7 @@ class FilesAndAssetsLeft(FilesLeft):
 # The bloat pass falls short with one of these; each names the asset passes too
 _AND_ASSETS_LEFT = {
     PlexUnreadable: PlexUnreadableAssetsLeft,
+    PlexBusy: PlexBusyAssetsLeft,
     FilesLeft: FilesAndAssetsLeft,
 }
 
@@ -390,10 +407,11 @@ class PosterCleanarr(ChubModule):
             bloat_stats = {"count": 0, "total_size": 0, "files": []}
 
             if self.mode in ("report", "move", "remove"):
-                db_path = self._plex_db_path()
-                if db_path is None:
-                    shortfall = PlexUnreadable()
-                else:
+                try:
+                    db_path = self._plex_db_path()  # None once the run is cancelled
+                except PlexUnreadable as failed:
+                    db_path, shortfall = None, failed
+                if db_path is not None:
                     # Query in-use images
                     db_start = time.time()
                     in_use = self._query_in_use_images(db_path)
@@ -575,12 +593,6 @@ class PosterCleanarr(ChubModule):
                 self.logger.error(f"Metadata directory not found: {metadata_dir}")
                 return False
 
-            if self.config.local_db:
-                db_dir = os.path.join(self.plex_path, "Plug-in Support", "Databases")
-                if not os.path.isdir(db_dir):
-                    self.logger.error(f"Plex database directory not found: {db_dir}")
-                    return False
-
         return True
 
     # =========================================================================
@@ -588,15 +600,41 @@ class PosterCleanarr(ChubModule):
     # =========================================================================
 
     def _plex_db_path(self) -> Optional[str]:
-        """The Plex database to scan, or None once the reason is logged."""
-        plex_server = None
-        if not self.config.local_db:  # downloaded through the Plex API
-            plex_server = self._get_plex_server()  # logs why it has none
-            if plex_server is None:
-                return None
-        db_path = self._get_plex_database(plex_server)
+        """The Plex database to scan, None once cancelled; PlexUnreadable once the reason is logged."""
+        from backend.util.plex_metadata import (
+            LOCAL_FILESYSTEMS,
+            filesystem_of,
+            plex_db_file,
+        )
+
+        working_db = os.path.join(self.working_dir, PLEX_DB_NAME)
+        if self.config.use_existing_db:
+            usable, age_str = self._check_db_age(working_db)
+            if usable:
+                self.logger.info(f"Reusing existing database ({age_str} old)")
+                return working_db
+        source = plex_db_file(self.plex_path)
+        disk = filesystem_of(source)
+        if not os.path.isfile(source):
+            where = f"is not at {source}"
+        elif disk not in LOCAL_FILESYSTEMS:
+            where = (
+                f"at {source} is on {disk or 'an unknown filesystem'}, not a local disk"
+            )
+        else:
+            return self._copy_plex_db(source, working_db)
+        self.logger.info(
+            f"Plex's database {where}, so it is downloaded from Plex once Plex is idle."
+        )
+        plex_server = self._get_plex_server()  # logs why it has none
+        if plex_server is None:
+            raise PlexUnreadable()
+        if not self._wait_until_idle(plex_server):
+            return None
+        db_path = self._download_db(plex_server, working_db)
         if db_path is None:
             self.logger.error("Failed to retrieve Plex database. Aborting image scan.")
+            raise PlexUnreadable()
         return db_path
 
     def _get_plex_server(self):
@@ -654,21 +692,62 @@ class PosterCleanarr(ChubModule):
     # Plex database retrieval
     # =========================================================================
 
-    def _get_plex_database(self, plex_server=None) -> Optional[str]:
-        """Retrieve Plex database for image analysis."""
-        working_db = os.path.join(self.working_dir, PLEX_DB_NAME)
+    def _copy_plex_db(self, source: str, working_db: str) -> str:
+        """Copy Plex's database from its folder without asking Plex; PlexUnreadable on failure."""
+        from backend.util.plex_metadata import snapshot_db
 
-        # Check if we can reuse existing
-        if self.config.use_existing_db:
-            usable, age_str = self._check_db_age(working_db)
-            if usable:
-                self.logger.info(f"Reusing existing database ({age_str} old)")
-                return working_db
+        self.logger.info(f"Copying Plex's database from {source}...")
+        start = time.time()
+        try:
+            snapshot_db(source, working_db)
+        except (OSError, sqlite3.Error) as e:
+            self.logger.error(f"Could not copy Plex's database from {source}: {e}")
+            raise PlexUnreadable() from e
+        self.logger.info(f"Database copied ({time.time() - start:.1f}s).")
+        return working_db
 
-        if self.config.local_db:
-            return self._copy_local_db(working_db)
+    def _wait_until_idle(self, plex_server) -> bool:
+        """True once Plex is idle, False on cancel; PlexBusy after PLEX_IDLE_WAIT, PlexUnreadable if Plex can't say."""
+        deadline = time.monotonic() + PLEX_IDLE_WAIT
+        told: List[str] = []
+        while True:
+            try:
+                tasks = sorted(
+                    {a.title or a.type or "a task" for a in plex_server.activities}
+                )
+            except Exception as e:
+                self.logger.error(
+                    f"Could not ask Plex what it is doing, so its database was not downloaded: {e}"
+                )
+                raise PlexUnreadable() from e
+            if not tasks:
+                return True
+            if self.is_cancelled():
+                return False
+            if time.monotonic() >= deadline:
+                break
+            if tasks != told:
+                self.logger.info(
+                    f"Plex is busy ({', '.join(tasks)}); waiting for it to finish "
+                    "before asking for its database."
+                )
+                told = tasks
+            self._pause(PLEX_IDLE_POLL)
+        self.logger.error(
+            f"Plex was still busy after {PLEX_IDLE_WAIT // 60} minutes ({', '.join(tasks)}), "
+            "so its database was not downloaded: asking a busy Plex for it can stall Plex. "
+            "Mount Plex's folder into CHUB from a local disk (on Unraid, a pool path "
+            "such as /mnt/cache/appdata/plex, not /mnt/user/appdata/plex) and CHUB "
+            "copies it without asking Plex."
+        )
+        raise PlexBusy()
+
+    def _pause(self, seconds: float) -> None:
+        """Sleep ``seconds``, waking early on cancel."""
+        if self._cancel_event is None:
+            time.sleep(seconds)
         else:
-            return self._download_db(plex_server, working_db)
+            self._cancel_event.wait(seconds)
 
     def _check_db_age(self, db_path: str) -> Tuple[bool, str]:
         """Check if database file exists and is less than DB_MAX_AGE_HOURS old."""
@@ -683,44 +762,8 @@ class PosterCleanarr(ChubModule):
             return True, f"{age_minutes}m"
         return False, f"{age_minutes}m"
 
-    def _check_plex_running(self) -> bool:
-        """Check for Plex DB temp files indicating Plex is running."""
-        db_dir = os.path.join(self.plex_path, "Plug-in Support", "Databases")
-        shm_file = os.path.join(db_dir, f"{PLEX_DB_NAME}-shm")
-        wal_file = os.path.join(db_dir, f"{PLEX_DB_NAME}-wal")
-        return os.path.exists(shm_file) or os.path.exists(wal_file)
-
-    def _copy_local_db(self, dest_path: str) -> Optional[str]:
-        """Copy Plex database locally."""
-        if self._check_plex_running() and not self.config.ignore_running:
-            self.logger.warning(
-                "Plex appears to be running (temp files detected). "
-                "Database may be locked. Use 'ignore_running: true' to bypass."
-            )
-            return None
-
-        source_db = os.path.join(
-            self.plex_path, "Plug-in Support", "Databases", PLEX_DB_NAME
-        )
-        if not os.path.exists(source_db):
-            self.logger.error(f"Plex database not found: {source_db}")
-            return None
-
-        try:
-            self.logger.info(f"Copying Plex database from {source_db}...")
-            shutil.copy2(source_db, dest_path)
-            self.logger.info("Database copied successfully.")
-            return dest_path
-        except Exception as e:
-            self.logger.error(f"Failed to copy database: {e}")
-            return None
-
     def _download_db(self, plex_server, dest_path: str) -> Optional[str]:
         """Download Plex database via API."""
-        if plex_server is None:
-            self.logger.error("No Plex server connection for database download.")
-            return None
-
         try:
             self.logger.info("Downloading Plex database via API...")
             temp_dir = os.path.join(self.working_dir, "temp")

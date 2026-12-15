@@ -992,11 +992,11 @@ def test_a_run_whose_bloat_and_asset_passes_both_fall_short_names_both(
     (posters / "q").write_bytes(b"b")
     m = _module(env, orphan_assets_enabled=True, orphan_assets_mode="remove")
     m.mode, m.plex_path, m.logger = "remove", str(tmp_path / "plex"), StubLogger()
+    m.working_dir = str(tmp_path)
     if bloat == "plex-unreadable":
         monkeypatch.setattr(m, "_get_plex_server", lambda: None)
     else:
-        monkeypatch.setattr(m, "_get_plex_server", object)
-        monkeypatch.setattr(m, "_get_plex_database", lambda server: "plex.db")
+        monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
         monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"x"})
     both, phrase = {
         "plex-unreadable": (PlexUnreadableAssetsLeft, "Plex data could not be read"),
