@@ -151,7 +151,7 @@ def _current_copies(
 
 def _stale_plex_match_map(db: ChubDB, ids: list) -> dict:
     """{rating_key, title, year} for each of ``ids`` that media_cache maps to a Plex row."""
-    # Title and year let the page match a stale folder whose cached rating_key Plex has since changed
+    # Title and year let the page match a stale entry whose cached rating_key Plex has since changed
     out: dict = {}
     if not ids:
         return out

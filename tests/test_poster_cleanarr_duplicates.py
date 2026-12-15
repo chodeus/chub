@@ -1,4 +1,4 @@
-"""Stale duplicates: an asset folder whose id is live but whose name is not media_cache.folder."""
+"""Stale duplicates: a top-level folder or flat image whose id is live but that is not at a current placement."""
 # The pass's safety rule: never remove the only copy
 
 import os
