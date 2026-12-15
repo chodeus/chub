@@ -87,7 +87,8 @@ def test_the_copy_holds_what_a_running_plex_has_not_checkpointed(tmp_path, local
     writer = _plex_db(plex, wal_row="upload://posters/new")
     dest = tmp_path / "work" / "plex.db"
 
-    assert copy_plex_db(str(plex), str(dest)) == str(dest)
+    copied = copy_plex_db(str(plex), str(dest))
+    assert copied == str(dest)
     writer.close()
     assert get_in_use_hashes(str(dest)) == {"old", "new"}
 
@@ -117,7 +118,8 @@ def test_copying_from_a_stopped_plex_leaves_nothing_in_its_folder(tmp_path, loca
     folder = _stopped_plex(plex)
     dest = tmp_path / "work" / "plex.db"
 
-    assert copy_plex_db(str(plex), str(dest)) == str(dest)
+    copied = copy_plex_db(str(plex), str(dest))
+    assert copied == str(dest)
     assert get_in_use_hashes(str(dest)) == {"old"}
     assert os.listdir(folder) == [os.path.basename(plex_db_file(str(plex)))]
 
@@ -125,7 +127,8 @@ def test_copying_from_a_stopped_plex_leaves_nothing_in_its_folder(tmp_path, loca
 def test_checking_a_poster_against_a_stopped_plex_leaves_nothing_in_its_folder(tmp_path):
     folder = _stopped_plex(tmp_path)
 
-    assert variant_in_use(str(tmp_path), "old") is True
+    in_use = variant_in_use(str(tmp_path), "old")
+    assert in_use is True
     assert os.listdir(folder) == [os.path.basename(plex_db_file(str(tmp_path)))]
 
 
@@ -137,7 +140,8 @@ def test_a_database_that_cannot_be_copied_leaves_no_part_file(tmp_path, local_di
         fh.write(b"not a database" * 100)
     dest = tmp_path / "work" / "plex.db"
 
-    assert copy_plex_db(str(plex), str(dest)) is None
+    copied = copy_plex_db(str(plex), str(dest))
+    assert copied is None
     assert os.listdir(dest.parent) == []
 
 
@@ -146,7 +150,8 @@ def test_off_a_local_disk_the_copy_is_a_plain_file_copy(tmp_path):
     writer = _plex_db(plex, wal_row="upload://posters/new")
     dest = tmp_path / "work" / "plex.db"
 
-    assert copy_plex_db(str(plex), str(dest)) == str(dest)
+    copied = copy_plex_db(str(plex), str(dest))
+    assert copied == str(dest)
     with open(plex_db_file(str(plex)), "rb") as src:
         assert dest.read_bytes() == src.read()
     writer.close()
@@ -156,6 +161,8 @@ def test_a_relative_plex_path_is_copied_too(tmp_path, local_disk, monkeypatch):
     writer = _plex_db(tmp_path / "plex", wal_row="upload://posters/new")
     monkeypatch.chdir(tmp_path)
 
-    assert copy_plex_db("plex", str(tmp_path / "work" / "plex.db")) == str(tmp_path / "work" / "plex.db")
+    dest = str(tmp_path / "work" / "plex.db")
+    copied = copy_plex_db("plex", dest)
+    assert copied == dest
     writer.close()
-    assert get_in_use_hashes(str(tmp_path / "work" / "plex.db")) == {"old", "new"}
+    assert get_in_use_hashes(dest) == {"old", "new"}
