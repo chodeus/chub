@@ -50,12 +50,28 @@ describe('BorderPreviewPage preview summary', () => {
         ],
         [{ mode: 'color', palette_size: 0, active_holiday: 'Xmas' }, 'Active holiday: Xmas'],
         [
-            { mode: 'color', border_width: 26, season: { mode: 'remove', border_width: 10 } },
-            'Border width: 26pxSeason posters: no border, 10px',
+            {
+                mode: 'color',
+                border_width: 26,
+                season: { mode: 'remove', border_width: 10, crop: 26 },
+            },
+            'Border width: 26pxSeason posters: no border, 26px crop',
         ],
         [
-            { mode: 'remove', border_width: 26, season: { mode: 'color', border_width: 60 } },
-            'Border width: 26pxSeason posters: own colors, 60pxNo borders or colors configured — previewing the "remove border" path.',
+            {
+                mode: 'remove',
+                border_width: 26,
+                season: { mode: 'remove', border_width: 0, crop: 0 },
+            },
+            'Border width: 26pxSeason posters: no border, 0px cropNo borders or colors configured — previewing the "remove border" path.',
+        ],
+        [
+            {
+                mode: 'remove',
+                border_width: 26,
+                season: { mode: 'color', border_width: 60, crop: 60 },
+            },
+            'Border width: 26pxSeason posters: own colors, 60px',
         ],
     ])('%j reads %s', async (data, line) => {
         preview = { previews: [card], ...data };

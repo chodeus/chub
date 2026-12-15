@@ -699,7 +699,7 @@ const PreviewSummary = ({ previewData }) => {
                     <span className="text-fg font-medium">{data.active_holiday}</span>
                 </span>
             )}
-            {mode === 'remove' && previewData && (
+            {mode === 'remove' && previewData && data.season?.mode !== 'color' && (
                 <span className="text-warning">
                     No borders or colors configured — previewing the &quot;remove border&quot; path.
                 </span>
@@ -736,15 +736,15 @@ const PreviewModeLabel = ({ mode, borderWidth, borderCount }) => {
     );
 };
 
-// Sent only when season posters have their own mode, which is never themed art.
-const SEASON_MODE_TEXT = { remove: 'no border', color: 'own colors' };
-
+// Sent only when season posters have their own mode: colors or remove, never themed art.
 const SeasonModeLabel = ({ season }) =>
     season ? (
         <span>
             <span className="text-fg-subtle">Season posters: </span>
             <span className="text-fg font-medium">
-                {SEASON_MODE_TEXT[season.mode]}, {season.border_width}px
+                {season.mode === 'color'
+                    ? `own colors, ${season.border_width}px`
+                    : `no border, ${season.crop}px crop`}
             </span>
         </span>
     ) : null;

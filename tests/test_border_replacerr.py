@@ -1916,7 +1916,7 @@ def test_the_preview_borders_each_poster_as_a_run_writes_it(tmp_path, monkeypatc
     cards = {c["title"]: c for c in data["previews"]}
     shown = {t: (c["color"], c["excluded"]) for t, c in cards.items()}
     assert (data["season"], shown) == (
-        {"mode": "color", "border_width": 60},
+        {"mode": "color", "border_width": 60, "crop": 60},
         {
             "Film": ("#ff0000", False),
             "Skipped": (None, True),
@@ -1932,3 +1932,84 @@ def test_the_preview_borders_each_poster_as_a_run_writes_it(tmp_path, monkeypatc
         "Skipped": _shade(_pixel(composite["Skipped"], (1005, 750))),
     }
     assert (album_size, right_panels) == ((2000, 1000), {"Show": "green", "Skipped": "poster"})
+
+
+def _preview_db(movies, others):
+    return SimpleNamespace(
+        media=SimpleNamespace(
+            get_matched_with_files=lambda limit, asset_type=None, invert_type=False: (
+                others if invert_type else movies
+            )
+        ),
+        collection=SimpleNamespace(get_matched_with_files=lambda limit: []),
+    )
+
+
+def test_the_preview_shows_holiday_art_and_a_season_border_of_its_own(
+    tmp_path, monkeypatch
+):
+    from backend.api import border_replacerr as api
+    from backend.modules import border_replacerr as border_mod
+    from backend.util.config import load_config
+
+    art_dir = tmp_path / "cfg" / "borders" / "frame"
+    art_dir.mkdir(parents=True)
+    ring = Image.new("RGBA", (1000, 1500), (255, 0, 0, 255))
+    ring.paste((0, 0, 0, 0), (40, 40, 960, 1460))
+    ring.save(art_dir / "edge.png")
+    monkeypatch.setattr(border_mod, "get_config_dir", lambda: str(tmp_path / "cfg"))
+    (tmp_path / "src").mkdir()
+
+    def row(title, asset_type, season=None):
+        src = tmp_path / "src" / f"{title}.jpg"
+        Image.new("RGB", (1000, 1500), (10, 20, 30)).save(src, "JPEG")
+        return {
+            "title": title,
+            "asset_type": asset_type,
+            "season_number": season,
+            "original_file": str(src),
+        }
+
+    config = load_config()
+    cfg = config.border_replacerr
+    cfg.border_colors = ["#00FF00"]
+    cfg.holidays = [
+        BorderHoliday(name="Frame", schedule="range(01/01-12/31)", borders=["edge"])
+    ]
+    cfg.season_border_mode = "remove"
+    cfg.season_border_width = 10
+    monkeypatch.setattr(api, "load_config", lambda: config)
+    monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
+    db = _preview_db([row("Film", "movie")], [row("Show", "show", season=1)])
+
+    data = json.loads(api.generate_preview(2, "Frame", db, StubLogger()).body)["data"]
+
+    cards = {c["title"]: c for c in data["previews"]}
+    shown = {t: (c["border"], c["color"]) for t, c in cards.items()}
+    right = {
+        t: _shade(_pixel(tmp_path / "previews" / f"{c['token']}.jpg", (1005, 750)))
+        for t, c in cards.items()
+    }
+    assert (data["mode"], data["season"], shown, right) == (
+        "image",
+        {"mode": "remove", "border_width": 10, "crop": 26},
+        {"Film": ("edge", None), "Show": (None, None)},
+        {"Film": "red", "Show": "poster"},
+    )
+
+
+def test_the_preview_sends_no_season_summary_when_seasons_follow_posters(
+    tmp_path, monkeypatch
+):
+    from backend.api import border_replacerr as api
+    from backend.util.config import load_config
+
+    config = load_config()
+    config.border_replacerr.border_colors = ["#FF0000"]
+    monkeypatch.setattr(api, "load_config", lambda: config)
+    monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
+
+    response = api.generate_preview(2, "default", _preview_db([], []), StubLogger())
+
+    data = json.loads(response.body)["data"]
+    assert (data["mode"], data["season"]) == ("color", None)

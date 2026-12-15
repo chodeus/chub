@@ -805,7 +805,7 @@ const CORE_SETTINGS_SCHEMA = [
                     value: 'inherit',
                 },
                 description:
-                    'Border Width for season posters; with No border, it sets how much is cropped from each edge. Blank uses Border Width.',
+                    'Border Width for season posters: each edge is cropped by 26px, or by this width if wider (0 crops nothing), and Own colors fill this width. Blank uses Border Width.',
             },
             // ─── Holidays ──────────────────────────────────────────────
             {

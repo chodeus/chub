@@ -44,6 +44,7 @@ from backend.modules.border_replacerr import (
     BorderStyle,
     PosterStyles,
     Variant,
+    crop_width,
     poster_size,
 )
 from backend.util.config import ChubConfig, load_config
@@ -418,7 +419,11 @@ def _summary(
         "mode": styles.main.mode,
         "season": None
         if season is styles.main
-        else {"mode": season.mode, "border_width": season.width},
+        else {
+            "mode": season.mode,
+            "border_width": season.width,
+            "crop": crop_width(season.width),
+        },
     }
 
 
