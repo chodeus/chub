@@ -16,7 +16,7 @@ _SECTION_TYPES = ("movie", "show")
 
 
 class BorderRulesUnreadable(PublicError):
-    """The rules could not be matched against Plex, so the run must change nothing."""
+    """The rules could not be matched against Plex, so the border pass must change nothing."""
 
     public = "the border rules could not be read from Plex, so the border pass changed no poster"
 

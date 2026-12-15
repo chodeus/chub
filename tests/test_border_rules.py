@@ -17,6 +17,7 @@ from tests.conftest import StubLogger
 from tests.test_border_replacerr import _colour_run, _pixel, _preview_db, _shade
 
 GREEN = "#00FF00"
+_REAL_CONNECT = plex_mod.connect_plex_with_retry
 BAND = (5, 750)
 
 # Plex's side: (ratingKey, library, type, title, year, guids, labels, genres, collections)
@@ -89,20 +90,15 @@ def _rules_run(tmp_path, monkeypatch, rules, posters=POSTERS, plex=None, **setti
         _Section("TV", "show", [i for i in items if i.library == "TV"]),
         _Section("Music", "artist", []),
     ]
-    calls = SimpleNamespace(connected=[])
-
-    def _connect(url, token, logger, **k):
-        calls.connected.append(k)
-        return SimpleNamespace(library=SimpleNamespace(sections=lambda: sections))
-
-    monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _connect)
+    server = SimpleNamespace(library=SimpleNamespace(sections=lambda: sections))
+    monkeypatch.setattr(plex_mod, "connect_plex_with_retry", lambda *a, **k: server)
     br.full_config = SimpleNamespace(
         instances=SimpleNamespace(plex={"plex_main": InstanceDetail(url="http://plex", api="t")})
     )
     br.config.rules = [BorderRule(**r) for r in rules]
     for key, value in settings.items():
         setattr(br.config, key, value)
-    return br, dests, sections, calls
+    return br, dests, sections
 
 
 def _shades(dests):
@@ -116,7 +112,7 @@ NOT_CRIME = {"name": "Not crime", "match": "genre", "value": "Crime", "mode": "e
 def test_an_include_rule_borders_its_films_and_series_seasons_from_its_search_alone(
     tmp_path, monkeypatch
 ):
-    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
+    br, dests, sections = _rules_run(tmp_path, monkeypatch, [KIDS])
     br.run(process_all=True)
 
     assert _shades(dests) == ["green", "red", "green", "red"]
@@ -124,15 +120,30 @@ def test_an_include_rule_borders_its_films_and_series_seasons_from_its_search_al
     assert "Border rules: posters per rule: 'Kids' 2." in br.logger.messages["info"]
 
 
-def test_plex_gets_two_short_tries_to_answer(tmp_path, monkeypatch):
-    br, _, _, calls = _rules_run(tmp_path, monkeypatch, [KIDS])
-    br.run(process_all=True)
+def _unreachable_plex(monkeypatch):
+    """CHUB's real connect loop against a Plex that refuses; the waits it sleeps."""
+    def _refuse(*a, **k):
+        raise ConnectionError("connection refused")
 
-    assert calls.connected == [{"instance_name": "plex_main", "max_retries": 2, "backoff": 15}]
+    waits = []
+    monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _REAL_CONNECT)
+    monkeypatch.setattr(plex_mod, "PlexServer", _refuse)
+    monkeypatch.setattr(plex_mod.time, "sleep", waits.append)
+    return waits
+
+
+def test_an_unreachable_plex_gets_two_tries_15_s_apart(tmp_path, monkeypatch):
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
+    waits = _unreachable_plex(monkeypatch)
+
+    with pytest.raises(BorderRulesUnreadable):
+        br.run(process_all=True)
+
+    assert (waits, _shades(dests)) == ([15], [None, None, None, None])
 
 
 def test_an_except_rule_borders_only_posters_plex_has_without_the_tag(tmp_path, monkeypatch):
-    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, sections = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     br.run(process_all=True)
 
     assert _shades(dests) == ["green", "red", "green", "red"]
@@ -145,7 +156,7 @@ def test_an_except_rule_borders_only_posters_plex_has_without_the_tag(tmp_path, 
 
 @pytest.mark.parametrize("manifest", [False, True], ids=["full-pass", "manifest"])
 def test_a_skip_rule_stages_the_source_unbordered(tmp_path, monkeypatch, manifest):
-    br, dests, _, _ = _rules_run(
+    br, dests, _ = _rules_run(
         tmp_path, monkeypatch, [{"name": "Mann", "match": "collection", "value": "Mann", "mode": "skip"}]
     )
     if manifest:
@@ -159,7 +170,7 @@ def test_a_skip_rule_stages_the_source_unbordered(tmp_path, monkeypatch, manifes
 
 def test_the_first_rule_that_applies_wins_and_beats_a_holiday(tmp_path, monkeypatch):
     today = datetime.date.today().strftime("%m/%d")
-    br, dests, _, _ = _rules_run(
+    br, dests, _ = _rules_run(
         tmp_path,
         monkeypatch,
         [
@@ -175,14 +186,14 @@ def test_the_first_rule_that_applies_wins_and_beats_a_holiday(tmp_path, monkeypa
 
 
 def test_a_season_with_its_own_mode_keeps_it(tmp_path, monkeypatch):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [KIDS], season_border_mode="remove")
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [KIDS], season_border_mode="remove")
     br.run(process_all=True)
 
     assert _shades(dests) == ["green", "red", "poster", "red"]
 
 
 def test_a_skip_rule_covers_a_season_with_its_own_mode(tmp_path, monkeypatch):
-    br, dests, _, _ = _rules_run(
+    br, dests, _ = _rules_run(
         tmp_path,
         monkeypatch,
         [{"name": "Kids", "match": "label", "value": "Kids", "mode": "skip"}],
@@ -195,7 +206,7 @@ def test_a_skip_rule_covers_a_season_with_its_own_mode(tmp_path, monkeypatch):
 
 
 def test_a_tag_a_library_lacks_is_never_sent_to_plex(tmp_path, monkeypatch):
-    br, dests, sections, _ = _rules_run(
+    br, dests, sections = _rules_run(
         tmp_path, monkeypatch, [{"name": "Mann", "match": "collection", "value": "Mann", "colors": [GREEN]}]
     )
     br.run(process_all=True)
@@ -207,7 +218,7 @@ def test_a_tag_a_library_lacks_is_never_sent_to_plex(tmp_path, monkeypatch):
 def test_only_libraries_chub_may_use_are_searched_whatever_their_letter_case(
     tmp_path, monkeypatch
 ):
-    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
+    br, dests, sections = _rules_run(tmp_path, monkeypatch, [KIDS])
     br.full_config.instances.plex["plex_main"].enabled_libraries = ["tv"]
     br.run(process_all=True)
 
@@ -216,7 +227,7 @@ def test_only_libraries_chub_may_use_are_searched_whatever_their_letter_case(
 
 
 def test_an_except_rule_knows_only_the_libraries_it_searched(tmp_path, monkeypatch):
-    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, sections = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     br.full_config.instances.plex["plex_main"].enabled_libraries = ["TV"]
     br.run(process_all=True)
 
@@ -268,7 +279,7 @@ def _opted_out(br, monkeypatch):
     ids=["no-server", "search-fails", "listing-fails", "no-token", "opted-out", "music-only"],
 )
 def test_rules_plex_cannot_answer_stop_the_run_before_any_write(tmp_path, monkeypatch, fault, error):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     fault(br, monkeypatch)
 
     with pytest.raises(BorderRulesUnreadable) as raised:
@@ -280,7 +291,7 @@ def test_rules_plex_cannot_answer_stop_the_run_before_any_write(tmp_path, monkey
 
 
 def test_a_rule_colour_change_borders_its_posters_again(tmp_path, monkeypatch):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
     br.run(process_all=True)
     br.config.rules[0].colors = ["#0000FF"]
     br.run(process_all=True)
@@ -298,7 +309,7 @@ def test_a_rule_needs_a_name_and_a_value(field):
 
 
 def test_a_plex_server_opted_out_of_every_library_is_not_asked(tmp_path, monkeypatch):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
     connect = plex_mod.connect_plex_with_retry
     monkeypatch.setattr(
         plex_mod,
@@ -316,7 +327,7 @@ def test_a_plex_server_opted_out_of_every_library_is_not_asked(tmp_path, monkeyp
 
 def test_collection_posters_follow_no_rule_and_are_not_counted(tmp_path, monkeypatch):
     posters = [*POSTERS, {"asset_type": "collection", "title": "Mann"}]
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME], posters=posters)
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME], posters=posters)
     br.run(process_all=True)
 
     assert _shades(dests)[4] == "red"
@@ -342,7 +353,7 @@ def test_a_rule_paints_its_colours_over_holiday_art():
 def test_a_plex_server_without_film_or_series_libraries_leaves_the_rules_to_the_others(
     tmp_path, monkeypatch
 ):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     connect = plex_mod.connect_plex_with_retry
     music = _Section("Music", "artist", [])
     server = SimpleNamespace(library=SimpleNamespace(sections=lambda: [music]))
@@ -358,7 +369,7 @@ def test_a_plex_server_without_film_or_series_libraries_leaves_the_rules_to_the_
 
 
 def test_a_disabled_plex_server_is_not_asked(tmp_path, monkeypatch):
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     connect = plex_mod.connect_plex_with_retry
     monkeypatch.setattr(
         plex_mod,
@@ -375,7 +386,7 @@ def test_the_preview_shows_what_the_rules_do(tmp_path, monkeypatch):
     from backend.api import border_replacerr as api
     from backend.util.config import load_config
 
-    br, _, _, calls = _rules_run(tmp_path, monkeypatch, [])
+    br, _, _ = _rules_run(tmp_path, monkeypatch, [])
     films = [
         {**POSTERS[i], "original_file": str(tmp_path / "src" / f"{i}.jpg")} for i in (0, 1)
     ]
@@ -396,27 +407,27 @@ def test_the_preview_shows_what_the_rules_do(tmp_path, monkeypatch):
         ("Bluey Film", True, None),
         ("Heat", False, "#00ff00"),
     ]
-    assert calls.connected == [{"instance_name": "plex_main", "max_retries": 1, "backoff": 15}]
 
 
-def test_the_preview_says_when_plex_cannot_answer_the_rules(tmp_path, monkeypatch):
+def test_the_preview_tries_plex_once_and_says_when_it_cannot_answer(tmp_path, monkeypatch):
     from backend.api import border_replacerr as api
     from backend.util.config import load_config
 
     config = load_config()
     config.border_replacerr.rules = [BorderRule(**KIDS)]
     config.instances.plex = {"plex_main": InstanceDetail(url="http://plex", api="t")}
-    monkeypatch.setattr(plex_mod, "connect_plex_with_retry", lambda *a, **k: None)
+    waits = _unreachable_plex(monkeypatch)
     monkeypatch.setattr(api, "load_config", lambda: config)
     monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
 
     response = api.generate_preview(2, "default", _preview_db([POSTERS[0]], []), StubLogger())
 
     body = json.loads(response.body)
-    assert (response.status_code, body["error_code"], body["message"]) == (
+    assert (response.status_code, body["error_code"], body["message"], waits) == (
         502,
         "BORDER_RULES_UNREADABLE",
         "The Plex rules could not be read from Plex, so no preview was made: see the log.",
+        [],
     )
 
 
@@ -452,7 +463,7 @@ def _plex_down(*a, **k):
 
 
 def test_a_run_with_nothing_to_border_never_asks_plex(tmp_path, monkeypatch):
-    br, _, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _plex_down)
 
     counts = br.run(manifest={"media_cache": [], "collections_cache": []})
@@ -462,7 +473,7 @@ def test_a_run_with_nothing_to_border_never_asks_plex(tmp_path, monkeypatch):
 
 def test_collection_posters_alone_never_ask_plex(tmp_path, monkeypatch):
     posters = [{"asset_type": "collection", "title": "Mann"}]
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME], posters=posters)
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME], posters=posters)
     monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _plex_down)
     br.run(process_all=True)
 
@@ -480,7 +491,7 @@ def test_a_rule_finds_every_spelling_of_its_tag(tmp_path, monkeypatch, tag, valu
         ("12", "Movies", "movie", "Heat", 1995, {"tmdb": "102"}, [value], [], []),
     ]
     rule = {"name": "R", "match": "label", "value": value, "colors": [GREEN]}
-    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [rule], plex=_plex_items(plex))
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [rule], plex=_plex_items(plex))
     br.run(process_all=True)
 
     assert _shades(dests) == ["green", "green", "red", "red"]
@@ -497,7 +508,14 @@ def test_posters_per_rule_counts_what_each_rule_did(tmp_path, monkeypatch, setti
         KIDS,
         {"name": "Kids", "match": "genre", "value": "Animation", "colors": ["#0000FF"]},
     ]
-    br, _, _, _ = _rules_run(tmp_path, monkeypatch, rules, **settings)
+    br, _, _ = _rules_run(tmp_path, monkeypatch, rules, **settings)
     br.run(process_all=True)
 
     assert "Border rules: posters per rule: 'Mann' 1, 'Kids' 1, 'Kids' 0." in br.logger.messages["info"]
+
+
+def test_a_rule_without_colours_removes_the_border(tmp_path, monkeypatch):
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [{**KIDS, "colors": []}])
+    br.run(process_all=True)
+
+    assert _shades(dests) == ["poster", "red", "poster", "red"]
