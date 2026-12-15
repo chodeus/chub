@@ -246,8 +246,9 @@ describe('Plex rule value suggestions', () => {
     });
     afterEach(() => vi.unstubAllGlobals());
 
+    let view = null;
     const openNewRule = () => {
-        render(<ArrayObjectField field={rulesList} value={[]} onChange={() => {}} />, {
+        view = render(<ArrayObjectField field={rulesList} value={[]} onChange={() => {}} />, {
             wrapper: UIStateProvider,
         });
         fireEvent.click(screen.getByRole('button', { name: 'Add new plex rule' }));
@@ -298,6 +299,63 @@ describe('Plex rule value suggestions', () => {
         await screen.findByText('Plex values unavailable: type the value.');
 
         expect([whileLoading, suggested(input)]).toEqual([[], []]);
+    });
+
+    it('stops asking Plex when the editor closes', async () => {
+        const signals = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((_url, init) => {
+                signals.push(init.signal);
+                return new Promise(() => {});
+            })
+        );
+        openNewRule();
+        await waitFor(() => expect(signals).toHaveLength(1));
+
+        view.unmount();
+
+        expect(signals[0].aborted).toBe(true);
+    });
+
+    it("keeps the new match's values when the old request's abort lands after them", async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((url, init) => {
+                if (new URL(url, 'http://chub').searchParams.get('match') === 'genre') {
+                    return Promise.resolve(json({ success: true, data: { values: ['Crime'] } }));
+                }
+                return new Promise((_resolve, reject) => {
+                    init.signal.addEventListener('abort', () =>
+                        setTimeout(() => reject(new DOMException('Aborted', 'AbortError')), 20)
+                    );
+                });
+            })
+        );
+        const input = openNewRule();
+
+        fireEvent.change(screen.getByLabelText(/^Match/), { target: { value: 'genre' } });
+        await waitFor(() => expect(suggested(input)).toEqual(['Crime']));
+        await new Promise(resolve => setTimeout(resolve, 60));
+
+        expect(suggested(input)).toEqual(['Crime']);
+    });
+
+    it("says Plex can't answer only for the match that failed", async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(url =>
+                new URL(url, 'http://chub').searchParams.get('match') === 'label'
+                    ? Promise.resolve(json({ success: false, message: 'down' }, 502))
+                    : new Promise(() => {})
+            )
+        );
+        openNewRule();
+        await screen.findByText('Plex values unavailable: type the value.');
+
+        fireEvent.change(screen.getByLabelText(/^Match/), { target: { value: 'genre' } });
+
+        expect(screen.queryByText('Plex values unavailable: type the value.')).toBeNull();
     });
 
     it('says when Plex cannot answer, and the value can still be typed', async () => {

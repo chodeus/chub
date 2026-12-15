@@ -1,7 +1,6 @@
 /** A Plex border rule's value: free text, suggesting what Plex has for the row's match. */
-import React, { useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FieldRow, InputBase } from '../primitives';
-import { useApiData } from '../../../hooks/useApiData.js';
 import { borderReplacerrAPI } from '../../../utils/api/border_replacerr.js';
 
 export const PlexRuleValueField = ({
@@ -14,17 +13,21 @@ export const PlexRuleValueField = ({
     errorMessage = null,
 }) => {
     const match = rowData?.match || 'label';
-    const fetchValues = useCallback(
-        async () => ({ match, response: await borderReplacerrAPI.fetchRuleValues(match) }),
-        [match]
-    );
-    const { data, error } = useApiData({
-        apiFunction: fetchValues,
-        options: { showErrorToast: false },
-        dependencies: [match],
-    });
-    // A previous match's list stays in data while the next loads, and after it fails.
-    const values = data?.match === match ? data.response?.data?.values || [] : [];
+    const [answer, setAnswer] = useState({ match: null, values: [], failed: false });
+    useEffect(() => {
+        const controller = new AbortController();
+        borderReplacerrAPI
+            .fetchRuleValues(match, { signal: controller.signal })
+            .then(resp => ({ match, values: resp?.data?.values || [], failed: false }))
+            .catch(() => ({ match, values: [], failed: true }))
+            .then(next => {
+                if (!controller.signal.aborted) setAnswer(next);
+            });
+        return () => controller.abort();
+    }, [match]);
+    // Until this match's answer lands, the last one is another match's.
+    const current = answer.match === match;
+    const values = current ? answer.values : [];
     const inputId = field.id || `field-${field.key}`;
     const listId = `${inputId}-plex-values`;
 
@@ -56,7 +59,7 @@ export const PlexRuleValueField = ({
                     <option key={v} value={v} />
                 ))}
             </datalist>
-            {error && (
+            {current && answer.failed && (
                 <p className="mt-1 text-xs text-fg-subtle">
                     Plex values unavailable: type the value.
                 </p>

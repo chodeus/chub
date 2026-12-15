@@ -72,7 +72,9 @@ def _plex_with(monkeypatch, plex=TAGGED, **server):
 def test_rule_values_lists_each_tag_once_from_the_libraries_the_rules_search(monkeypatch):
     config = _plex_with(monkeypatch, enabled_libraries=["movies", "TV", "Music"])
 
-    assert rule_values("label", config, StubLogger()) == ["Adults", "bears", "Kids", "zebra"]
+    values = rule_values("label", config, StubLogger())
+
+    assert values == ["Adults", "bears", "Kids", "zebra"]
 
 
 def test_rule_values_with_no_library_to_search_says_where_to_add_one(monkeypatch):

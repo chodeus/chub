@@ -22,10 +22,11 @@ export const borderReplacerrAPI = {
     },
 
     /** Every value of a rule's match (label, genre or collection) in the libraries the rules search. */
-    fetchRuleValues: async match => {
+    fetchRuleValues: async (match, options = {}) => {
         return apiCore.get(`/border-replacerr/rule-values?match=${ENCODE(match)}`, {
             useCache: true,
             cacheTTL: 10 * 60 * 1000,
+            ...options,
         });
     },
 
