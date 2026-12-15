@@ -21,12 +21,22 @@ export const borderReplacerrAPI = {
         });
     },
 
-    /** Generate preview composites. `holiday` is 'default', 'current', or a holiday name. */
-    generatePreview: async ({ count = 6, holiday = 'current' } = {}) => {
+    /** Every value of a rule's match (label, genre or collection) in the libraries the rules search. */
+    fetchRuleValues: async match => {
+        return apiCore.get(`/border-replacerr/rule-values?match=${ENCODE(match)}`, {
+            useCache: true,
+            cacheTTL: 10 * 60 * 1000,
+        });
+    },
+
+    /** Generate preview composites. `holiday` is 'default', 'current', or a holiday name;
+     *  `rule` (a saved rule's index) draws that rule on the film and series samples. */
+    generatePreview: async ({ count = 6, holiday = 'current', rule = null } = {}) => {
         const qs = new URLSearchParams({
             count: String(count),
             holiday,
         });
+        if (rule !== null) qs.set('rule', String(rule));
         // Plex rules: the server asks Plex first, which can outlast the 30s default.
         return apiCore.post(`/border-replacerr/preview?${qs.toString()}`, {}, { timeout: 120000 });
     },

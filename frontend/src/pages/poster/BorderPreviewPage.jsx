@@ -13,6 +13,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { ColorListField } from '../../components/fields/color/ColorListField.jsx';
 import { keyedByValue } from '../../utils/keyedByValue.js';
+import { BorderRulesSection } from './BorderRulesSection.jsx';
 
 /**
  * Border Replacerr page.
@@ -45,6 +46,11 @@ const BorderReplacerrPage = () => {
     // save endpoint takes the full document; we splice border_replacerr
     // back in on save.
     const [fullConfig, setFullConfig] = useState(null);
+    const [previewRule, setPreviewRule] = useState(null);
+    const rules = useMemo(() => {
+        const saved = fullConfig?.border_replacerr?.rules;
+        return Array.isArray(saved) ? saved : [];
+    }, [fullConfig]);
 
     useEffect(() => {
         let cancelled = false;
@@ -221,7 +227,14 @@ const BorderReplacerrPage = () => {
                 disabled={isSaving}
             />
 
-            <PreviewSection isDirty={isDirty} />
+            <BorderRulesSection rules={rules} previewing={previewRule} onPreview={setPreviewRule} />
+
+            <PreviewSection
+                isDirty={isDirty}
+                rule={previewRule}
+                ruleName={previewRule === null ? null : rules[previewRule]?.name}
+                onClearRule={() => setPreviewRule(null)}
+            />
         </div>
     );
 };
@@ -590,7 +603,7 @@ const ThumbnailGroup = ({
 
 // ─── Preview section ───────────────────────────────────────────────────
 
-const PreviewSection = ({ isDirty }) => {
+const PreviewSection = ({ isDirty, rule = null, ruleName = null, onClearRule }) => {
     const [holiday, setHoliday] = useState('current');
 
     const { data: optionsResponse, isLoading: isLoadingOptions } = useApiData({
@@ -600,8 +613,8 @@ const PreviewSection = ({ isDirty }) => {
     const options = useMemo(() => optionsResponse?.data?.options || [], [optionsResponse]);
 
     const fetchPreview = useCallback(
-        () => borderReplacerrAPI.generatePreview({ count: 6, holiday }),
-        [holiday]
+        () => borderReplacerrAPI.generatePreview({ count: 6, holiday, rule }),
+        [holiday, rule]
     );
     const {
         data: previewResponse,
@@ -611,7 +624,7 @@ const PreviewSection = ({ isDirty }) => {
     } = useApiData({
         apiFunction: fetchPreview,
         options: { showErrorToast: true },
-        dependencies: [holiday],
+        dependencies: [holiday, rule],
     });
 
     const previewData = previewResponse?.data || null;
@@ -628,6 +641,16 @@ const PreviewSection = ({ isDirty }) => {
                 description="Side-by-side composites for a small mix of your matched media. The preview reads saved configuration."
                 action={
                     <div className="flex items-center gap-3 flex-wrap">
+                        {rule !== null && (
+                            <Button
+                                variant="secondary"
+                                size="small"
+                                icon="close"
+                                onClick={onClearRule}
+                            >
+                                Rule: {ruleName}
+                            </Button>
+                        )}
                         <label className="flex items-center gap-2 text-sm text-fg-muted">
                             <span className="material-symbols-outlined text-base">event</span>
                             <span>Holiday</span>

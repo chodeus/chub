@@ -23,6 +23,7 @@ vi.mock('../../../utils/api/system.js', () => ({
 }));
 
 const { ArrayObjectField } = await import('./ArrayObjectField.jsx');
+const { apiCore } = await import('../../../utils/api/core.js');
 
 const field = {
     key: 'items',
@@ -178,8 +179,22 @@ describe('ArrayObjectField', () => {
             f => f.key === 'rules'
         );
         const saved = [
-            { name: 'Kids', match: 'genre', value: 'Animation', mode: 'skip', colors: [] },
-            { name: 'Crime', match: 'label', value: 'Noir', mode: 'except', colors: ['#00ff00'] },
+            {
+                name: 'Kids',
+                match: 'genre',
+                value: 'Animation',
+                mode: 'skip',
+                colors: [],
+                width: 9,
+            },
+            {
+                name: 'Crime',
+                match: 'label',
+                value: 'Noir',
+                mode: 'except',
+                colors: ['#00ff00'],
+                width: 40,
+            },
         ];
         render(<ArrayObjectField field={rulesList} value={saved} onChange={() => {}} />, {
             wrapper: UIStateProvider,
@@ -196,6 +211,10 @@ describe('ArrayObjectField', () => {
         ]);
         expect(within(rows[0]).getByText('genre: Animation')).toBeTruthy();
         expect(within(rows[1]).getByTitle('Color 1: #00ff00')).toBeTruthy();
+        expect(rows.map(row => row.textContent.match(/\d+px/)?.[0] ?? null)).toEqual([
+            null,
+            '40px',
+        ]);
     });
 
     it('starts a new Plex border rule on a label match, as its card says', () => {
@@ -209,5 +228,64 @@ describe('ArrayObjectField', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Add new plex rule' }));
 
         expect(screen.getByLabelText(/^Match/).value).toBe('label');
+    });
+});
+
+describe('Plex rule value suggestions', () => {
+    const rulesList = SETTINGS_SCHEMA.find(m => m.key === 'border_replacerr').fields.find(
+        f => f.key === 'rules'
+    );
+    const json = (body, status = 200) =>
+        new Response(JSON.stringify(body), {
+            status,
+            headers: { 'content-type': 'application/json' },
+        });
+
+    beforeEach(() => apiCore.clearCache());
+    afterEach(() => vi.unstubAllGlobals());
+
+    const openNewRule = () => {
+        render(<ArrayObjectField field={rulesList} value={[]} onChange={() => {}} />, {
+            wrapper: UIStateProvider,
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Add new plex rule' }));
+        return screen.getByLabelText(/^Value/);
+    };
+    const suggested = input =>
+        [...document.getElementById(input.getAttribute('list')).options].map(o => o.value);
+
+    it("suggests Plex's values for the rule's match, and follows a change of match", async () => {
+        const plex = { label: ['Adults', 'Kids'], genre: ['Crime'] };
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async url => {
+                const match = new URL(url, 'http://chub').searchParams.get('match');
+                return json({ success: true, data: { values: plex[match] } });
+            })
+        );
+        const input = openNewRule();
+        await waitFor(() => expect(suggested(input)).toEqual(['Adults', 'Kids']));
+
+        fireEvent.change(screen.getByLabelText(/^Match/), { target: { value: 'genre' } });
+
+        await waitFor(() => expect(suggested(input)).toEqual(['Crime']));
+        expect(screen.queryByText('Plex values unavailable: type the value.')).toBeNull();
+    });
+
+    it('says when Plex cannot answer, and the value can still be typed', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () =>
+                json(
+                    { success: false, message: "Plex's values could not be read: see the log." },
+                    502
+                )
+            )
+        );
+        const input = openNewRule();
+
+        await screen.findByText('Plex values unavailable: type the value.');
+        fireEvent.change(input, { target: { value: 'Kids' } });
+        expect([input.value, suggested(input)]).toEqual(['Kids', []]);
     });
 });

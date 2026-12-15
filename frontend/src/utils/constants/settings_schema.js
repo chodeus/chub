@@ -959,10 +959,10 @@ const CORE_SETTINGS_SCHEMA = [
                     {
                         key: 'value',
                         label: 'Value',
-                        type: 'text',
+                        type: 'plex_rule_value',
                         required: true,
                         description:
-                            'The label, genre or collection name as Plex shows it (any letter case).',
+                            "The label, genre or collection name as Plex shows it (any letter case). Plex's values for the chosen Match are suggested as you type.",
                     },
                     {
                         key: 'mode',
@@ -980,7 +980,17 @@ const CORE_SETTINGS_SCHEMA = [
                         type: 'color_list',
                         default: [],
                         description:
-                            'The border colors for include and except, using the Band Style and width above. Empty removes the border. Skip ignores them.',
+                            'The border colors for include and except, using the Band Style above. Empty removes the border. Skip ignores them.',
+                    },
+                    {
+                        key: 'width',
+                        label: 'Border Width (px)',
+                        type: 'number',
+                        min: 0,
+                        max: 200,
+                        conditional: { field: 'mode', condition: 'not_equals', value: 'skip' },
+                        description:
+                            "This rule's Border Width: each edge is cropped by 26px, or by this width if wider (0 crops nothing), and its colors fill this width. Blank uses Border Width.",
                     },
                 ],
             },
