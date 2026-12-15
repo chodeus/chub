@@ -462,6 +462,7 @@ def _preview_one(
         "season_number": asset.get("season_number"),
         "color": hex_color(variant) if mode == "color" and not blend else None,
         "gradient": [hex_color(c) for c in variant] if blend else None,
+        "gradient_direction": style.band.gradient if blend else None,
         "border": Path(variant).stem if mode == "image" else None,
         "excluded": excluded,
     }

@@ -227,11 +227,13 @@ def test_the_preview_shows_a_gradient_as_a_run_writes_it(tmp_path, monkeypatch):
     assert (
         card["color"],
         card["gradient"],
+        card["gradient_direction"],
         _near(right[0], RED),
         _near(right[1], BLUE),
     ) == (
         None,
         ["#ff0000", "#0000ff"],
+        "vertical",
         True,
         True,
     )
@@ -292,5 +294,25 @@ def test_an_oversized_corner_radius_rounds_to_half_the_artwork(tmp_path, monkeyp
         border_colors=["#FF0000"],
         corner_radius=400,
     )
-    # Source (300, 30): the top middle of the art, where the halves' curves meet.
-    assert _pixel(dest, (500, 50)) == (200, 200, 200)
+    # Source points: the corner, 150 px along the top (inside only a 274 px curve),
+    # and the top middle, where the two halves' curves meet.
+    seen = [_pixel(dest, p) for p in ((50, 50), (293, 52), (500, 50))]
+    assert [_near(c, w, 8) for c, w in zip(seen, (RED, RED, (200,) * 3))] == [True] * 3
+
+
+@pytest.mark.parametrize("edge", ["glow", "fade"])
+def test_an_edge_wider_than_half_the_artwork_stops_at_its_middle(
+    tmp_path, monkeypatch, edge
+):
+    small = io.BytesIO()
+    Image.new("RGB", (400, 600), (200, 200, 200)).save(small, "JPEG", quality=100)
+    br, _, (dest,) = _run(
+        tmp_path,
+        monkeypatch,
+        source_bytes=small.getvalue(),
+        border_colors=["#FF0000"],
+        inner_edge=edge,
+        inner_edge_width=200,
+    )
+    errors = br.logger.messages["error"]
+    assert (errors, _near(_pixel(dest, (500, 750)), (200,) * 3, 8)) == ([], True)

@@ -195,7 +195,8 @@ def _edge_mask(
 ) -> "Image.Image":
     """L mask: ``peak`` on the art's rim, falling to 0 ``span`` px in."""
     w, h = size
-    span = min(span, (min(w, h) - 2 * width) // 2)
+    # The last ring must keep x1 >= x0 on art an even number of pixels across.
+    span = min(span, (min(w, h) - 2 * width - 1) // 2)
     mask = Image.new("L", size, 0)
     draw = ImageDraw.Draw(mask)
     # Nested boxes 1 px apart tile into rings; the last (alpha 0) clears the middle.
