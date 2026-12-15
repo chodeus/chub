@@ -1,4 +1,4 @@
-"""The Kometa stale-duplicate pass, the parts the orphan pass shares, and their scan cache."""
+"""The Kometa stale-duplicate and orphan asset passes, and the cache of their scan."""
 
 import json
 import os
@@ -13,6 +13,7 @@ from backend.util.config import ChubConfig
 from backend.util.confined_fs import ConfinedFS
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
+    asset_type_regex,
     tmdb_id_regex,
     tvdb_id_regex,
 )
@@ -20,13 +21,19 @@ from backend.util.database import ChubDB
 from backend.util.file_ops import removing_takes
 from backend.util.helper import format_bytes
 from backend.util.logger import Logger
+from backend.util.normalization import normalize_titles, parse_asset_filename
 from backend.util.path_safety import resolve_confined
 
 ASSET_IMAGE_EXTS = ASSET_IMAGE_EXTENSIONS
 ORPHAN_RESTORE_DIR_NAME = ".chub_orphan_restore"
+VALID_ORPHAN_MODES = {"report", "move", "remove"}
 VALID_STALE_MODES = {"report", "move", "remove"}
 # What a flat placement adds after its folder name: "", "_logo", "_Season01_logo"..., then the extension.
 _FLAT_SUFFIX = re.compile(r"(?:_[A-Za-z0-9]+)*\.\w+$")
+# Dead-link breaker: at least this many links with more than this share broken means the link
+# volume is likely unmounted, so the sweep is skipped rather than flag every good link.
+DEAD_LINK_MIN_FOR_RATIO = 20
+DEAD_LINK_MAX_BROKEN_RATIO = 0.5
 
 # The scan job fills this cache and the API reads it, so the asset-dir walk never runs
 # on the event loop. Mirrors the cache in util/plex_metadata.py.
@@ -101,6 +108,19 @@ def _unused_path(path: str, is_dir: bool) -> str:
         n += 1
         path = f"{stem} ({n}){ext}"
     return path
+
+
+def _first_int_id(regex, names: Tuple[str, ...]) -> Optional[int]:
+    """The first integer id ``regex`` finds in ``names`` (filename, then folder), or None."""
+    for name in names:
+        match = regex.search(name)
+        if match:
+            try:
+                return int(match.group(1))
+            except (ValueError, TypeError):
+                return None
+    return None
+
 
 
 def _live_id(
@@ -221,7 +241,7 @@ class _PassLog:
 
 
 class AssetPasses:
-    """The stale pass and shared parts; a base of PosterCleanarr, which supplies logger and is_cancelled."""
+    """The stale and orphan passes; a base of PosterCleanarr, which supplies logger and is_cancelled."""
 
     # Class level because shim callers build the module with object.__new__,
     # skipping __init__.
@@ -603,3 +623,270 @@ class AssetPasses:
             f"Found {len(dupes)} stale duplicate(s) ({format_bytes(total)})."
         )
         return self._execute_stale_mode(dupes, mode, logger)
+
+    def _run_orphan_pass(
+        self,
+        db: ChubDB,
+        instances: List[str],
+        asset_dirs: List[str],
+        mode: str,
+        include_collections: bool,
+        logger: Logger,
+        ignore_titles: Optional[List[str]] = None,
+        collections: Optional[List[dict]] = None,
+    ) -> Dict[str, Any]:
+        """Act on assets matching no library title; callers refresh the cache first."""
+        skip = self._orphan_pass_skip(mode, asset_dirs, logger)
+        if skip:
+            return skip
+
+        if not instances:
+            logger.error(
+                "Orphan asset cleanup enabled but no instances selected; "
+                "cannot build a comparison set."
+            )
+            skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+            return {**skipped, "incomplete": True}
+
+        orphans = self._find_orphans(
+            db,
+            instances,
+            asset_dirs,
+            include_collections,
+            logger,
+            ignore_titles,
+            collections,
+        )
+        if orphans is None:
+            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        return self._execute_orphan_mode(orphans, mode, logger)
+
+    @staticmethod
+    def _orphan_pass_skip(
+        mode: str, asset_dirs: List[str], logger: Logger
+    ) -> Optional[Dict[str, Any]]:
+        """Skipped stats when the orphan pass cannot run as set, else None."""
+        if mode not in VALID_ORPHAN_MODES:
+            logger.error(
+                f"Invalid orphan_assets_mode '{mode}'. "
+                f"Must be one of: {', '.join(sorted(VALID_ORPHAN_MODES))}"
+            )
+            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        if not asset_dirs:
+            logger.warning(
+                "Orphan asset cleanup enabled but asset_dirs is empty; skipping."
+            )
+            return {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
+        return None
+
+    def _find_orphans(
+        self,
+        db: ChubDB,
+        instances: List[str],
+        asset_dirs: List[str],
+        include_collections: bool,
+        logger: Logger,
+        ignore_titles: Optional[List[str]] = None,
+        collections: Optional[List[dict]] = None,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Orphans in the authorized `asset_dirs`; None when the comparison set can't be trusted."""
+        valid_dirs = self._authorized_asset_dirs(asset_dirs, logger)
+        if not valid_dirs:
+            return None
+
+        titles = self._build_library_title_set(
+            db, instances, include_collections, collections
+        )
+        if not titles:
+            logger.warning(
+                "Library title set is empty for the configured instances — check "
+                "that the orphan instances name your Radarr/Sonarr/Lidarr instances. "
+                "Skipping to avoid mass deletion."
+            )
+            return None
+
+        tmdb_ids, tvdb_ids = self._build_library_id_sets(db, instances)
+        ignore_keys = {
+            normalize_titles(t) for t in (ignore_titles or []) if t and t.strip()
+        }
+        ignore_keys.discard("")
+
+        logger.info(
+            f"Comparison set: {len(titles)} normalized titles, "
+            f"{len(tmdb_ids)} tmdb / {len(tvdb_ids)} tvdb ids across "
+            f"{len(instances)} instance(s)."
+            + (f" Ignoring {len(ignore_keys)} title(s)." if ignore_keys else "")
+        )
+
+        orphans = self._scan_orphan_assets(
+            valid_dirs, titles, tmdb_ids, tvdb_ids, ignore_keys
+        )
+        total_size = sum(item["size"] for item in orphans)
+        logger.info(f"Found {len(orphans)} orphan assets ({format_bytes(total_size)}).")
+        return orphans
+
+    def _scan_orphan_assets(
+        self,
+        asset_dirs: List[str],
+        library_titles: Set[str],
+        tmdb_ids: Optional[Set[int]] = None,
+        tvdb_ids: Optional[Set[int]] = None,
+        ignore_keys: Optional[Set[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Images in ``asset_dirs`` that nothing in the library spares, and dead links unless the breaker trips."""
+        # Spare-only: checks 1-3 can only spare a file, so an orphan is one that none of them matched
+        tmdb_ids = tmdb_ids or set()
+        tvdb_ids = tvdb_ids or set()
+        ignore_keys = ignore_keys or set()
+        orphans: List[Dict[str, Any]] = []
+        dead_links: List[Dict[str, Any]] = []
+        unlisted: List[OSError] = []
+        total_links = 0
+        for asset_dir in asset_dirs:
+            restore_real = os.path.realpath(
+                os.path.join(asset_dir, ORPHAN_RESTORE_DIR_NAME)
+            )
+            for root, dirs, files in os.walk(asset_dir, onerror=unlisted.append):
+                # Don't scan the restore subdir itself.
+                root_real = os.path.realpath(root)
+                if root_real == restore_real or root_real.startswith(
+                    restore_real + os.sep
+                ):
+                    dirs[:] = []
+                    continue
+                folder_raw = os.path.basename(root.rstrip(os.sep))
+                # Parent-folder title — in Kometa asset_folders layouts the media
+                # title lives on the folder, not the bare asset filename.
+                folder_key = normalize_titles(folder_raw)
+                for fname in files:
+                    if not fname.lower().endswith(ASSET_IMAGE_EXTS):
+                        continue
+                    # Strip an asset-type tag (" - Logo", "_Background") so a flat
+                    # "Title (Year)_logo.png" keys on the title, not "titlelogo"
+                    parsed = asset_type_regex.sub("", parse_asset_filename(fname))
+                    parsed = parsed.strip(" -_")
+                    key = normalize_titles(parsed)
+                    if not key and not folder_key:
+                        continue
+
+                    fpath = os.path.join(root, fname)
+
+                    # 0. Dead link: flagged before checks 1-3, even when its title matches;
+                    # counted for the breaker. A live link falls through to them.
+                    if os.path.islink(fpath):
+                        total_links += 1
+                        if not os.path.exists(fpath):  # exists() follows the link
+                            dead_links.append(
+                                {
+                                    "path": fpath,
+                                    "asset_dir": asset_dir,
+                                    "parsed": parsed,
+                                    "key": key,
+                                    "size": 0,
+                                    "reason": "dead_link",
+                                }
+                            )
+                            continue
+
+                    # 1. Ignore list — always spared.
+                    if key in ignore_keys or folder_key in ignore_keys:
+                        continue
+
+                    # 2. ID match on the RAW filename, then folder, before normalization strips
+                    # the id. A hit spares the file; a miss falls through to the title check.
+                    names = (fname, folder_raw)
+                    tmdb_id = _first_int_id(tmdb_id_regex, names)
+                    if tmdb_id is not None and tmdb_id in tmdb_ids:
+                        continue
+                    tvdb_id = _first_int_id(tvdb_id_regex, names)
+                    if tvdb_id is not None and tvdb_id in tvdb_ids:
+                        continue
+
+                    # 3. Title — filename- or folder-derived.
+                    if key in library_titles or folder_key in library_titles:
+                        continue
+
+                    orphans.append(
+                        {
+                            "path": fpath,
+                            "asset_dir": asset_dir,
+                            "parsed": parsed,
+                            "key": key,
+                            "size": _disk_size(fpath),
+                        }
+                    )
+        self._report_unlisted(unlisted, "orphan", asset_dirs)
+
+        # Fold in the dead links unless so many are broken that their volume is
+        # likely unmounted: then skip them rather than flag good links.
+        if dead_links:
+            breaker_tripped = (
+                total_links >= DEAD_LINK_MIN_FOR_RATIO
+                and len(dead_links) / total_links > DEAD_LINK_MAX_BROKEN_RATIO
+            )
+            if breaker_tripped:
+                self.logger.warning(
+                    f"Dead-symlink sweep skipped: {len(dead_links)}/{total_links} "
+                    "links appear broken — likely an unmounted link target, not "
+                    "stale assets. Check the source mount and re-run."
+                )
+            else:
+                self.logger.info(
+                    f"Dead-symlink sweep: {len(dead_links)} broken link(s) flagged."
+                )
+                orphans.extend(dead_links)
+        return orphans
+
+    def _execute_orphan_mode(
+        self, orphans: List[Dict[str, Any]], mode: str, logger: Logger
+    ) -> Dict[str, Any]:
+        """Dispatch report/move/remove on the orphan-asset list."""
+        count = left = 0
+        total_size = 0
+        touched_dirs: Set[str] = set()
+        log = _PassLog(logger)
+
+        for item in orphans:
+            if self.is_cancelled():  # the rest wait for the next run
+                break
+            path = item["path"]
+            size = item["size"]
+            if mode == "report":
+                label = "DEAD LINK" if item.get("reason") == "dead_link" else "ORPHAN"
+                logger.info(f"  [{label}] {path} (parsed='{item['parsed']}')")
+                count += 1
+                total_size += size
+                continue
+            # Orphans are files: the walk lists a folder link under dirs
+            if not self._clear_asset(path, item["asset_dir"], False, mode, log, ""):
+                left += 1
+                continue
+            count += 1
+            total_size += size
+            touched_dirs.add(item["asset_dir"])
+
+        incomplete = log.left("Orphan cleanup", left)
+        self._fs.report_refusals(logger, "Orphan cleanup")
+        # Prune empty dirs left behind by move/remove, on a re-read config: the
+        # loop above can run for minutes, and None must skip the sweep entirely.
+        empty_dirs = 0
+        if touched_dirs:
+            invalidate_kometa_assets_cache()
+            sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
+            if sweep_config is not None:
+                empty_dirs = sum(
+                    self._fs.clean_empty_dirs(d, sweep_config, self.logger)
+                    for d in touched_dirs
+                )
+
+        logger.info(
+            f"   → orphan scan: {count} {mode}d"
+            + (f", {empty_dirs} empty dir(s) pruned" if empty_dirs else "")
+        )
+        return {
+            "count": count,
+            "total_size": total_size,
+            "mode": mode,
+            "found": len(orphans),
+            "incomplete": incomplete,
+        }
