@@ -518,3 +518,36 @@ def test_a_rule_without_colours_removes_the_border(tmp_path, monkeypatch):
     br.run(process_all=True)
 
     assert _shades(dests) == ["poster", "red", "poster", "red"]
+
+
+def test_a_run_whose_posters_a_rule_all_skips_still_counts_them(tmp_path, monkeypatch):
+    skip_kids = {"name": "Kids", "match": "label", "value": "Kids", "mode": "skip"}
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [skip_kids], posters=[POSTERS[0]])
+    br.run(process_all=True)
+
+    assert dests[0].read_bytes() == (tmp_path / "src" / "0.jpg").read_bytes()
+    assert "Border rules: posters per rule: 'Kids' 1." in br.logger.messages["info"]
+
+
+HEATS = [
+    ("11", "Movies", "movie", "Heat", 1995, {"tmdb": "102"}, ["Kids"], ["Crime"], []),
+    ("12", "Movies", "movie", "Heat", 1995, {"tmdb": "999"}, [], ["Drama"], []),
+]
+HEAT_POSTERS = [
+    {"asset_type": "movie", "title": "Heat", "year": 1995, "tmdb_id": 999},
+    {"asset_type": "movie", "title": "Heat", "year": 1995},
+    {"asset_type": "movie", "title": "Heat", "year": 1995, "tmdb_id": 102},
+    {"asset_type": "movie", "title": "Heat", "year": 1995, "tmdb_id": 555},
+]
+
+
+@pytest.mark.parametrize(
+    "rule, shades",
+    [(KIDS, ["red", "green", "green", "red"]), (NOT_CRIME, ["green", "red", "red", "red"])],
+    ids=["include", "except"],
+)
+def test_a_same_title_film_with_other_ids_takes_no_rule_from_it(tmp_path, monkeypatch, rule, shades):
+    br, dests, _ = _rules_run(tmp_path, monkeypatch, [rule], posters=HEAT_POSTERS, plex=_plex_items(HEATS))
+    br.run(process_all=True)
+
+    assert _shades(dests) == shades

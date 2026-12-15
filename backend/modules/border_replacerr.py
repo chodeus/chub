@@ -888,6 +888,10 @@ class BorderReplacerr(ChubModule):
             # Before any write: rules Plex can't answer stop the run (BorderRulesUnreadable).
             rules = load_plex_rules(self.config.rules, assets, self.full_config, self.logger)
             assets, excluded, skipped_by = self._split_rule_skips(assets, excluded, rules)
+            border_colors = results["border_colors"]
+            border_paths = results.get("border_paths") or []
+            styles = self.poster_styles(self.config, border_colors, border_paths, rules)
+            self._log_rule_summary(rules, skipped_by, styles, assets)
 
             write_refusals: List[PosterWriteRefused] = []
             # Excluded from borders, not from posters: the raw source still
@@ -900,10 +904,6 @@ class BorderReplacerr(ChubModule):
                 db.holiday.set_status(active_holiday)
                 return None
 
-            border_colors = results["border_colors"]
-            border_paths = results.get("border_paths") or []
-            styles = self.poster_styles(self.config, border_colors, border_paths, rules)
-            self._log_rule_summary(rules, skipped_by, styles, assets)
             dry_run = self.config.dry_run
 
             self.logger.debug(f"Total assets to process: {len(assets)}")

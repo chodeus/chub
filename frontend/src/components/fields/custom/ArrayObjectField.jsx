@@ -1043,7 +1043,11 @@ const DISPLAY_TEMPLATES = {
         itemName: 'Plex Rule',
         display: item => ({
             primary: item.name || 'Unnamed rule',
-            secondary: item.value ? `${item.match || 'label'}: ${item.value}` : 'No value',
+            // The badge shows the rule's colours (colors is an array), so the mode goes here.
+            secondary: [
+                item.value ? `${item.match || 'label'}: ${item.value}` : 'No value',
+                item.mode || 'include',
+            ],
             badge: item.mode || 'include',
         }),
     },

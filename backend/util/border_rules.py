@@ -13,6 +13,7 @@ from backend.util.public_error import PublicError
 # Rules cover films and series; a season's row carries its series' ids, so it follows the series.
 _RULE_TYPES = {"movie": "movie", "show": "show", "tvshow": "show"}
 _SECTION_TYPES = ("movie", "show")
+_ID_FIELDS = (("tmdb", "tmdb_id"), ("imdb", "imdb_id"), ("tvdb", "tvdb_id"))
 
 
 class BorderRulesUnreadable(PublicError):
@@ -35,7 +36,7 @@ class PlexRules:
         if media_type is None:
             return None
         for rule, hits in zip(self.rules, self.hits):
-            matched = bool(hits.resolve(row, media_type=media_type)[0])
+            matched = _resolves(hits, row, media_type)
             if rule.mode != "except":
                 if matched:
                     return rule
@@ -59,7 +60,23 @@ class PlexRules:
         return f"{line} {missing} not found in Plex take no except rule."
 
     def _in_plex(self, row: dict, media_type: str) -> bool:
-        return self.known is not None and bool(self.known.resolve(row, media_type=media_type)[0])
+        return self.known is not None and _resolves(self.known, row, media_type)
+
+
+def _resolves(index: PlexMediaIndex, row: dict, media_type: str) -> bool:
+    """``row`` is in ``index``; by title only for an entry whose ids don't contradict the row's."""
+    entries, key = index.resolve(row, media_type=media_type)
+    if key != "TITLE":
+        return bool(entries)
+    return any(not _ids_differ(row, entry) for entry in entries)
+
+
+def _ids_differ(row: dict, entry: dict) -> bool:
+    guids = entry.get("guids") or {}
+    return any(
+        row.get(field) and guids.get(source) and str(row[field]) != str(guids[source])
+        for source, field in _ID_FIELDS
+    )
 
 
 def load_plex_rules(

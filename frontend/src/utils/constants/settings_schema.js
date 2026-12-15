@@ -973,12 +973,13 @@ const CORE_SETTINGS_SCHEMA = [
                         default: 'include',
                         required: true,
                         description:
-                            'include: matching posters get these colors. except: posters that do not match get them. skip: matching posters are left as their source file, like the Exclusion List.',
+                            'include: matching posters get these colors. except: posters Plex has in the searched libraries that do not match get them; a poster Plex lacks keeps its normal border. skip: matching posters are left as their source file, like the Exclusion List.',
                     },
                     {
                         key: 'colors',
                         label: 'Colors',
                         type: 'color_list',
+                        default: [],
                         description:
                             'The border colors for include and except, using the Band Style and width above. Empty removes the border. Skip ignores them.',
                     },
