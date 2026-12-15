@@ -1,6 +1,5 @@
 # modules/poster_cleanarr.py
 
-import errno
 import json
 import os
 import re
@@ -10,12 +9,14 @@ import stat
 import threading
 import time
 import zipfile
+from functools import cached_property
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from PIL import Image, UnidentifiedImageError
 
 from backend.util.base_module import ChubModule
 from backend.util.config import ChubConfig
+from backend.util.confined_fs import ConfinedFS
 from backend.util.connector import (
     plex_collections,
     resolve_instance_names,
@@ -34,7 +35,7 @@ from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.normalization import normalize_titles, parse_asset_filename
 from backend.util.poster_cleanarr_settings import VALID_MODES
-from backend.util.path_safety import containing_root, resolve_confined
+from backend.util.path_safety import resolve_confined
 from backend.util.public_error import PublicError
 from backend.util.paths import get_config_dir
 
@@ -259,7 +260,7 @@ class _PassLog:
 
     def left(self, what: str, left: int) -> bool:
         """One ERROR quoting the first error behind the ``left`` assets; True if any."""
-        # Refused paths log no error here: _report_refusals gives them their line
+        # Tallied refusals log no error here: report_refusals gives them their line
         if self._first:
             self._logger.error(
                 f"{what} left {left} asset(s) in place, such as: "
@@ -356,9 +357,8 @@ _AND_ASSETS_LEFT = {
 
 
 class PosterCleanarr(ChubModule):
-    # Per-pass refusal tally behind _refuse/_report_refusals. Class level because
-    # shim callers build the module with object.__new__, skipping __init__.
-    _refused_paths = 0
+    # Class level because shim callers build the module with object.__new__,
+    # skipping __init__.
     _dirs_refused = False  # a refused or unlisted asset dir, or no live config
     _unlisted_notes: Tuple[str, ...] = ()  # each unlisted-folder message, for the page
     _cancel_event: Optional[threading.Event] = None
@@ -368,6 +368,11 @@ class PosterCleanarr(ChubModule):
         self.plex_path: str = getattr(self.config, "plex_path", "")
         self.mode: str = getattr(self.config, "mode", "report")
         self.working_dir: str = self._get_working_dir()
+
+    @cached_property
+    def _fs(self) -> ConfinedFS:
+        """Confined file ops and their refusal tally, built on first use (shims too)."""
+        return ConfinedFS()
 
     def _get_working_dir(self) -> str:
         """Get working directory for DB storage."""
@@ -518,7 +523,7 @@ class PosterCleanarr(ChubModule):
             # === Clean empty directories ===
             empty_dirs = 0
             if self.mode in ("move", "remove") and metadata_dir:
-                empty_dirs = self._clean_empty_dirs(metadata_dir)
+                empty_dirs = self._fs.clean_empty_dirs(metadata_dir, None, self.logger)
 
             # === Report ===
             elapsed = time.time() - start_time
@@ -1230,200 +1235,6 @@ class PosterCleanarr(ChubModule):
             )
             return None
 
-    def _refuse(self, logger: Logger, message: str) -> None:
-        """Tally one refusal, keeping its per-path detail at debug."""
-        self._refused_paths += 1
-        logger.debug(message)
-
-    def _report_refusals(self, logger: Logger, what: str) -> None:
-        """Log one ERROR carrying the tallied refusals, then reset the tally."""
-        if self._refused_paths:
-            logger.error(
-                f"{what}: refused {self._refused_paths} path(s) resolving outside "
-                "the allowed roots or their base dir; per-path detail at debug level."
-            )
-        self._refused_paths = 0
-
-    def _confined_target(
-        self, path: str, config: Optional[ChubConfig], logger: Logger
-    ) -> Optional[str]:
-        """Realpath of `path` if inside a live allowed root, else None (tallied)."""
-        real = resolve_confined(path, config) if config is not None else None
-        if real is None:
-            self._refuse(
-                logger,
-                f"Target resolves outside the allowed roots, refusing to touch: {path}",
-            )
-            return None
-        return str(real)
-
-    def _walk_open_dir(
-        self, real_dir: str, named_dir: str, config: ChubConfig, logger: Logger
-    ) -> Optional[int]:
-        """Descriptor on `real_dir` (`named_dir` resolved), walked down from `named_dir`'s root."""
-        # The root is the trust ANCHOR: its own ancestors are unverifiable from
-        # here, so confinement starts at it and every step below refuses a link.
-        root = containing_root(os.path.normpath(named_dir), config)
-        if root is None:
-            logger.error(f"Refusing to open {real_dir}: no allowed root contains it")
-            return None
-        # Anchored by NAME: a component swapped to a link must not move the walk
-        # into whichever other allowed root it now resolves into.
-        if real_dir != str(root) and not real_dir.startswith(str(root) + os.sep):
-            logger.error(f"Refusing to open {named_dir}: it resolves outside {root}")
-            return None
-        flags = (
-            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-        )
-        try:
-            dir_fd = os.open(str(root), flags)
-        except OSError as e:
-            logger.error(f"Refusing to open {real_dir}: root {root} not openable ({e})")
-            return None
-        rel = os.path.relpath(real_dir, str(root))
-        for name in [c for c in rel.split(os.sep) if c and c != os.curdir]:
-            try:
-                # NEVER re-open the whole string: O_NOFOLLOW only guards the last
-                # component, so an intermediate one swapped to a link would escape.
-                nxt = os.open(name, flags, dir_fd=dir_fd)
-            except OSError as e:
-                logger.error(
-                    f"Refusing to open {real_dir}: '{name}' is not a plain "
-                    f"directory reached from {root} ({e})"
-                )
-                os.close(dir_fd)
-                return None
-            os.close(dir_fd)
-            dir_fd = nxt
-        return dir_fd
-
-    def _confined_parent_fd(
-        self, path: str, config: Optional[ChubConfig], logger: Logger
-    ) -> Optional[int]:
-        """Descriptor on `path`'s confined parent, or None (logged); caller closes."""
-        if self._confined_target(path, config, logger) is None:
-            return None
-        # Confine the PARENT, not the leaf: the leaf is what we act on, and
-        # naming it through this descriptor is what closes the race.
-        parent = self._confined_target(os.path.dirname(path), config, logger)
-        if parent is None or config is None:
-            return None
-        dir_fd = self._walk_open_dir(parent, os.path.dirname(path), config, logger)
-        if dir_fd is None:
-            return None
-        try:
-            # Kept as a cheap SECONDARY check — the walk above is the barrier;
-            # this still catches the parent being renamed after it was opened.
-            opened, authorized = os.fstat(dir_fd), os.stat(parent)
-            if (opened.st_dev, opened.st_ino) != (authorized.st_dev, authorized.st_ino):
-                logger.error(f"Refusing to touch {path}: its parent changed under us")
-                os.close(dir_fd)
-                return None
-        except OSError as e:
-            logger.error(f"Refusing to touch {path}: parent unverifiable ({e})")
-            os.close(dir_fd)
-            return None
-        return dir_fd
-
-    def _remove_confined(
-        self, path: str, config: Optional[ChubConfig], logger: Logger
-    ) -> bool:
-        """Unlink `path` by name through a descriptor pinned to its confined parent."""
-        dir_fd = self._confined_parent_fd(path, config, logger)
-        if dir_fd is None:
-            return False
-        try:
-            # NEVER resolve-then-unlink: that deletes a symlink's TARGET. The
-            # name is resolved by the kernel against dir_fd, so it can't escape.
-            os.unlink(os.path.basename(path), dir_fd=dir_fd)
-            return True
-        except OSError as e:
-            logger.error(f"Failed to remove {path}: {e}")
-            return False
-        finally:
-            os.close(dir_fd)
-
-    def _rmtree_confined(
-        self, folder: str, config: Optional[ChubConfig], logger: Logger
-    ) -> bool:
-        """rmtree `folder` by name through a descriptor on its confined parent."""
-        dir_fd = self._confined_parent_fd(folder, config, logger)
-        if dir_fd is None:
-            return False
-        try:
-            shutil.rmtree(os.path.basename(folder), dir_fd=dir_fd)
-            return True
-        except OSError as e:
-            logger.error(f"Failed to remove {folder}: {e}")
-            return False
-        finally:
-            os.close(dir_fd)
-
-    def _rmdir_confined(self, dir_path: str, config: ChubConfig) -> bool:
-        """rmdir `dir_path` by name through a descriptor on its confined parent."""
-        dir_fd = self._confined_parent_fd(dir_path, config, self.logger)
-        if dir_fd is None:
-            return False
-        try:
-            # OSError propagates: the sweep's own handler explains the count gap.
-            os.rmdir(os.path.basename(dir_path), dir_fd=dir_fd)
-            return True
-        finally:
-            os.close(dir_fd)
-
-    def _anchored_rename(
-        self, src: str, dest: str, config: Optional[ChubConfig], logger: Logger
-    ) -> Optional[bool]:
-        """rename `src` to `dest` through both confined parents; None = cross-device."""
-        src_fd = self._confined_parent_fd(src, config, logger)
-        if src_fd is None:
-            return False
-        try:
-            dest_parent = self._confined_target(os.path.dirname(dest), config, logger)
-            if dest_parent is None or config is None:
-                return False
-            dest_fd = self._walk_open_dir(
-                dest_parent, os.path.dirname(dest), config, logger
-            )
-            if dest_fd is None:
-                return False
-            try:
-                # Both ends resolved by the kernel against a pinned descriptor,
-                # so neither parent can be swapped for a link after the check.
-                os.rename(
-                    os.path.basename(src),
-                    os.path.basename(dest),
-                    src_dir_fd=src_fd,
-                    dst_dir_fd=dest_fd,
-                )
-                return True
-            except OSError as e:
-                if e.errno == errno.EXDEV:
-                    return None
-                logger.error(f"Failed to move {src}: {e}")
-                return False
-            finally:
-                os.close(dest_fd)
-        finally:
-            os.close(src_fd)
-
-    def _move_confined(
-        self, src: str, dest: str, config: Optional[ChubConfig], logger: Logger
-    ) -> bool:
-        """Move `src` to `dest`, anchored to both parents; copies only across devices."""
-        renamed = self._anchored_rename(src, dest, config, logger)
-        if renamed is not None:
-            return renamed
-        # Cross-device has no anchored primitive: this copy+unlink re-resolves
-        # both paths, the one case the descriptor pin cannot cover.
-        logger.debug(f"Anchored rename unavailable across devices: {src} -> {dest}")
-        try:
-            shutil.move(src, dest)
-            return True
-        except OSError as e:
-            logger.error(f"Failed to move {src}: {e}")
-            return False
-
     def _clear_asset(
         self,
         path: str,
@@ -1440,7 +1251,7 @@ class PosterCleanarr(ChubModule):
         if config is None:  # logged through log, so left() names the cause
             return False
         if mode == "remove":
-            remove = self._rmtree_confined if is_dir else self._remove_confined
+            remove = self._fs.rmtree_confined if is_dir else self._fs.remove_confined
             if not remove(path, config, log):
                 return False
             log.info(f"  [{tag}REMOVED] {path}")
@@ -1449,14 +1260,14 @@ class PosterCleanarr(ChubModule):
         dest = _unused_path(
             os.path.join(asset_dir, ORPHAN_RESTORE_DIR_NAME, rel), is_dir
         )
-        if self._confined_target(path, config, log) is None:
+        if self._fs.confined_target(path, config, log) is None:
             return False
         try:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
         except OSError as e:
             log.error(f"Failed to move {path}: {e}")
             return False
-        if not self._move_confined(path, dest, config, log):
+        if not self._fs.move_confined(path, dest, config, log):
             return False
         # Destructive ops stay at INFO: an audit trail without debug mode.
         log.info(f"  [{tag}MOVED] {path} -> {dest}")
@@ -1812,7 +1623,7 @@ class PosterCleanarr(ChubModule):
             total_size += size
             touched.add(d["asset_dir"])
         incomplete = log.left("Stale-duplicate cleanup", left)
-        self._report_refusals(logger, "Stale-duplicate cleanup")
+        self._fs.report_refusals(logger, "Stale-duplicate cleanup")
         empty = 0
         if touched:
             invalidate_kometa_assets_cache()
@@ -1820,7 +1631,10 @@ class PosterCleanarr(ChubModule):
             # weaker base_dir-only floor is for the bloat pass, not for this one.
             sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
-                empty = sum(self._clean_empty_dirs(d, sweep_config) for d in touched)
+                empty = sum(
+                    self._fs.clean_empty_dirs(d, sweep_config, self.logger)
+                    for d in touched
+                )
         logger.info(
             f"   → stale duplicates: {count} {mode}d"
             + (f", {empty} empty dir(s) pruned" if empty else "")
@@ -2053,7 +1867,7 @@ class PosterCleanarr(ChubModule):
             touched_dirs.add(item["asset_dir"])
 
         incomplete = log.left("Orphan cleanup", left)
-        self._report_refusals(logger, "Orphan cleanup")
+        self._fs.report_refusals(logger, "Orphan cleanup")
         # Prune empty dirs left behind by move/remove, on a re-read config: the
         # loop above can run for minutes, and None must skip the sweep entirely.
         empty_dirs = 0
@@ -2062,7 +1876,8 @@ class PosterCleanarr(ChubModule):
             sweep_config = self._live_config(log)  # a loss left() named stays one ERROR
             if sweep_config is not None:
                 empty_dirs = sum(
-                    self._clean_empty_dirs(d, sweep_config) for d in touched_dirs
+                    self._fs.clean_empty_dirs(d, sweep_config, self.logger)
+                    for d in touched_dirs
                 )
 
         logger.info(
@@ -2076,48 +1891,6 @@ class PosterCleanarr(ChubModule):
             "found": len(orphans),
             "incomplete": incomplete,
         }
-
-    # =========================================================================
-    # Empty directory cleanup
-    # =========================================================================
-
-    def _clean_empty_dirs(
-        self, base_dir: str, config: Optional[ChubConfig] = None
-    ) -> int:
-        """Remove empty dirs bottom-up, never escaping `base_dir`; `config` confines further."""
-        count = 0
-        # Trailing sep so a sibling like `<base>_old` can't pass the prefix test.
-        floor = os.path.realpath(base_dir).rstrip(os.sep) + os.sep
-        for root, dirs, files in os.walk(base_dir, topdown=False):
-            for dir_name in dirs:
-                dir_path = os.path.join(root, dir_name)
-                try:
-                    if os.listdir(dir_path):
-                        continue
-                    # base_dir is the ONLY floor the bloat pass has (it passes no
-                    # config), so it is checked before the allowed-roots check.
-                    if not os.path.realpath(dir_path).startswith(floor):
-                        self._refuse(
-                            self.logger,
-                            f"Refusing to remove {dir_path}: it resolves outside "
-                            f"the tree being pruned ({base_dir})",
-                        )
-                        continue
-                    # Confine at the rmdir, not at the walk: a component swapped
-                    # to a symlink mid-sweep resolves outside the roots.
-                    if config is None:
-                        # The bloat pass passes no config, so it has no allowed
-                        # root to anchor against — the floor above is its guard.
-                        os.rmdir(dir_path)
-                    elif not self._rmdir_confined(dir_path, config):
-                        continue
-                    count += 1
-                except OSError as e:
-                    # Dir vanished, became non-empty, or permissions — skip,
-                    # but leave a trace so the count discrepancy is explainable.
-                    self.logger.debug(f"Could not remove empty dir {dir_path}: {e}")
-        self._report_refusals(self.logger, "Empty-dir sweep")
-        return count
 
     # =========================================================================
     # Reporting
@@ -2500,7 +2273,7 @@ def delete_orphan_asset(
         # This re-check is fresher than a cached scan that may still list the path.
         invalidate_kometa_assets_cache()
         return "not_orphan", _orphan_rows(orphans)
-    removed = ca._remove_confined(item["path"], config, logger)
+    removed = ca._fs.remove_confined(item["path"], config, logger)
     if removed:
         logger.info(f"UI orphan delete: {item['path']}")
         parent = os.path.dirname(item["path"])
@@ -2510,12 +2283,12 @@ def delete_orphan_asset(
         }
         if parent not in asset_roots:
             try:
-                ca._rmdir_confined(parent, config)
+                ca._fs.rmdir_confined(parent, config, logger)
             except OSError:
                 pass  # the folder still holds other assets
     # After the unlink, so a scan straddling it never caches the deleted file.
     invalidate_kometa_assets_cache()
-    ca._report_refusals(logger, "Orphan delete")
+    ca._fs.report_refusals(logger, "Orphan delete")
     if not removed:
         return "failed", _orphan_rows(orphans)
     return "deleted", _orphan_rows([o for o in orphans if o["path"] != path])

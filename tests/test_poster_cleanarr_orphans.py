@@ -20,6 +20,7 @@ from backend.modules.poster_cleanarr import (
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
+from backend.util.confined_fs import ConfinedFS
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
 from backend.util.path_safety import resolve_confined
@@ -366,7 +367,8 @@ def test_clean_empty_dirs_refuses_a_dir_outside_the_roots(tmp_path, monkeypatch)
     m = _make(allowed)
     m.logger, errors = _collecting_logger()
 
-    assert m._clean_empty_dirs(str(swapped), cfg) == 0
+    pruned = m._fs.clean_empty_dirs(str(swapped), cfg, m.logger)
+    assert pruned == 0
     assert stray.exists()  # pruning stops at the roots
     assert errors
 
@@ -396,7 +398,8 @@ def test_clean_empty_dirs_refuses_a_dir_outside_base_dir_without_a_config(
 
     monkeypatch.setattr(os, "listdir", _swapping_listdir)
 
-    assert m._clean_empty_dirs(str(base)) == 0
+    pruned = m._fs.clean_empty_dirs(str(base), None, m.logger)
+    assert pruned == 0
     assert swapped  # the race window was actually entered
     assert (outside / "empty").is_dir()  # pruning stops at base_dir
     assert errors
@@ -408,7 +411,8 @@ def test_clean_empty_dirs_still_prunes_inside_base_dir_without_a_config(tmp_path
     (base / "Show" / "empty").mkdir(parents=True)
     m = _make()
 
-    assert m._clean_empty_dirs(str(base)) == 2
+    pruned = m._fs.clean_empty_dirs(str(base), None, m.logger)
+    assert pruned == 2
     assert not (base / "Show").exists()  # pruned bottom-up, base kept
 
 
@@ -853,7 +857,7 @@ def test_execute_orphan_mode_move_refuses_a_parent_swapped_after_the_check(
     _live(monkeypatch, allowed)
     logger, errors = _collecting_logger()
 
-    real_confined = m._confined_target
+    real_confined = m._fs.confined_target
     swapped = []
 
     def _swapping_confined(path, config, log):
@@ -865,7 +869,7 @@ def test_execute_orphan_mode_move_refuses_a_parent_swapped_after_the_check(
             show.symlink_to(outside, target_is_directory=True)
         return result
 
-    monkeypatch.setattr(m, "_confined_target", _swapping_confined)
+    monkeypatch.setattr(m._fs, "confined_target", _swapping_confined)
 
     res = m._execute_orphan_mode([_orphan_item(f, allowed)], "move", logger)
 
@@ -917,7 +921,8 @@ def test_clean_empty_dirs_rmdirs_through_a_parent_descriptor(tmp_path, monkeypat
 
     monkeypatch.setattr(os, "rmdir", _recording_rmdir)
 
-    assert m._clean_empty_dirs(str(allowed), cfg) == 2
+    pruned = m._fs.clean_empty_dirs(str(allowed), cfg, m.logger)
+    assert pruned == 2
     assert not (allowed / "Show").exists()  # pruned bottom-up, root kept
     assert [name for name, _fd in calls] == ["empty", "Show"]  # names, not paths
     assert all(fd is not None for _name, fd in calls)
@@ -938,7 +943,7 @@ def test_clean_empty_dirs_refuses_a_parent_swapped_after_the_check(
     m = _make(allowed)
     m.logger, errors = _collecting_logger()
 
-    real_confined = m._confined_target
+    real_confined = m._fs.confined_target
     swapped = []
 
     def _swapping_confined(path, config, log):
@@ -950,9 +955,10 @@ def test_clean_empty_dirs_refuses_a_parent_swapped_after_the_check(
             show.symlink_to(outside, target_is_directory=True)
         return result
 
-    monkeypatch.setattr(m, "_confined_target", _swapping_confined)
+    monkeypatch.setattr(m._fs, "confined_target", _swapping_confined)
 
-    assert m._clean_empty_dirs(str(base), cfg) == 0
+    pruned = m._fs.clean_empty_dirs(str(base), cfg, m.logger)
+    assert pruned == 0
     assert swapped  # the race window was actually entered
     assert (outside / "empty").is_dir()  # pruning never reached through the link
     assert errors
@@ -1306,7 +1312,7 @@ def test_remove_confined_refuses_a_component_swapped_into_another_root(
     cfg = _live(monkeypatch, assets, media)
     assert resolve_confined(str(named), cfg) is not None  # resolves inside a root
 
-    removed = _make()._remove_confined(str(named), cfg, _logger())
+    removed = _make()._fs.remove_confined(str(named), cfg, _logger())
     assert not removed
     assert kept.exists()
 
@@ -1352,7 +1358,7 @@ def test_a_failed_delete_drops_the_cached_scan(
     assets, cfg = _asset_dir(db, tmp_path, monkeypatch)
     (assets / "Gone Movie (2019).jpg").write_bytes(b"x")
     [path] = _listed_orphans(db)
-    monkeypatch.setattr(PosterCleanarr, "_remove_confined", lambda *a: False)
+    monkeypatch.setattr(ConfinedFS, "remove_confined", lambda *a: False)
     _warm_kometa_cache()
 
     outcome, _ = delete_orphan_asset(db, path, cfg, _logger())
