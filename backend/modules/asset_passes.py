@@ -28,8 +28,7 @@ _kometa_cache_generation = 0
 
 
 def get_cached_kometa_assets() -> Optional[Dict[str, Any]]:
-    """Return the cached Kometa stale/orphan scan, or None if unscanned/stale.
-    Walk-free read path for the API — never triggers a scan."""
+    """The cached Kometa scan, or None when none is cached or it expired; never scans."""
     with _kometa_cache_lock:
         entry = _kometa_cache.get("kometa")
         if entry and (time.time() - entry["_ts"]) < _KOMETA_CACHE_TTL_SEC:
