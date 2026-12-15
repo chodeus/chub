@@ -48,6 +48,7 @@ from backend.modules.border_replacerr import (
     hex_color,
     poster_size,
 )
+from backend.util.border_rules import BorderRulesUnreadable, load_plex_rules
 from backend.util.config import ChubConfig, load_config
 from backend.util.database import ChubDB
 from backend.util.paths import get_config_dir
@@ -379,8 +380,6 @@ def generate_preview(
         )
     br = BorderReplacerr()
     br.config = cfg  # exclusions from the same config read as the palette
-    styles = br.poster_styles(cfg, palette, border_paths)
-    summary = _summary(styles, len(palette), len(border_paths), active_holiday)
 
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
     # Bounds /tmp without touching a concurrent refresh's freshly-written files.
@@ -395,6 +394,16 @@ def generate_preview(
             code="BORDER_PREVIEW_DB_ERROR",
             status_code=500,
         )
+    try:
+        rules = load_plex_rules(cfg.rules, assets, config, logger, tries=1)
+    except BorderRulesUnreadable:
+        return error(
+            "The Plex rules could not be read from Plex, so no preview was made: see the log.",
+            code="BORDER_RULES_UNREADABLE",
+            status_code=502,
+        )
+    styles = br.poster_styles(cfg, palette, border_paths, rules)
+    summary = _summary(styles, len(palette), len(border_paths), active_holiday)
 
     if not assets:
         return ok(
@@ -433,7 +442,7 @@ def _preview_one(
 ) -> Optional[dict]:
     """Render one sampled poster as a run would; its card, or None when it fails."""
     token = uuid.uuid4().hex
-    excluded = br._asset_excluded(asset)
+    excluded = br._asset_excluded(asset) or bool(br._rule_skips(asset, styles.rules))
     style = None if excluded else styles.of(asset)
     variant = style.variant(asset["original_file"]) if style else None
     try:

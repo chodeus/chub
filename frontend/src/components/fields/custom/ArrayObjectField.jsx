@@ -223,9 +223,9 @@ export const ArrayObjectField = ({
                                 <span className="flex flex-wrap gap-1.5">
                                     {secondary
                                         .filter(s => s != null && s !== '')
-                                        .map((seg, i) => (
+                                        .map(seg => (
                                             <span
-                                                key={i}
+                                                key={seg}
                                                 className="inline-flex items-center px-1.5 py-0.5 rounded bg-surface-alt text-xs text-fg-muted"
                                             >
                                                 {seg}
@@ -1038,6 +1038,18 @@ const DISPLAY_TEMPLATES = {
                 badge: types.length ? `${types.length} type${types.length !== 1 ? 's' : ''}` : null,
             };
         },
+    },
+    border_rules: {
+        itemName: 'Plex Rule',
+        display: item => ({
+            primary: item.name || 'Unnamed rule',
+            // The badge shows the rule's colours (colors is an array), so the mode goes here.
+            secondary: [
+                item.value ? `${item.match || 'label'}: ${item.value}` : 'No value',
+                item.mode || 'include',
+            ],
+            badge: item.mode || 'include',
+        }),
     },
     replacerr: {
         itemName: 'Holiday Mapping',

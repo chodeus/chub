@@ -403,6 +403,22 @@ class BorderHoliday(BaseModel):
     borders: List[str] = Field(default_factory=list)
 
 
+class BorderRule(BaseModel):
+    name: str = Field(min_length=1)
+    match: Literal["label", "genre", "collection"]
+    value: str = Field(min_length=1)
+    mode: Literal["include", "except", "skip"] = "include"
+    # include/except: these colours; none = the border is removed.
+    colors: List[str] = Field(default_factory=list)
+
+    @field_validator("name", "value")
+    @classmethod
+    def _not_blank(cls, text: str) -> str:
+        if not text.strip():
+            raise ValueError("must not be blank")
+        return text.strip()
+
+
 class BorderReplacerrConfig(BaseModel):
     log_level: str = "info"
     dry_run: bool = False
@@ -430,6 +446,8 @@ class BorderReplacerrConfig(BaseModel):
     glow_opacity: int = Field(default=70, ge=0, le=100)
     corner_radius: int = Field(default=0, ge=0, le=500)
     holidays: List[BorderHoliday] = Field(default_factory=list)
+    # Plex label/genre/collection rules; the first that applies to a poster wins.
+    rules: List[BorderRule] = Field(default_factory=list)
     # Thread pool size for the border re-encode pass; None = min(8, cpu count).
     # Without this field pydantic drops the key from config.yml before the
     # module's getattr ever sees it.

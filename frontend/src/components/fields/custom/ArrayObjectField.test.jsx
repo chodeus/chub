@@ -172,4 +172,42 @@ describe('ArrayObjectField', () => {
 
         await waitFor(() => expect(probes).toEqual([['/kometa', true]]));
     });
+
+    it('sums up each saved Plex border rule by what it matches and its mode', () => {
+        const rulesList = SETTINGS_SCHEMA.find(m => m.key === 'border_replacerr').fields.find(
+            f => f.key === 'rules'
+        );
+        const saved = [
+            { name: 'Kids', match: 'genre', value: 'Animation', mode: 'skip', colors: [] },
+            { name: 'Crime', match: 'label', value: 'Noir', mode: 'except', colors: ['#00ff00'] },
+        ];
+        render(<ArrayObjectField field={rulesList} value={saved} onChange={() => {}} />, {
+            wrapper: UIStateProvider,
+        });
+
+        const rows = ['Kids', 'Crime'].map(name =>
+            screen.getByRole('button', { name: new RegExp(`^${name}`) })
+        );
+        expect(
+            rows.map(row => [row.textContent.includes('skip'), row.textContent.includes('except')])
+        ).toEqual([
+            [true, false],
+            [false, true],
+        ]);
+        expect(within(rows[0]).getByText('genre: Animation')).toBeTruthy();
+        expect(within(rows[1]).getByTitle('Color 1: #00ff00')).toBeTruthy();
+    });
+
+    it('starts a new Plex border rule on a label match, as its card says', () => {
+        const rulesList = SETTINGS_SCHEMA.find(m => m.key === 'border_replacerr').fields.find(
+            f => f.key === 'rules'
+        );
+        render(<ArrayObjectField field={rulesList} value={[]} onChange={() => {}} />, {
+            wrapper: UIStateProvider,
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Add new plex rule' }));
+
+        expect(screen.getByLabelText(/^Match/).value).toBe('label');
+    });
 });

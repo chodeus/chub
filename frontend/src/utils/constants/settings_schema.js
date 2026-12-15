@@ -930,6 +930,60 @@ const CORE_SETTINGS_SCHEMA = [
                     },
                 ],
             },
+            {
+                key: 'rules',
+                label: 'Plex Rules',
+                type: 'object_array',
+                section: 'Plex Rules',
+                displayType: 'border_rules',
+                description:
+                    "Border films and series by a Plex label, genre or collection; seasons follow their series. A run with films or series to border asks the enabled Plex servers in Settings → Instances, in the film and series libraries CHUB may use there, and the first rule that applies to a poster wins, over a holiday too. Collection posters, album covers and seasons with their own border mode keep their normal border; Skip covers those seasons too. If Plex can't be read, the border pass changes no poster and the run fails, naming the cause. Plex upload method with Skip unchanged posters on: a rule change, or a tag changed in Plex, reaches a poster when its source changes; turn Skip unchanged off for one run to apply it to all.",
+                fields: [
+                    {
+                        key: 'name',
+                        label: 'Rule Name',
+                        type: 'text',
+                        required: true,
+                        description: 'Shown in the run log.',
+                    },
+                    {
+                        key: 'match',
+                        label: 'Match',
+                        type: 'dropdown',
+                        options: ['label', 'genre', 'collection'],
+                        default: 'label',
+                        required: true,
+                        description:
+                            'What the value is: a Plex label, a genre, or a collection (its films and series).',
+                    },
+                    {
+                        key: 'value',
+                        label: 'Value',
+                        type: 'text',
+                        required: true,
+                        description:
+                            'The label, genre or collection name as Plex shows it (any letter case).',
+                    },
+                    {
+                        key: 'mode',
+                        label: 'Mode',
+                        type: 'dropdown',
+                        options: ['include', 'except', 'skip'],
+                        default: 'include',
+                        required: true,
+                        description:
+                            'include: matching posters get these colors. except: posters Plex has in the searched libraries that do not match get them; a poster Plex lacks keeps its normal border. skip: matching posters are left as their source file, like the Exclusion List.',
+                    },
+                    {
+                        key: 'colors',
+                        label: 'Colors',
+                        type: 'color_list',
+                        default: [],
+                        description:
+                            'The border colors for include and except, using the Band Style and width above. Empty removes the border. Skip ignores them.',
+                    },
+                ],
+            },
             // ─── Filters ───────────────────────────────────────────────
             {
                 key: 'exclusion_list',

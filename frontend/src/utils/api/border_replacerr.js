@@ -27,7 +27,8 @@ export const borderReplacerrAPI = {
             count: String(count),
             holiday,
         });
-        return apiCore.post(`/border-replacerr/preview?${qs.toString()}`, {});
+        // Plex rules: the server asks Plex first, which can outlast the 30s default.
+        return apiCore.post(`/border-replacerr/preview?${qs.toString()}`, {}, { timeout: 120000 });
     },
 
     /** Preview URL for `<img src>`, carrying the short-lived stream token.
