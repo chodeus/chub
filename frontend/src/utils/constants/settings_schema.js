@@ -938,7 +938,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'Plex Rules',
                 displayType: 'border_rules',
                 description:
-                    "Border films and series by a Plex label, genre or collection; seasons follow their series. Each run asks the Plex servers in Settings → Instances, in the film and series libraries CHUB may use there, and the first rule that applies to a poster wins, over a holiday too. Collection posters, album covers and seasons with their own border mode keep their normal border; Skip covers those seasons too. If Plex can't be read, the run changes no poster and fails, naming the cause.",
+                    "Border films and series by a Plex label, genre or collection; seasons follow their series. A run with films or series to border asks the enabled Plex servers in Settings → Instances, in the film and series libraries CHUB may use there, and the first rule that applies to a poster wins, over a holiday too. Collection posters, album covers and seasons with their own border mode keep their normal border; Skip covers those seasons too. If Plex can't be read, the border pass changes no poster and the run fails, naming the cause. Plex upload method with Skip unchanged posters on: a rule change, or a tag changed in Plex, reaches a poster when its source changes; turn Skip unchanged off for one run to apply it to all.",
                 fields: [
                     {
                         key: 'name',

@@ -3,7 +3,7 @@
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 
 from backend.util.config import BorderRule
 from backend.util.normalization import normalize_titles
@@ -56,51 +56,56 @@ class PlexRules:
             if row.get("asset_type") in _RULE_TYPES
             and not self._in_plex(row, _RULE_TYPES[row["asset_type"]])
         )
-        return f"{line} {missing} not in CHUB's Plex index take no except rule."
+        return f"{line} {missing} not found in Plex take no except rule."
 
     def _in_plex(self, row: dict, media_type: str) -> bool:
         return self.known is not None and bool(self.known.resolve(row, media_type=media_type)[0])
 
 
 def load_plex_rules(
-    rules: Sequence[BorderRule], rows: Sequence[dict], full_config: Any, db: Any, logger: Any
+    rules: Sequence[BorderRule], rows: Sequence[dict], full_config: Any, logger: Any, *, tries: int = 2
 ) -> Optional[PlexRules]:
     """Match ``rules`` against Plex for ``rows``; None when no rule can apply, BorderRulesUnreadable once the cause is logged."""
     if not rules or not any(row.get("asset_type") in _RULE_TYPES for row in rows):
         return None
     hit_rows: List[List[dict]] = [[] for _ in rules]
-    searched: Dict[str, List[str]] = {}
+    # An except rule applies only to posters Plex has: list every film and series searched.
+    known: Optional[List[dict]] = [] if any(r.mode == "except" for r in rules) else None
+    searched = False
     for name, server in full_config.instances.plex.items():
-        if server.enabled_libraries == []:
-            continue  # opted out of every library in Settings → Instances
-        libraries = _search(name, server, rules, hit_rows, logger)
-        if libraries:  # an empty list would make the index refresh read the whole server
-            searched[name] = libraries
+        if not server.enabled or server.enabled_libraries == []:
+            continue  # off, or opted out of every library, in Settings → Instances
+        searched |= _search(name, server, rules, hit_rows, known, tries, logger)
     if not searched:
         logger.error(
             "Border rules need a film or series library on a Plex server that CHUB may "
             "use: add one in Settings → Instances."
         )
         raise BorderRulesUnreadable()
-    needs_known = any(rule.mode == "except" for rule in rules)
     return PlexRules(
         list(rules),
         [PlexMediaIndex(found) for found in hit_rows],
-        _known(db, full_config, logger, searched) if needs_known else None,
+        None if known is None else PlexMediaIndex(known),
     )
 
 
 def _search(
-    name: str, server: Any, rules: Sequence[BorderRule], hit_rows: List[List[dict]], logger: Any
-) -> List[str]:
-    """Add each rule's matches on Plex ``name`` to ``hit_rows``; returns the libraries searched."""
+    name: str,
+    server: Any,
+    rules: Sequence[BorderRule],
+    hit_rows: List[List[dict]],
+    known: Optional[List[dict]],
+    tries: int,
+    logger: Any,
+) -> bool:
+    """Add each rule's matches on Plex ``name`` to ``hit_rows`` (and every item to ``known``); True if a library was searched."""
     from backend.util.plex import connect_plex_with_retry
 
     if not server.url or not server.api:
         logger.error(f"Border rules: Plex '{name}' has no URL or token in Settings → Instances.")
         raise BorderRulesUnreadable()
     plex = connect_plex_with_retry(
-        server.url, server.api, logger, instance_name=name, max_retries=2, backoff=15
+        server.url, server.api, logger, instance_name=name, max_retries=tries, backoff=15
     )
     if plex is None:
         logger.error(
@@ -117,13 +122,16 @@ def _search(
             if s.type in _SECTION_TYPES and (enabled is None or _name(s.title) in enabled)
         ]
         for section in sections:
+            where = f"Plex '{name}' library '{section.title}'"
+            if known is not None:
+                known.extend(_hit_row(name, section, item) for item in section.all())
             for rule, found in zip(rules, hit_rows):
                 where = f"Plex '{name}' library '{section.title}' for {rule.match} '{rule.value}'"
                 found.extend(_hit_row(name, section, item) for item in _matches(section, rule))
     except Exception as e:
         logger.error(f"Border rules: could not search {where}: {e}")
         raise BorderRulesUnreadable() from e
-    return [s.title for s in sections]
+    return bool(sections)
 
 
 def _name(library: str) -> str:
@@ -146,7 +154,7 @@ def _fold(text: str) -> str:
 
 
 def _hit_row(name: str, section: Any, item: Any) -> dict:
-    """A search hit as a Plex index row: plexapi's search carries each item's ids (includeGuids)."""
+    """A Plex item as a Plex index row: plexapi's search carries each item's ids (includeGuids)."""
     from backend.util.plex import item_guids
 
     item._autoReload = False  # a None year or no guids would fetch the item again from Plex
@@ -161,20 +169,3 @@ def _hit_row(name: str, section: Any, item: Any) -> dict:
         "year": str(getattr(item, "year", None) or ""),
         "guids": item_guids(item),
     }
-
-
-def _known(db: Any, full_config: Any, logger: Any, searched: Dict[str, List[str]]) -> PlexMediaIndex:
-    """CHUB's Plex index of the libraries searched, brought up to date; BorderRulesUnreadable if it can't be."""
-    from backend.util.plex_refresh import refresh_plex_cache_if_stale
-
-    try:
-        refresh_plex_cache_if_stale(db, full_config, logger, searched)
-        rows = []
-        for name, libraries in searched.items():
-            wanted = {_name(lib) for lib in libraries}
-            entries = db.plex.get_by_instance(name) or []
-            rows.extend(r for r in entries if _name(r.get("library_name")) in wanted)
-    except Exception as e:
-        logger.error(f"Border rules: could not update CHUB's Plex index: {e}")
-        raise BorderRulesUnreadable() from e
-    return PlexMediaIndex(rows)

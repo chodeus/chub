@@ -878,7 +878,7 @@ class BorderReplacerr(ChubModule):
                         continue
                     (excluded if self._asset_excluded(asset) else assets).append(asset)
             # Before any write: rules Plex can't answer stop the run (BorderRulesUnreadable).
-            rules = load_plex_rules(self.config.rules, assets, self.full_config, db, self.logger)
+            rules = load_plex_rules(self.config.rules, assets, self.full_config, self.logger)
             assets, skips = self._split_rule_skips(assets, rules)
             excluded += [asset for asset, _ in skips]
 

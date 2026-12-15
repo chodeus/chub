@@ -1,4 +1,4 @@
-"""Plex border rules through real runs: Plex is faked at plexapi and at CHUB's index walk."""
+"""Plex border rules through real runs: Plex is faked at plexapi."""
 
 import datetime
 import json
@@ -7,13 +7,10 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from backend.modules import border_replacerr as border_mod
 from backend.modules.border_replacerr import BorderReplacerr
 from backend.util import plex as plex_mod
-from backend.util import plex_refresh
 from backend.util.border_rules import BorderRulesUnreadable, PlexRules
 from backend.util.config import BorderHoliday, BorderReplacerrConfig, BorderRule, InstanceDetail
-from backend.util.database.plex_cache import PlexCache
 from backend.util.normalization import normalize_titles
 from backend.util.plex_index import PlexMediaIndex
 from tests.conftest import StubLogger
@@ -40,7 +37,11 @@ POSTERS = [
 class _Section:
     def __init__(self, title, type_, items):
         self.title, self.type, self.items = title, type_, items
-        self.asked = []
+        self.asked, self.listed = [], 0
+
+    def all(self):
+        self.listed += 1
+        return self.items
 
     def listFilterChoices(self, field):
         tags = {tag for item in self.items for tag in item.tags[field]}
@@ -78,38 +79,23 @@ def _index_row(item):
     }
 
 
-def _rules_run(tmp_path, monkeypatch, rules, posters=POSTERS, plex=None, indexed=None, **settings):
-    """A full pass over ``posters`` with ``rules``; Plex holds ``plex`` and CHUB's index ``indexed``."""
+def _rules_run(tmp_path, monkeypatch, rules, posters=POSTERS, plex=None, **settings):
+    """A full pass over ``posters`` with ``rules``; Plex holds ``plex``."""
     items = _plex_items() if plex is None else plex
     dests = [tmp_path / "kometa" / f"p{i}.png" for i in range(len(posters))]
     br, encodes, _ = _colour_run(tmp_path, monkeypatch, dests, extra=posters)
-    plex_cache = PlexCache(StubLogger(), str(tmp_path / "b.db"))
-    made = border_mod.ChubDB
-
-    def _db(*a, **k):
-        db = made(*a, **k)
-        db.plex = plex_cache
-        return db
-
-    monkeypatch.setattr(border_mod, "ChubDB", _db)
     sections = [
         _Section("Movies", "movie", [i for i in items if i.library == "Movies"]),
         _Section("TV", "show", [i for i in items if i.library == "TV"]),
         _Section("Music", "artist", []),
     ]
-    calls = SimpleNamespace(refreshed=[], connected=[])
-
-    def _refresh(db, full_config, logger, searched, **k):
-        calls.refreshed.append(dict(searched))
-        for item in items if indexed is None else indexed:
-            db.plex.upsert(_index_row(item))
+    calls = SimpleNamespace(connected=[])
 
     def _connect(url, token, logger, **k):
         calls.connected.append(k)
         return SimpleNamespace(library=SimpleNamespace(sections=lambda: sections))
 
     monkeypatch.setattr(plex_mod, "connect_plex_with_retry", _connect)
-    monkeypatch.setattr(plex_refresh, "refresh_plex_cache_if_stale", _refresh)
     br.full_config = SimpleNamespace(
         instances=SimpleNamespace(plex={"plex_main": InstanceDetail(url="http://plex", api="t")})
     )
@@ -127,14 +113,14 @@ KIDS = {"name": "Kids", "match": "label", "value": "kids", "colors": [GREEN]}
 NOT_CRIME = {"name": "Not crime", "match": "genre", "value": "Crime", "mode": "except", "colors": [GREEN]}
 
 
-def test_an_include_rule_borders_its_films_and_series_seasons_without_chubs_index(
+def test_an_include_rule_borders_its_films_and_series_seasons_from_its_search_alone(
     tmp_path, monkeypatch
 ):
-    br, dests, _, calls = _rules_run(tmp_path, monkeypatch, [KIDS], indexed=[])
+    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [KIDS])
     br.run(process_all=True)
 
     assert _shades(dests) == ["green", "red", "green", "red"]
-    assert calls.refreshed == []
+    assert [s.listed for s in sections] == [0, 0, 0]
     assert "Border rules: posters per rule: 'Kids' 2." in br.logger.messages["info"]
 
 
@@ -146,25 +132,15 @@ def test_plex_gets_two_short_tries_to_answer(tmp_path, monkeypatch):
 
 
 def test_an_except_rule_borders_only_posters_plex_has_without_the_tag(tmp_path, monkeypatch):
-    br, dests, _, calls = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     br.run(process_all=True)
 
     assert _shades(dests) == ["green", "red", "green", "red"]
-    assert calls.refreshed == [{"plex_main": ["Movies", "TV"]}]
+    assert [s.listed for s in sections] == [1, 1, 0]
     assert (
-        "Border rules: posters per rule: 'Not crime' 2. 1 not in CHUB's Plex index take no except rule."
+        "Border rules: posters per rule: 'Not crime' 2. 1 not found in Plex take no except rule."
         in br.logger.messages["info"]
     )
-
-
-def test_an_except_rule_spares_a_match_missing_from_chubs_index(tmp_path, monkeypatch):
-    items = _plex_items()
-    br, dests, _, _ = _rules_run(
-        tmp_path, monkeypatch, [NOT_CRIME], indexed=[i for i in items if i.title != "Heat"]
-    )
-    br.run(process_all=True)
-
-    assert _shades(dests) == ["green", "red", "green", "red"]
 
 
 @pytest.mark.parametrize("manifest", [False, True], ids=["full-pass", "manifest"])
@@ -240,11 +216,11 @@ def test_only_libraries_chub_may_use_are_searched_whatever_their_letter_case(
 
 
 def test_an_except_rule_knows_only_the_libraries_it_searched(tmp_path, monkeypatch):
-    br, dests, _, calls = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    br, dests, sections, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     br.full_config.instances.plex["plex_main"].enabled_libraries = ["TV"]
     br.run(process_all=True)
 
-    assert calls.refreshed == [{"plex_main": ["TV"]}]
+    assert [s.listed for s in sections] == [0, 1, 0]
     assert _shades(dests) == ["red", "red", "green", "red"]
 
 
@@ -259,15 +235,20 @@ def _search_fails(br, monkeypatch):
     monkeypatch.setattr(_Section, "listFilterChoices", _boom)
 
 
-def _index_fails(br, monkeypatch):
-    def _boom(*a, **k):
+def _listing_fails(br, monkeypatch):
+    def _boom(self):
         raise RuntimeError("Plex timed out")
 
-    monkeypatch.setattr(plex_refresh, "refresh_plex_cache_if_stale", _boom)
+    monkeypatch.setattr(_Section, "all", _boom)
 
 
 def _no_token(br, monkeypatch):
     br.full_config.instances.plex["plex_main"].api = ""
+
+
+def _music_only(br, monkeypatch):
+    music = SimpleNamespace(library=SimpleNamespace(sections=lambda: [_Section("Music", "artist", [])]))
+    monkeypatch.setattr(plex_mod, "connect_plex_with_retry", lambda *a, **k: music)
 
 
 def _opted_out(br, monkeypatch):
@@ -279,11 +260,12 @@ def _opted_out(br, monkeypatch):
     [
         (_no_server, "Border rules: Plex 'plex_main' could not be used (the error above says why). To leave a server out of the rules, turn off all its libraries in Settings → Instances."),
         (_search_fails, "Border rules: could not search Plex 'plex_main' library 'Movies' for genre 'Crime': 401 Unauthorized"),
-        (_index_fails, "Border rules: could not update CHUB's Plex index: Plex timed out"),
+        (_listing_fails, "Border rules: could not search Plex 'plex_main' library 'Movies': Plex timed out"),
         (_no_token, "Border rules: Plex 'plex_main' has no URL or token in Settings → Instances."),
         (_opted_out, "Border rules need a film or series library on a Plex server that CHUB may use: add one in Settings → Instances."),
+        (_music_only, "Border rules need a film or series library on a Plex server that CHUB may use: add one in Settings → Instances."),
     ],
-    ids=["no-server", "search-fails", "index-fails", "no-token", "opted-out"],
+    ids=["no-server", "search-fails", "listing-fails", "no-token", "opted-out", "music-only"],
 )
 def test_rules_plex_cannot_answer_stop_the_run_before_any_write(tmp_path, monkeypatch, fault, error):
     br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
@@ -339,7 +321,7 @@ def test_collection_posters_follow_no_rule_and_are_not_counted(tmp_path, monkeyp
 
     assert _shades(dests)[4] == "red"
     assert (
-        "Border rules: posters per rule: 'Not crime' 2. 1 not in CHUB's Plex index take no except rule."
+        "Border rules: posters per rule: 'Not crime' 2. 1 not found in Plex take no except rule."
         in br.logger.messages["info"]
     )
 
@@ -357,19 +339,35 @@ def test_a_rule_paints_its_colours_over_holiday_art():
     assert styles.of(POSTERS[1]).art == ("frame.png",)
 
 
-def test_a_plex_server_without_film_or_series_libraries_is_not_indexed(tmp_path, monkeypatch):
-    br, dests, _, calls = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+def test_a_plex_server_without_film_or_series_libraries_leaves_the_rules_to_the_others(
+    tmp_path, monkeypatch
+):
+    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
     connect = plex_mod.connect_plex_with_retry
-    music = SimpleNamespace(library=SimpleNamespace(sections=lambda: [_Section("Music", "artist", [])]))
+    music = _Section("Music", "artist", [])
+    server = SimpleNamespace(library=SimpleNamespace(sections=lambda: [music]))
     monkeypatch.setattr(
         plex_mod,
         "connect_plex_with_retry",
-        lambda url, *a, **k: music if url == "http://music" else connect(url, *a, **k),
+        lambda url, *a, **k: server if url == "http://music" else connect(url, *a, **k),
     )
     br.full_config.instances.plex["music"] = InstanceDetail(url="http://music", api="t")
     br.run(process_all=True)
 
-    assert calls.refreshed == [{"plex_main": ["Movies", "TV"]}]
+    assert (music.listed, _shades(dests)) == (0, ["green", "red", "green", "red"])
+
+
+def test_a_disabled_plex_server_is_not_asked(tmp_path, monkeypatch):
+    br, dests, _, _ = _rules_run(tmp_path, monkeypatch, [NOT_CRIME])
+    connect = plex_mod.connect_plex_with_retry
+    monkeypatch.setattr(
+        plex_mod,
+        "connect_plex_with_retry",
+        lambda url, *a, **k: _plex_down() if url == "http://off" else connect(url, *a, **k),
+    )
+    br.full_config.instances.plex["off"] = InstanceDetail(url="http://off", api="t", enabled=False)
+    br.run(process_all=True)
+
     assert _shades(dests) == ["green", "red", "green", "red"]
 
 
@@ -377,7 +375,7 @@ def test_the_preview_shows_what_the_rules_do(tmp_path, monkeypatch):
     from backend.api import border_replacerr as api
     from backend.util.config import load_config
 
-    br, _, _, _ = _rules_run(tmp_path, monkeypatch, [])
+    br, _, _, calls = _rules_run(tmp_path, monkeypatch, [])
     films = [
         {**POSTERS[i], "original_file": str(tmp_path / "src" / f"{i}.jpg")} for i in (0, 1)
     ]
@@ -398,6 +396,7 @@ def test_the_preview_shows_what_the_rules_do(tmp_path, monkeypatch):
         ("Bluey Film", True, None),
         ("Heat", False, "#00ff00"),
     ]
+    assert calls.connected == [{"instance_name": "plex_main", "max_retries": 1, "backoff": 15}]
 
 
 def test_the_preview_says_when_plex_cannot_answer_the_rules(tmp_path, monkeypatch):

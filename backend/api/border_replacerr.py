@@ -395,7 +395,7 @@ def generate_preview(
             status_code=500,
         )
     try:
-        rules = load_plex_rules(cfg.rules, assets, config, db, logger)
+        rules = load_plex_rules(cfg.rules, assets, config, logger, tries=1)
     except BorderRulesUnreadable:
         return error(
             "The Plex rules could not be read from Plex, so no preview was made: see the log.",
