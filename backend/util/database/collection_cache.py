@@ -59,8 +59,9 @@ class CollectionCache(DatabaseBase):
             """
             INSERT INTO collections_cache
                 (asset_type, title, normalized_title, alternate_titles, normalized_alternate_titles, year,
-                tmdb_id, tvdb_id, imdb_id, folder, library_name, instance_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tmdb_id, tvdb_id, imdb_id, folder, library_name, library_type,
+                instance_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(title, library_name, instance_name)
             DO UPDATE SET
                 year=excluded.year,
@@ -68,6 +69,7 @@ class CollectionCache(DatabaseBase):
                 alternate_titles=excluded.alternate_titles,
                 normalized_alternate_titles=excluded.normalized_alternate_titles,
                 folder=excluded.folder,
+                library_type=excluded.library_type,
                 -- Refresh ids too (a collection can be re-linked to a different
                 -- TMDb id); otherwise a stale id breaks id-based matching.
                 tmdb_id=excluded.tmdb_id,
@@ -86,6 +88,7 @@ class CollectionCache(DatabaseBase):
                 record.get("imdb_id"),
                 record.get("folder"),
                 record.get("library_name"),
+                record.get("library_type"),
                 record.get("instance_name"),
             ),
         )
@@ -214,6 +217,18 @@ class CollectionCache(DatabaseBase):
         return (
             self.execute_query(
                 "SELECT * FROM collections_cache WHERE matched=0", fetch_all=True
+            )
+            or []
+        )
+
+    def unmatched_in_movie_libraries(self) -> list:
+        """Id and title of unmatched, not-ignored collections in movie libraries."""
+        return (
+            self.execute_query(
+                "SELECT id, title FROM collections_cache"
+                " WHERE matched=0 AND (ignored IS NULL OR ignored=0)"
+                " AND library_type='movie'",
+                fetch_all=True,
             )
             or []
         )

@@ -330,6 +330,8 @@ class SchemaManager:
                 ColumnDefinition("imdb_id", "TEXT"),
                 ColumnDefinition("folder", "TEXT"),
                 ColumnDefinition("library_name", "TEXT"),
+                # The Plex section type (movie, show, artist), set by each sync
+                ColumnDefinition("library_type", "TEXT"),
                 ColumnDefinition("instance_name", "TEXT"),
                 ColumnDefinition("matched", "INTEGER", default=0),
                 ColumnDefinition("original_file", "TEXT"),
@@ -776,7 +778,8 @@ class SchemaManager:
         self._add_table(upgradinatorr_inflight)
 
         # TMDB external-ID lookup cache — maps (tvdb_id|imdb_id, media_type)
-        # → tmdb_id resolved via TMDB's /3/find endpoint. Negative-cache rows
+        # → tmdb_id resolved via TMDB's /3/find endpoint, and a collection title
+        # → its TMDB collection id (source "collection_name"). Negative-cache rows
         # (tmdb_id NULL) prevent re-querying known-missing IDs. Expiration is
         # enforced in the TMDBClient code, not by SQL. Critical for staying
         # within TMDB's rate limits across repeated syncs.

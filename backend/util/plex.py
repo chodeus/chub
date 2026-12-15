@@ -279,6 +279,7 @@ class PlexClient:
                     "year": year,
                     "folder": folder,
                     "library_name": library_name,
+                    "library_type": library.type,
                     "asset_type": "collection",
                     "tmdb_id": tmdb_id,
                     "imdb_id": imdb_id,

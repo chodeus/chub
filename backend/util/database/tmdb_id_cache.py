@@ -1,7 +1,7 @@
 # util/database/tmdb_id_cache.py
 
 import datetime
-from typing import Optional, Tuple
+from typing import Optional, Set, Tuple
 
 from .db_base import DatabaseBase
 
@@ -74,6 +74,25 @@ class TmdbIdCache(DatabaseBase):
                ON CONFLICT(external_id, source, media_type)
                DO UPDATE SET tmdb_id=excluded.tmdb_id, cached_at=excluded.cached_at""",
             (external_id, source, media_type, tmdb_id, now_iso),
+        )
+
+    def keep_only(self, source: str, media_type: str, keep: Set[str]) -> None:
+        """Delete this source's rows whose external_id is not in keep."""
+        rows = self.execute_query(
+            "SELECT external_id FROM tmdb_id_cache WHERE source=? AND media_type=?",
+            (source, media_type),
+            fetch_all=True,
+        )
+        self.execute_transaction(
+            [
+                (
+                    "DELETE FROM tmdb_id_cache"
+                    " WHERE external_id=? AND source=? AND media_type=?",
+                    (row["external_id"], source, media_type),
+                )
+                for row in rows or []
+                if row["external_id"] not in keep
+            ]
         )
 
     def clear(self) -> None:

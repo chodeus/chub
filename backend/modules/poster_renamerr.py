@@ -1476,6 +1476,16 @@ class PosterRenamerr(ChubModule):
         except Exception as exc:
             self.logger.warning(f"Match-quality pass skipped: {exc}")
 
+    def _link_tmdb_collections(self, db: ChubDB) -> None:
+        """Link unmatched collections to their TMDB collection; never aborts the run."""
+        try:
+            from backend.util.config import load_config
+            from backend.util.tmdb import link_unmatched_collections
+
+            link_unmatched_collections(db, load_config().tmdb, self.logger)
+        except Exception as exc:
+            self.logger.warning(f"TMDB collection links skipped: {exc}")
+
     # Rename_files reports across _MATCH_PROGRESS_CEILING_PCT..100. Update
     # less frequently than match — this phase is much shorter (only matched
     # assets, not the full media list).
@@ -2146,6 +2156,7 @@ class PosterRenamerr(ChubModule):
                     "arr/collections sync",
                     "match",
                     "match-quality",
+                    "tmdb collections",
                     "rename",
                 ]
                 if self.config.report_unmatched_assets:
@@ -2199,6 +2210,8 @@ class PosterRenamerr(ChubModule):
                 self._run_summary.matching(match_counts)
                 with self._phase("match-quality"):
                     self._run_match_quality_pass(db)
+                with self._phase("tmdb collections"):
+                    self._link_tmdb_collections(db)
                 # Post-rename tail allocation. rename always runs (small slice);
                 # the heavy tail phases (border, asset) split the remainder so the
                 # bar keeps advancing through them instead of pinning early. No

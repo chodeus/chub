@@ -17,7 +17,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 import requests
 
@@ -25,6 +25,7 @@ from backend.util.config import TMDBConfig
 from backend.util.database import ChubDB
 from backend.util.helper import json_list
 from backend.util.normalization import normalize_titles
+from backend.util.rename_checks import fold
 
 
 # Sentinel returned by _fetch_details for a genuine HTTP 404 (TMDB truly has
@@ -33,6 +34,11 @@ from backend.util.normalization import normalize_titles
 # reported as "not found", or a real id gets mislabelled when the bulk verify
 # pass hits a blip.
 _TMDB_NOT_FOUND = object()
+
+# tmdb_id_cache keys of collection-name lookups: /find never reads them, so these
+# ids stay apart from the matcher's (collection ids share the movie number space).
+COLLECTION_SOURCE = "collection_name"
+COLLECTION_TYPE = "collection"
 
 
 class TMDBClient:
@@ -103,20 +109,43 @@ class TMDBClient:
             return None
 
         ext_str = str(external_id)
-        key = (ext_str, source, media_type)
+        return self._cached_id(
+            ext_str,
+            source,
+            media_type,
+            lambda: self._fetch(ext_str, source, media_type),
+        )
+
+    def find_collection_id(self, title: str) -> Optional[int]:
+        """The TMDB collection named title or "<title> Collection"; else None."""
+        name = collection_key(title)
+        if not self.enabled or not name:
+            return None
+        return self._cached_id(
+            name,
+            COLLECTION_SOURCE,
+            COLLECTION_TYPE,
+            lambda: self._search_collection(str(title).strip()),
+        )
+
+    def _cached_id(
+        self, key_id: str, source: str, media_type: str, fetch: Callable[[], Any]
+    ) -> Optional[int]:
+        """Memo, then tmdb_id_cache, then fetch(); a transient None is never cached."""
+        key = (key_id, source, media_type)
         with self._memo_lock:
             if key in self._memo:
                 return self._memo[key]
 
         hit, cached = self.db.tmdb_id_cache.get(
-            ext_str, source, media_type, self.cfg.cache_expiration
+            key_id, source, media_type, self.cfg.cache_expiration
         )
         if hit:
             with self._memo_lock:
                 self._memo[key] = cached
             return cached
 
-        result = self._fetch(ext_str, source, media_type)
+        result = fetch()
 
         # Never cache a transient failure (None) as a negative "no match" — it
         # would suppress a valid id for days. Only cache a real answer.
@@ -125,9 +154,9 @@ class TMDBClient:
 
         tmdb_id = None if result is _TMDB_NOT_FOUND else result
         try:
-            self.db.tmdb_id_cache.put(ext_str, source, media_type, tmdb_id)
+            self.db.tmdb_id_cache.put(key_id, source, media_type, tmdb_id)
         except Exception as exc:
-            self.logger.warning(f"TMDB cache write failed for {ext_str}: {exc}")
+            self.logger.warning(f"TMDB cache write failed for {key_id}: {exc}")
         with self._memo_lock:
             self._memo[key] = tmdb_id
         return tmdb_id
@@ -272,6 +301,41 @@ class TMDBClient:
         # 2xx + empty results = genuine no-match (cacheable); transient failures
         # returned None above.
         return _TMDB_NOT_FOUND
+
+    def _search_collection(self, title: str) -> Any:
+        """GET /3/search/collection, first page, for title or "<title> Collection".
+
+        Returns:
+            The one fitting id, _TMDB_NOT_FOUND (none or several), or None (transient).
+        """
+        resp = self._request_with_retry(
+            f"{self.BASE}/search/collection",
+            {"api_key": self.cfg.apikey, "query": title},
+            what=f"search/collection {title!r}",
+        )
+        if resp is None:
+            return None
+        if not resp.ok:
+            self.logger.warning(
+                f"TMDB returned {resp.status_code} for collection {title!r}"
+            )
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            return None
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list):
+            return None
+        names = {collection_key(title), collection_key(f"{title} Collection")}
+        ids = {
+            r["id"]
+            for r in results
+            if isinstance(r, dict)
+            and isinstance(r.get("id"), int)
+            and collection_key(r.get("name")) in names
+        }
+        return ids.pop() if len(ids) == 1 else _TMDB_NOT_FOUND
 
     def get_details(self, tmdb_id: int, media_type: str) -> Optional[dict]:
         """Fetch canonical title/original_title/year/alternative_titles for a
@@ -619,6 +683,48 @@ def backfill_missing_tmdb_ids(
         )
 
     return resolved
+
+
+def collection_key(title: Any) -> str:
+    """A collection title as its tmdb_id_cache key: trimmed, NFC and case folded."""
+    return fold(str(title or "").strip())
+
+
+def link_unmatched_collections(db: ChubDB, cfg: TMDBConfig, logger) -> None:
+    """Look up each unmatched movie collection on TMDB; drop every other cached name."""
+    rows = db.collection.unmatched_in_movie_libraries()
+    titles = {collection_key(r["title"]): r["title"] for r in rows}
+    # Before the key check, so a removed key still clears names no longer unmatched
+    db.tmdb_id_cache.keep_only(COLLECTION_SOURCE, COLLECTION_TYPE, set(titles))
+    if not cfg.apikey or not titles:
+        return
+    client = TMDBClient(cfg, db, logger)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        found = dict(zip(titles, pool.map(client.find_collection_id, titles.values())))
+    linked = sum(1 for r in rows if found[collection_key(r["title"])])
+    logger.info(
+        f"TMDB collection found for {linked} of {len(rows)} unmatched collection(s)"
+    )
+    if client.breaker_tripped:
+        logger.warning(
+            f"TMDB collection links stopped early ({client.breaker_reason}); "
+            "the rest retry on the next run."
+        )
+
+
+def collection_links(db: ChubDB, cfg: TMDBConfig) -> Dict[int, int]:
+    """Unmatched movie collection id -> its unexpired cached TMDB collection id."""
+    links: Dict[int, int] = {}
+    for row in db.collection.unmatched_in_movie_libraries():
+        hit, tmdb_id = db.tmdb_id_cache.get(
+            collection_key(row["title"]),
+            COLLECTION_SOURCE,
+            COLLECTION_TYPE,
+            cfg.cache_expiration,
+        )
+        if hit and tmdb_id:
+            links[row["id"]] = tmdb_id
+    return links
 
 
 # Fuzzy match acceptance threshold (difflib ratio, 0–1). A near-but-not-exact

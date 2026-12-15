@@ -181,6 +181,36 @@ describe('Unmatched tab — row actions', () => {
     });
 });
 
+/** The IDs cell of the row that shows `title`: the sixth column. */
+const idsCell = title => within(screen.getByText(title).closest('tr')).getAllByRole('cell')[5];
+
+describe('Unmatched tab — IDs column', () => {
+    const WICK = { id: 9, title: 'John Wick Collection', asset_type: 'collection' };
+
+    it('links a collection to its TMDB collection page', () => {
+        unmatchedPayload = payload({ collections: [{ ...WICK, tmdb_collection_id: 404609 }] });
+        render(<UnmatchedAssetsPage />);
+        const link = within(idsCell('John Wick Collection')).getByRole('link', {
+            name: 'tmdb collection 404609',
+        });
+        expect(link).toHaveAttribute('href', 'https://www.themoviedb.org/collection/404609');
+        expect(link).toHaveAttribute('target', '_blank');
+    });
+
+    it('shows a dash for a collection with no TMDB collection', () => {
+        unmatchedPayload = payload({ collections: [{ ...WICK, tmdb_collection_id: null }] });
+        render(<UnmatchedAssetsPage />);
+        expect(idsCell('John Wick Collection')).toHaveTextContent(/^—$/);
+    });
+
+    it("shows a movie's ids as text, not links", () => {
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        render(<UnmatchedAssetsPage />);
+        expect(idsCell('Blade Runner 2049')).toHaveTextContent(/^tmdb 335984$/);
+        expect(within(idsCell('Blade Runner 2049')).queryByRole('link')).toBeNull();
+    });
+});
+
 /** The Why cell of the row that shows `title`: the fifth column. */
 const whyCell = title => within(screen.getByText(title).closest('tr')).getAllByRole('cell')[4];
 
