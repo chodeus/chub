@@ -174,9 +174,9 @@ def _holds(point: str, path: str) -> bool:
 
 def _live_uri(db: str) -> str:
     """A read-only SQLite URI for a database another process may be writing."""
-    # No -wal means no writer, and a plain read-only open would leave -wal/-shm beside it
+    # No -wal: Plex had it closed, and a plain read-only open would leave -wal/-shm beside it
     flags = "mode=ro" if os.path.exists(f"{db}-wal") else "mode=ro&immutable=1"
-    return f"{Path(db).as_uri()}?{flags}"
+    return f"{Path(db).absolute().as_uri()}?{flags}"
 
 
 def snapshot_db(src: str, dest: str) -> None:

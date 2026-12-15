@@ -330,7 +330,7 @@ class PlexUnreadableAssetsLeft(PlexUnreadable):
 
 
 class PlexBusy(PlexUnreadable):
-    """Plex ran tasks for the whole wait, so its database was never asked for."""
+    """Plex showed tasks at every check of the wait, so its database was never asked for."""
 
     public = "Plex stayed busy, so its database was not downloaded"
 
@@ -615,14 +615,14 @@ class PosterCleanarr(ChubModule):
                 return working_db
         source = plex_db_file(self.plex_path)
         disk = filesystem_of(source)
-        if not os.path.isfile(source):
-            where = f"is not at {source}"
-        elif disk not in LOCAL_FILESYSTEMS:
+        if disk not in LOCAL_FILESYSTEMS:
             where = (
                 f"at {source} is on {disk or 'an unknown filesystem'}, not a local disk"
             )
+        elif self._copy_plex_db(source, working_db):
+            return working_db
         else:
-            return self._copy_plex_db(source, working_db)
+            where = f"at {source} could not be copied"
         self.logger.info(
             f"Plex's database {where}, so it is downloaded from Plex once Plex is idle."
         )
@@ -692,8 +692,8 @@ class PosterCleanarr(ChubModule):
     # Plex database retrieval
     # =========================================================================
 
-    def _copy_plex_db(self, source: str, working_db: str) -> str:
-        """Copy Plex's database from its folder without asking Plex; PlexUnreadable on failure."""
+    def _copy_plex_db(self, source: str, working_db: str) -> bool:
+        """Copy Plex's database from its folder without asking Plex; False once the reason is logged."""
         from backend.util.plex_metadata import snapshot_db
 
         self.logger.info(f"Copying Plex's database from {source}...")
@@ -701,16 +701,18 @@ class PosterCleanarr(ChubModule):
         try:
             snapshot_db(source, working_db)
         except (OSError, sqlite3.Error) as e:
-            self.logger.error(f"Could not copy Plex's database from {source}: {e}")
-            raise PlexUnreadable() from e
+            self.logger.warning(f"Could not copy Plex's database from {source}: {e}")
+            return False
         self.logger.info(f"Database copied ({time.time() - start:.1f}s).")
-        return working_db
+        return True
 
     def _wait_until_idle(self, plex_server) -> bool:
         """True once Plex is idle, False on cancel; PlexBusy after PLEX_IDLE_WAIT, PlexUnreadable if Plex can't say."""
         deadline = time.monotonic() + PLEX_IDLE_WAIT
         told: List[str] = []
         while True:
+            if self.is_cancelled():
+                return False
             try:
                 tasks = sorted(
                     {a.title or a.type or "a task" for a in plex_server.activities}
@@ -722,8 +724,6 @@ class PosterCleanarr(ChubModule):
                 raise PlexUnreadable() from e
             if not tasks:
                 return True
-            if self.is_cancelled():
-                return False
             if time.monotonic() >= deadline:
                 break
             if tasks != told:
@@ -736,9 +736,9 @@ class PosterCleanarr(ChubModule):
         self.logger.error(
             f"Plex was still busy after {PLEX_IDLE_WAIT // 60} minutes ({', '.join(tasks)}), "
             "so its database was not downloaded: asking a busy Plex for it can stall Plex. "
-            "Mount Plex's folder into CHUB from a local disk (on Unraid, a pool path "
-            "such as /mnt/cache/appdata/plex, not /mnt/user/appdata/plex) and CHUB "
-            "copies it without asking Plex."
+            "Give CHUB and Plex the same local-disk path to Plex's folder (on Unraid, "
+            "a pool path such as /mnt/cache/appdata/plex for both, not /mnt/user) and "
+            "CHUB copies it without asking Plex."
         )
         raise PlexBusy()
 

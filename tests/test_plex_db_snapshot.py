@@ -150,3 +150,12 @@ def test_off_a_local_disk_the_copy_is_a_plain_file_copy(tmp_path):
     with open(plex_db_file(str(plex)), "rb") as src:
         assert dest.read_bytes() == src.read()
     writer.close()
+
+
+def test_a_relative_plex_path_is_copied_too(tmp_path, local_disk, monkeypatch):
+    writer = _plex_db(tmp_path / "plex", wal_row="upload://posters/new")
+    monkeypatch.chdir(tmp_path)
+
+    assert copy_plex_db("plex", str(tmp_path / "work" / "plex.db")) == str(tmp_path / "work" / "plex.db")
+    writer.close()
+    assert get_in_use_hashes(str(tmp_path / "work" / "plex.db")) == {"old", "new"}
