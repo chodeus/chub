@@ -779,6 +779,27 @@ def test_scan_dead_link_circuit_breaker_skips_when_target_unmounted(tmp_path):
     assert orphans == []  # breaker tripped → nothing flagged
 
 
+@pytest.mark.parametrize(
+    ("live", "dead", "flagged"),
+    [(0, 20, 0), (0, 19, 19), (10, 10, 10), (9, 11, 0)],
+)
+def test_scan_dead_link_breaker_limits(tmp_path, live, dead, flagged):
+    """The breaker trips at 20 or more links with over half broken, and only then."""
+    target = tmp_path / "real.bin"
+    target.write_bytes(b"x")
+    for i in range(live):
+        (tmp_path / f"Live {i} (2020).png").symlink_to(target)
+    for i in range(dead):
+        (tmp_path / f"Dead {i} (2020).png").symlink_to(tmp_path / f"missing_{i}.png")
+
+    orphans = _make()._scan_orphan_assets(
+        [str(tmp_path)], library_titles=set(), tmdb_ids=set(), tvdb_ids=set()
+    )
+
+    dead_flagged = [o for o in orphans if o.get("reason") == "dead_link"]
+    assert len(dead_flagged) == flagged
+
+
 
 # ── Anchored moves, anchored rmdir, per-item authorization ──────────────────
 

@@ -39,7 +39,6 @@ KOMETA_OVERLAY_EXIF_TAG = 0x04BC
 KOMETA_OVERLAY_EXIF_VALUE = "overlay"
 
 
-
 def _normalize_lib(name: str) -> str:
     """Case-insensitive library-name key (mirrors Connector._normalize_library_name)."""
     return name.strip().lower() if isinstance(name, str) else ""

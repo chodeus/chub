@@ -111,7 +111,7 @@ def _unused_path(path: str, is_dir: bool) -> str:
 
 
 def _first_int_id(regex, names: Tuple[str, ...]) -> Optional[int]:
-    """The first integer id ``regex`` finds in ``names`` (filename, then folder), or None."""
+    """The id ``regex`` finds in the first of ``names`` that has one, or None."""
     for name in names:
         match = regex.search(name)
         if match:
@@ -120,7 +120,6 @@ def _first_int_id(regex, names: Tuple[str, ...]) -> Optional[int]:
             except (ValueError, TypeError):
                 return None
     return None
-
 
 
 def _live_id(
@@ -733,8 +732,8 @@ class AssetPasses:
         tvdb_ids: Optional[Set[int]] = None,
         ignore_keys: Optional[Set[str]] = None,
     ) -> List[Dict[str, Any]]:
-        """Images in ``asset_dirs`` that nothing in the library spares, and dead links unless the breaker trips."""
-        # Spare-only: checks 1-3 can only spare a file, so an orphan is one that none of them matched
+        """Images in ``asset_dirs`` that no check spares, and dead links unless the breaker trips."""
+        # Check 0 flags a dead link first; checks 1-3 can only spare a file, never flag one
         tmdb_ids = tmdb_ids or set()
         tvdb_ids = tvdb_ids or set()
         ignore_keys = ignore_keys or set()
@@ -788,12 +787,12 @@ class AssetPasses:
                             )
                             continue
 
-                    # 1. Ignore list — always spared.
+                    # 1. Ignore list: spares any file check 0 did not flag.
                     if key in ignore_keys or folder_key in ignore_keys:
                         continue
 
-                    # 2. ID match on the RAW filename, then folder, before normalization strips
-                    # the id. A hit spares the file; a miss falls through to the title check.
+                    # 2. ID match on the filename's id, else the folder's, read RAW before normalization
+                    # strips it. A hit spares the file; a miss falls through to the title check.
                     names = (fname, folder_raw)
                     tmdb_id = _first_int_id(tmdb_id_regex, names)
                     if tmdb_id is not None and tmdb_id in tmdb_ids:
