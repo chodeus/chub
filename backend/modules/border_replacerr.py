@@ -794,9 +794,12 @@ class BorderReplacerr(ChubModule):
             processed += refused + stage_tried
 
             def _process(item: Tuple[dict, BorderStyle, Variant, str]):
-                """Border one poster in its row's style. Returns
-                (result, title, action, detail, output_stat, renamed_file, sig);
-                result is True (written), False (unchanged) or None (failed)."""
+                """Border one poster in its row's style.
+
+                Returns:
+                    (result, title, action, detail, output_stat, renamed_file, sig);
+                    result is True (written), False (unchanged) or None (failed).
+                """
                 asset, style, variant, sig = item
                 renamed_file = asset["renamed_file"]
                 title = asset["title"]
