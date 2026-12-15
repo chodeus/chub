@@ -41,6 +41,15 @@ def as_list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else []
 
 
+def format_bytes(size: int) -> str:
+    """Format byte count into human-readable string."""
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(size) < 1024:
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} PB"
+
+
 def print_json(data: Any, logger: Any, module_name: str, type_: str) -> None:
     """
     Write data as JSON to a debug file for troubleshooting.

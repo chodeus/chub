@@ -223,7 +223,7 @@ def test_orphan_delete_route_deletes_a_real_orphan(
     tmp_path, monkeypatch, noop_media_resync
 ):
     """End to end through the threadpool hop, with the real scan behind it."""
-    from backend.modules.poster_cleanarr import invalidate_kometa_assets_cache
+    from backend.modules.asset_passes import invalidate_kometa_assets_cache
     from backend.util.normalization import normalize_titles
 
     assets = tmp_path / "assets"

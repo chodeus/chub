@@ -124,11 +124,11 @@ def test_bloat_flat_from_scan_excludes_active_and_plex_sourced():
 
 
 def test_get_cached_kometa_assets_is_none_before_scan():
-    from backend.modules import poster_cleanarr as pcl
+    from backend.modules import asset_passes as ap
 
-    with pcl._kometa_cache_lock:
-        pcl._kometa_cache.clear()
-    assert pcl.get_cached_kometa_assets() is None
+    with ap._kometa_cache_lock:
+        ap._kometa_cache.clear()
+    assert ap.get_cached_kometa_assets() is None
 
 
 def test_scan_jobs_dedup_to_single_in_flight(db):

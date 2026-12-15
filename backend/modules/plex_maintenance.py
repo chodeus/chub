@@ -5,18 +5,9 @@ import time
 from typing import Any, Dict, Optional
 
 from backend.util.base_module import ChubModule
-from backend.util.helper import create_table
+from backend.util.helper import create_table, format_bytes
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
-
-
-def format_bytes(size: int) -> str:
-    """Format byte count into human-readable string."""
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if abs(size) < 1024:
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} PB"
 
 
 class PlexMaintenance(ChubModule):
