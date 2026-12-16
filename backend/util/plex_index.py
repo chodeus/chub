@@ -22,7 +22,7 @@ asset_renamerr) — the index is the fast path, not the only path.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from backend.util.helper import YEAR_MATCH_TOLERANCE
 from backend.util.normalization import normalize_titles
@@ -39,6 +39,18 @@ COLLECTION_PRIORITY_KEYS = ["title"]
 # title (parent-scoped for albums, see _search_values / resolve).
 ARTIST_PRIORITY_KEYS = ["mbid", "title"]
 ALBUM_PRIORITY_KEYS = ["mbid", "title"]
+
+
+T = TypeVar("T")
+
+
+def pick_collection(
+    alike: List[T], title: str, title_of: Callable[[T], Any]
+) -> List[T]:
+    """``alike`` (one library's): those titled exactly ``title``, else a lone one."""
+    exact = [c for c in alike if title_of(c) == title]
+    # Several alike-titled, none exact: no way to tell which one is meant.
+    return exact or (alike if len(alike) == 1 else [])
 
 
 def _coerce_year(value: Any) -> Optional[int]:
@@ -246,15 +258,13 @@ class PlexMediaIndex:
 
     @staticmethod
     def _same_collection(entries: List[Dict], title: Optional[str]) -> List[Dict]:
-        """Per library: the collection titled exactly ``title``, else its only one."""
+        """``pick_collection`` in each library the title hit reaches."""
         held: Dict[Any, List[Dict]] = {}
         for entry in entries:
             held.setdefault(entry.get("library_name"), []).append(entry)
         kept: List[Dict] = []
         for copies in held.values():
-            exact = [e for e in copies if e.get("title") == title]
-            # Several alike-titled, none exact: no way to tell which one is meant.
-            kept += exact or (copies if len(copies) == 1 else [])
+            kept += pick_collection(copies, title, lambda e: e.get("title"))
         return kept
 
     @staticmethod
