@@ -1,5 +1,4 @@
-// Title+year keys: the cached rating_key drifts when Plex re-matches an item.
-// NFKD splits "é" into "e" and a mark. Only a Latin letter's marks and glyph-picking variation
+// Title+year keys (rating_key drifts on a re-match). Only Latin letters' accents and variation
 // selectors go: kana voicing marks and Indic vowel signs tell titles apart.
 const normTitle = t =>
     (t || '')
