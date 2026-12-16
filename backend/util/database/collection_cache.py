@@ -75,8 +75,9 @@ class CollectionCache(DatabaseBase):
                 tmdb_id=excluded.tmdb_id,
                 tvdb_id=excluded.tvdb_id,
                 imdb_id=excluded.imdb_id,
-                plex_id=excluded.plex_id,
-                plex_guid=excluded.plex_guid
+                -- A user-created row carries none: keep what the sync stored.
+                plex_id=COALESCE(excluded.plex_id, plex_id),
+                plex_guid=COALESCE(excluded.plex_guid, plex_guid)
             """,
             (
                 record.get("asset_type"),

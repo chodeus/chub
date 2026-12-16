@@ -51,6 +51,20 @@ def test_movie_resolves_by_tmdb_guid_first():
     assert [e["plex_id"] for e in entries] == [1]
 
 
+def test_a_movie_title_hit_keeps_each_library_copy_whatever_its_title_form():
+    idx = PlexMediaIndex(
+        [
+            _movie(1, "Movies", title="Fast & Furious", norm="fastandfurious"),
+            _movie(2, "Movies 4K", title="Fast and Furious", norm="fastandfurious"),
+        ]
+    )
+    entries, key = idx.resolve(
+        {"tmdb_id": None, "imdb_id": None, "title": "Fast & Furious"},
+        media_type="movie",
+    )
+    assert (key, [e["plex_id"] for e in entries]) == ("TITLE", [1, 2])
+
+
 def test_movie_title_fallback_when_no_guid():
     idx = PlexMediaIndex([_movie(1, "Movies", title="The Film", norm="thefilm")])
     entries, key = idx.resolve(
