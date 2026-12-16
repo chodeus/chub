@@ -8,6 +8,8 @@ import pytest
 from backend.util.plex import PlexClient
 from backend.util.plex_identity import (
     after_skip,
+    coverage,
+    coverage_json,
     item_identity,
     items_json,
     library_items,
@@ -88,7 +90,7 @@ def test_item_identity(entry, identity):
         (None, {}),
         ("not json", {}),
         ('["plex1/Films"]', {}),
-        ('{"plex1/Films": 7, "plex1/4K": ""}', {}),
+        ('{"plex1/Films": 7, "plex1/4K": ""}', {"plex1/4K": ""}),  # "": item unknown
     ],
 )
 def test_parse_items_reads_only_a_map_of_identities(value, parsed):
@@ -103,9 +105,10 @@ def test_moved_is_a_recorded_key_whose_item_changed():
         "c": "9:plex://movie/c",  # unchanged
         "d": "11:plex://movie/d",  # nothing on record yet
         "e": None,  # not in the snapshot now
+        "f": "13:plex://movie/f",  # reached by a live search: no item on record
     }
 
-    assert moved({**recorded, "e": "12:plex://movie/e"}, current) == {"a", "b"}
+    assert moved({**recorded, "e": "12:plex://movie/e", "f": ""}, current) == {"a", "b"}
 
 
 @pytest.mark.parametrize(
@@ -123,6 +126,39 @@ def test_items_json_takes_the_known_item_else_the_recorded_one(
 ):
     result = items_json(current, keys, recorded)
     assert (json.loads(result) if result else None) == expected
+
+
+@pytest.mark.parametrize(
+    "legacy, items, covered",
+    [
+        (None, None, {}),
+        ("not-json", "", {}),
+        ('{"x": 1}', None, {}),
+        ('["A", "B"]', None, {"plex1/A": "", "plex2/B": ""}),
+        ('["A", "Gone"]', None, {"plex1/A": ""}),  # a library no server holds now
+        (
+            '["A"]',
+            '{"plex1/A": "7:g", "plex2/B": ""}',
+            {"plex1/A": "7:g", "plex2/B": ""},
+        ),
+    ],
+)
+def test_a_legacy_library_name_counts_for_the_server_holding_it(legacy, items, covered):
+    row = {"uploaded_libraries": legacy, "uploaded_items": items}
+
+    assert coverage(row, {"A": "plex1", "B": "plex2"}) == covered
+
+
+@pytest.mark.parametrize(
+    "current, recorded, expected",
+    [
+        ({"a": "8:g"}, {"a": "7:g"}, {"a": "8:g"}),  # known now wins
+        ({"a": None}, {"a": "7:g"}, {"a": "7:g"}),  # unknown now keeps the record
+        ({"a": None}, {}, {"a": ""}),  # a live search: covered, item unknown
+    ],
+)
+def test_coverage_json_keeps_a_key_whose_item_is_unknown(current, recorded, expected):
+    assert json.loads(coverage_json(["a"], current, recorded)) == expected
 
 
 def test_library_items_names_every_copy_in_a_library():

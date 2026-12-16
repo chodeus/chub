@@ -392,6 +392,7 @@ class CollectionCache(DatabaseBase):
         file_hash: Optional[Any] = None,
         file_mtime: Optional[Any] = None,
         uploaded_libraries: Optional[Any] = None,
+        uploaded_items: Optional[Any] = None,
         source_file_hash: Optional[Any] = None,
         match_status: Optional[Any] = None,
         match_confidence: Optional[Any] = None,
@@ -432,6 +433,10 @@ class CollectionCache(DatabaseBase):
         if uploaded_libraries is not None:
             set_clauses.append("uploaded_libraries=?")
             params.append(uploaded_libraries)
+
+        if uploaded_items is not None:
+            set_clauses.append("uploaded_items=?")
+            params.append(uploaded_items)
 
         if source_file_hash is not None:
             set_clauses.append("source_file_hash=?")
