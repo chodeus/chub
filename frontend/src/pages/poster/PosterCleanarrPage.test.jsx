@@ -1519,3 +1519,76 @@ describe('Poster Cleanarr — left pane and detail counts', () => {
         expect(await within(header).findByText('1 stale duplicate')).toBeInTheDocument();
     });
 });
+
+describe('Poster Cleanarr — detail pane counts and actions', () => {
+    const B = '/plex/Metadata/TV Shows/s/show.bundle';
+    const SHOW = {
+        ...GHOST_A,
+        bundle_path: B,
+        rating_key: 77,
+        title: 'My Show',
+        metadata_type_label: 'show',
+        variants: [
+            variant(`${B}/Uploads/posters/active_p`, 'active_p', true),
+            variant(`${B}/Uploads/posters/bloat_p`, 'bloat_p'),
+            { ...variant(`${B}/Contents/_stored/plex_p`, 'plex_p'), source: 'plex' },
+            variant(`${B}/Uploads/posters/seasons/1/s1_a`, 's1_a'),
+            variant(`${B}/Uploads/posters/seasons/1/s1_b`, 's1_b'),
+        ],
+    };
+    const stale = n => ({
+        rating_key: 77,
+        plex_title: 'My Show',
+        plex_year: null,
+        name: `My Show ${n} [tvdb-1]`,
+        canonical: 'My Show',
+        canonical_present: true,
+        size: 10,
+        folder: `/assets/My Show ${n} [tvdb-1]`,
+    });
+    const openShow = async user => {
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('My Show'));
+        return (await screen.findByRole('heading', { name: 'My Show' })).closest('header');
+    };
+
+    beforeEach(() => {
+        scanPayload = payload([SHOW]);
+    });
+
+    it('reads every segment of the counts line, spaced', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.scanKometaAssets.mockResolvedValue({
+            data: { stale: [stale(1), stale(2)], orphans: [] },
+        });
+        const header = await openShow(user);
+        await within(header).findByText('2 stale duplicates');
+        expect(header.querySelector('.font-mono').textContent).toBe(
+            '3 variants · 1 active · 1 bloat here · 2 stale duplicates · 3 in subtree · 1 plex · 1.0 KB reclaimable'
+        );
+    });
+
+    it('Select all bloat ticks only the unused upload, not Plex’s own or the active one', async () => {
+        const user = userEvent.setup();
+        await openShow(user);
+        expect(screen.getByText('1 bloat available')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Select all bloat' }));
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+    });
+
+    it('offers Make active only while exactly one variant is ticked', async () => {
+        const user = userEvent.setup();
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByRole('button', { name: 'Expand' }));
+        await user.click(screen.getByText('Season 1'));
+        await screen.findByAltText('s1_a');
+        const promote = screen.getByRole('button', { name: /Make active & delete rest/i });
+        const [boxA, boxB] = screen.getAllByRole('button', { name: 'Select variant' });
+
+        expect(promote).toBeDisabled();
+        await user.click(boxA);
+        expect(promote).toBeEnabled();
+        await user.click(boxB);
+        expect(promote).toBeDisabled();
+    });
+});

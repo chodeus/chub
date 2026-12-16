@@ -1,5 +1,4 @@
 import React from 'react';
-import { useToast } from '../../contexts/ToastContext.jsx';
 import { Button, LoadingButton } from '../../components/ui/index.js';
 import { formatBytes } from '../../utils/tools.js';
 import { detailCounts } from './bundleTree.js';
@@ -87,7 +86,6 @@ const DetailActionBar = ({
     setConfirmBulkDelete,
     setConfirmMakeActive,
 }) => {
-    const toast = useToast();
     const selectAllBloat = () => {
         const next = new Set(selectedPaths);
         for (const v of detail.variants) {
@@ -120,10 +118,6 @@ const DetailActionBar = ({
                 loadingText="Applying…"
                 variant="primary"
                 onClick={() => {
-                    if (selectedPaths.size !== 1) {
-                        toast.error('Tick exactly one variant to promote');
-                        return;
-                    }
                     const [keepPath] = [...selectedPaths];
                     setConfirmMakeActive({ keepPath });
                 }}
