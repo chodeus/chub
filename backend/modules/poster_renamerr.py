@@ -1018,11 +1018,7 @@ class PosterRenamerr(ChubModule):
 
     @staticmethod
     def _current_targets(row: dict, lib_indexes: List[PlexMediaIndex]) -> List[Dict]:
-        """Plex entries the uploader would currently target for ``row``, across
-        every enabled instance (uploaded_libraries is a flat cross-instance
-        record of their library names). Empty when the item resolves nowhere —
-        the uploader would only fail "No matching Plex entry found" for those,
-        so an empty result must not block the skip."""
+        """Plex entries the uploader would target for ``row`` on every enabled instance; [] (no block on the skip) when it resolves nowhere."""
         asset_type = row.get("asset_type")
         season_number = row.get("season_number")
         title_override = None
@@ -1054,23 +1050,7 @@ class PosterRenamerr(ChubModule):
         return targets
 
     def _is_unchanged_upload(self, row: dict, lib_indexes=None) -> bool:
-        """Plex apply path only: True when this matched poster can be skipped
-        entirely (no copy, no border, no upload) because its SOURCE is unchanged
-        since it was last successfully uploaded AND it was uploaded before.
-
-        Mirrors PosterFlow's adopt-existing fast-path. Keyed on the raw source
-        (source_file_hash), NOT the staged/bordered file_hash, so it's correct
-        whether or not border_replacerr runs. Fails safe: any missing signal
-        (no prior upload, no stored hash, unreadable source) → not skipped.
-
-        With ``lib_indexes`` the skip additionally requires the recorded
-        uploaded_libraries to cover every library the uploader would currently
-        target, so a newly opted-in library or a partial per-library failure
-        re-flows into the uploader's backfill instead of being skipped forever,
-        and no Plex item there re-matched or re-added since its upload.
-        ``None`` (caller couldn't build indexes) keeps the legacy hash-only
-        behavior.
-        """
+        """Plex path: the source is unchanged since an upload that reached every targeted library and Plex item; lib_indexes None checks the hash only."""
         cfg = self.config
         if getattr(cfg, "apply_method", "kometa") != "plex":
             return False

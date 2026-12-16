@@ -1216,10 +1216,7 @@ class PosterUploader:
         source_file_hash: Optional[str] = None,
         uploaded_items: Optional[str] = None,
     ):
-        """Persist the uploaded poster's hash (and mtime fast-path key), plus
-        the JSON list of libraries this hash has now reached (per-library skip),
-        the Plex items it reached there (media rows only) and the raw-source
-        hash (for the plex "skip unchanged" fast-path)."""
+        """Persist the upload record: hashes, mtime, libraries reached and (media rows) the Plex items there."""
         try:
             if asset.get("asset_type") == "collection":
                 self.db.collection.update(
