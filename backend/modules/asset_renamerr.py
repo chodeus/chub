@@ -183,18 +183,7 @@ class AssetRenamerr(ChubModule):
     def _index_resolved_targets(
         self, db: ChubDB, instance_name: str, media: dict
     ) -> Optional[List[dict]]:
-        """Use the guid-first PlexMediaIndex to return the Plex cache ENTRIES on
-        this instance that ACTUALLY hold ``media`` (guid match beats title+year,
-        so we upload only where the item exists). Each entry carries the Plex
-        ``plex_id`` (ratingKey) plus the Plex-side title/year — so the upload can
-        target the exact item by ratingKey instead of re-searching by the *arr
-        title, which often differs from Plex's (e.g. Radarr 'Aliens vs Predator:
-        Requiem' vs Plex 'AVPR: Aliens vs Predator - Requiem').
-
-        Returns a list of entries (one per library, possibly empty = "not in
-        the snapshot"), or None when no snapshot exists; the caller searches
-        live in either case.
-        """
+        """The guid-matched Plex cache entries on this instance holding ``media``, one per library and ratingKey; [] = not in the snapshot, None = no snapshot (the caller searches live either way)."""
         index = self._get_plex_index(db, instance_name)
         if index is None:
             return None

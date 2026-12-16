@@ -502,9 +502,6 @@ def test_live_search_libraries_are_read_per_plex_server():
     assert [t["library_name"] for t in second] == ["Movies"]
 
 
-# --- Poster Renamerr's skip before staging ---
-
-
 def _renamerr(dry_run=False):
     m = object.__new__(PosterRenamerr)
     noop = lambda *a, **k: None  # noqa: E731
