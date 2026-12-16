@@ -5,3 +5,16 @@ export function humanize(key) {
         .replace(/_/g, ' ') // Replace underscores with spaces
         .replace(/\b\w/g, char => char.toUpperCase()); // Capitalize first letter of each word
 }
+
+/** Bytes as `n.n UNIT` in 1024 steps; '0 B' for 0 or none. */
+export const formatBytes = bytes => {
+    if (!bytes) return '0 B';
+    const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let n = bytes;
+    let i = 0;
+    while (n >= 1024 && i < u.length - 1) {
+        n /= 1024;
+        i += 1;
+    }
+    return `${n.toFixed(1)} ${u[i]}`;
+};

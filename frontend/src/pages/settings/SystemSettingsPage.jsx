@@ -9,19 +9,8 @@ import Toggle from '../../components/ui/Toggle.jsx';
 import { Modal } from '../../components/modals/Modal';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { formatDateTime as fmtDateTime } from '../../utils/datetime.js';
+import { formatBytes } from '../../utils/tools.js';
 import { useUIState } from '../../contexts/UIStateContext.jsx';
-
-const formatBytes = bytes => {
-    if (!bytes) return '0 B';
-    const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let n = bytes;
-    let i = 0;
-    while (n >= 1024 && i < u.length - 1) {
-        n /= 1024;
-        i += 1;
-    }
-    return `${n.toFixed(1)} ${u[i]}`;
-};
 
 const formatNumber = n => (n == null ? '-' : n.toLocaleString());
 const formatDateTime = ts => (ts ? fmtDateTime(ts) : '-');
