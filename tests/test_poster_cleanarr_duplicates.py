@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.asset_passes import ORPHAN_RESTORE_DIR_NAME
+from backend.modules.asset_passes import ORPHAN_RESTORE_DIR_NAME, AssetPasses
 from backend.modules.poster_cleanarr import PosterCleanarr
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.database import ChubDB
@@ -22,13 +22,9 @@ def _logger():
     )
 
 
-def _make(*allowed_roots):
-    """Bare instance; `allowed_roots` seed the construction-time snapshot only."""
-    m = object.__new__(PosterCleanarr)
-    m.logger = _logger()
-    m.full_config = ChubConfig()
-    m.full_config.poster_renamerr.source_dirs = [str(r) for r in allowed_roots]
-    return m
+def _make():
+    """A passes instance; the live config (`_live`) decides which roots it may touch."""
+    return AssetPasses(_logger())
 
 
 def _live(monkeypatch, *allowed_roots):
@@ -275,7 +271,7 @@ def test_scan_stale_both_ids_resolves_via_tvdb(db, tmp_path):
 
 
 def test_run_stale_pass_aborts_when_no_instances(db, tmp_path, monkeypatch):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)  # authorized, so the instances guard is what aborts
     res = m._run_stale_pass(
         db=db,
@@ -296,7 +292,7 @@ def test_a_stale_pass_that_cannot_run_says_it_skipped(
     db, tmp_path, monkeypatch, mode, allowed, seeded
 ):
     """The run's toast tells the user the check they asked for did not run."""
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, *([tmp_path] if allowed else []))
     stale = _seed_stale_pair(tmp_path / "assets")
     if seeded:
@@ -315,7 +311,7 @@ def test_a_stale_pass_that_cannot_run_says_it_skipped(
 
 
 def test_run_stale_pass_reports(db, tmp_path, monkeypatch):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", "Dune Prophecy (2024) {tvdb-367118}", tvdb=367118)
     root = tmp_path / "assets"
@@ -338,7 +334,7 @@ _CANON = "Dune Prophecy (2024) {tvdb-367118}"
 
 @pytest.mark.parametrize("mode", ["move", "remove"])
 def test_stale_pass_clears_flat_files_under_an_old_folder_name(db, tmp_path, monkeypatch, mode):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     root = tmp_path / "assets"
@@ -384,7 +380,7 @@ def test_scan_stale_reads_the_folder_name_before_the_placement_suffix(tmp_path):
 
 
 def test_stale_pass_keeps_each_instances_folder_for_one_id(db, tmp_path, monkeypatch):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     _seed(db, "sonarr-4k", _OLD, tvdb=367118)
@@ -449,7 +445,7 @@ def _bytes(path):
 
 @pytest.mark.parametrize("is_dir", [False, True])
 def test_stale_pass_keeps_the_copy_a_canonical_link_points_at(db, tmp_path, monkeypatch, is_dir):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     root = tmp_path / "assets"
@@ -465,7 +461,7 @@ def test_stale_pass_keeps_a_case_only_rename_on_a_case_insensitive_mount(db, tmp
     (tmp_path / "probe").touch()
     if not (tmp_path / "PROBE").exists():
         pytest.skip("needs a case-insensitive filesystem")
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON.replace("Prophecy", "PROPHECY"), tvdb=367118)
     root = tmp_path / "assets"
@@ -478,7 +474,7 @@ def test_stale_pass_keeps_a_case_only_rename_on_a_case_insensitive_mount(db, tmp
 
 @pytest.mark.parametrize("is_dir", [False, True])
 def test_stale_move_keeps_an_earlier_restore_copy_of_the_same_name(db, tmp_path, monkeypatch, is_dir):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     root = tmp_path / "assets"
@@ -497,7 +493,7 @@ def test_stale_pass_finds_a_current_folder_listed_under_another_case(db, tmp_pat
     (tmp_path / "probe").touch()
     if not (tmp_path / "PROBE").exists():
         pytest.skip("needs a case-insensitive filesystem")
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     root = tmp_path / "assets"
@@ -510,7 +506,7 @@ def test_stale_pass_finds_a_current_folder_listed_under_another_case(db, tmp_pat
 
 
 def test_stale_pass_keeps_a_folder_a_canonical_link_points_into(db, tmp_path, monkeypatch):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     root = tmp_path / "assets"
@@ -522,7 +518,7 @@ def test_stale_pass_keeps_a_folder_a_canonical_link_points_into(db, tmp_path, mo
 
 
 def test_stale_pass_keeps_stale_files_that_current_names_link_to(db, tmp_path, monkeypatch):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     _seed(db, "sonarr", _CANON, tvdb=367118)
     root = tmp_path / "assets"
@@ -579,7 +575,7 @@ def test_run_stale_pass_skips_asset_dir_outside_allowed_roots(
     outside = tmp_path / "outside"
     confined_stale = _seed_stale_pair(allowed)
     outside_stale = _seed_stale_pair(outside)
-    m = _make(allowed)
+    m = _make()
     cfg = _live(monkeypatch, allowed)
     assert resolve_confined(str(outside), cfg) is None  # control
     _seed(db, "sonarr", "Dune Prophecy (2024) {tvdb-367118}", tvdb=367118)
@@ -599,8 +595,7 @@ def test_run_stale_pass_skips_asset_dir_outside_allowed_roots(
 
 def test_run_stale_pass_fails_closed_when_config_unavailable(db, tmp_path, monkeypatch):
     """Without a loadable config nothing can be authorized, so nothing is removed."""
-    m = object.__new__(PosterCleanarr)  # shim entry point's shape: no full_config
-    m.logger = _logger()
+    m = _make()
 
     def _boom():
         raise ConfigError("corrupt config")
@@ -625,13 +620,11 @@ def test_run_stale_pass_fails_closed_when_config_unavailable(db, tmp_path, monke
     assert errors  # and the refusal is logged, not silent
 
 
-def test_stale_pass_ignores_the_construction_time_config_snapshot(
+def test_stale_pass_touches_nothing_under_a_root_the_live_config_lacks(
     db, tmp_path, monkeypatch
 ):
-    """A root removed from config after the module was built must stop
-    authorizing: the worker reads the live config, never self.full_config."""
-    m = _make(tmp_path)  # the construction-time snapshot still carries the root
-    _live(monkeypatch)  # ...but the live config no longer allows anything
+    m = _make()
+    _live(monkeypatch)  # the live config allows no root
     stale = _seed_stale_pair(tmp_path / "assets")
     _seed(db, "sonarr", "Dune Prophecy (2024) {tvdb-367118}", tvdb=367118)
     logger, errors = _collecting_logger()
@@ -686,7 +679,7 @@ def test_execute_stale_remove_refuses_a_swapped_parent(tmp_path, monkeypatch):
     outside = tmp_path / "outside"
     allowed.mkdir()
     victim = _victim_folder(outside)
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     entry = _swap_parent_for_link(allowed, outside)
     logger, errors = _collecting_logger()
@@ -704,7 +697,7 @@ def test_execute_stale_move_refuses_a_swapped_parent(tmp_path, monkeypatch):
     outside = tmp_path / "outside"
     allowed.mkdir()
     victim = _victim_folder(outside)
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     entry = _swap_parent_for_link(allowed, outside)
     logger, errors = _collecting_logger()
@@ -730,7 +723,7 @@ def test_execute_stale_remove_rmtrees_through_a_parent_descriptor(
     stale.mkdir()
     (stale / "poster.jpg").write_bytes(b"x")
     (shows / "Dune Prophecy (2024) {tvdb-1}").mkdir()  # canonical present
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     real_open = os.open
@@ -784,7 +777,7 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
             return False
 
     monkeypatch.setattr(
-        "backend.modules.poster_cleanarr.ChubDB", lambda *a, **k: _FakeDB()
+        "backend.modules.asset_passes.ChubDB", lambda *a, **k: _FakeDB()
     )
 
     def _sched_logger():
@@ -821,14 +814,14 @@ def test_run_invokes_orphan_and_stale_passes(monkeypatch, tmp_path, noop_media_r
     )
     calls = []
     monkeypatch.setattr(
-        m,
+        AssetPasses,
         "_run_orphan_pass",
-        lambda **k: calls.append("orphan") or {"count": 0, "total_size": 0},
+        lambda self, **k: calls.append("orphan") or {"count": 0, "total_size": 0},
     )
     monkeypatch.setattr(
-        m,
+        AssetPasses,
         "_run_stale_pass",
-        lambda **k: calls.append("stale") or {"count": 0, "total_size": 0},
+        lambda self, **k: calls.append("stale") or {"count": 0, "total_size": 0},
     )
     m.run()
     assert "orphan" in calls
@@ -843,7 +836,7 @@ def test_stale_remove_passes_the_descriptor_to_rmtree(tmp_path, monkeypatch):
     stale.mkdir(parents=True)
     (stale / "poster.jpg").write_bytes(b"x")
     (shows / "Dune Prophecy (2024) {tvdb-1}").mkdir()
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     seen = {}
@@ -899,7 +892,7 @@ def test_execute_stale_move_renames_through_both_parent_descriptors(
     stale = allowed / "Dune - Prophecy (2024) {tvdb-1}"
     stale.mkdir()
     (stale / "poster.jpg").write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     calls = []
@@ -935,7 +928,7 @@ def test_execute_stale_mode_stops_when_config_stops_authorizing(
         old.mkdir()
         (old / "poster.jpg").write_bytes(b"x")
         entries.append(_stale_entry(old, allowed, f"Show {tag} (2024) {{tvdb-1}}"))
-    m = _make(allowed)
+    m = _make()
     calls = tightening_config(allowed, authorized_calls=1)
     logger, errors = _collecting_logger()
 

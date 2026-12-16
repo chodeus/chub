@@ -13,12 +13,10 @@ import pytest
 from backend.modules import asset_passes as ap
 from backend.modules.asset_passes import (
     ORPHAN_RESTORE_DIR_NAME,
+    AssetPasses,
+    delete_orphan_asset,
     get_cached_kometa_assets,
     invalidate_kometa_assets_cache,
-)
-from backend.modules.poster_cleanarr import (
-    PosterCleanarr,
-    delete_orphan_asset,
     scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
@@ -42,13 +40,9 @@ def _logger():
     )
 
 
-def _make(*allowed_roots):
-    """Bare instance; `allowed_roots` seed the construction-time snapshot only."""
-    m = object.__new__(PosterCleanarr)
-    m.logger = _logger()
-    m.full_config = ChubConfig()
-    m.full_config.poster_renamerr.source_dirs = [str(r) for r in allowed_roots]
-    return m
+def _make():
+    """A passes instance; the live config (`_live`) decides which roots it may touch."""
+    return AssetPasses(_logger())
 
 
 def _live(monkeypatch, *allowed_roots):
@@ -93,7 +87,7 @@ def test_orphan_pass_aborts_when_title_set_empty(db, tmp_path, monkeypatch):
     """If media_cache is empty for the configured instances, the comparison
     set is empty and the pass must abort WITHOUT deleting anything — the last
     line of defense against wiping every asset."""
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)  # authorized, so the title-set guard is what aborts
     orphan = tmp_path / "Some Movie (2020).png"
     orphan.write_bytes(b"x")
@@ -112,7 +106,7 @@ def test_orphan_pass_skips_asset_dir_outside_allowed_roots(db, tmp_path, monkeyp
     outside = tmp_path / "outside"
     allowed.mkdir()
     outside.mkdir()
-    m = _make(allowed)
+    m = _make()
     cfg = _live(monkeypatch, allowed)
     assert resolve_confined(str(outside), cfg) is None  # control
     _seed_media(db, "k1", "radarr1", normalize_titles("Keeper (2020)"))
@@ -137,8 +131,7 @@ def test_orphan_pass_skips_asset_dir_outside_allowed_roots(db, tmp_path, monkeyp
 
 def test_orphan_pass_works_via_the_shim_shape_with_a_live_config(db, tmp_path, monkeypatch):
     """poster_renamerr's post-rename cleanup builds a bare instance — it must still clean."""
-    m = object.__new__(PosterCleanarr)  # shim entry point's shape: no full_config
-    m.logger = _logger()
+    m = _make()
 
     live = ChubConfig()
     live.poster_renamerr.destination_dir = str(tmp_path)
@@ -156,8 +149,7 @@ def test_orphan_pass_works_via_the_shim_shape_with_a_live_config(db, tmp_path, m
 
 def test_orphan_pass_fails_closed_when_config_unavailable(db, tmp_path, monkeypatch):
     """No config means no authorization, so the pass must delete nothing."""
-    m = object.__new__(PosterCleanarr)  # shim entry point's shape: no full_config
-    m.logger = _logger()
+    m = _make()
 
     def _boom():
         raise ConfigError("corrupt config")
@@ -253,13 +245,11 @@ def test_execute_orphan_mode_move_relocates(tmp_path, monkeypatch):
 # ── Live-config authorization + per-target re-confinement ────────────────────
 
 
-def test_orphan_pass_ignores_the_construction_time_config_snapshot(
+def test_orphan_pass_touches_nothing_under_a_root_the_live_config_lacks(
     db, tmp_path, monkeypatch
 ):
-    """A root removed from config after the module was built must stop
-    authorizing: the worker reads the live config, never self.full_config."""
-    m = _make(tmp_path)  # the construction-time snapshot still carries the root
-    _live(monkeypatch)  # ...but the live config no longer allows anything
+    m = _make()
+    _live(monkeypatch)  # the live config allows no root
     _seed_media(db, "k1", "radarr1", normalize_titles("Keeper (2020)"))
     orphan = tmp_path / "Gone Movie (2019).png"
     orphan.write_bytes(b"x")
@@ -299,7 +289,7 @@ def test_execute_orphan_mode_remove_refuses_a_swapped_parent(tmp_path, monkeypat
     outside.mkdir()
     victim = outside / "poster.png"
     victim.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     item = _swap_parent_for_link(allowed, outside)
     logger, errors = _collecting_logger()
@@ -319,7 +309,7 @@ def test_execute_orphan_mode_move_refuses_a_swapped_parent(tmp_path, monkeypatch
     outside.mkdir()
     victim = outside / "poster.png"
     victim.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     item = _swap_parent_for_link(allowed, outside)
     logger, errors = _collecting_logger()
@@ -343,7 +333,7 @@ def test_execute_orphan_mode_move_refuses_a_symlinked_restore_dir(
     f = allowed / "orphan.png"
     f.write_bytes(b"x")
     item = {"path": str(f), "size": 1, "parsed": "orphan", "asset_dir": str(allowed)}
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     logger, errors = _collecting_logger()
 
@@ -366,7 +356,7 @@ def test_clean_empty_dirs_refuses_a_dir_outside_the_roots(tmp_path, monkeypatch)
     cfg = _live(monkeypatch, allowed)
     swapped = allowed / "assets"
     swapped.symlink_to(outside, target_is_directory=True)
-    m = _make(allowed)
+    m = _make()
     m.logger, errors = _collecting_logger()
 
     pruned = m._fs.clean_empty_dirs(str(swapped), cfg, m.logger)
@@ -439,7 +429,7 @@ def test_execute_orphan_mode_remove_unlinks_through_a_parent_descriptor(
     allowed.mkdir()
     f = allowed / "orphan.png"
     f.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     calls = []
@@ -474,7 +464,7 @@ def test_execute_orphan_mode_remove_refuses_a_parent_swapped_after_the_check(
     show.mkdir()
     f = show / "poster.png"
     f.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     real_open = os.open
@@ -516,7 +506,7 @@ def test_execute_orphan_mode_remove_refuses_an_intermediate_component_swapped_af
     victim = outside / "Show" / "poster.png"
     victim.parent.mkdir(parents=True)
     victim.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     real_open = os.open
@@ -552,7 +542,7 @@ def test_execute_orphan_mode_remove_deletes_the_link_not_its_target(
     target.write_bytes(b"x")
     link = allowed / "orphan.png"
     link.symlink_to(target)
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     res = m._execute_orphan_mode([_orphan_item(link, allowed)], "remove", _logger())
@@ -574,7 +564,7 @@ def test_execute_orphan_mode_remove_sweeps_dead_links_only_inside_the_roots(
     inside_link.symlink_to(allowed / "missing.png")
     outside_link = allowed / "gone-outside.png"
     outside_link.symlink_to(outside / "missing.png")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     logger, errors = _collecting_logger()
 
@@ -601,7 +591,7 @@ def test_execute_orphan_mode_aggregates_refusals_into_one_error(tmp_path, monkey
         link = allowed / f"gone-{i}.png"
         link.symlink_to(outside / f"missing-{i}.png")
         items.append(_orphan_item(link, allowed))
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     logger, errors = _collecting_logger()
     debugs = []
@@ -812,7 +802,7 @@ def test_execute_orphan_mode_move_renames_through_both_parent_descriptors(
     allowed.mkdir()
     f = allowed / "orphan.png"
     f.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     calls = []
@@ -841,7 +831,7 @@ def test_execute_orphan_mode_move_keeps_an_earlier_restore_copy(tmp_path, monkey
     (restore / "orphan.png").write_bytes(b"earlier")
     f = allowed / "orphan.png"
     f.write_bytes(b"later")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     res = m._execute_orphan_mode([_orphan_item(f, allowed)], "move", _logger())
     kept = {p.name: p.read_bytes() for p in restore.iterdir()}
@@ -876,7 +866,7 @@ def test_execute_orphan_mode_move_refuses_a_parent_swapped_after_the_check(
     show.mkdir()
     f = show / "poster.png"
     f.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
     logger, errors = _collecting_logger()
 
@@ -909,7 +899,7 @@ def test_execute_orphan_mode_move_falls_back_across_devices(tmp_path, monkeypatc
     allowed.mkdir()
     f = allowed / "orphan.png"
     f.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     _live(monkeypatch, allowed)
 
     def _cross_device(*a, **kw):
@@ -932,7 +922,7 @@ def test_clean_empty_dirs_rmdirs_through_a_parent_descriptor(tmp_path, monkeypat
     allowed = tmp_path / "allowed"
     (allowed / "Show" / "empty").mkdir(parents=True)
     cfg = _live(monkeypatch, allowed)
-    m = _make(allowed)
+    m = _make()
     m.logger, errors = _collecting_logger()
 
     calls = []
@@ -963,7 +953,7 @@ def test_clean_empty_dirs_refuses_a_parent_swapped_after_the_check(
     show = base / "Show"
     (show / "empty").mkdir(parents=True)
     cfg = _live(monkeypatch, allowed)
-    m = _make(allowed)
+    m = _make()
     m.logger, errors = _collecting_logger()
 
     real_confined = m._fs.confined_target
@@ -997,7 +987,7 @@ def test_execute_orphan_mode_stops_when_config_stops_authorizing(
     head.write_bytes(b"x")
     tail = allowed / "tail.png"
     tail.write_bytes(b"x")
-    m = _make(allowed)
+    m = _make()
     calls = tightening_config(allowed)
     logger, errors = _collecting_logger()
 
@@ -1207,7 +1197,7 @@ def test_delete_orphan_asset_drops_the_cached_scan(
 def test_orphan_removal_drops_the_cached_scan_but_a_report_keeps_it(
     tmp_path, monkeypatch, no_kometa_cache
 ):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     orphan = tmp_path / "Gone Movie (2019).png"
     orphan.write_bytes(b"x")
@@ -1222,7 +1212,7 @@ def test_orphan_removal_drops_the_cached_scan_but_a_report_keeps_it(
 
 
 def test_stale_removal_drops_the_cached_scan(tmp_path, monkeypatch, no_kometa_cache):
-    m = _make(tmp_path)
+    m = _make()
     _live(monkeypatch, tmp_path)
     root = tmp_path / "assets"
     (root / "Gone Show (2018) {tvdb-1}").mkdir(parents=True)
@@ -1272,19 +1262,19 @@ def test_a_scan_that_straddles_an_invalidation_leaves_the_cache_empty(
     """Its walk predates the delete, so caching it would resurrect the deleted file."""
     assets, _ = _asset_dir(db, tmp_path, monkeypatch)
     (assets / "Gone Movie (2019).jpg").write_bytes(b"x")
-    real_find = PosterCleanarr._find_orphans
+    real_find = AssetPasses._find_orphans
 
     def _find_then_a_delete_lands(self, *a, **k):
         found = real_find(self, *a, **k)
         invalidate_kometa_assets_cache()
         return found
 
-    monkeypatch.setattr(PosterCleanarr, "_find_orphans", _find_then_a_delete_lands)
+    monkeypatch.setattr(AssetPasses, "_find_orphans", _find_then_a_delete_lands)
     scanned = scan_kometa_assets(db, _logger(), force=True)
     assert len(scanned["orphans"]) == 1
     assert get_cached_kometa_assets() is None
 
-    monkeypatch.setattr(PosterCleanarr, "_find_orphans", real_find)
+    monkeypatch.setattr(AssetPasses, "_find_orphans", real_find)
     scan_kometa_assets(db, _logger(), force=True)
     assert get_cached_kometa_assets() is not None  # an undisturbed scan still caches
 
@@ -1350,7 +1340,7 @@ def test_orphan_move_refuses_a_restore_dir_swapped_into_another_root(
     (assets / ORPHAN_RESTORE_DIR_NAME).symlink_to(media, target_is_directory=True)
     orphan = assets / "Gone Movie (2019).png"
     orphan.write_bytes(b"x")
-    m = _make(assets, media)
+    m = _make()
     _live(monkeypatch, assets, media)
 
     res = m._execute_orphan_mode([_orphan_item(orphan, assets)], "move", _logger())
@@ -1395,7 +1385,7 @@ def test_an_unavailable_check_keeps_the_cached_scan(
 ):
     """No trusted re-check ran, so nothing fresher replaces what the cache holds."""
     assets, cfg = _asset_dir(db, tmp_path, monkeypatch)
-    monkeypatch.setattr(PosterCleanarr, "_find_orphans", lambda *a, **k: None)
+    monkeypatch.setattr(AssetPasses, "_find_orphans", lambda *a, **k: None)
     _warm_kometa_cache()
 
     outcome, _ = delete_orphan_asset(db, str(assets / "x.jpg"), cfg, _logger())

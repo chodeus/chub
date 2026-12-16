@@ -1280,7 +1280,7 @@ def _process_kometa_assets_scan_job(
     cache read by GET /plex-metadata/kometa-assets-scan.
     """
     log = logger.get_adapter("KOMETA_ASSETS_SCAN")
-    from backend.modules.poster_cleanarr import scan_kometa_assets
+    from backend.modules.asset_passes import scan_kometa_assets
 
     log.info(f"[JOB:{job_id}] Scanning Kometa assets")
     with ChubDB(logger=logger) as scan_db:

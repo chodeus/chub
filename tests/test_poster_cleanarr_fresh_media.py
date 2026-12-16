@@ -8,15 +8,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.asset_passes import invalidate_kometa_assets_cache
+from backend.modules.asset_passes import (
+    AssetPasses,
+    delete_orphan_asset,
+    invalidate_kometa_assets_cache,
+    run_orphan_assets_pass,
+    scan_kometa_assets,
+)
 from backend.modules.poster_cleanarr import (
     AssetsLeft,
     FilesAndAssetsLeft,
     PlexUnreadableAssetsLeft,
     PosterCleanarr,
-    delete_orphan_asset,
-    run_orphan_assets_pass,
-    scan_kometa_assets,
 )
 from backend.util.config import ChubConfig, ConfigError, InstanceDetail
 from backend.util.connector import Connector, SyncResult
@@ -122,7 +125,7 @@ def env(monkeypatch, tmp_path):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr("backend.modules.poster_cleanarr.ChubDB", _SameDB)
+    monkeypatch.setattr("backend.modules.asset_passes.ChubDB", _SameDB)
     with ChubDB(_logger(), db_path=str(tmp_path / "chub.db"), quiet=True) as db:
         _seed(db, "k1", "Keeper (2020)")
         state.db = db
@@ -335,14 +338,14 @@ def test_a_cancel_stops_the_passes_not_yet_started(
     if cancel_after == "refresh":
         env.sync = lambda db: m._cancel_event.set()
     else:
-        orphan_pass = m._run_orphan_pass
+        orphan_pass = AssetPasses._run_orphan_pass
 
-        def then_cancel(**kwargs):
-            stats = orphan_pass(**kwargs)
+        def then_cancel(self, **kwargs):
+            stats = orphan_pass(self, **kwargs)
             m._cancel_event.set()
             return stats
 
-        monkeypatch.setattr(m, "_run_orphan_pass", then_cancel)
+        monkeypatch.setattr(AssetPasses, "_run_orphan_pass", then_cancel)
 
     _, stale_stats = m._run_asset_passes()
 

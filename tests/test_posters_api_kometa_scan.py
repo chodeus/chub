@@ -193,7 +193,7 @@ def test_orphan_delete_route_maps_each_outcome(tmp_path, monkeypatch):
         )
         for outcome, rows, status in cases:
             monkeypatch.setattr(
-                "backend.modules.poster_cleanarr.delete_orphan_asset",
+                "backend.modules.asset_passes.delete_orphan_asset",
                 lambda _db, path, _cfg, _log, o=outcome, r=rows: seen.append(path) or (o, r),
             )
             res = client.request("DELETE", ORPHAN_URL, json={"path": "/assets/x.jpg"})
@@ -208,7 +208,7 @@ def test_orphan_delete_route_rejects_a_missing_path_before_scanning(
 ):
     called = []
     monkeypatch.setattr(
-        "backend.modules.poster_cleanarr.delete_orphan_asset",
+        "backend.modules.asset_passes.delete_orphan_asset",
         lambda *a: called.append(a) or ("deleted", []),
     )
     with ChubDB(_logger(), db_path=str(tmp_path / "chub.db")) as db:
@@ -338,7 +338,7 @@ def test_orphan_delete_route_fails_closed_without_config(tmp_path, monkeypatch):
     """An unreadable config is a 503 and no delete, as /gdrive/delete-local."""
     called = []
     monkeypatch.setattr(
-        "backend.modules.poster_cleanarr.delete_orphan_asset",
+        "backend.modules.asset_passes.delete_orphan_asset",
         lambda *a: called.append(a) or "deleted",
     )
 
