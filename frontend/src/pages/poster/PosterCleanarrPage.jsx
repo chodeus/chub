@@ -3,61 +3,27 @@ import { Link } from 'react-router';
 import { useApiData } from '../../hooks/useApiData.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
-import { TERMINAL_STATUSES, pollJobUntilDone } from '../../utils/jobPoll.js';
+import { pollJobUntilDone } from '../../utils/jobPoll.js';
 import { Modal } from '../../components/modals/Modal';
 import { Button, LoadingButton } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
-import { cleanupSummary, readCleanupResult } from './cleanarrSummary.js';
 import { formatBytes } from '../../utils/tools.js';
 import { titleYearKey, parseFolderTitleYear, buildBundleTree } from './bundleTree.js';
-import {
-    ORPHAN_DELETE_ERRORS,
-    VARIANT_DELETE_ERRORS,
-    deleteVariants,
-    variantDeleteSummary,
-    readKometaAssets,
-} from './cleanarrRequests.js';
+import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
 import VariantTile from './VariantTile.jsx';
 import BundleTreeRow from './BundleTreeRow.jsx';
 import { LiveLogModal, VariantPreviewModal } from './CleanarrModals.jsx';
 import { StaleDuplicatesList, OrphanedAssetsList } from './KometaAssetLists.jsx';
+import { useKometaAssetLists } from './useKometaAssetLists.js';
+import { useCleanupJobs } from './useCleanupJobs.js';
+import { useBundleTreeState } from './useBundleTreeState.js';
 
 const PAGE_SIZE = 500; // master-detail needs the full bundle list client-side
-
-// localStorage key for persisting scan/filter/tree state across navigations.
-// v3: tree identity is bundle_path now — a persisted v2 `selected` has no
-// bundlePath and strands the mobile layout with no way back to the list.
-const STATE_KEY = 'chub_cleanarr_state_v3';
-const loadPersistedState = () => {
-    try {
-        const raw = localStorage.getItem(STATE_KEY);
-        return raw ? JSON.parse(raw) : {};
-    } catch {
-        return {};
-    }
-};
-
-// Matches Tailwind's `md` breakpoint (already used by the thumbnail grid below).
-// Below this we collapse the master-detail layout into a single column and
-// toggle between list/detail views based on selection.
-const MOBILE_QUERY = '(max-width: 767px)';
-const useIsMobile = () => {
-    const [isMobile, setIsMobile] = useState(() =>
-        typeof window !== 'undefined' ? window.matchMedia(MOBILE_QUERY).matches : false
-    );
-    useEffect(() => {
-        if (typeof window === 'undefined') return undefined;
-        const mq = window.matchMedia(MOBILE_QUERY);
-        const handler = e => setIsMobile(e.matches);
-        mq.addEventListener('change', handler);
-        return () => mq.removeEventListener('change', handler);
-    }, []);
-    return isMobile;
-};
 
 // ---------------------------------------------------------------------------
 // Main page
@@ -65,7 +31,6 @@ const useIsMobile = () => {
 const PosterCleanarrPage = () => {
     const toast = useToast();
     useStreamToken(); // re-render thumbnails once the stream token is ready
-    const persisted = useMemo(() => loadPersistedState(), []);
     const isMobile = useIsMobile();
 
     // Action-bar state (global bulk cleanup flow — Report/Move/Remove).
@@ -77,61 +42,12 @@ const PosterCleanarrPage = () => {
     // sparing user-uploaded customs. Only applies when bloat is running.
     const [cleanOverlaysOnly, setCleanOverlaysOnly] = useState(false);
 
-    // Stale-duplicate + orphan data from the Kometa assets scan. We keep the
-    // raw stale list (not a pre-built rating_key map) because the cached Plex
-    // rating_key drifts from the live bundle scan — matching is done below
-    // against the actual bundle set by rating_key, then Plex title+year.
-    const [staleItems, setStaleItems] = useState([]);
-    const [orphans, setOrphans] = useState([]);
-
-    // Cancelled on unmount: no job watch or Kometa read may start after it. Declared
-    // above the load effect so a StrictMode remount re-arms it before loading.
-    const pageAliveRef = useRef(null);
-    useEffect(() => {
-        const token = { cancelled: false };
-        pageAliveRef.current = token;
-        return () => {
-            token.cancelled = true;
-        };
-    }, []);
-
-    // A newer load cancels an older one, so a slow read never lands last. setState
-    // only inside .then keeps it callable from an effect (see useModuleExecution).
-    const kometaLoadRef = useRef(null);
-    const loadKometaAssets = useCallback(
-        (force = false) => {
-            // A late caller, such as a delete answering after unmount, must not start a scan.
-            if (pageAliveRef.current?.cancelled) return Promise.resolve();
-            if (kometaLoadRef.current) kometaLoadRef.current.cancelled = true;
-            const token = { cancelled: false };
-            kometaLoadRef.current = token;
-            return readKometaAssets(force, token).then(
-                data => {
-                    token.settled = true;
-                    if (token.cancelled || !data) return;
-                    setStaleItems(data.stale || []);
-                    if (data.unlisted?.length) toast.warning(data.unlisted.join(' '));
-                    // null: the orphans could not be checked, so the old list stays
-                    if (data.orphans === null) toast.error(data.orphan_error);
-                    else setOrphans(data.orphans || []);
-                },
-                () => {
-                    token.settled = true;
-                    // Keep the old lists: emptied ones would read as "all cleaned up".
-                    if (!token.cancelled)
-                        toast.error('Could not refresh the stale and orphan lists');
-                }
-            );
-        },
-        [toast]
+    const { staleItems, orphans, pageAliveRef, loadKometaAssets, orphanDeleteBusy, deleteOrphan } =
+        useKometaAssetLists();
+    const { liveJobId, setLiveJobId, isEnqueuing, startCleanupJob } = useCleanupJobs(
+        pageAliveRef,
+        loadKometaAssets
     );
-
-    useEffect(() => {
-        loadKometaAssets();
-        return () => {
-            if (kometaLoadRef.current) kometaLoadRef.current.cancelled = true;
-        };
-    }, [loadKometaAssets]);
 
     // Scan state. Session-only — scanning is an explicit user action, so we
     // intentionally don't persist this. Navigating away and back resets the
@@ -140,25 +56,22 @@ const PosterCleanarrPage = () => {
     const [hasScanned, setHasScanned] = useState(false);
     const hasScannedRef = useLatestRef(hasScanned);
 
-    // Tab + search on the left pane.
-    const [tab, setTab] = useState(persisted.tab || 'all');
-    const [search, setSearch] = useState('');
-
-    // Tree expansion (persisted so the user's open branches survive a reload).
-    const [expandedShows, setExpandedShows] = useState(
-        () => new Set(persisted.expandedShows || [])
-    );
-    const [expandedSeasons, setExpandedSeasons] = useState(
-        () => new Set(persisted.expandedSeasons || [])
-    );
-
-    // Selected node in the left tree. bundle_path, NOT rating_key — unanchored
-    // bundles are all rating_key null and would collapse onto one identity.
-    //   { kind: 'show' | 'season' | 'episode', bundlePath, season?, episode? }
-    const [selected, setSelected] = useState(persisted.selected || null);
-
-    // Per-variant bulk selection (checkbox on bloat tiles).
-    const [selectedPaths, setSelectedPaths] = useState(() => new Set());
+    const {
+        tab,
+        setTab,
+        search,
+        setSearch,
+        expandedShows,
+        expandedSeasons,
+        selected,
+        selectedPaths,
+        setSelectedPaths,
+        toggleShow,
+        toggleSeason,
+        selectNode,
+        toggleSelect,
+        clearSelection,
+    } = useBundleTreeState();
 
     // Modals.
     const [previewTarget, setPreviewTarget] = useState(null);
@@ -166,8 +79,6 @@ const PosterCleanarrPage = () => {
     const [confirmRemove, setConfirmRemove] = useState(false);
     // { path } for one orphan, { all: true } for the whole orphan pass.
     const [confirmOrphanDelete, setConfirmOrphanDelete] = useState(null);
-    const [liveJobId, setLiveJobId] = useState(null);
-    const [isEnqueuing, setIsEnqueuing] = useState(false);
     // True while a background scan job is enqueued + polling (drives the
     // "Scanning…" spinner now that the walk no longer blocks the request).
     const [scanning, setScanning] = useState(false);
@@ -178,38 +89,6 @@ const PosterCleanarrPage = () => {
     // unhides them once its fresh scan lands — a real scan is the source of truth.
     const [deletedPaths, setDeletedPaths] = useState(() => new Set());
     const deletedRef = useLatestRef(deletedPaths);
-
-    // Watched here, not by the log modal: hiding it stops its polling. `onEnd(status)`
-    // runs on any end; `assetsTouched` false skips the Kometa list reload.
-    const watchedJobsRef = useRef(new Set());
-    const watchCleanupJob = useCallback(
-        (jobId, label, onEnd, assetsTouched = true) => {
-            // A deduped click joins a job already watched here: one watcher, one toast.
-            if (watchedJobsRef.current.has(jobId)) return;
-            watchedJobsRef.current.add(jobId);
-            pollJobUntilDone(jobId, pageAliveRef.current).then(status => {
-                watchedJobsRef.current.delete(jobId);
-                // No end state (polling stopped or gave up): the run may still be going
-                if (!TERMINAL_STATUSES.includes(status)) return;
-                // Any terminal status: a run that failed part-way may still
-                // have moved or removed stale and orphaned assets.
-                if (assetsTouched) loadKometaAssets(true);
-                onEnd?.(status);
-                if (status === 'success')
-                    readCleanupResult(jobId).then(result =>
-                        toast.success(
-                            (result && cleanupSummary(result)) ||
-                                `${label} finished (job #${jobId})`
-                        )
-                    );
-                if (status === 'error')
-                    toast.error(`${label} failed (job #${jobId}): see the Jobs page`);
-                else if (status === 'cancelled')
-                    toast.warning(`${label} was cancelled (job #${jobId})`);
-            });
-        },
-        [loadKometaAssets, toast]
-    );
 
     // ---- Scan data ----
     const byMedia = useApiData({
@@ -331,24 +210,6 @@ const PosterCleanarrPage = () => {
         return { staleByBundle: counts, unmatchedStale: unmatched };
     }, [staleItems, bundles]);
 
-    // Persist view/tree state (tab, expansion, selection). `hasScanned` is
-    // deliberately excluded — scans must be explicit (see state decl).
-    useEffect(() => {
-        try {
-            localStorage.setItem(
-                STATE_KEY,
-                JSON.stringify({
-                    tab,
-                    expandedShows: [...expandedShows],
-                    expandedSeasons: [...expandedSeasons],
-                    selected,
-                })
-            );
-        } catch {
-            // ignore quota / private mode failures
-        }
-    }, [tab, expandedShows, expandedSeasons, selected]);
-
     // A scan now enqueues a background `plex_metadata_scan` job (the ~140k-file
     // walk runs off the server's event loop), polls it to completion, then
     // reads the freshly-warmed cache via byMedia.refresh(). `scanning` drives
@@ -437,41 +298,6 @@ const PosterCleanarrPage = () => {
         return null;
     }, [selected, bundles, bundleTrees]);
 
-    // ---- Tree expansion / selection handlers ----
-    const toggleShow = useCallback(rk => {
-        setExpandedShows(prev => {
-            const next = new Set(prev);
-            if (next.has(rk)) next.delete(rk);
-            else next.add(rk);
-            return next;
-        });
-    }, []);
-
-    const toggleSeason = useCallback((rk, n) => {
-        const key = `${rk}:${n}`;
-        setExpandedSeasons(prev => {
-            const next = new Set(prev);
-            if (next.has(key)) next.delete(key);
-            else next.add(key);
-            return next;
-        });
-    }, []);
-
-    const selectNode = useCallback(node => {
-        setSelected(node);
-        setSelectedPaths(new Set());
-    }, []);
-
-    // ---- Variant actions ----
-    const toggleSelect = useCallback(variant => {
-        setSelectedPaths(prev => {
-            const next = new Set(prev);
-            if (next.has(variant.path)) next.delete(variant.path);
-            else next.add(variant.path);
-            return next;
-        });
-    }, []);
-
     const selectAllBloat = () => {
         if (!detail) return;
         const next = new Set(selectedPaths);
@@ -480,44 +306,6 @@ const PosterCleanarrPage = () => {
         }
         setSelectedPaths(next);
     };
-
-    const clearSelection = () => setSelectedPaths(new Set());
-
-    // Enqueue a cleanup job, tail it in the live log modal and watch it; true once started.
-    const startCleanupJob = useCallback(
-        async (body, label, onEnd) => {
-            setIsEnqueuing(true);
-            try {
-                const res = await postersAPI.runPlexMetadataCleanup(body);
-                const jobId = res?.data?.job_id;
-                if (!jobId) {
-                    toast.error('Failed to start cleanup');
-                    return false;
-                }
-                setLiveJobId(jobId);
-                if (res.data.deduped) {
-                    // Collapsed onto a run in flight: show that run; this request never applies.
-                    toast.warning(
-                        `Poster Cleanarr is already running (job #${jobId}) — try again once it finishes`
-                    );
-                    watchCleanupJob(jobId, 'Poster Cleanarr', null);
-                    return false;
-                }
-                toast.success(`${label} started (job #${jobId})`);
-                const assetsTouched = Boolean(
-                    body.stale_duplicates_enabled || body.orphan_assets_enabled
-                );
-                watchCleanupJob(jobId, label, onEnd, assetsTouched);
-                return true;
-            } catch (err) {
-                toast.error(err?.message || 'Failed to start cleanup');
-                return false;
-            } finally {
-                setIsEnqueuing(false);
-            }
-        },
-        [toast, watchCleanupJob]
-    );
 
     // Restore and Clear: the restore directory alone, no passes.
     const runRestoreDir = useCallback(async () => {
@@ -562,6 +350,7 @@ const PosterCleanarrPage = () => {
         cleanOrphan,
         cleanOverlaysOnly,
         selectedPaths,
+        setSelectedPaths,
         hasScannedRef,
         refreshScan,
         startCleanupJob,
@@ -582,34 +371,6 @@ const PosterCleanarrPage = () => {
             'Orphan cleanup',
             null
         );
-
-    // One row delete at a time: each answer is the list after ITS delete, so two in
-    // flight could land out of order and bring back a row the other one removed.
-    const [orphanDeleteBusy, setOrphanDeleteBusy] = useState(false);
-
-    const deleteOrphan = async path => {
-        setOrphanDeleteBusy(true);
-        let left;
-        let answered = true;
-        try {
-            const res = await postersAPI.deleteKometaOrphan(path);
-            left = res?.data?.orphans;
-            toast.success('Orphan deleted');
-        } catch (err) {
-            // No body means no answer: a timeout or a network failure.
-            answered = Boolean(err?.data);
-            left = err?.data?.data?.orphans;
-            toast.error(ORPHAN_DELETE_ERRORS[err?.status] || 'Failed to delete orphan');
-        } finally {
-            setOrphanDeleteBusy(false);
-        }
-        // An answer without a list (503) could not check anything: keep this one.
-        if (Array.isArray(left)) setOrphans(left);
-        // Rescan when no answer came back (a timeout can follow a delete that did
-        // happen), or when a read still running started before this delete.
-        const readPending = kometaLoadRef.current && !kometaLoadRef.current.settled;
-        if (!answered || readPending) loadKometaAssets(true);
-    };
 
     const plexBusyEmpty = (scanning || loading) && bundles.length === 0;
     // The server holds no scan (a scan that could not read Plex caches none).
