@@ -5,7 +5,7 @@ import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
-import { attributeStale, detailFor } from './bundleTree.js';
+import { attributeStale, detailFor, variantSource } from './bundleTree.js';
 import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
 import BundleTreePane from './BundleTreePane.jsx';
 import BundleDetailPane from './BundleDetailPane.jsx';
@@ -249,7 +249,7 @@ const PosterCleanarrPage = () => {
         // After swapping active, every formerly-active OR formerly-bloat
         // non-plex variant (except the kept one) becomes deletable.
         const toDelete = detail.variants
-            .filter(v => v.path !== keepPath && (v.cls?.source || 'uploads') !== 'plex')
+            .filter(v => v.path !== keepPath && variantSource(v) !== 'plex')
             .map(v => v.path);
         const result = await deleteVariants(toDelete);
         const ok = result.deleted.size;

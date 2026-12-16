@@ -1,4 +1,5 @@
 import React from 'react';
+import { isBloat } from './bundleTree.js';
 import { bloatPill, stalePill, typeBadge } from './cleanarrStyles.js';
 
 const Chevron = ({ open, visible, onClick }) => {
@@ -55,7 +56,7 @@ const BundleTreeRow = ({
                 s.posters.concat([...s.episodes.values()].flatMap(e => e.thumbs))
             )
         )
-        .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length;
+        .filter(isBloat).length;
 
     const showSelected = selected?.kind === 'show' && selected.bundlePath === bundle.bundle_path;
 
@@ -108,9 +109,7 @@ const BundleTreeRow = ({
                                 selected.season === season.n;
                             const seasonBloat = season.posters
                                 .concat([...season.episodes.values()].flatMap(e => e.thumbs))
-                                .filter(
-                                    v => !v.active && (v.cls?.source || 'uploads') !== 'plex'
-                                ).length;
+                                .filter(isBloat).length;
                             return (
                                 <React.Fragment key={season.n}>
                                     <div
@@ -164,11 +163,8 @@ const BundleTreeRow = ({
                                                     selected.bundlePath === bundle.bundle_path &&
                                                     selected.season === season.n &&
                                                     selected.episode === episode.n;
-                                                const epBloat = episode.thumbs.filter(
-                                                    v =>
-                                                        !v.active &&
-                                                        (v.cls?.source || 'uploads') !== 'plex'
-                                                ).length;
+                                                const epBloat =
+                                                    episode.thumbs.filter(isBloat).length;
                                                 return (
                                                     <div
                                                         key={episode.n}

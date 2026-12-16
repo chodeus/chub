@@ -1,6 +1,20 @@
-// Title+year keys: the cached rating_key drifts when Plex re-matches an item.
-const normTitle = t => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-export const titleYearKey = (title, year) => `${normTitle(title)}|${year ?? ''}`;
+// Title+year keys (rating_key drifts on a re-match). Only Latin letters' accents and variation
+// selectors go: kana voicing marks and Indic vowel signs tell titles apart.
+const normTitle = t =>
+    (t || '')
+        .normalize('NFKD')
+        .replace(/\p{Variation_Selector}/gu, '')
+        .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+// null when no letter or digit is left: such keys would all collide.
+export const titleYearKey = (title, year) => {
+    const norm = normTitle(title);
+    return /[\p{L}\p{N}]/u.test(norm) ? `${norm}|${year ?? ''}` : null;
+};
+// A tree variant carries its source in cls; a raw one is classified the same way.
+export const variantSource = v => (v.cls || classifyVariant(v)).source;
+export const isBloat = v => !v.active && variantSource(v) !== 'plex';
 // Parse "Show Name (2019) {tvdb-123} Remastered" → { title: 'Show Name', year: 2019 }.
 export const parseFolderTitleYear = name => {
     const noId = (name || '')
@@ -95,11 +109,12 @@ export const attributeStale = (staleItems, bundles) => {
         // Unanchored bundles share rating_key null and title "" — indexing
         // them would attribute stale folders to an arbitrary one of them.
         if (b.rating_key != null) byRk.set(String(b.rating_key), b);
-        if (b.title) byTY.set(titleYearKey(b.title, b.year), b);
+        const key = titleYearKey(b.title, b.year);
+        if (key) byTY.set(key, b);
     }
     for (const s of staleItems) {
         let b = s.rating_key != null ? byRk.get(String(s.rating_key)) : null;
-        if (!b && s.plex_title) b = byTY.get(titleYearKey(s.plex_title, s.plex_year));
+        if (!b) b = byTY.get(titleYearKey(s.plex_title, s.plex_year));
         if (!b) {
             const { title, year } = parseFolderTitleYear(
                 s.canonical_folder || s.canonical || s.name
@@ -159,20 +174,16 @@ export const detailFor = (selected, bundles, bundleTrees) => {
 
 // The right pane's counts for `detail`; all zero when nothing is selected.
 export const detailCounts = (detail, selected, bundleTrees, staleByBundle) => {
-    const bloatInDetail = detail
-        ? detail.variants.filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length
-        : 0;
+    const bloatInDetail = detail ? detail.variants.filter(isBloat).length : 0;
     const plexInDetail = detail
-        ? detail.variants.filter(v => (v.cls?.source || 'uploads') === 'plex').length
+        ? detail.variants.filter(v => variantSource(v) === 'plex').length
         : 0;
     const activeInDetail = detail ? detail.variants.filter(v => v.active).length : 0;
     // Stale duplicates are a property of the whole media item, not a single
     // node — surface the bundle's count on any node within it.
     const staleInDetail = detail ? staleByBundle.get(detail.bundle.bundle_path) || 0 : 0;
     const reclaimableBytes = detail
-        ? detail.variants
-              .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex')
-              .reduce((s, v) => s + (v.size || 0), 0)
+        ? detail.variants.filter(isBloat).reduce((s, v) => s + (v.size || 0), 0)
         : 0;
     // Subtree bloat: every bloat variant in the bundle's tree, so a selected show can
     // show its own count apart from the whole subtree's.
@@ -187,7 +198,7 @@ export const detailCounts = (detail, selected, bundleTrees, staleByBundle) => {
                               s.posters.concat([...s.episodes.values()].flatMap(e => e.thumbs))
                           )
                       )
-                      .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length;
+                      .filter(isBloat).length;
               })()
             : 0;
     return {
