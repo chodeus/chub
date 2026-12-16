@@ -328,9 +328,15 @@ class AssetRenamerr(ChubModule):
         return moved(parse_items((prev or {}).get("applied_items")), current)
 
     @staticmethod
-    def _items_json(targets: Dict[str, Optional[str]], libs) -> Optional[str]:
-        """JSON of the indexed Plex item in each of ``libs`` (applied_items)."""
-        items = {k: targets[k] for k in libs if targets.get(k)}
+    def _items_json(
+        targets: Dict[str, Optional[str]], libs, recorded: Dict[str, str]
+    ) -> Optional[str]:
+        """JSON of the Plex item in each of ``libs``: the indexed one, else the one on record."""
+        items = {
+            k: targets.get(k) or recorded[k]
+            for k in libs
+            if targets.get(k) or k in recorded
+        }
         return json.dumps(items, sort_keys=True) if items else None
 
     def _note_applied_items(
@@ -343,8 +349,9 @@ class AssetRenamerr(ChubModule):
     ) -> None:
         """Record the Plex items a skipped direct asset sits on when the record differs."""
         targets = self._direct_targets(db, media, is_collection)
-        current = self._items_json(targets, targets)
-        if parse_items(current) != parse_items(prev.get("applied_items")):
+        recorded = parse_items(prev.get("applied_items"))
+        current = self._items_json(targets, targets, recorded)
+        if parse_items(current) != recorded:
             db.media_asset_matches.set_applied_items(*key, current)
 
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
@@ -855,7 +862,7 @@ class AssetRenamerr(ChubModule):
                 ),
                 applied_items=(
                     self._items_json(
-                        self._direct_targets(db, media, is_collection), applied_libs
+                        self._direct_targets(db, media, is_collection), applied_libs, {}
                     )
                     if applied_libs
                     else None
@@ -1265,6 +1272,7 @@ class AssetRenamerr(ChubModule):
                             self._items_json(
                                 self._direct_targets(db, media, is_collection),
                                 applied_libs,
+                                parse_items((prev or {}).get("applied_items")),
                             )
                             if applied_libs
                             else None

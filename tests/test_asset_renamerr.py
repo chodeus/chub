@@ -2404,6 +2404,38 @@ def test_a_re_matched_season_is_named_in_the_log(db, monkeypatch):
     ]
 
 
+def _uploads(calls):
+    return [c for c in calls if c[0] != "section_type"]
+
+
+def test_an_unindexed_skip_keeps_the_item_on_record(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films")  # deleted in Plex: the live search still finds a library
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(plex_id="9"))  # re-added
+
+    m.match_and_apply_assets(db)
+
+    assert _uploads(calls) == [("Films", "7"), ("Films", "9")]
+
+
+def test_an_unindexed_backfill_keeps_the_item_on_record(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch, libraries=("Films", "Films 4K"))
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films")
+    m.match_and_apply_assets(db)  # live: Films is done, Films 4K is backfilled
+    recorded = _applied_items(db)
+    _refresh(db, "Films", _plex_row(plex_id="9"))
+
+    m.match_and_apply_assets(db)
+
+    assert recorded == {"plex1/Films": "7:plex://movie/a"}
+    assert _uploads(calls) == [("Films", "7"), ("Films 4K", None), ("Films", "9")]
+
+
 def test_the_kometa_path_never_asks_plex_for_its_items(db, monkeypatch):
     m, calls = _indexed_apply(db, monkeypatch, apply_method="kometa")
 
