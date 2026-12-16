@@ -7,10 +7,10 @@ import { buildBundleTree } from './bundleTree.js';
 
 const PAGE_SIZE = 500; // master-detail needs the full bundle list client-side
 
-/** The Plex bundle scan: the cached read, Run scan's job, the bundles less local deletes, and their trees. */
+/** The Plex bundle scan: the cached read, the rescan job, the bundles less local deletes, and their trees. */
 export const usePlexBundleScan = () => {
-    // Session-only, never persisted: a return visit shows the server's cached scan if it
-    // holds one, else "Ready to scan"; the page never starts a walk on mount.
+    // Session-only, never persisted: a return visit shows the server's cached scan when it
+    // has bundles, else "Ready to scan"; the page never starts a walk on mount.
     const [hasScanned, setHasScanned] = useState(false);
     const hasScannedRef = useLatestRef(hasScanned);
 
@@ -19,14 +19,14 @@ export const usePlexBundleScan = () => {
     const [scanning, setScanning] = useState(false);
 
     // Variant paths deleted since the last scan, hidden without a full rescan; refreshScan
-    // unhides the ones hidden when it started, once its fresh scan lands.
+    // unhides the ones hidden when it started, once its re-read lands.
     const [deletedPaths, setDeletedPaths] = useState(() => new Set());
     const deletedRef = useLatestRef(deletedPaths);
 
     const byMedia = useApiData({
         apiFunction: useCallback(async () => {
             // The endpoint returns at most 500 bundles a page: page through `total`, since the
-            // tabs filter the full list here. Later pages reuse the server's cached scan.
+            // tabs filter the full list here.
             const first = await postersAPI.listPlexMetadataByMedia({
                 limit: PAGE_SIZE,
                 offset: 0,
@@ -83,7 +83,7 @@ export const usePlexBundleScan = () => {
     const loading = byMedia.isLoading;
 
     // On mount, read the server's cached scan: scan_required and no bundles when none is
-    // cached, never the walk. A return visit shows the last scan at once.
+    // cached, never the walk. A return visit shows the last scan's bundles at once.
     useEffect(() => {
         byMedia.refresh();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,7 +102,7 @@ export const usePlexBundleScan = () => {
         return m;
     }, [bundles]);
 
-    // Run scan enqueues a `plex_metadata_scan` job, polls it, then rereads the cache; a
+    // A rescan enqueues a `plex_metadata_scan` job, polls it, then rereads the cache; a
     // newer scan or unmount cancels the poll through activeScanRef.
     const activeScanRef = useRef(null);
     useEffect(
