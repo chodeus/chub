@@ -14,7 +14,7 @@ from backend.util.helper import create_table, print_settings
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex import PlexClient
-from backend.util.plex_identity import item_identity, moved, parse_items
+from backend.util.plex_identity import item_identity, items_json, moved, parse_items
 from backend.util.public_error import PublicError, failure_text
 from backend.util.fanart import FanartClient
 from backend.util.release_readiness import is_release_ready
@@ -295,16 +295,6 @@ class AssetRenamerr(ChubModule):
                 out.append((instance_name, targets))
         return out
 
-    def _direct_target_lib_keys(
-        self, db: ChubDB, media: dict, is_collection: bool
-    ) -> Set[str]:
-        """The set of "instance/library" keys a direct apply should cover for
-        this item — used both to upload and to decide whether a prior apply is
-        still complete (per-library backfill). Resolved via the same index-first
-        path as the upload loop so the expected set matches what _apply_direct
-        will actually attempt."""
-        return set(self._direct_targets(db, media, is_collection))
-
     def _direct_targets(
         self, db: ChubDB, media: dict, is_collection: bool
     ) -> Dict[str, Optional[str]]:
@@ -324,20 +314,23 @@ class AssetRenamerr(ChubModule):
         prev: Optional[dict], targets: Dict[str, Optional[str]]
     ) -> Set[str]:
         """Libraries whose Plex item was re-matched or re-added since the record."""
-        current = {k: v for k, v in targets.items() if v}
-        return moved(parse_items((prev or {}).get("applied_items")), current)
+        return moved(parse_items((prev or {}).get("applied_items")), targets)
 
-    @staticmethod
-    def _items_json(
-        targets: Dict[str, Optional[str]], libs, recorded: Dict[str, str]
+    def _applied_items_json(
+        self,
+        db: ChubDB,
+        media: dict,
+        is_collection: bool,
+        applied_libs,
+        prev: Optional[dict] = None,
     ) -> Optional[str]:
-        """JSON of the Plex item in each of ``libs``: the indexed one, else the one on record."""
-        items = {
-            k: targets.get(k) or recorded[k]
-            for k in libs
-            if targets.get(k) or k in recorded
-        }
-        return json.dumps(items, sort_keys=True) if items else None
+        """applied_items for an upsert, over the libraries the asset reached (see items_json)."""
+        if not applied_libs:
+            return None
+        targets = self._direct_targets(db, media, is_collection)
+        return items_json(
+            targets, applied_libs, parse_items((prev or {}).get("applied_items"))
+        )
 
     def _note_applied_items(
         self,
@@ -351,7 +344,7 @@ class AssetRenamerr(ChubModule):
         targets = self._direct_targets(db, media, is_collection)
         recorded = parse_items(prev.get("applied_items"))
         # A library out of this run's targets keeps its entry: a skip leaves applied_libraries as it was.
-        current = self._items_json(targets, set(targets) | set(recorded), recorded)
+        current = items_json(targets, set(targets) | set(recorded), recorded)
         if parse_items(current) != recorded:
             db.media_asset_matches.set_applied_items(*key, current)
 
@@ -863,12 +856,8 @@ class AssetRenamerr(ChubModule):
                 applied_libraries=(
                     json.dumps(sorted(applied_libs)) if applied_libs else None
                 ),
-                applied_items=(
-                    self._items_json(
-                        self._direct_targets(db, media, is_collection), applied_libs, {}
-                    )
-                    if applied_libs
-                    else None
+                applied_items=self._applied_items_json(
+                    db, media, is_collection, applied_libs
                 ),
                 match_status="applied" if applied else "failed",
                 detail=detail,
@@ -1271,14 +1260,8 @@ class AssetRenamerr(ChubModule):
                         applied_libraries=(
                             json.dumps(sorted(applied_libs)) if applied_libs else None
                         ),
-                        applied_items=(
-                            self._items_json(
-                                self._direct_targets(db, media, is_collection),
-                                applied_libs,
-                                parse_items((prev or {}).get("applied_items")),
-                            )
-                            if applied_libs
-                            else None
+                        applied_items=self._applied_items_json(
+                            db, media, is_collection, applied_libs, prev
                         ),
                         match_status="applied" if applied else "failed",
                         # Persist the outcome detail on BOTH paths so a failed

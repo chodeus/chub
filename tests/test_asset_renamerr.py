@@ -1464,7 +1464,7 @@ def test_apply_direct_skips_type_mismatched_libraries():
     assert uploaded_to == ["Films"]
     assert set(applied_libs) == {"plex1/Films"}
     # the type-filtered key set (used for idempotency) matches what was applied
-    assert m._direct_target_lib_keys(_empty_index_db(), _media(), False) == {
+    assert set(m._direct_targets(_empty_index_db(), _media(), False)) == {
         "plex1/Films"
     }
 
@@ -1517,7 +1517,7 @@ def test_apply_direct_uses_index_resolved_libraries():
     # Resolved to the one library the index says holds it (guid match), not 4K.
     assert uploaded_to == ["Films"]
     assert set(applied_libs) == {"plex1/Films"}
-    assert m._direct_target_lib_keys(db, _media(), False) == {"plex1/Films"}
+    assert set(m._direct_targets(db, _media(), False)) == {"plex1/Films"}
 
 
 def test_apply_direct_searches_live_when_the_snapshot_lacks_the_item():

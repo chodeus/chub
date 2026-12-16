@@ -1,7 +1,7 @@
 """The Plex item an upload reached: a re-matched or re-added item no longer shows it."""
 
 import json
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Iterable, Optional, Set
 
 
 def item_identity(entry: Dict[str, Any]) -> Optional[str]:
@@ -21,10 +21,22 @@ def parse_items(value: Any) -> Dict[str, str]:
     return {str(k): v for k, v in parsed.items() if isinstance(v, str) and v}
 
 
-def moved(recorded: Dict[str, str], current: Dict[str, str]) -> Set[str]:
-    """Keys whose Plex item is not the one on record; a key with nothing on record is not moved."""
+def moved(recorded: Dict[str, str], current: Dict[str, Optional[str]]) -> Set[str]:
+    """Keys whose known Plex item is not the one on record; nothing on record or unknown now is not moved."""
     return {
         k
         for k, identity in current.items()
-        if k in recorded and recorded[k] != identity
+        if identity and k in recorded and recorded[k] != identity
     }
+
+
+def items_json(
+    current: Dict[str, Optional[str]], keys: Iterable[str], recorded: Dict[str, str]
+) -> Optional[str]:
+    """JSON of the Plex item for each of ``keys``: the known one now, else the one on record."""
+    items = {
+        k: current.get(k) or recorded[k]
+        for k in keys
+        if current.get(k) or k in recorded
+    }
+    return json.dumps(items, sort_keys=True) if items else None
