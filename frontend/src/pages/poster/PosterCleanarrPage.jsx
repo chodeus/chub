@@ -1,19 +1,23 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Link } from 'react-router';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
-import { Modal } from '../../components/modals/Modal';
-import { Button } from '../../components/ui/index.js';
-import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
-import { formatBytes } from '../../utils/tools.js';
 import { attributeStale, detailFor } from './bundleTree.js';
 import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
 import BundleTreePane from './BundleTreePane.jsx';
 import BundleDetailPane from './BundleDetailPane.jsx';
+import CleanarrToolbar from './CleanarrToolbar.jsx';
+import CleanarrSplit from './CleanarrSplit.jsx';
+import {
+    SetActiveConfirm,
+    RunConfirm,
+    BulkDeleteConfirm,
+    OrphanDeleteConfirm,
+    MakeActiveConfirm,
+} from './CleanarrConfirmModals.jsx';
 import { LiveLogModal, VariantPreviewModal } from './CleanarrModals.jsx';
 import { StaleDuplicatesList, OrphanedAssetsList } from './KometaAssetLists.jsx';
 import { useKometaAssetLists } from './useKometaAssetLists.js';
@@ -165,16 +169,6 @@ const PosterCleanarrPage = () => {
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
     const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;
     const staleListed = plexShown ? unmatchedStale : staleItems;
-    const overlaysNote = cleanOverlaysOnly ? ' (Kometa overlays only)' : '';
-    const picked = selectedPaths.size;
-    const removeTargets = [
-        cleanBloat &&
-            (picked > 0
-                ? `${picked} selected variant${picked === 1 ? '' : 's'}${overlaysNote}`
-                : `every bloat variant across your entire library${overlaysNote}`),
-        cleanStale && 'every stale duplicate whose current copy is on disk',
-        cleanOrphan && 'every orphaned asset',
-    ].filter(Boolean);
 
     const runCleanup = () => {
         // Report mode is the UI scan — populate tiles, don't enqueue a backend
@@ -287,82 +281,15 @@ const PosterCleanarrPage = () => {
 
     return (
         <div className="flex flex-col gap-4">
-            {/* Toolbar — title + mono summary stats + legend */}
-            <PageHeader
-                title="Poster Cleanarr"
-                description={
-                    hasScanned && stats ? (
-                        <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                            <span className="font-mono text-dense text-fg-muted">
-                                {stats.bundle_count} items
-                            </span>
-                            <span className="text-fg-dim">·</span>
-                            <span className="font-mono text-dense text-fg-muted">
-                                {stats.variant_count} variants
-                            </span>
-                            <span className="text-fg-dim">·</span>
-                            <span className="font-mono text-dense text-error">
-                                {stats.bloat_count} bloat
-                            </span>
-                            <span className="text-fg-dim">·</span>
-                            <span className="font-mono text-dense text-success">
-                                {formatBytes(stats.bloat_size)} reclaimable
-                            </span>
-                            {staleItems.length > 0 && (
-                                <>
-                                    <span className="text-fg-dim">·</span>
-                                    <span className="font-mono text-dense text-warning">
-                                        {staleItems.length} stale duplicate
-                                        {staleItems.length === 1 ? '' : 's'}
-                                    </span>
-                                </>
-                            )}
-                        </span>
-                    ) : (
-                        'Review Plex poster variants and clean up unused (bloat) images.'
-                    )
-                }
-                actions={
-                    hasScanned &&
-                    stats && (
-                        <span className="flex items-center gap-3.5 font-mono text-meta text-fg-subtle">
-                            <span className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-error" />
-                                bloat
-                            </span>
-                            <span className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-warning" />
-                                stale duplicate
-                            </span>
-                        </span>
-                    )
-                }
+            <CleanarrToolbar
+                hasScanned={hasScanned}
+                stats={stats}
+                staleItems={staleItems}
+                transcoder={transcoder}
+                plexShown={plexShown}
+                unmatchedStale={unmatchedStale}
+                orphans={orphans}
             />
-
-            {/* Transcoder + extra notes */}
-            {hasScanned && stats && (
-                <div className="flex flex-col gap-1 text-xs text-fg-subtle -mt-1">
-                    {transcoder && transcoder.count > 0 && (
-                        <div>
-                            PhotoTranscoder cache:{' '}
-                            <span className="font-mono text-fg-muted">
-                                {transcoder.count.toLocaleString()} files ·{' '}
-                                {formatBytes(transcoder.size_bytes)}
-                            </span>{' '}
-                            reclaimable ·{' '}
-                            <Link to="/settings/modules" className="text-accent hover:underline">
-                                Clean from Plex Maintenance →
-                            </Link>
-                        </div>
-                    )}
-                    {plexShown && unmatchedStale.length > 0 && (
-                        <div>
-                            {unmatchedStale.length} stale not matched to a Plex item (see below)
-                        </div>
-                    )}
-                    {orphans.length > 0 && <div>orphaned assets: {orphans.length} (see below)</div>}
-                </div>
-            )}
 
             <CleanarrModeBar
                 mode={mode}
@@ -416,72 +343,45 @@ const PosterCleanarrPage = () => {
                     )}
                 </div>
             ) : (
-                <>
-                    {/* ---- Master-detail split ---- */}
-                    {/* On mobile we collapse to a single column and toggle which pane
-                    is visible based on selection; on desktop both panes render
-                    side-by-side as before. Internal scroll containers are still
-                    present on mobile but become no-ops because the grid has no
-                    minHeight there — the page scrolls naturally instead. */}
-                    <section
-                        className="rounded-xl border border-border overflow-hidden bg-surface"
-                        style={{ boxShadow: '0 2px 16px -8px rgba(0,0,0,.6)' }}
-                    >
-                        <div
-                            className="grid"
-                            style={{
-                                gridTemplateColumns: isMobile ? '1fr' : '560px 1fr',
-                                // Cap the panel near the viewport so a long media
-                                // list scrolls inside its own pane instead of the
-                                // whole page growing to fit it. The report header
-                                // above can still scroll away. The single
-                                // minmax(0, 1fr) row is what actually constrains the
-                                // columns to that height — a bare max-height would
-                                // just clip the list instead of letting it scroll.
-                                gridTemplateRows: isMobile ? undefined : 'minmax(0, 1fr)',
-                                maxHeight: isMobile ? undefined : 'calc(100vh - 150px)',
-                            }}
-                        >
-                            {/* Left pane — hidden on mobile when a node is selected */}
-                            {(!isMobile || !selected) && (
-                                <BundleTreePane
-                                    bundles={bundles}
-                                    bundleTrees={bundleTrees}
-                                    staleByBundle={staleByBundle}
-                                    isMobile={isMobile}
-                                    tab={tab}
-                                    setTab={setTab}
-                                    search={search}
-                                    setSearch={setSearch}
-                                    selected={selected}
-                                    expandedShows={expandedShows}
-                                    expandedSeasons={expandedSeasons}
-                                    toggleShow={toggleShow}
-                                    toggleSeason={toggleSeason}
-                                    selectNode={selectNode}
-                                />
-                            )}
-                            {/* Right pane — on mobile, only rendered when a node is selected */}
-                            {(!isMobile || selected) && (
-                                <BundleDetailPane
-                                    detail={detail}
-                                    selected={selected}
-                                    isMobile={isMobile}
-                                    selectNode={selectNode}
-                                    bundleTrees={bundleTrees}
-                                    staleByBundle={staleByBundle}
-                                    selectedPaths={selectedPaths}
-                                    setSelectedPaths={setSelectedPaths}
-                                    toggleSelect={toggleSelect}
-                                    setPreviewTarget={setPreviewTarget}
-                                    bulkBusy={bulkBusy}
-                                    setConfirmBulkDelete={setConfirmBulkDelete}
-                                    setConfirmMakeActive={setConfirmMakeActive}
-                                />
-                            )}
-                        </div>
-                    </section>
-                </>
+                <CleanarrSplit
+                    isMobile={isMobile}
+                    selected={selected}
+                    treePane={
+                        <BundleTreePane
+                            bundles={bundles}
+                            bundleTrees={bundleTrees}
+                            staleByBundle={staleByBundle}
+                            isMobile={isMobile}
+                            tab={tab}
+                            setTab={setTab}
+                            search={search}
+                            setSearch={setSearch}
+                            selected={selected}
+                            expandedShows={expandedShows}
+                            expandedSeasons={expandedSeasons}
+                            toggleShow={toggleShow}
+                            toggleSeason={toggleSeason}
+                            selectNode={selectNode}
+                        />
+                    }
+                    detailPane={
+                        <BundleDetailPane
+                            detail={detail}
+                            selected={selected}
+                            isMobile={isMobile}
+                            selectNode={selectNode}
+                            bundleTrees={bundleTrees}
+                            staleByBundle={staleByBundle}
+                            selectedPaths={selectedPaths}
+                            setSelectedPaths={setSelectedPaths}
+                            toggleSelect={toggleSelect}
+                            setPreviewTarget={setPreviewTarget}
+                            bulkBusy={bulkBusy}
+                            setConfirmBulkDelete={setConfirmBulkDelete}
+                            setConfirmMakeActive={setConfirmMakeActive}
+                        />
+                    }
+                />
             )}
 
             {/* Kometa asset lists: read apart from the Plex scan, so they show without it. */}
@@ -500,154 +400,40 @@ const PosterCleanarrPage = () => {
                 onDelete={handleDeleteVariant}
                 onSetActive={handleSetActiveRequest}
             />
-            <Modal isOpen={!!confirmSetActive} onClose={() => setConfirmSetActive(null)}>
-                <Modal.Header>Make active in Plex?</Modal.Header>
-                <Modal.Body>
-                    <p className="text-sm">
-                        This will set the selected variant as the active poster for{' '}
-                        <strong>{confirmSetActive?.bundle?.title || 'this item'}</strong> in Plex.
-                        The currently-active variant becomes bloat.
-                    </p>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="secondary" onClick={() => setConfirmSetActive(null)}>
-                        Cancel
-                    </Button>
-                    <Button variant="primary" onClick={handleSetActive}>
-                        Make active
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-            <Modal isOpen={confirmRemove} onClose={() => setConfirmRemove(false)}>
-                <Modal.Header>
-                    {mode === 'clear' ? 'Clear the restore directory?' : 'Permanently delete?'}
-                </Modal.Header>
-                <Modal.Body>
-                    {mode === 'clear' ? (
-                        <p className="text-sm">
-                            This will permanently delete{' '}
-                            <strong>every file in the Restore directory</strong>. These were moved
-                            there by previous &apos;Move&apos; runs and can currently still be
-                            restored; clearing makes them unrecoverable.
-                        </p>
-                    ) : (
-                        <div className="text-sm space-y-2">
-                            <p>This will permanently delete, from disk:</p>
-                            <ul className="list-disc pl-5">
-                                {removeTargets.map(target => (
-                                    <li key={target} className="font-semibold">
-                                        {target}
-                                    </li>
-                                ))}
-                            </ul>
-                            <p>
-                                This cannot be undone. Consider running <em>Move</em> instead if
-                                you&apos;d like to keep a copy.
-                            </p>
-                        </div>
-                    )}
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="secondary" onClick={() => setConfirmRemove(false)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="danger"
-                        onClick={() => {
-                            setConfirmRemove(false);
-                            executeCleanup();
-                        }}
-                    >
-                        {MODE_META[mode]?.action || 'Confirm'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-            <Modal isOpen={confirmBulkDelete} onClose={() => setConfirmBulkDelete(false)}>
-                <Modal.Header>
-                    Delete {selectedPaths.size} selected variant
-                    {selectedPaths.size === 1 ? '' : 's'}?
-                </Modal.Header>
-                <Modal.Body>
-                    <p className="text-sm">
-                        Each variant is deleted from disk immediately. This cannot be undone — use{' '}
-                        <em>Move</em> mode instead if you want a restore path.
-                    </p>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="secondary" onClick={() => setConfirmBulkDelete(false)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="danger"
-                        onClick={() => {
-                            setConfirmBulkDelete(false);
-                            deleteSelected();
-                        }}
-                    >
-                        Delete {selectedPaths.size}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-            <Modal isOpen={!!confirmOrphanDelete} onClose={() => setConfirmOrphanDelete(null)}>
-                <Modal.Header>
-                    {confirmOrphanDelete?.all
-                        ? 'Delete every orphaned asset?'
-                        : 'Delete this orphaned asset?'}
-                </Modal.Header>
-                <Modal.Body>
-                    <p className="text-sm">
-                        {confirmOrphanDelete?.all ? (
-                            <>
-                                Runs the orphan cleanup now. Every Kometa asset is checked against
-                                your library again, and the ones that still have no match are
-                                deleted from disk. This cannot be undone.
-                            </>
-                        ) : (
-                            <>
-                                <span className="font-mono break-all">
-                                    {confirmOrphanDelete?.path}
-                                </span>{' '}
-                                is deleted from disk. This cannot be undone.
-                            </>
-                        )}
-                    </p>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="secondary" onClick={() => setConfirmOrphanDelete(null)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="danger"
-                        onClick={() => {
-                            const target = confirmOrphanDelete;
-                            setConfirmOrphanDelete(null);
-                            if (target?.all) deleteAllOrphans();
-                            else if (target?.path) deleteOrphan(target.path);
-                        }}
-                    >
-                        Delete
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-            <Modal isOpen={!!confirmMakeActive} onClose={() => setConfirmMakeActive(null)}>
-                <Modal.Header>Promote variant and delete rest?</Modal.Header>
-                <Modal.Body>
-                    <p className="text-sm">
-                        The ticked variant becomes the active poster in Plex for{' '}
-                        <strong>{detail?.breadcrumb?.[detail.breadcrumb.length - 1]?.label}</strong>
-                        , then every other non-Plex variant in this view is deleted from disk. Plex
-                        defaults are left alone. This cannot be undone.
-                    </p>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="secondary" onClick={() => setConfirmMakeActive(null)}>
-                        Cancel
-                    </Button>
-                    <Button variant="primary" onClick={makeActiveAndDeleteRest}>
-                        Make active &amp; delete rest
-                    </Button>
-                </Modal.Footer>
-            </Modal>
+            <SetActiveConfirm
+                confirmSetActive={confirmSetActive}
+                setConfirmSetActive={setConfirmSetActive}
+                handleSetActive={handleSetActive}
+            />
+            <RunConfirm
+                confirmRemove={confirmRemove}
+                setConfirmRemove={setConfirmRemove}
+                mode={mode}
+                executeCleanup={executeCleanup}
+                cleanBloat={cleanBloat}
+                cleanStale={cleanStale}
+                cleanOrphan={cleanOrphan}
+                cleanOverlaysOnly={cleanOverlaysOnly}
+                selectedPaths={selectedPaths}
+            />
+            <BulkDeleteConfirm
+                confirmBulkDelete={confirmBulkDelete}
+                setConfirmBulkDelete={setConfirmBulkDelete}
+                selectedPaths={selectedPaths}
+                deleteSelected={deleteSelected}
+            />
+            <OrphanDeleteConfirm
+                confirmOrphanDelete={confirmOrphanDelete}
+                setConfirmOrphanDelete={setConfirmOrphanDelete}
+                deleteAllOrphans={deleteAllOrphans}
+                deleteOrphan={deleteOrphan}
+            />
+            <MakeActiveConfirm
+                confirmMakeActive={confirmMakeActive}
+                setConfirmMakeActive={setConfirmMakeActive}
+                detail={detail}
+                makeActiveAndDeleteRest={makeActiveAndDeleteRest}
+            />
             <LiveLogModal jobId={liveJobId} onClose={() => setLiveJobId(null)} />
         </div>
     );
