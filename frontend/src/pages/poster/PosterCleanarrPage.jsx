@@ -8,11 +8,23 @@ import { postersAPI } from '../../utils/api/posters.js';
 import { jobsAPI } from '../../utils/api/jobs.js';
 import { TERMINAL_STATUSES, pollJobUntilDone } from '../../utils/jobPoll.js';
 import { Modal } from '../../components/modals/Modal';
-import { Button, IconButton, LoadingButton } from '../../components/ui/index.js';
+import { Button, LoadingButton } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
 import { cleanupSummary, readCleanupResult } from './cleanarrSummary.js';
+import { formatBytes } from '../../utils/tools.js';
+import { titleYearKey, parseFolderTitleYear, buildBundleTree } from './bundleTree.js';
+import {
+    ORPHAN_DELETE_ERRORS,
+    VARIANT_DELETE_ERRORS,
+    deleteVariants,
+    variantDeleteSummary,
+    readKometaAssets,
+} from './cleanarrRequests.js';
+import VariantTile from './VariantTile.jsx';
+import { StaleDuplicatesList, OrphanedAssetsList } from './KometaAssetLists.jsx';
+import { bloatPill, stalePill, typeBadge } from './cleanarrStyles.js';
 
 const PAGE_SIZE = 500; // master-detail needs the full bundle list client-side
 
@@ -27,94 +39,6 @@ const loadPersistedState = () => {
     } catch {
         return {};
     }
-};
-
-const formatBytes = bytes => {
-    if (!bytes) return '0 B';
-    const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let n = bytes;
-    let i = 0;
-    while (n >= 1024 && i < u.length - 1) {
-        n /= 1024;
-        i += 1;
-    }
-    return `${n.toFixed(1)} ${u[i]}`;
-};
-
-const ORPHAN_DELETE_ERRORS = {
-    409: 'No longer an orphan — list refreshed',
-    503: 'Orphan check unavailable — nothing was deleted',
-};
-
-const VARIANT_DELETE_ERRORS = {
-    409: 'Plex is using this variant now — it was not deleted',
-    503: 'Could not check Plex — nothing was deleted',
-};
-
-// Delete variants one at a time; the server keeps (409) any that Plex uses now.
-async function deleteVariants(paths) {
-    const deleted = new Set();
-    let inUse = 0;
-    let failed = 0;
-    for (const path of paths) {
-        try {
-            await postersAPI.deletePlexMetadataVariant(path);
-            deleted.add(path);
-        } catch (err) {
-            if (err?.status === 409) inUse += 1;
-            else failed += 1;
-        }
-    }
-    return { deleted, inUse, failed };
-}
-
-function variantDeleteSummary(prefix, { deleted, inUse, failed }) {
-    const parts = [`${prefix}${deleted.size}`];
-    if (inUse) parts.push(`${inUse} in use by Plex`);
-    if (failed) parts.push(`${failed} failed`);
-    return parts.join(', ');
-}
-
-// The Kometa stale/orphan scan, or null once `token` is cancelled. `force` rescans
-// first: a cleanup run or Run scan must never be answered from the cached walk.
-async function readKometaAssets(force, token) {
-    if (!force) {
-        const res = await postersAPI.scanKometaAssets();
-        const data = res?.data || {};
-        if (!data.scan_required) return data;
-    }
-    // The walk runs in a background job, off the server's event loop. A delete
-    // landing mid-walk discards that walk (scan_required again), so retry.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-        const enq = await postersAPI.enqueueKometaAssetsScan();
-        const jobId = enq?.data?.job_id;
-        if (!jobId) throw new Error('Kometa scan was not queued');
-        const status = await pollJobUntilDone(jobId, token);
-        if (token.cancelled) return null;
-        if (status !== 'success') throw new Error(`Kometa scan ended: ${status}`);
-        const res = await postersAPI.scanKometaAssets();
-        const data = res?.data || {};
-        if (!data.scan_required) return data;
-    }
-    throw new Error('Kometa scan kept being superseded');
-}
-
-// ---------------------------------------------------------------------------
-// Stale-duplicate → bundle matching helpers
-// ---------------------------------------------------------------------------
-// Match by rating_key, then Plex title+year, then the current folder's title+year:
-// the cached rating_key drifts when Plex re-matches an item.
-const normTitle = t => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const titleYearKey = (title, year) => `${normTitle(title)}|${year ?? ''}`;
-// Parse "Show Name (2019) {tvdb-123} Remastered" → { title: 'Show Name', year: 2019 }.
-const parseFolderTitleYear = name => {
-    const noId = (name || '')
-        .replace(/\s*[{[](?:tmdb|tvdb|imdb)[^}\]]*[}\]].*$/i, '')
-        .replace(/(?:\s*(?:\{[^}]*\}|\[[^\]]*\]))+\s*$/, '');
-    const ym = noId.match(/\((\d{4})\)\s*$/);
-    const year = ym ? Number(ym[1]) : null;
-    const title = noId.replace(/\s*\(\d{4}\)\s*$/, '').trim();
-    return { title, year };
 };
 
 // Matches Tailwind's `md` breakpoint (already used by the thumbnail grid below).
@@ -133,172 +57,6 @@ const useIsMobile = () => {
         return () => mq.removeEventListener('change', handler);
     }, []);
     return isMobile;
-};
-
-// ---------------------------------------------------------------------------
-// Variant path → (level, season, episode, context) classifier
-// ---------------------------------------------------------------------------
-// Plex stores all artwork under `<bundle>/Uploads/` or `<bundle>/Contents/`.
-// For TV shows, the nested path encodes `seasons/N/episodes/M/` so we can
-// classify a variant without a second API call.
-const classifyVariant = variant => {
-    const rel = (variant.path || '').split('.bundle/')[1] || '';
-    const source = variant.source || (rel.startsWith('Contents/') ? 'plex' : 'uploads');
-    // strip the source prefix so path-matching below is stable
-    const body = rel.replace(/^Uploads\//, '').replace(/^Contents\//, '');
-
-    // Category from the top-level folder. Background art / banners can be set
-    // per-season too, so the season segment isn't unique to posters/.
-    const category =
-        body.startsWith('art/') || body.startsWith('Art/')
-            ? 'Background art'
-            : body.startsWith('banners/') || body.startsWith('Banners/')
-              ? 'Banner'
-              : 'Poster';
-
-    // Match the season/episode segment wherever it sits (posters/seasons/…,
-    // art/seasons/…, banners/seasons/…) so per-season art and banners nest
-    // under their season instead of piling onto the show node.
-    const se = body.match(/seasons\/(\d+)\/episodes\/(\d+)/);
-    if (se) {
-        return {
-            source,
-            level: 'episode',
-            season: Number(se[1]),
-            episode: Number(se[2]),
-            context: `S${String(se[1]).padStart(2, '0')} · E${String(se[2]).padStart(2, '0')}`,
-        };
-    }
-    const s = body.match(/seasons\/(\d+)\//);
-    if (s) {
-        const n = Number(s[1]);
-        return {
-            source,
-            level: 'season',
-            season: n,
-            context: category === 'Poster' ? `Season ${n}` : `Season ${n} · ${category}`,
-        };
-    }
-    if (category === 'Background art') {
-        return { source, level: 'show', context: 'Background art' };
-    }
-    if (category === 'Banner') {
-        return { source, level: 'show', context: 'Banner' };
-    }
-    return { source, level: 'show', context: 'Show poster' };
-};
-
-// Build a tree for a bundle: { show: [], seasons: Map(N -> { posters: [], episodes: Map(M -> { thumbs: [] }) }) }
-const buildBundleTree = bundle => {
-    const tree = { show: [], seasons: new Map() };
-    for (const raw of bundle.variants || []) {
-        const cls = classifyVariant(raw);
-        const v = { ...raw, cls };
-        if (cls.level === 'show') tree.show.push(v);
-        else if (cls.level === 'season') {
-            if (!tree.seasons.has(cls.season))
-                tree.seasons.set(cls.season, { n: cls.season, posters: [], episodes: new Map() });
-            tree.seasons.get(cls.season).posters.push(v);
-        } else if (cls.level === 'episode') {
-            if (!tree.seasons.has(cls.season))
-                tree.seasons.set(cls.season, { n: cls.season, posters: [], episodes: new Map() });
-            const season = tree.seasons.get(cls.season);
-            if (!season.episodes.has(cls.episode))
-                season.episodes.set(cls.episode, { n: cls.episode, thumbs: [] });
-            season.episodes.get(cls.episode).thumbs.push(v);
-        }
-    }
-    return tree;
-};
-
-// ---------------------------------------------------------------------------
-// Variant tile — green/red/grey border only, no pill badges.
-// ---------------------------------------------------------------------------
-// A Plex-owned file in use keeps the Plex frame but is badged active.
-const TILE_FRAMES = {
-    plex: { border: 'border-border-strong', title: 'Plex default — read-only, cannot be deleted' },
-    active: { border: 'border-success ring-2 ring-success/40', title: 'Active poster in Plex' },
-    bloat: { border: 'border-error/85', title: 'Unused (bloat) — candidate for cleanup' },
-};
-const BADGE_COLOURS = { active: 'text-success', plex: 'text-fg-subtle', bloat: 'text-error' };
-
-const SelectBox = ({ selected, onToggle }) => (
-    <button
-        type="button"
-        aria-label={selected ? 'Deselect variant' : 'Select variant'}
-        onClick={e => {
-            e.stopPropagation();
-            onToggle();
-        }}
-        className={`absolute top-1.5 left-1.5 flex items-center justify-center w-[18px] h-[18px] rounded-[4px] border transition-colors ${
-            selected ? 'bg-primary border-primary' : 'border-fg-subtle'
-        }`}
-        style={{ background: selected ? undefined : 'rgba(12,8,32,0.55)' }}
-    >
-        {selected && (
-            <span className="material-symbols-outlined text-on-color text-[13px] leading-none">
-                check
-            </span>
-        )}
-    </button>
-);
-
-const VariantTile = ({ variant, selected, onToggleSelect, onPreview }) => {
-    const source = variant.cls?.source || variant.source || 'uploads';
-    const isPlex = source === 'plex';
-    const isActive = !!variant.active;
-    const deletable = !isActive && !isPlex;
-    const frame = TILE_FRAMES[isPlex ? 'plex' : isActive ? 'active' : 'bloat'];
-    const badge = isActive ? 'active' : isPlex ? 'plex' : 'bloat';
-    const tileStyle = {
-        // Poster aspect ratio — lets the full image show without cropping the
-        // top/bottom. Non-poster variants (art/banners/episode thumbs) render
-        // letterboxed via object-contain on the <img>, which is fine because
-        // those are the minority and previewing them whole beats cropping.
-        aspectRatio: '2 / 3',
-        // content-box so the 3px border wraps the 2:3 content area instead of
-        // eating into it. border-box (default) would compress the inner area
-        // to 0.660 aspect and create a 1-3px letterbox at top/bottom of a
-        // perfectly-sized poster.
-        boxSizing: 'content-box',
-    };
-    const imgStyle = {
-        filter: isPlex ? 'grayscale(30%)' : 'none',
-        opacity: deletable ? 0.75 : 1,
-        // display:block prevents the default inline-img baseline gap under
-        // the image.
-        display: 'block',
-    };
-    return (
-        <div
-            className={`relative rounded-md overflow-hidden bg-surface cursor-pointer border-[3px] ${frame.border}`}
-            style={tileStyle}
-            onClick={() => onPreview(variant)}
-            title={frame.title}
-        >
-            <img
-                src={postersAPI.getPlexVariantUrl(variant.path)}
-                alt={variant.filename}
-                loading="lazy"
-                className="w-full h-full object-contain"
-                style={imgStyle}
-                onError={e => {
-                    e.target.style.display = 'none';
-                }}
-            />
-            {deletable && (
-                <SelectBox selected={selected} onToggle={() => onToggleSelect(variant)} />
-            )}
-            <span
-                className={`absolute bottom-0 left-0 right-0 px-1.5 py-1 font-mono text-micro font-semibold tracking-[0.3px] ${BADGE_COLOURS[badge]}`}
-                style={{
-                    background: 'linear-gradient(to top, rgba(12,8,32,0.85), transparent)',
-                }}
-            >
-                {badge}
-            </span>
-        </div>
-    );
 };
 
 // ---------------------------------------------------------------------------
@@ -1762,32 +1520,6 @@ const rowClass = selected =>
 const rowStyle = (selected, baseLeftPad) => ({
     paddingLeft: selected ? `${baseLeftPad - 3}px` : `${baseLeftPad}px`,
 });
-// Pills mix with --surface, not transparent, so a selected row's tint can't dim their text.
-const bloatPill = {
-    padding: '1px 6px',
-    borderRadius: '9999px',
-    background: 'color-mix(in srgb, var(--error) 20%, var(--surface))',
-    color: 'var(--error)',
-    fontWeight: 600,
-    fontSize: '10px',
-};
-const stalePill = {
-    padding: '1px 6px',
-    borderRadius: '9999px',
-    background: 'color-mix(in srgb, var(--warning) 20%, var(--surface))',
-    color: 'var(--warning)',
-    fontWeight: 600,
-    fontSize: '10px',
-};
-const typeBadge = {
-    fontSize: '9px',
-    textTransform: 'uppercase',
-    letterSpacing: '0.08em',
-    padding: '1px 6px',
-    borderRadius: '4px',
-    background: 'var(--surface-alt)',
-    color: 'var(--text-tertiary)',
-};
 
 const BundleTreeRow = ({
     bundle,
@@ -1969,94 +1701,6 @@ const BundleTreeRow = ({
                 </>
             )}
         </>
-    );
-};
-
-const StaleDuplicatesList = ({ items, plexShown }) => {
-    if (items.length === 0) return null;
-    return (
-        <section className="rounded-lg border border-border bg-surface mt-4 p-4">
-            <div className="flex items-center gap-2 mb-3">
-                <h2 className="text-sm font-semibold text-fg">
-                    {plexShown ? 'Stale duplicates without a Plex poster row' : 'Stale duplicates'}
-                </h2>
-                <span style={typeBadge}>{items.length}</span>
-                <span className="text-fg-subtle text-xs">
-                    Renamed asset folders and files
-                    {plexShown ? " whose title isn't in the Plex bundle scan" : ''} — the Stale pass
-                    still moves or removes each once its current copy is in place
-                </span>
-            </div>
-            <div className="overflow-y-auto" style={{ maxHeight: '320px' }}>
-                {items.map(s => (
-                    <div
-                        key={s.folder || s.name}
-                        className="flex items-center justify-between gap-2 py-1.5 border-b border-border text-sm"
-                    >
-                        <span className="truncate text-fg-muted">
-                            <span style={stalePill}>⧉</span> {s.name}
-                            <span className="text-fg-subtle"> → {s.canonical}</span>
-                        </span>
-                        <span
-                            className="text-fg-subtle text-xs whitespace-nowrap"
-                            title="Space removing it frees"
-                        >
-                            {formatBytes(s.size)}
-                        </span>
-                    </div>
-                ))}
-            </div>
-        </section>
-    );
-};
-
-const OrphanedAssetsList = ({ orphans, enqueuing, busy, onDelete }) => {
-    if (orphans.length === 0) return null;
-    return (
-        <section className="rounded-lg border border-border bg-surface mt-4 p-4">
-            <div className="flex flex-wrap items-center gap-2 mb-3">
-                <h2 className="text-sm font-semibold text-fg">Orphaned assets</h2>
-                <span style={typeBadge}>{orphans.length}</span>
-                <span className="text-fg-subtle text-xs">
-                    Kometa assets with no matching media in your library
-                </span>
-                <LoadingButton
-                    className="ml-auto"
-                    size="small"
-                    variant="danger"
-                    loading={enqueuing}
-                    loadingText="Starting…"
-                    disabled={busy}
-                    onClick={() => onDelete({ all: true })}
-                >
-                    Delete all
-                </LoadingButton>
-            </div>
-            <div className="overflow-y-auto" style={{ maxHeight: '320px' }}>
-                {orphans.map(o => (
-                    <div
-                        key={o.path}
-                        className="flex items-center gap-2 py-1.5 border-b border-border text-sm"
-                    >
-                        <span className="truncate text-fg-muted mr-auto">{o.path}</span>
-                        <span
-                            className="text-fg-subtle text-xs whitespace-nowrap"
-                            title="Space deleting it frees"
-                        >
-                            {formatBytes(o.size)}
-                        </span>
-                        <IconButton
-                            icon="delete"
-                            size="small"
-                            aria-label={`Delete ${o.path}`}
-                            title="Delete this orphan"
-                            disabled={busy}
-                            onClick={() => onDelete({ path: o.path })}
-                        />
-                    </div>
-                ))}
-            </div>
-        </section>
     );
 };
 
