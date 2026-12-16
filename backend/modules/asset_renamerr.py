@@ -14,6 +14,7 @@ from backend.util.helper import create_table, print_settings
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex import PlexClient
+from backend.util.plex_identity import item_identity, items_json, moved, parse_items
 from backend.util.public_error import PublicError, failure_text
 from backend.util.fanart import FanartClient
 from backend.util.release_readiness import is_release_ready
@@ -285,6 +286,7 @@ class AssetRenamerr(ChubModule):
                             else media_year
                         ),
                         "plex_id": e.get("plex_id"),
+                        "plex_guid": e.get("plex_guid"),
                     }
                     for e in resolved
                     if not opted or e.get("library_name") in opted
@@ -293,23 +295,58 @@ class AssetRenamerr(ChubModule):
                 out.append((instance_name, targets))
         return out
 
-    def _direct_target_lib_keys(
+    def _direct_targets(
         self, db: ChubDB, media: dict, is_collection: bool
-    ) -> Set[str]:
-        """The set of "instance/library" keys a direct apply should cover for
-        this item — used both to upload and to decide whether a prior apply is
-        still complete (per-library backfill). Resolved via the same index-first
-        path as the upload loop so the expected set matches what _apply_direct
-        will actually attempt."""
-        keys: Set[str] = set()
+    ) -> Dict[str, Optional[str]]:
+        """Each "instance/library" a direct apply targets -> its indexed Plex item, or None."""
+        keys: Dict[str, Optional[str]] = {}
         for instance_name, targets in self._resolve_apply_targets(
             db, media, is_collection
         ):
             for tgt in targets:
                 lib = tgt.get("library_name")
                 if lib:
-                    keys.add(f"{instance_name}/{lib}")
+                    keys[f"{instance_name}/{lib}"] = item_identity(tgt)
         return keys
+
+    @staticmethod
+    def _rematched(
+        prev: Optional[dict], targets: Dict[str, Optional[str]]
+    ) -> Set[str]:
+        """Libraries whose Plex item was re-matched or re-added since the record."""
+        return moved(parse_items((prev or {}).get("applied_items")), targets)
+
+    def _applied_items_json(
+        self,
+        db: ChubDB,
+        media: dict,
+        is_collection: bool,
+        applied_libs,
+        prev: Optional[dict] = None,
+    ) -> Optional[str]:
+        """applied_items for an upsert, over the libraries the asset reached (see items_json)."""
+        if not applied_libs:
+            return None
+        targets = self._direct_targets(db, media, is_collection)
+        return items_json(
+            targets, applied_libs, parse_items((prev or {}).get("applied_items"))
+        )
+
+    def _note_applied_items(
+        self,
+        db: ChubDB,
+        prev: dict,
+        media: dict,
+        is_collection: bool,
+        key: Tuple[str, int, str],
+    ) -> None:
+        """Add the indexed Plex items a skipped direct asset sits on to its record."""
+        targets = self._direct_targets(db, media, is_collection)
+        recorded = parse_items(prev.get("applied_items"))
+        # A library out of this run's targets keeps its entry: a skip leaves applied_libraries as it was.
+        current = items_json(targets, set(targets) | set(recorded), recorded)
+        if parse_items(current) != recorded:
+            db.media_asset_matches.set_applied_items(*key, current)
 
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
         """Build (and cache) a connected PlexClient for an instance, or None."""
@@ -538,13 +575,11 @@ class AssetRenamerr(ChubModule):
                 return False
             if media is not None and image_type and not self._at_current_target(media, image_type, applied_path):
                 return False
-        # For the plex path, only skip if EVERY currently-targeted library
-        # already received it; otherwise re-apply so a newly-added or
-        # previously-failed library copy gets backfilled (mirrors the poster
-        # uploaded_libraries logic).
+        # Plex path: skip only while every targeted library got it (a new or failed one is backfilled)
+        # and still holds the Plex item it reached (a re-match or re-add uploads again).
         if apply_method == "plex" and media is not None:
-            expected = self._direct_target_lib_keys(db, media, is_collection)
-            if not expected.issubset(recorded):
+            targets = self._direct_targets(db, media, is_collection)
+            if not set(targets).issubset(recorded) or self._rematched(prev, targets):
                 return False
         return True
 
@@ -596,10 +631,23 @@ class AssetRenamerr(ChubModule):
         src_mtime: Optional[float],
     ) -> Tuple[bool, str, List[str]]:
         """_apply_direct, skipping libraries this same unchanged source already reached; records the union."""
-        # Only libraries still targeted count: a library dropped from plex_scope must not linger
-        done = (
+        targets = self._direct_targets(db, media, is_collection)
+        recorded = (
             self._recorded_libraries(prev, "plex", source, file, url, src_mtime) or set()
-        ) & self._direct_target_lib_keys(db, media, is_collection)
+        )
+        gone = self._rematched(prev, targets) & recorded
+        if gone:
+            label = str(media.get("title"))
+            if media.get("season_number") is not None:
+                label += f" season {media['season_number']}"
+            dry = self.config.dry_run
+            self.logger.info(
+                f"{'[DRY RUN] ' if dry else ''}'{label}' was re-matched or re-added in Plex "
+                f"({', '.join(sorted(gone))}): {'would upload' if dry else 'uploading'} "
+                f"its {image_type} again"
+            )
+        # Only libraries still targeted count: a library dropped from plex_scope must not linger
+        done = (recorded & set(targets)) - gone
         applied, detail, new = self._apply_direct(
             db, media, image_type, file, url, is_collection, skip_libs=done
         )
@@ -805,6 +853,9 @@ class AssetRenamerr(ChubModule):
                 applied_path=detail if applied else None,
                 applied_libraries=(
                     json.dumps(sorted(applied_libs)) if applied_libs else None
+                ),
+                applied_items=self._applied_items_json(
+                    db, media, is_collection, applied_libs
                 ),
                 match_status="applied" if applied else "failed",
                 detail=detail,
@@ -1134,6 +1185,9 @@ class AssetRenamerr(ChubModule):
                     self.logger.debug(
                         f"↳ unchanged, skipping {image_type} for {media.get('title')}"
                     )
+                    if apply_method == "plex":
+                        key = (target_kind, target_id, image_type)
+                        self._note_applied_items(db, prev, media, is_collection, key)
                     continue
                 if (
                     target_id is not None
@@ -1203,6 +1257,9 @@ class AssetRenamerr(ChubModule):
                         applied_path=detail if applied else None,
                         applied_libraries=(
                             json.dumps(sorted(applied_libs)) if applied_libs else None
+                        ),
+                        applied_items=self._applied_items_json(
+                            db, media, is_collection, applied_libs, prev
                         ),
                         match_status="applied" if applied else "failed",
                         # Persist the outcome detail on BOTH paths so a failed

@@ -138,6 +138,8 @@ class SchemaManager:
                 ColumnDefinition("season_number", "INTEGER"),
                 ColumnDefinition("year", "TEXT"),
                 ColumnDefinition("guids", "TEXT"),
+                # The item's own Plex guid, naming its image bundle; a season row has its show's.
+                ColumnDefinition("plex_guid", "TEXT"),
                 ColumnDefinition("labels", "TEXT"),
                 ColumnDefinition("file_paths", "TEXT"),
                 # Stamped on every upsert; lets callers judge cache freshness
@@ -526,6 +528,8 @@ class SchemaManager:
                 # uploaded_libraries column). NULL for the library-agnostic
                 # kometa path.
                 ColumnDefinition("applied_libraries", "TEXT"),
+                # JSON {"instance/library": "ratingKey:guid"}: the Plex item an upload reached, as the snapshot last showed it.
+                ColumnDefinition("applied_items", "TEXT"),
                 ColumnDefinition("match_status", "TEXT"),
                 # Human-readable outcome detail — on success the applied
                 # path/libraries summary, on failure WHY it failed (so the

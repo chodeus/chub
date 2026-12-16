@@ -30,6 +30,7 @@ class MediaAssetMatches(DatabaseBase):
         applied_method: Optional[str] = None,
         applied_path: Optional[str] = None,
         applied_libraries: Optional[str] = None,
+        applied_items: Optional[str] = None,
         match_status: Optional[str] = None,
         detail: Optional[str] = None,
         matched_at: Optional[str] = None,
@@ -47,8 +48,8 @@ class MediaAssetMatches(DatabaseBase):
             INSERT INTO media_asset_matches
                 (target_kind, target_id, image_type, source, matched_file,
                  matched_url, source_mtime, applied_method, applied_path,
-                 applied_libraries, match_status, detail, matched_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 applied_libraries, applied_items, match_status, detail, matched_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(target_kind, target_id, image_type)
             DO UPDATE SET
                 source=excluded.source,
@@ -58,6 +59,7 @@ class MediaAssetMatches(DatabaseBase):
                 applied_method=excluded.applied_method,
                 applied_path=excluded.applied_path,
                 applied_libraries=excluded.applied_libraries,
+                applied_items=excluded.applied_items,
                 match_status=excluded.match_status,
                 detail=excluded.detail,
                 matched_at=excluded.matched_at
@@ -74,6 +76,7 @@ class MediaAssetMatches(DatabaseBase):
                 applied_method,
                 applied_path,
                 applied_libraries,
+                applied_items,
                 match_status,
                 detail,
                 matched_at,
@@ -104,6 +107,20 @@ class MediaAssetMatches(DatabaseBase):
                 datetime.now(timezone.utc).isoformat(),
                 1 if ignored else 0,
             ),
+        )
+
+    def set_applied_items(
+        self,
+        target_kind: str,
+        target_id: int,
+        image_type: str,
+        applied_items: Optional[str],
+    ) -> None:
+        """Record which Plex items an existing match row's direct upload reached."""
+        self.execute_query(
+            "UPDATE media_asset_matches SET applied_items=? "
+            "WHERE target_kind=? AND target_id=? AND image_type=?",
+            (applied_items, target_kind, int(target_id), image_type),
         )
 
     def set_user_confirmed(
