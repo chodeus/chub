@@ -315,6 +315,20 @@ def test_a_failed_upload_to_a_re_matched_library_is_tried_again(db, tmp_path):
     }
 
 
+def test_a_copy_that_refused_a_new_library_upload_is_tried_again(db, tmp_path):
+    row_id = _dune(db, tmp_path)
+    _refresh(db, "Movies", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+    plex = _Plex(fail={"8"})
+
+    _sync(db, row_id, plex, [])
+    plex.fail.clear()
+    _sync(db, row_id, plex, [])
+    _sync(db, row_id, plex, [])
+
+    assert plex.calls == [("Movies", "7"), ("Movies", "8"), ("Movies", "7"), ("Movies", "8")]
+    assert _items(db, row_id) == {"plex1/Movies": "7:plex://movie/a,8:plex://movie/c"}
+
+
 def _another_server_on_record(db, row_id):
     """Plex server plex2's Films copy, as its own pass of the uploader records it."""
     db.media.update(

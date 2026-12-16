@@ -2223,7 +2223,7 @@ def _refresh(db, library, *rows):
     db.plex.sync_for_library("plex1", library, list(rows))
 
 
-def _indexed_apply(db, monkeypatch, libraries=("Films",), apply_method="plex"):
+def _indexed_apply(db, monkeypatch, libraries=("Films",), apply_method="plex", fail=None):
     """_media(id=3)'s fanart logo on plex1; returns the module and the Plex calls."""
     m = make_module(
         sources=["fanart"],
@@ -2246,7 +2246,7 @@ def _indexed_apply(db, monkeypatch, libraries=("Films",), apply_method="plex"):
 
         def upload_logo(self, library_name, item_title, **kw):
             calls.append((library_name, kw.get("plex_id")))
-            return True
+            return kw.get("plex_id") not in (fail or ())
 
     m._plex_clients = {"plex1": FakeClient()}
     monkeypatch.setattr(m, "_gather_media", lambda _db: [_media(id=3)])
@@ -2448,6 +2448,43 @@ def test_a_re_add_in_one_of_two_libraries_gets_the_asset_again(db, monkeypatch):
     m.match_and_apply_assets(db)
 
     assert _uploads(calls) == [("Films", "7"), ("Films 4K", "8"), ("Films 4K", "9")]
+
+
+def test_every_copy_in_a_library_gets_the_asset(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+
+    m.match_and_apply_assets(db)
+    m.match_and_apply_assets(db)
+
+    assert _uploads(calls) == [("Films", "7"), ("Films", "8")]
+    assert _applied_items(db) == {"plex1/Films": "7:plex://movie/a,8:plex://movie/c"}
+
+
+def test_a_copy_re_added_beside_another_gets_the_asset_again(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(), _plex_row(plex_id="9", guid="plex://movie/c"))
+
+    m.match_and_apply_assets(db)
+
+    assert _uploads(calls) == [("Films", "7"), ("Films", "8"), ("Films", "7"), ("Films", "9")]
+
+
+def test_a_copy_that_refused_the_asset_is_tried_again(db, monkeypatch):
+    fail = {"8"}
+    m, calls = _indexed_apply(db, monkeypatch, fail=fail)
+    _refresh(db, "Films", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+    m.match_and_apply_assets(db)
+    detail = db.media_asset_matches.get_one("media", 3, "logo")["detail"]
+    fail.clear()
+
+    m.match_and_apply_assets(db)
+    m.match_and_apply_assets(db)
+
+    assert detail == "plex1/Films"
+    assert _uploads(calls) == [("Films", "7"), ("Films", "8"), ("Films", "7"), ("Films", "8")]
 
 
 def test_an_all_libraries_scope_keeps_the_item_on_record(db, monkeypatch):

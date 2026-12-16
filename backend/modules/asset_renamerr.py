@@ -211,13 +211,13 @@ class AssetRenamerr(ChubModule):
         entries, _key = index.resolve(
             media, media_type=media_type, season_number=season_number
         )
-        # One entry per library (the index lists every copy).
-        seen: Set[str] = set()
+        # Every copy, once each (mirrors PosterUploader's (library, plex_id) dedupe).
+        seen: Set[Tuple[str, Any]] = set()
         out: List[dict] = []
         for e in entries:
-            lib = e.get("library_name")
-            if lib and lib not in seen:
-                seen.add(lib)
+            key = (e.get("library_name"), e.get("plex_id"))
+            if key[0] and key not in seen:
+                seen.add(key)
                 out.append(e)
         return out
 
@@ -681,13 +681,15 @@ class AssetRenamerr(ChubModule):
         # the upload hits the exact item; fall back to the media's own
         # title/year when a target omits them (lazy/no-index path).
         applied_to: List[str] = []
+        refused: Set[str] = set()
         for instance_name, lib_targets in targets:
             client = self._plex_client_for(instance_name)
             if not client:
                 continue
             for tgt in lib_targets:
                 lib = tgt.get("library_name")
-                if not lib or f"{instance_name}/{lib}" in (skip_libs or ()):
+                key = f"{instance_name}/{lib}"
+                if not lib or key in (skip_libs or ()):
                     continue
                 ok = getattr(client, method_name)(
                     lib,
@@ -701,9 +703,13 @@ class AssetRenamerr(ChubModule):
                     plex_id=tgt.get("plex_id"),
                 )
                 if ok:
-                    applied_to.append(f"{instance_name}/{lib}")
+                    applied_to.append(key)
+                else:
+                    refused.add(key)
         if applied_to:
-            return True, ", ".join(applied_to), applied_to
+            landed = list(dict.fromkeys(applied_to))
+            # A library where a copy refused it stays off the record, so the next run tries it again.
+            return True, ", ".join(landed), [k for k in landed if k not in refused]
         return False, "not found in any configured Plex library", []
 
     def _apply_kometa(

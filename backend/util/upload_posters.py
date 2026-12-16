@@ -4,7 +4,7 @@ import os
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, Generator, List, Optional, Tuple
+from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.database import ChubDB
@@ -935,7 +935,7 @@ class PosterUploader:
                 self.logger.info(rematch_note(asset, gone, "poster", dry_run))
             # Upload the poster to the resolved target libraries.
             uploaded_libs: List[str] = []
-            refused = set()
+            refused: Set[str] = set()
             for entry in upload_targets:
                 ok = plex_client.upload_poster(
                     library_name=entry["library_name"],
@@ -948,7 +948,7 @@ class PosterUploader:
                     plex_id=entry.get("plex_id"),
                 )
                 if not ok:
-                    refused.add(library_key(entry))
+                    refused.add(str(entry.get("library_name")))
                     continue
                 uploaded_libs.append(str(entry.get("library_name")))
                 # Artist art reversion hedge: Plex's music agent re-derives an
@@ -986,16 +986,15 @@ class PosterUploader:
                 if not dry_run:
                     # Grow (backfill) or reset (new bytes) the covered set.
                     base = set() if reset_record else recorded_libs
-                    covered = base | set(uploaded_libs)
-                    # A library where a copy refused it keeps its record, so a re-match there stays owed.
-                    reached = {k: v for k, v in current_items.items() if k not in refused}
+                    # A library where any copy refused it stays owed.
+                    covered = (base | set(uploaded_libs)) - refused
                     self._update_asset_database(
                         asset,
                         current_file_hash,
                         current_mtime,
                         uploaded_libraries=json.dumps(sorted(covered)),
                         uploaded_items=self._items_record(
-                            targets, reached, covered, recorded_items, reset_record
+                            targets, current_items, covered, recorded_items, reset_record
                         ),
                         source_file_hash=source_file_hash,
                     )
