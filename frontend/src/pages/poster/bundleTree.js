@@ -82,3 +82,119 @@ export const buildBundleTree = bundle => {
     }
     return tree;
 };
+
+// Count stale entries per bundle: rating_key first, then Plex title+year, then the
+// folder's parsed title+year. Entries matching no bundle come back as unmatchedStale.
+export const attributeStale = (staleItems, bundles) => {
+    const counts = new Map();
+    const unmatched = [];
+    if (!staleItems.length) return { staleByBundle: counts, unmatchedStale: unmatched };
+    const byRk = new Map();
+    const byTY = new Map();
+    for (const b of bundles) {
+        // Unanchored bundles share rating_key null and title "" — indexing
+        // them would attribute stale folders to an arbitrary one of them.
+        if (b.rating_key != null) byRk.set(String(b.rating_key), b);
+        if (b.title) byTY.set(titleYearKey(b.title, b.year), b);
+    }
+    for (const s of staleItems) {
+        let b = s.rating_key != null ? byRk.get(String(s.rating_key)) : null;
+        if (!b && s.plex_title) b = byTY.get(titleYearKey(s.plex_title, s.plex_year));
+        if (!b) {
+            const { title, year } = parseFolderTitleYear(
+                s.canonical_folder || s.canonical || s.name
+            );
+            b = byTY.get(titleYearKey(title, year));
+        }
+        if (b) counts.set(b.bundle_path, (counts.get(b.bundle_path) || 0) + 1);
+        else unmatched.push(s);
+    }
+    return { staleByBundle: counts, unmatchedStale: unmatched };
+};
+
+// The selected node's bundle, variants and breadcrumb; null when nothing is selected or the node is gone.
+export const detailFor = (selected, bundles, bundleTrees) => {
+    if (!selected) return null;
+    const bundle = bundles.find(b => b.bundle_path === selected.bundlePath);
+    if (!bundle) return null;
+    const tree = bundleTrees.get(bundle.bundle_path);
+    if (!tree) return null;
+    // A crumb with a `node` selects it on click; the current level has none.
+    const showCrumb = { key: 'show', label: bundle.title };
+    const upToShow = { ...showCrumb, node: { kind: 'show', bundlePath: bundle.bundle_path } };
+    const seasonCrumb = { key: 'season', label: `Season ${selected.season}` };
+    if (selected.kind === 'show') {
+        const variants = tree.show;
+        return { bundle, variants, breadcrumb: [showCrumb] };
+    }
+    if (selected.kind === 'season') {
+        const season = tree.seasons.get(selected.season);
+        return {
+            bundle,
+            variants: season?.posters || [],
+            breadcrumb: [upToShow, seasonCrumb],
+        };
+    }
+    if (selected.kind === 'episode') {
+        const season = tree.seasons.get(selected.season);
+        const ep = season?.episodes.get(selected.episode);
+        const node = {
+            kind: 'season',
+            bundlePath: bundle.bundle_path,
+            season: selected.season,
+        };
+        return {
+            bundle,
+            variants: ep?.thumbs || [],
+            breadcrumb: [
+                upToShow,
+                { ...seasonCrumb, node },
+                { key: 'episode', label: `Episode ${selected.episode}` },
+            ],
+        };
+    }
+    return null;
+};
+
+// The right pane's counts for `detail`; all zero when nothing is selected.
+export const detailCounts = (detail, selected, bundleTrees, staleByBundle) => {
+    const bloatInDetail = detail
+        ? detail.variants.filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length
+        : 0;
+    const plexInDetail = detail
+        ? detail.variants.filter(v => (v.cls?.source || 'uploads') === 'plex').length
+        : 0;
+    const activeInDetail = detail ? detail.variants.filter(v => v.active).length : 0;
+    // Stale duplicates are a property of the whole media item, not a single
+    // node — surface the bundle's count on any node within it.
+    const staleInDetail = detail ? staleByBundle.get(detail.bundle.bundle_path) || 0 : 0;
+    const reclaimableBytes = detail
+        ? detail.variants
+              .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex')
+              .reduce((s, v) => s + (v.size || 0), 0)
+        : 0;
+    // Subtree bloat: every bloat variant in the bundle's tree, so a selected show can
+    // show its own count apart from the whole subtree's.
+    const subtreeBloat =
+        detail && selected?.kind === 'show'
+            ? (() => {
+                  const tree = bundleTrees.get(detail.bundle.bundle_path);
+                  if (!tree) return 0;
+                  return (tree.show || [])
+                      .concat(
+                          [...(tree.seasons.values() || [])].flatMap(s =>
+                              s.posters.concat([...s.episodes.values()].flatMap(e => e.thumbs))
+                          )
+                      )
+                      .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length;
+              })()
+            : 0;
+    return {
+        bloatInDetail,
+        plexInDetail,
+        activeInDetail,
+        staleInDetail,
+        reclaimableBytes,
+        subtreeBloat,
+    };
+};
