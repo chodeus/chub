@@ -112,7 +112,8 @@ export const attributeStale = (staleItems, bundles) => {
     return { staleByBundle: counts, unmatchedStale: unmatched };
 };
 
-// The selected node's bundle, variants and breadcrumb; null when nothing is selected or the node is gone.
+// The selected node's bundle, variants and breadcrumb; null when nothing is selected or its show is
+// gone. A season or episode that is gone keeps its breadcrumb with no variants.
 export const detailFor = (selected, bundles, bundleTrees) => {
     if (!selected) return null;
     const bundle = bundles.find(b => b.bundle_path === selected.bundlePath);
