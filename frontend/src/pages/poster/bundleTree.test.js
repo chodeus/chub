@@ -29,11 +29,14 @@ describe('attributeStale by title and year', () => {
         expect(unmatchedStale).toEqual([]);
     });
 
-    it('leaves a title with no letter or digit unattributed', () => {
-        const stale = staleFolder('!!! (2011)');
+    it.each([
+        ['punctuation', '!!!', '?'],
+        ['emoji, which keep a variation selector', '❤️', '☀️'],
+    ])('leaves a title of only %s unattributed', (_label, folderTitle, plexTitle) => {
+        const stale = staleFolder(`${folderTitle} (2011)`);
         const { staleByBundle, unmatchedStale } = attributeStale(
             [stale],
-            [bundle('/question', '?', 2011)]
+            [bundle('/other', plexTitle, 2011)]
         );
         expect([...staleByBundle]).toEqual([]);
         expect(unmatchedStale).toEqual([stale]);

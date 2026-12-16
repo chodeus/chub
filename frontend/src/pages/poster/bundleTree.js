@@ -7,10 +7,10 @@ const normTitle = t =>
         .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
         .toLowerCase()
         .replace(/[^\p{L}\p{N}\p{M}]/gu, '');
-// null when nothing of the title is left: such keys would all collide.
+// null when no letter or digit is left: such keys would all collide.
 export const titleYearKey = (title, year) => {
     const norm = normTitle(title);
-    return norm ? `${norm}|${year ?? ''}` : null;
+    return /[\p{L}\p{N}]/u.test(norm) ? `${norm}|${year ?? ''}` : null;
 };
 // A tree variant carries its source in cls; a raw one is classified the same way.
 export const variantSource = v => (v.cls || classifyVariant(v)).source;
