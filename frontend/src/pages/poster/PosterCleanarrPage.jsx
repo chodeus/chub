@@ -1,19 +1,16 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { Link } from 'react-router';
-import { useApiData } from '../../hooks/useApiData.js';
-import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
-import { pollJobUntilDone } from '../../utils/jobPoll.js';
 import { Modal } from '../../components/modals/Modal';
 import { Button, LoadingButton } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
 import { formatBytes } from '../../utils/tools.js';
-import { titleYearKey, parseFolderTitleYear, buildBundleTree } from './bundleTree.js';
+import { attributeStale, detailFor, detailCounts } from './bundleTree.js';
 import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
 import VariantTile from './VariantTile.jsx';
 import BundleTreeRow from './BundleTreeRow.jsx';
@@ -22,8 +19,7 @@ import { StaleDuplicatesList, OrphanedAssetsList } from './KometaAssetLists.jsx'
 import { useKometaAssetLists } from './useKometaAssetLists.js';
 import { useCleanupJobs } from './useCleanupJobs.js';
 import { useBundleTreeState } from './useBundleTreeState.js';
-
-const PAGE_SIZE = 500; // master-detail needs the full bundle list client-side
+import { usePlexBundleScan } from './usePlexBundleScan.js';
 
 // ---------------------------------------------------------------------------
 // Main page
@@ -49,12 +45,19 @@ const PosterCleanarrPage = () => {
         loadKometaAssets
     );
 
-    // Scan state. Session-only — scanning is an explicit user action, so we
-    // intentionally don't persist this. Navigating away and back resets the
-    // page to the "Ready to scan" empty state rather than firing a fresh
-    // walk-every-bundle on mount.
-    const [hasScanned, setHasScanned] = useState(false);
-    const hasScannedRef = useLatestRef(hasScanned);
+    const {
+        hasScanned,
+        hasScannedRef,
+        scanning,
+        setDeletedPaths,
+        byMedia,
+        bundles,
+        stats,
+        transcoder,
+        loading,
+        bundleTrees,
+        refreshScan,
+    } = usePlexBundleScan();
 
     const {
         tab,
@@ -79,170 +82,11 @@ const PosterCleanarrPage = () => {
     const [confirmRemove, setConfirmRemove] = useState(false);
     // { path } for one orphan, { all: true } for the whole orphan pass.
     const [confirmOrphanDelete, setConfirmOrphanDelete] = useState(null);
-    // True while a background scan job is enqueued + polling (drives the
-    // "Scanning…" spinner now that the walk no longer blocks the request).
-    const [scanning, setScanning] = useState(false);
 
-    // Locally-deleted variant paths since the last scan. Added to on successful
-    // single/bulk delete so the UI prunes them immediately without a full
-    // /by-media rescan (which walks every .bundle under /plex). refreshScan
-    // unhides them once its fresh scan lands — a real scan is the source of truth.
-    const [deletedPaths, setDeletedPaths] = useState(() => new Set());
-    const deletedRef = useLatestRef(deletedPaths);
-
-    // ---- Scan data ----
-    const byMedia = useApiData({
-        apiFunction: useCallback(async () => {
-            // The endpoint caps `limit` at 500 and returns one page, but the
-            // master-detail view needs every bundle client-side (the tabs filter
-            // the full list locally). Page through `total` so large libraries
-            // aren't truncated to the first 500. The scan is server-cached, so
-            // follow-up pages reuse it and are cheap.
-            const first = await postersAPI.listPlexMetadataByMedia({
-                limit: PAGE_SIZE,
-                offset: 0,
-            });
-            const payload = first?.data || {};
-            const total = payload.total ?? (payload.bundles?.length || 0);
-            const all = [...(payload.bundles || [])];
-            for (let off = PAGE_SIZE; off < total; off += PAGE_SIZE) {
-                const next = await postersAPI.listPlexMetadataByMedia({
-                    limit: PAGE_SIZE,
-                    offset: off,
-                });
-                all.push(...(next?.data?.bundles || []));
-            }
-            return { ...first, data: { ...payload, bundles: all } };
-        }, []),
-        dependencies: [],
-        options: { showErrorToast: false, immediate: false },
-    });
-
-    const bundles = useMemo(() => {
-        const raw = byMedia.data?.data?.bundles || [];
-        if (deletedPaths.size === 0) return raw;
-        return raw.map(b => {
-            const orig = b.variants || [];
-            const variants = orig.filter(v => !deletedPaths.has(v.path));
-            return variants.length === orig.length ? b : { ...b, variants };
-        });
-    }, [byMedia.data, deletedPaths]);
-    const stats = useMemo(() => {
-        const raw = byMedia.data?.data?.stats || null;
-        if (!raw || deletedPaths.size === 0) return raw;
-        let dVariants = 0;
-        let dBloat = 0;
-        let dSize = 0;
-        for (const b of byMedia.data?.data?.bundles || []) {
-            for (const v of b.variants || []) {
-                if (!deletedPaths.has(v.path)) continue;
-                dVariants += 1;
-                if (!v.active && (v.cls?.source || 'uploads') !== 'plex') dBloat += 1;
-                dSize += v.size || 0;
-            }
-        }
-        return {
-            ...raw,
-            variant_count: Math.max(0, (raw.variant_count || 0) - dVariants),
-            bloat_count: Math.max(0, (raw.bloat_count || 0) - dBloat),
-            bloat_size: Math.max(0, (raw.bloat_size || 0) - dSize),
-        };
-    }, [byMedia.data, deletedPaths]);
-    // PhotoTranscoder cache is independent of the per-variant deletions tracked
-    // above — it lives at <plex>/Cache/PhotoTranscoder, not inside any bundle.
-    // Surface the number as a read-only stat; cleanup runs from the Plex
-    // Maintenance module to avoid duplicating that operation's confirm/run UX.
-    const transcoder = byMedia.data?.data?.transcoder || null;
-    const loading = byMedia.isLoading;
-
-    // On mount, read the server's cached scan — a cheap read that returns
-    // scan_required + empty bundles when nothing is cached (never the ~140k-file
-    // walk). So returning to the page shows the LAST scan's results immediately
-    // instead of forcing a re-scan; an explicit Run scan still re-warms it.
-    useEffect(() => {
-        byMedia.refresh();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    // Reveal the results view as soon as a cached scan is present (whether from
-    // the mount read above or after an explicit scan completes). Render-time
-    // state sync — React's sanctioned pattern; the guard flips once so it
-    // doesn't loop.
-    if (!hasScanned && (byMedia.data?.data?.bundles?.length || 0) > 0) {
-        setHasScanned(true);
-    }
-
-    // Build all trees once per scan payload.
-    const bundleTrees = useMemo(() => {
-        const m = new Map();
-        for (const b of bundles) m.set(b.bundle_path, buildBundleTree(b));
-        return m;
-    }, [bundles]);
-
-    // Attribute each stale entry to a bundle: rating_key first, then Plex
-    // title+year, then its current folder's parsed title+year. Entries that match
-    // no bundle (no poster row exists, or the title isn't in Plex) are surfaced
-    // separately so they aren't silently dropped.
-    const { staleByBundle, unmatchedStale } = useMemo(() => {
-        const counts = new Map();
-        const unmatched = [];
-        if (!staleItems.length) return { staleByBundle: counts, unmatchedStale: unmatched };
-        const byRk = new Map();
-        const byTY = new Map();
-        for (const b of bundles) {
-            // Unanchored bundles share rating_key null and title "" — indexing
-            // them would attribute stale folders to an arbitrary one of them.
-            if (b.rating_key != null) byRk.set(String(b.rating_key), b);
-            if (b.title) byTY.set(titleYearKey(b.title, b.year), b);
-        }
-        for (const s of staleItems) {
-            let b = s.rating_key != null ? byRk.get(String(s.rating_key)) : null;
-            if (!b && s.plex_title) b = byTY.get(titleYearKey(s.plex_title, s.plex_year));
-            if (!b) {
-                const { title, year } = parseFolderTitleYear(
-                    s.canonical_folder || s.canonical || s.name
-                );
-                b = byTY.get(titleYearKey(title, year));
-            }
-            if (b) counts.set(b.bundle_path, (counts.get(b.bundle_path) || 0) + 1);
-            else unmatched.push(s);
-        }
-        return { staleByBundle: counts, unmatchedStale: unmatched };
-    }, [staleItems, bundles]);
-
-    // A scan now enqueues a background `plex_metadata_scan` job (the ~140k-file
-    // walk runs off the server's event loop), polls it to completion, then
-    // reads the freshly-warmed cache via byMedia.refresh(). `scanning` drives
-    // the spinner while the job runs; the activeScanRef token cancels an
-    // in-flight poll if a new scan starts or the page unmounts.
-    const activeScanRef = useRef(null);
-    useEffect(
-        () => () => {
-            if (activeScanRef.current) activeScanRef.current.cancelled = true;
-        },
-        []
+    const { staleByBundle, unmatchedStale } = useMemo(
+        () => attributeStale(staleItems, bundles),
+        [staleItems, bundles]
     );
-
-    const refreshScan = useCallback(async () => {
-        if (!hasScanned) setHasScanned(true);
-        // Kept hidden until the fresh scan lands; a delete made meanwhile stays hidden.
-        const hiddenAtStart = deletedRef.current;
-        if (activeScanRef.current) activeScanRef.current.cancelled = true;
-        const token = { cancelled: false };
-        activeScanRef.current = token;
-        setScanning(true);
-        try {
-            const res = await postersAPI.enqueuePlexMetadataScan();
-            const jobId = res?.data?.job_id;
-            if (jobId) await pollJobUntilDone(jobId, token);
-        } catch {
-            // Enqueue/poll failed — fall through and read whatever is cached.
-        } finally {
-            if (!token.cancelled) setScanning(false);
-        }
-        if (token.cancelled || !(await byMedia.refresh())) return;
-        setDeletedPaths(prev => new Set([...prev].filter(p => !hiddenAtStart.has(p))));
-    }, [byMedia, hasScanned, deletedRef]);
 
     // ---- Tab filtering ----
     const filteredBundles = useMemo(() => {
@@ -254,49 +98,10 @@ const PosterCleanarrPage = () => {
         });
     }, [bundles, tab, search]);
 
-    // ---- Derived: variants visible in the right pane ----
-    const detail = useMemo(() => {
-        if (!selected) return null;
-        const bundle = bundles.find(b => b.bundle_path === selected.bundlePath);
-        if (!bundle) return null;
-        const tree = bundleTrees.get(bundle.bundle_path);
-        if (!tree) return null;
-        // A crumb with a `node` selects it on click; the current level has none.
-        const showCrumb = { key: 'show', label: bundle.title };
-        const upToShow = { ...showCrumb, node: { kind: 'show', bundlePath: bundle.bundle_path } };
-        const seasonCrumb = { key: 'season', label: `Season ${selected.season}` };
-        if (selected.kind === 'show') {
-            const variants = tree.show;
-            return { bundle, variants, breadcrumb: [showCrumb] };
-        }
-        if (selected.kind === 'season') {
-            const season = tree.seasons.get(selected.season);
-            return {
-                bundle,
-                variants: season?.posters || [],
-                breadcrumb: [upToShow, seasonCrumb],
-            };
-        }
-        if (selected.kind === 'episode') {
-            const season = tree.seasons.get(selected.season);
-            const ep = season?.episodes.get(selected.episode);
-            const node = {
-                kind: 'season',
-                bundlePath: bundle.bundle_path,
-                season: selected.season,
-            };
-            return {
-                bundle,
-                variants: ep?.thumbs || [],
-                breadcrumb: [
-                    upToShow,
-                    { ...seasonCrumb, node },
-                    { key: 'episode', label: `Episode ${selected.episode}` },
-                ],
-            };
-        }
-        return null;
-    }, [selected, bundles, bundleTrees]);
+    const detail = useMemo(
+        () => detailFor(selected, bundles, bundleTrees),
+        [selected, bundles, bundleTrees]
+    );
 
     const selectAllBloat = () => {
         if (!detail) return;
@@ -351,6 +156,7 @@ const PosterCleanarrPage = () => {
         cleanOverlaysOnly,
         selectedPaths,
         setSelectedPaths,
+        setDeletedPaths,
         hasScannedRef,
         refreshScan,
         startCleanupJob,
@@ -499,38 +305,14 @@ const PosterCleanarrPage = () => {
     };
 
     // ---- Render ----
-    const bloatInDetail = detail
-        ? detail.variants.filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length
-        : 0;
-    const plexInDetail = detail
-        ? detail.variants.filter(v => (v.cls?.source || 'uploads') === 'plex').length
-        : 0;
-    const activeInDetail = detail ? detail.variants.filter(v => v.active).length : 0;
-    // Stale duplicates are a property of the whole media item, not a single
-    // node — surface the bundle's count on any node within it.
-    const staleInDetail = detail ? staleByBundle.get(detail.bundle.bundle_path) || 0 : 0;
-    const reclaimableBytes = detail
-        ? detail.variants
-              .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex')
-              .reduce((s, v) => s + (v.size || 0), 0)
-        : 0;
-    // Subtree bloat — all bloat variants across the whole bundle tree (show +
-    // seasons + episodes), used in the detail header when a show node is selected
-    // to distinguish "here" (show-level) from the full subtree count.
-    const subtreeBloat =
-        detail && selected?.kind === 'show'
-            ? (() => {
-                  const tree = bundleTrees.get(detail.bundle.bundle_path);
-                  if (!tree) return 0;
-                  return (tree.show || [])
-                      .concat(
-                          [...(tree.seasons.values() || [])].flatMap(s =>
-                              s.posters.concat([...s.episodes.values()].flatMap(e => e.thumbs))
-                          )
-                      )
-                      .filter(v => !v.active && (v.cls?.source || 'uploads') !== 'plex').length;
-              })()
-            : 0;
+    const {
+        bloatInDetail,
+        plexInDetail,
+        activeInDetail,
+        staleInDetail,
+        reclaimableBytes,
+        subtreeBloat,
+    } = detailCounts(detail, selected, bundleTrees, staleByBundle);
 
     return (
         <div className="flex flex-col gap-4">
