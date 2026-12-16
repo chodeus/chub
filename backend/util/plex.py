@@ -352,6 +352,7 @@ class PlexClient:
                                 "season_number": None,
                                 "year": item_year,
                                 "guids": guids,
+                                "plex_guid": getattr(item, "guid", None),
                                 "labels": [
                                     label.tag for label in getattr(item, "labels", [])
                                 ],
@@ -379,6 +380,7 @@ class PlexClient:
                                 "season_number": None,
                                 "year": item_year,
                                 "guids": guids,
+                                "plex_guid": getattr(item, "guid", None),
                                 "labels": [
                                     label.tag for label in getattr(item, "labels", [])
                                 ],
@@ -402,6 +404,8 @@ class PlexClient:
                                     ),
                                     "year": item_year,
                                     "guids": guids,
+                                    # Season art lives in the show's bundle.
+                                    "plex_guid": getattr(item, "guid", None),
                                     "labels": [
                                         label.tag
                                         for label in getattr(item, "labels", [])
@@ -427,6 +431,7 @@ class PlexClient:
                                 "season_number": None,
                                 "year": item_year,
                                 "guids": guids,
+                                "plex_guid": getattr(item, "guid", None),
                                 "labels": [
                                     label.tag for label in getattr(item, "labels", [])
                                 ],
@@ -458,6 +463,7 @@ class PlexClient:
                                     "season_number": None,
                                     "year": str(getattr(album, "year", None) or ""),
                                     "guids": album_guids,
+                                    "plex_guid": getattr(album, "guid", None),
                                     "labels": [
                                         label.tag
                                         for label in getattr(album, "labels", [])

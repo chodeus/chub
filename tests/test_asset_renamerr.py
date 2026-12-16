@@ -10,6 +10,7 @@ Covers:
 """
 
 import errno
+import json
 import os
 import sqlite3
 import threading
@@ -2199,6 +2200,217 @@ def test_a_second_run_does_not_reupload_where_the_asset_already_landed(db, monke
     assert uploaded == ["Films", "Films 4K", "Films 4K"]
     row = db.media_asset_matches.get_one("media", 3, "logo")
     assert (row["match_status"], row["applied_libraries"]) == ("applied", '["plex1/Films"]')
+
+
+def _plex_row(plex_id="7", guid="plex://movie/a", library="Films"):
+    """_media()'s Plex item, as a library refresh writes it to plex_media_cache."""
+    return {
+        "plex_id": plex_id,
+        "instance_name": "plex1",
+        "asset_type": "movie",
+        "library_name": library,
+        "title": "8 A.M. Metro",
+        "normalized_title": "8ammetro",
+        "season_number": None,
+        "year": "2023",
+        "guids": {"tmdb": "1121330"},
+        "plex_guid": guid,
+        "labels": [],
+    }
+
+
+def _refresh(db, library, *rows):
+    db.plex.sync_for_library("plex1", library, list(rows))
+
+
+def _indexed_apply(db, monkeypatch, libraries=("Films",), apply_method="plex"):
+    """_media(id=3)'s fanart logo on plex1; returns the module and the Plex calls."""
+    m = make_module(
+        sources=["fanart"],
+        apply_method=apply_method,
+        asset_types=["logo"],
+        plex_scope=[
+            SimpleNamespace(
+                instance="plex1", library_names=list(libraries), add_posters=True
+            )
+        ],
+    )
+    calls = []
+    m.infos = []
+    m.logger = SimpleNamespace(**{**vars(_logger()), "info": m.infos.append})
+
+    class FakeClient:
+        def section_type(self, library_name):
+            calls.append(("section_type", library_name))
+            return "movie"
+
+        def upload_logo(self, library_name, item_title, **kw):
+            calls.append((library_name, kw.get("plex_id")))
+            return True
+
+    m._plex_clients = {"plex1": FakeClient()}
+    monkeypatch.setattr(m, "_gather_media", lambda _db: [_media(id=3)])
+    monkeypatch.setattr(
+        m, "_resolve_source", lambda *a, **k: ("fanart", None, "http://x/logo.png")
+    )
+    return m, calls
+
+
+def _applied_items(db):
+    return json.loads(db.media_asset_matches.get_one("media", 3, "logo")["applied_items"])
+
+
+def _rematch_lines(m):
+    return [line for line in m.infos if "re-matched" in line]
+
+
+def test_a_plex_fix_match_gets_the_asset_again(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(guid="plex://movie/b"))  # same ratingKey, new guid
+
+    m.match_and_apply_assets(db)
+    m.match_and_apply_assets(db)
+
+    assert calls == [("Films", "7"), ("Films", "7")]
+    assert _applied_items(db) == {"plex1/Films": "7:plex://movie/b"}
+    assert _rematch_lines(m) == [
+        "'8 A.M. Metro' was re-matched or re-added in Plex (plex1/Films): "
+        "uploading its logo again"
+    ]
+
+
+def test_a_new_source_on_a_re_matched_item_is_not_called_a_re_match(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(guid="plex://movie/b"))
+    monkeypatch.setattr(
+        m, "_resolve_source", lambda *a, **k: ("fanart", None, "http://x/new.png")
+    )
+
+    m.match_and_apply_assets(db)
+
+    assert calls == [("Films", "7"), ("Films", "7")]
+    assert _rematch_lines(m) == []
+
+
+def test_a_picked_asset_records_the_plex_item_it_reached(db, monkeypatch, tmp_path):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+
+    applied, _detail = m.apply_chosen_asset(
+        db, "media", _media(id=3), "logo", _make_src(tmp_path)
+    )
+
+    assert applied and calls == [("Films", "7")]
+    assert _applied_items(db) == {"plex1/Films": "7:plex://movie/a"}
+
+
+def test_a_plex_item_re_added_under_a_new_rating_key_gets_the_asset_again(
+    db, monkeypatch
+):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(plex_id="9"))
+
+    m.match_and_apply_assets(db)
+
+    assert calls == [("Films", "7"), ("Films", "9")]
+    assert _applied_items(db) == {"plex1/Films": "9:plex://movie/a"}
+
+
+def test_an_asset_applied_before_the_upgrade_is_recorded_then_followed(
+    db, monkeypatch
+):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    db.media_asset_matches.upsert(
+        target_kind="media",
+        target_id=3,
+        image_type="logo",
+        source="fanart",
+        matched_url="http://x/logo.png",
+        applied_method="plex",
+        applied_libraries='["plex1/Films"]',
+        match_status="applied",
+    )
+
+    m.match_and_apply_assets(db)
+    recorded = _applied_items(db)
+    _refresh(db, "Films", _plex_row(guid="plex://movie/b"))
+    m.match_and_apply_assets(db)
+
+    assert recorded == {"plex1/Films": "7:plex://movie/a"}
+    assert calls == [("Films", "7")]
+
+
+def test_only_the_library_whose_item_was_re_matched_gets_it_again(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch, libraries=("Films", "Films 4K"))
+    _refresh(db, "Films", _plex_row())
+    _refresh(db, "Films 4K", _plex_row(plex_id="8", library="Films 4K"))
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films 4K", _plex_row("8", "plex://movie/b", "Films 4K"))
+
+    m.match_and_apply_assets(db)
+
+    assert calls == [("Films", "7"), ("Films 4K", "8"), ("Films 4K", "8")]
+    row = db.media_asset_matches.get_one("media", 3, "logo")
+    assert row["applied_libraries"] == '["plex1/Films", "plex1/Films 4K"]'
+    assert _applied_items(db) == {
+        "plex1/Films": "7:plex://movie/a",
+        "plex1/Films 4K": "8:plex://movie/b",
+    }
+
+
+def test_a_re_matched_season_is_named_in_the_log(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch, libraries=("TV",))
+    show = {
+        **_plex_row(guid="plex://show/b", library="TV"),
+        "asset_type": "show",
+        "title": "Severance",
+        "normalized_title": "severance",
+        "year": "2022",
+        "guids": {"tvdb": "371980"},
+    }
+    _refresh(db, "TV", show, {**show, "plex_id": "71", "season_number": 2})
+    m._plex_clients["plex1"].upload_art = m._plex_clients["plex1"].upload_logo
+    season = _media(
+        asset_type="show",
+        title="Severance",
+        normalized_title="severance",
+        year=2022,
+        tmdb_id=None,
+        imdb_id=None,
+        tvdb_id=371980,
+        season_number=2,
+    )
+    prev = {
+        **_prev(libraries='["plex1/TV"]'),
+        "applied_items": '{"plex1/TV": "71:plex://show/a"}',
+    }
+
+    m._apply_direct_remaining(
+        db, season, "background", None, "http://x/l.png", False, prev, "fanart", None
+    )
+
+    assert calls == [("TV", "71")]
+    assert _rematch_lines(m) == [
+        "'Severance season 2' was re-matched or re-added in Plex (plex1/TV): "
+        "uploading its background again"
+    ]
+
+
+def test_the_kometa_path_never_asks_plex_for_its_items(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch, apply_method="kometa")
+
+    m.match_and_apply_assets(db)
+
+    assert calls == []
+    assert db.media_asset_matches.get_one("media", 3, "logo")["applied_items"] is None
 
 
 def test_re_picking_a_hardlinked_logo_leaves_no_temp_and_the_next_asset_lands(db, tmp_path):

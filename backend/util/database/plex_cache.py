@@ -25,8 +25,8 @@ class PlexCache(DatabaseBase):
 
     _UPSERT_SQL = """
             INSERT INTO plex_media_cache
-                (plex_id, instance_name, asset_type, library_name, title, normalized_title, parent_title, parent_normalized_title, season_number, year, guids, labels, file_paths, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                (plex_id, instance_name, asset_type, library_name, title, normalized_title, parent_title, parent_normalized_title, season_number, year, guids, plex_guid, labels, file_paths, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(plex_id, instance_name) DO UPDATE SET
                 asset_type = excluded.asset_type,
                 library_name = excluded.library_name,
@@ -37,6 +37,7 @@ class PlexCache(DatabaseBase):
                 season_number = excluded.season_number,
                 year = excluded.year,
                 guids = excluded.guids,
+                plex_guid = excluded.plex_guid,
                 labels = excluded.labels,
                 file_paths = excluded.file_paths,
                 updated_at = CURRENT_TIMESTAMP
@@ -89,6 +90,7 @@ class PlexCache(DatabaseBase):
             item["season_number"],
             item["year"],
             json.dumps(item["guids"]),
+            item.get("plex_guid"),
             json.dumps(item["labels"]),
             json.dumps(item.get("file_paths") or []),
         )
