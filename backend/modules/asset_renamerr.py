@@ -14,7 +14,14 @@ from backend.util.helper import create_table, print_settings
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex import PlexClient
-from backend.util.plex_identity import item_identity, items_json, moved, parse_items
+from backend.util.plex_identity import (
+    after_skip,
+    items_json,
+    library_items,
+    moved,
+    parse_items,
+    rematch_note,
+)
 from backend.util.public_error import PublicError, failure_text
 from backend.util.fanart import FanartClient
 from backend.util.release_readiness import is_release_ready
@@ -298,15 +305,12 @@ class AssetRenamerr(ChubModule):
     def _direct_targets(
         self, db: ChubDB, media: dict, is_collection: bool
     ) -> Dict[str, Optional[str]]:
-        """Each "instance/library" a direct apply targets -> its indexed Plex item, or None."""
+        """Each "instance/library" a direct apply targets -> its indexed Plex items (see library_items)."""
         keys: Dict[str, Optional[str]] = {}
         for instance_name, targets in self._resolve_apply_targets(
             db, media, is_collection
         ):
-            for tgt in targets:
-                lib = tgt.get("library_name")
-                if lib:
-                    keys[f"{instance_name}/{lib}"] = item_identity(tgt)
+            keys.update(library_items(targets, instance_name))
         return keys
 
     @staticmethod
@@ -342,11 +346,9 @@ class AssetRenamerr(ChubModule):
     ) -> None:
         """Add the indexed Plex items a skipped direct asset sits on to its record."""
         targets = self._direct_targets(db, media, is_collection)
-        recorded = parse_items(prev.get("applied_items"))
-        # A library out of this run's targets keeps its entry: a skip leaves applied_libraries as it was.
-        current = items_json(targets, set(targets) | set(recorded), recorded)
-        if parse_items(current) != recorded:
-            db.media_asset_matches.set_applied_items(*key, current)
+        noted = after_skip(targets, parse_items(prev.get("applied_items")))
+        if noted is not None:
+            db.media_asset_matches.set_applied_items(*key, noted)
 
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
         """Build (and cache) a connected PlexClient for an instance, or None."""
@@ -637,14 +639,8 @@ class AssetRenamerr(ChubModule):
         )
         gone = self._rematched(prev, targets) & recorded
         if gone:
-            label = str(media.get("title"))
-            if media.get("season_number") is not None:
-                label += f" season {media['season_number']}"
-            dry = self.config.dry_run
             self.logger.info(
-                f"{'[DRY RUN] ' if dry else ''}'{label}' was re-matched or re-added in Plex "
-                f"({', '.join(sorted(gone))}): {'would upload' if dry else 'uploading'} "
-                f"its {image_type} again"
+                rematch_note(media, gone, image_type, self.config.dry_run)
             )
         # Only libraries still targeted count: a library dropped from plex_scope must not linger
         done = (recorded & set(targets)) - gone

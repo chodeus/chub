@@ -220,6 +220,7 @@ def test_source_file_hash_persists_and_survives_resync(db):
         id=row["id"],
         source_file_hash="deadbeef",
         uploaded_libraries='["Movies"]',
+        uploaded_items='{"plex1/Movies": "7:plex://movie/a"}',
     )
     got = db.media.get_by_id(row["id"])
     assert got["source_file_hash"] == "deadbeef"
@@ -229,6 +230,7 @@ def test_source_file_hash_persists_and_survives_resync(db):
     db.media.upsert(_movie("Film Renamed"), "movie", "radarr", "radarr_main")
     got2 = db.media.get_by_id(row["id"])
     assert got2["source_file_hash"] == "deadbeef"  # preserved
+    assert got2["uploaded_items"] == '{"plex1/Movies": "7:plex://movie/a"}'
     assert got2["title"] == "Film Renamed"  # arr fields still refresh
 
 
