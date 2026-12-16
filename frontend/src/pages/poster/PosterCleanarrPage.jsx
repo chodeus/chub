@@ -1,19 +1,19 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { Link } from 'react-router';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
 import { Modal } from '../../components/modals/Modal';
-import { Button, LoadingButton } from '../../components/ui/index.js';
+import { Button } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
 import { formatBytes } from '../../utils/tools.js';
-import { attributeStale, detailFor, detailCounts } from './bundleTree.js';
+import { attributeStale, detailFor } from './bundleTree.js';
 import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
-import VariantTile from './VariantTile.jsx';
-import BundleTreeRow from './BundleTreeRow.jsx';
+import BundleTreePane from './BundleTreePane.jsx';
+import BundleDetailPane from './BundleDetailPane.jsx';
 import { LiveLogModal, VariantPreviewModal } from './CleanarrModals.jsx';
 import { StaleDuplicatesList, OrphanedAssetsList } from './KometaAssetLists.jsx';
 import { useKometaAssetLists } from './useKometaAssetLists.js';
@@ -88,29 +88,10 @@ const PosterCleanarrPage = () => {
         [staleItems, bundles]
     );
 
-    // ---- Tab filtering ----
-    const filteredBundles = useMemo(() => {
-        return bundles.filter(b => {
-            if (tab !== 'all' && b.metadata_type_label !== tab) return false;
-            if (search && !(b.title || '').toLowerCase().includes(search.toLowerCase()))
-                return false;
-            return true;
-        });
-    }, [bundles, tab, search]);
-
     const detail = useMemo(
         () => detailFor(selected, bundles, bundleTrees),
         [selected, bundles, bundleTrees]
     );
-
-    const selectAllBloat = () => {
-        if (!detail) return;
-        const next = new Set(selectedPaths);
-        for (const v of detail.variants) {
-            if (!v.active && (v.cls?.source || 'uploads') !== 'plex') next.add(v.path);
-        }
-        setSelectedPaths(next);
-    };
 
     // Restore and Clear: the restore directory alone, no passes.
     const runRestoreDir = useCallback(async () => {
@@ -304,16 +285,6 @@ const PosterCleanarrPage = () => {
         }
     };
 
-    // ---- Render ----
-    const {
-        bloatInDetail,
-        plexInDetail,
-        activeInDetail,
-        staleInDetail,
-        reclaimableBytes,
-        subtreeBloat,
-    } = detailCounts(detail, selected, bundleTrees, staleByBundle);
-
     return (
         <div className="flex flex-col gap-4">
             {/* Toolbar — title + mono summary stats + legend */}
@@ -473,253 +444,40 @@ const PosterCleanarrPage = () => {
                         >
                             {/* Left pane — hidden on mobile when a node is selected */}
                             {(!isMobile || !selected) && (
-                                <div
-                                    className={`flex flex-col min-h-0 overflow-hidden ${
-                                        isMobile ? '' : 'border-r border-border'
-                                    }`}
-                                >
-                                    {/* Tabs */}
-                                    <div className="flex gap-1 p-2 border-b border-border">
-                                        {[
-                                            ['all', 'All'],
-                                            ['movie', 'Movies'],
-                                            ['show', 'Shows'],
-                                            ['collection', 'Collections'],
-                                        ].map(([v, label]) => (
-                                            <button
-                                                key={v}
-                                                type="button"
-                                                onClick={() => setTab(v)}
-                                                className={`touch-expand flex-1 min-w-11 px-2 py-[7px] text-xs rounded-[7px] cursor-pointer border transition-colors ${
-                                                    tab === v
-                                                        ? 'bg-primary text-on-color border-transparent font-semibold'
-                                                        : 'bg-transparent text-fg-muted border-transparent hover:bg-row-hover'
-                                                }`}
-                                            >
-                                                {label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                    <div className="m-2 flex items-center gap-2 h-9 px-3 rounded-lg bg-surface-inset border border-border focus-within:border-primary transition-colors">
-                                        <span className="material-symbols-outlined text-[16px] text-fg-subtle">
-                                            search
-                                        </span>
-                                        <input
-                                            type="search"
-                                            value={search}
-                                            onChange={e => setSearch(e.target.value)}
-                                            placeholder="Search titles…"
-                                            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-dense text-fg placeholder:text-fg-subtle"
-                                        />
-                                    </div>
-                                    {/* Tree list */}
-                                    <div className="overflow-y-auto flex-1">
-                                        {filteredBundles.length === 0 ? (
-                                            <div className="text-center text-fg-subtle text-sm p-4">
-                                                No matches
-                                            </div>
-                                        ) : (
-                                            filteredBundles.map(bundle => (
-                                                <BundleTreeRow
-                                                    key={bundle.bundle_path}
-                                                    bundle={bundle}
-                                                    tree={bundleTrees.get(bundle.bundle_path)}
-                                                    selected={selected}
-                                                    expandedShows={expandedShows}
-                                                    expandedSeasons={expandedSeasons}
-                                                    onToggleShow={toggleShow}
-                                                    onToggleSeason={toggleSeason}
-                                                    onSelect={selectNode}
-                                                    staleCount={
-                                                        staleByBundle.get(bundle.bundle_path) || 0
-                                                    }
-                                                />
-                                            ))
-                                        )}
-                                    </div>
-                                </div>
+                                <BundleTreePane
+                                    bundles={bundles}
+                                    bundleTrees={bundleTrees}
+                                    staleByBundle={staleByBundle}
+                                    isMobile={isMobile}
+                                    tab={tab}
+                                    setTab={setTab}
+                                    search={search}
+                                    setSearch={setSearch}
+                                    selected={selected}
+                                    expandedShows={expandedShows}
+                                    expandedSeasons={expandedSeasons}
+                                    toggleShow={toggleShow}
+                                    toggleSeason={toggleSeason}
+                                    selectNode={selectNode}
+                                />
                             )}
                             {/* Right pane — on mobile, only rendered when a node is selected */}
                             {(!isMobile || selected) && (
-                                <div className="flex flex-col min-w-0 min-h-0">
-                                    {!detail ? (
-                                        <div className="p-12 text-center text-fg-subtle">
-                                            Select an item on the left. Shows have chevrons to drill
-                                            into seasons and episodes.
-                                        </div>
-                                    ) : (
-                                        <>
-                                            <header className="p-4 border-b border-border">
-                                                {isMobile && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => selectNode(null)}
-                                                        className="mb-2 min-h-11 text-sm text-fg cursor-pointer inline-flex items-center gap-1 hover:underline"
-                                                    >
-                                                        ← Back to list
-                                                    </button>
-                                                )}
-                                                <div className="text-xs text-fg-muted mb-1 flex items-center gap-2">
-                                                    {detail.breadcrumb.map((crumb, i) => (
-                                                        <React.Fragment key={crumb.key}>
-                                                            {i > 0 && (
-                                                                <span className="text-fg-subtle">
-                                                                    ›
-                                                                </span>
-                                                            )}
-                                                            {crumb.node ? (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        selectNode(crumb.node)
-                                                                    }
-                                                                    className="cursor-pointer hover:text-fg"
-                                                                >
-                                                                    {crumb.label}
-                                                                </button>
-                                                            ) : (
-                                                                <span>{crumb.label}</span>
-                                                            )}
-                                                        </React.Fragment>
-                                                    ))}
-                                                </div>
-                                                <h3 className="font-display text-lg font-semibold text-fg m-0">
-                                                    {
-                                                        detail.breadcrumb[
-                                                            detail.breadcrumb.length - 1
-                                                        ].label
-                                                    }
-                                                </h3>
-                                                <div className="font-mono text-xs text-fg-muted mt-1.5">
-                                                    {detail.variants.length} variants ·{' '}
-                                                    <span className="text-success">
-                                                        {activeInDetail} active
-                                                    </span>{' '}
-                                                    ·{' '}
-                                                    <span className="text-error">
-                                                        {bloatInDetail} bloat here
-                                                    </span>
-                                                    {staleInDetail > 0 && (
-                                                        <>
-                                                            {' '}
-                                                            ·{' '}
-                                                            <span
-                                                                style={{ color: 'var(--warning)' }}
-                                                            >
-                                                                {staleInDetail} stale duplicate
-                                                                {staleInDetail === 1 ? '' : 's'}
-                                                            </span>
-                                                        </>
-                                                    )}
-                                                    {selected?.kind === 'show' &&
-                                                        subtreeBloat > bloatInDetail && (
-                                                            <>
-                                                                {' '}
-                                                                ·{' '}
-                                                                <span className="text-fg-subtle">
-                                                                    {subtreeBloat} in subtree
-                                                                </span>
-                                                            </>
-                                                        )}
-                                                    {plexInDetail > 0 && (
-                                                        <>
-                                                            {' '}
-                                                            ·{' '}
-                                                            <span className="text-fg-subtle">
-                                                                {plexInDetail} plex
-                                                            </span>
-                                                        </>
-                                                    )}
-                                                    {bloatInDetail > 0 && (
-                                                        <>
-                                                            {' '}
-                                                            · {formatBytes(reclaimableBytes)}{' '}
-                                                            reclaimable
-                                                        </>
-                                                    )}
-                                                </div>
-                                            </header>
-                                            <div className="flex-1 overflow-y-auto p-4">
-                                                {detail.variants.length === 0 ? (
-                                                    <div className="text-center text-fg-subtle py-12">
-                                                        No variants at this level.
-                                                    </div>
-                                                ) : (
-                                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                                                        {detail.variants.map(v => (
-                                                            <VariantTile
-                                                                key={v.path}
-                                                                variant={v}
-                                                                selected={selectedPaths.has(v.path)}
-                                                                onToggleSelect={toggleSelect}
-                                                                onPreview={variant =>
-                                                                    setPreviewTarget({
-                                                                        variant,
-                                                                        bundle: detail.bundle,
-                                                                    })
-                                                                }
-                                                            />
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                            {/* Per-item bulk action bar */}
-                                            {detail.variants.length > 0 && (
-                                                <div className="flex flex-wrap items-center gap-2 p-3 border-t border-border bg-surface-alt">
-                                                    <span className="text-xs text-fg-muted mr-auto">
-                                                        {selectedPaths.size > 0
-                                                            ? `${selectedPaths.size} selected`
-                                                            : `${bloatInDetail} bloat available`}
-                                                    </span>
-                                                    <Button
-                                                        variant="ghost"
-                                                        onClick={selectAllBloat}
-                                                        disabled={bloatInDetail === 0}
-                                                    >
-                                                        Select all bloat
-                                                    </Button>
-                                                    <LoadingButton
-                                                        loading={bulkBusy}
-                                                        loadingText="Deleting…"
-                                                        variant="danger"
-                                                        onClick={() => setConfirmBulkDelete(true)}
-                                                        disabled={selectedPaths.size === 0}
-                                                    >
-                                                        Delete selected
-                                                    </LoadingButton>
-                                                    <LoadingButton
-                                                        loading={bulkBusy}
-                                                        loadingText="Applying…"
-                                                        variant="primary"
-                                                        onClick={() => {
-                                                            if (selectedPaths.size !== 1) {
-                                                                toast.error(
-                                                                    'Tick exactly one variant to promote'
-                                                                );
-                                                                return;
-                                                            }
-                                                            const [keepPath] = [...selectedPaths];
-                                                            setConfirmMakeActive({ keepPath });
-                                                        }}
-                                                        // No rating_key = no Plex item to promote
-                                                        // against; mirrors the preview modal gate.
-                                                        disabled={
-                                                            selectedPaths.size !== 1 ||
-                                                            !detail.bundle.rating_key
-                                                        }
-                                                        title={
-                                                            detail.bundle.rating_key
-                                                                ? undefined
-                                                                : 'Not in Plex — this bundle has no item to promote against'
-                                                        }
-                                                    >
-                                                        Make active &amp; delete rest
-                                                    </LoadingButton>
-                                                </div>
-                                            )}
-                                        </>
-                                    )}
-                                </div>
+                                <BundleDetailPane
+                                    detail={detail}
+                                    selected={selected}
+                                    isMobile={isMobile}
+                                    selectNode={selectNode}
+                                    bundleTrees={bundleTrees}
+                                    staleByBundle={staleByBundle}
+                                    selectedPaths={selectedPaths}
+                                    setSelectedPaths={setSelectedPaths}
+                                    toggleSelect={toggleSelect}
+                                    setPreviewTarget={setPreviewTarget}
+                                    bulkBusy={bulkBusy}
+                                    setConfirmBulkDelete={setConfirmBulkDelete}
+                                    setConfirmMakeActive={setConfirmMakeActive}
+                                />
                             )}
                         </div>
                     </section>

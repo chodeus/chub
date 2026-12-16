@@ -1428,3 +1428,94 @@ describe('Poster Cleanarr — variant tiles', () => {
         expect(within(tile).getByRole('button', { name: 'Select variant' })).toHaveTextContent('');
     });
 });
+
+describe('Poster Cleanarr — left pane and detail counts', () => {
+    const MOVIE = {
+        ...GHOST_A,
+        bundle_path: '/plex/Metadata/Movies/r/real.bundle',
+        rating_key: 4242,
+        title: 'Real Movie',
+        metadata_type_label: 'movie',
+        variants: [variant('/plex/.../real/only_real', 'only_real')],
+    };
+    const SHOW = {
+        ...GHOST_B,
+        bundle_path: '/plex/Metadata/TV Shows/s/show.bundle',
+        rating_key: 77,
+        title: 'My Show',
+        metadata_type_label: 'show',
+        variants: [
+            variant('/plex/Metadata/TV Shows/s/show.bundle/Uploads/posters/seasons/1/s1_p', 's1_p'),
+        ],
+    };
+
+    it('lists only the picked type', async () => {
+        const user = userEvent.setup();
+        scanPayload = payload([MOVIE, SHOW]);
+        render(<PosterCleanarrPage />);
+        await screen.findByText('Real Movie');
+
+        await user.click(screen.getByRole('button', { name: 'Shows' }));
+        expect(screen.getByText('My Show')).toBeInTheDocument();
+        expect(screen.queryByText('Real Movie')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Movies' }));
+        expect(screen.getByText('Real Movie')).toBeInTheDocument();
+        expect(screen.queryByText('My Show')).not.toBeInTheDocument();
+    });
+
+    it('lists only titles matching the search, and says when none do', async () => {
+        const user = userEvent.setup();
+        scanPayload = payload([MOVIE, SHOW]);
+        render(<PosterCleanarrPage />);
+        const box = await screen.findByPlaceholderText('Search titles…');
+
+        await user.type(box, 'real');
+        expect(screen.getByText('Real Movie')).toBeInTheDocument();
+        expect(screen.queryByText('My Show')).not.toBeInTheDocument();
+
+        await user.clear(box);
+        await user.type(box, 'zzz');
+        expect(screen.getByText('No matches')).toBeInTheDocument();
+    });
+
+    it("expands a show's seasons from its chevron", async () => {
+        const user = userEvent.setup();
+        scanPayload = payload([MOVIE, SHOW]);
+        render(<PosterCleanarrPage />);
+        await screen.findByText('My Show');
+        expect(screen.queryByText('Season 1')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Expand' }));
+        expect(screen.getByText('Season 1')).toBeInTheDocument();
+    });
+
+    it("counts the selected item's stale duplicates in its header", async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.scanKometaAssets.mockResolvedValue({
+            data: {
+                stale: [
+                    {
+                        rating_key: 4242,
+                        plex_title: 'Real Movie',
+                        plex_year: null,
+                        name: 'Real Movie [tmdb-1]',
+                        canonical: 'Real Movie',
+                        canonical_present: true,
+                        size: 10,
+                        folder: '/assets/Real Movie [tmdb-1]',
+                    },
+                ],
+                orphans: [],
+            },
+        });
+        scanPayload = payload([MOVIE, SHOW]);
+        render(<PosterCleanarrPage />);
+
+        await user.click(await screen.findByText('Real Movie'));
+        const header = (await screen.findByRole('heading', { name: 'Real Movie' })).closest(
+            'header'
+        );
+        expect(await within(header).findByText('1 stale duplicate')).toBeInTheDocument();
+    });
+});
