@@ -1994,7 +1994,7 @@ def test_is_unchanged_upload_fail_safe_cases(tmp_path):
     assert unchanged({**row, "original_file": str(tmp_path / "x.jpg")}) is False
 
 
-# --- library-aware skip: the record must cover every current server library ---
+# Library-aware skip: the record must cover every current server library.
 
 _HOLDERS = {"Movies": "plex1", "Movies 4K": "plex1"}
 

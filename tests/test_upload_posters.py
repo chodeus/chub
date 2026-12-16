@@ -701,7 +701,7 @@ def test_sync_single_asset_dedupes_identical_plex_id(tmp_path):
     assert fake_plex.uploads == [("Movies", "111")]
 
 
-# --- per server-library skip tracking (uploaded_items; legacy uploaded_libraries) ---
+# Per server-library skip tracking (uploaded_items; legacy uploaded_libraries).
 
 
 def _two_library_index():

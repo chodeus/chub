@@ -823,5 +823,6 @@ def test_renamerr_stages_a_legacy_poster_once_for_a_library_two_servers_share(
 
     staged = _staged_ids(m, db)
     _run(db, plexes, {"media_cache": staged})
+    again = _staged_ids(m, db)
 
-    assert staged == [row_id] and _staged_ids(m, db) == []
+    assert (staged, again) == ([row_id], [])
