@@ -1234,6 +1234,26 @@ describe('Poster Cleanarr — each mode runs what it says', () => {
                 .map(li => li.textContent)
         ).toEqual(items);
     });
+
+    it.each([
+        ['', [], '1 selected variant'],
+        [' with Overlays only', ['Overlays only'], '1 selected variant (Kometa overlays only)'],
+    ])('the Remove confirmation names the ticked variants it deletes%s', async (_, ticks, item) => {
+        const user = userEvent.setup();
+        render(<PosterCleanarrPage />);
+        await chooseMode(user, 'remove');
+        for (const name of ticks) await tick(user, name);
+        await user.click(await screen.findByText('(unknown)'));
+        await user.click(await screen.findByRole('button', { name: 'Select variant' }));
+        await user.click(screen.getByRole('button', { name: 'Delete bloat permanently' }));
+
+        const confirm = await screen.findByRole('dialog');
+        expect(
+            within(confirm)
+                .getAllByRole('listitem')
+                .map(li => li.textContent)
+        ).toEqual([item]);
+    });
 });
 
 describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
@@ -1263,8 +1283,9 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
         });
         render(<PosterCleanarrPage />);
     };
-    const expectLists = async heading => {
+    const expectLists = async (heading, notes) => {
         expect(await screen.findByText(ORPHAN.path)).toBeInTheDocument();
+        expect(Boolean(screen.queryByText('orphaned assets: 1 (see below)'))).toBe(notes);
         expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
         expect(screen.getByText(`→ ${STALE.canonical}`)).toBeInTheDocument();
         const claimed = screen.queryByText(/stale not matched to a Plex item/);
@@ -1278,6 +1299,7 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
             null,
             'No poster variants found. Plex metadata looks clean.',
             UNMATCHED,
+            true,
         ],
         [
             'returned no scan result',
@@ -1285,6 +1307,7 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
             null,
             /The last scan returned no result/,
             'Stale duplicates',
+            false,
         ],
         [
             'cannot be read',
@@ -1292,6 +1315,7 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
             new Error('Plex DB locked'),
             /Couldn.t read Plex metadata/,
             'Stale duplicates',
+            false,
         ],
         [
             'cannot be re-read',
@@ -1299,6 +1323,7 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
             new Error('Plex DB locked'),
             /Couldn.t read Plex metadata/,
             'Stale duplicates',
+            true,
         ],
         [
             'cannot be re-read over a scan that matched none',
@@ -1306,16 +1331,17 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
             new Error('Plex DB locked'),
             /Couldn.t read Plex metadata/,
             'Stale duplicates',
+            true,
         ],
     ])(
         'lists stale and orphaned assets when Plex metadata %s',
-        async (_, data, err, state, heading) => {
+        async (_, data, err, state, heading, notes) => {
             const user = userEvent.setup();
             showLists(data, err);
             await user.click(screen.getByRole('button', { name: 'Run scan' }));
 
             expect(await screen.findByText(state)).toBeInTheDocument();
-            await expectLists(heading);
+            await expectLists(heading, notes);
         }
     );
 
@@ -1323,18 +1349,18 @@ describe('Poster Cleanarr — Kometa asset lists without Plex bundles', () => {
         showLists(null, null);
 
         expect(screen.getByText('Ready to scan')).toBeInTheDocument();
-        await expectLists('Stale duplicates');
+        await expectLists('Stale duplicates', false);
     });
 
     it('keeps listing them while a Plex scan runs', async () => {
         const user = userEvent.setup();
         showLists(payload([]), null);
-        await expectLists('Stale duplicates');
+        await expectLists('Stale duplicates', false);
         mockJobsAPI.tailJobLog.mockReturnValue(new Promise(() => {}));
         await user.click(screen.getByRole('button', { name: 'Run scan' }));
 
         expect(await screen.findByText('Scanning Plex metadata...')).toBeInTheDocument();
-        await expectLists('Stale duplicates');
+        await expectLists('Stale duplicates', true);
     });
 });
 
@@ -1613,7 +1639,7 @@ describe('Poster Cleanarr — toolbar notes and confirms', () => {
         scanPayload = payload([MOVIE]);
     });
 
-    it('notes the PhotoTranscoder cache and the orphaned assets under the header', async () => {
+    it('notes the PhotoTranscoder cache and the orphaned assets', async () => {
         scanPayload = { ...payload([MOVIE]), transcoder: { count: 1200, size_bytes: 2048 } };
         mockPostersAPI.scanKometaAssets.mockResolvedValue({
             data: { stale: [], orphans: [{ path: '/assets/Lost (2017)/poster.jpg', size: 10 }] },
@@ -1633,10 +1659,10 @@ describe('Poster Cleanarr — toolbar notes and confirms', () => {
         await user.click(within(tile).getByRole('button', { name: 'Select variant' }));
         await user.click(screen.getByRole('button', { name: /Make active & delete rest/i }));
 
+        const promote = confirmDialog('Promote variant and delete rest?');
+        expect(within(promote).getByText('Real Movie')).toBeInTheDocument();
         await user.click(
-            within(confirmDialog('Promote variant and delete rest?')).getByRole('button', {
-                name: /Make active & delete rest/i,
-            })
+            within(promote).getByRole('button', { name: /Make active & delete rest/i })
         );
         await waitFor(() =>
             expect(toast.success).toHaveBeenCalledWith('Promoted active; deleted 2 variants')
@@ -1655,11 +1681,9 @@ describe('Poster Cleanarr — toolbar notes and confirms', () => {
         await user.click(await screen.findByAltText('b2'));
         await user.click(await screen.findByRole('button', { name: 'Make active in Plex' }));
 
-        await user.click(
-            within(confirmDialog('Make active in Plex?')).getByRole('button', {
-                name: 'Make active',
-            })
-        );
+        const confirm = confirmDialog('Make active in Plex?');
+        expect(within(confirm).getByText('Real Movie')).toBeInTheDocument();
+        await user.click(within(confirm).getByRole('button', { name: 'Make active' }));
         await waitFor(() =>
             expect(toast.success).toHaveBeenCalledWith('Active poster updated in Plex')
         );
