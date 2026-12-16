@@ -1,6 +1,8 @@
 """Tests for backend.util.plex.connect_plex_with_retry — the shared
 server-level connect-with-retry used by poster_cleanarr and plex_maintenance."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from backend.util import plex as plex_mod
@@ -121,6 +123,44 @@ def test_locate_targets_memoized_per_client():
     client._locate_targets("TV", "Show", year=2021, season_number=1)
     client._locate_targets("TV", "Show", year=2021, season_number=1)
     assert counter["n"] == 2
+
+
+def _client_with_collections(*titles):
+    """PlexClient whose library search finds these collections, as title= does."""
+    from backend.util.plex import PlexClient
+
+    found = [SimpleNamespace(title=t) for t in titles]
+    section = SimpleNamespace(search=lambda **kw: list(found))
+    client = object.__new__(PlexClient)
+    client.plex = SimpleNamespace(library=SimpleNamespace(section=lambda n: section))
+    client.logger = _DebugLog()
+    client._locate_cache = {}
+    return client
+
+
+@pytest.mark.parametrize(
+    "found, picked",
+    [
+        (["LEGO Star Wars", "Star Wars"], ["Star Wars"]),
+        (["LEGO Star Wars"], []),
+        (["STAR WARS"], ["STAR WARS"]),
+        (["STAR WARS", "Star wars"], []),
+        (["Star Wars", "Star Wars"], ["Star Wars"]),
+    ],
+    ids=[
+        "exact-beside-longer",
+        "only-longer",
+        "lone-alike",
+        "two-alike-none-exact",
+        "two-exact",
+    ],
+)
+def test_a_live_collection_search_keeps_only_the_collection_meant(found, picked):
+    client = _client_with_collections(*found)
+
+    targets = client._locate_targets("Movies", "Star Wars", is_collection=True)
+
+    assert [t.title for t in targets] == picked
 
 
 def _client_with_year_aware_search(year_results, titleonly_results):

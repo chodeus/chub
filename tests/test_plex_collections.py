@@ -31,7 +31,12 @@ def plex_server(sections, photos=()):
         def search(libtype):
             if isinstance(held, Exception):
                 raise held
-            return [SimpleNamespace(title=t, smart=False, minYear=None) for t in held]
+            return [
+                SimpleNamespace(
+                    title=t, smart=False, minYear=None, ratingKey=i, guid=f"c://{i}"
+                )
+                for i, t in enumerate(held, 1)
+            ]
 
         kind = "photo" if name in photos else "movie"
         return SimpleNamespace(title=name, type=kind, search=search)

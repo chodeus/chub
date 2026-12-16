@@ -60,7 +60,12 @@ def _sync(db, library, kind, *titles):
     """Cache a Plex library's collections: the real reader, then the real sync."""
     client = object.__new__(PlexClient)
     client.logger = StubLogger()
-    found = [types.SimpleNamespace(title=t, smart=False, minYear=None) for t in titles]
+    found = [
+        types.SimpleNamespace(
+            title=t, smart=False, minYear=None, ratingKey=i, guid=f"c://{i}"
+        )
+        for i, t in enumerate(titles, 1)
+    ]
     section = types.SimpleNamespace(
         title=library, type=kind, search=lambda libtype: found
     )

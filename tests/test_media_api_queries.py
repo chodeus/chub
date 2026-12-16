@@ -463,7 +463,12 @@ def _plex_sync(db, titles, library="Movies", instance="plex1"):
 
     from backend.util.plex import PlexClient
 
-    found = [SimpleNamespace(title=t, smart=False, minYear=None) for t in titles]
+    found = [
+        SimpleNamespace(
+            title=t, smart=False, minYear=None, ratingKey=i, guid=f"c://{i}"
+        )
+        for i, t in enumerate(titles, 1)
+    ]
     section = SimpleNamespace(search=lambda libtype: found, type="movie")
     client = PlexClient.__new__(PlexClient)
     client.logger = _StubLog()
@@ -484,6 +489,15 @@ def test_create_collection_stores_the_title_columns_a_sync_stores(tmp_path, titl
         resp = _post_collection(_client(api_db), title=f" {title} ")
         _plex_sync(sync_db, [title])
         assert (resp.status_code, _collection_rows(api_db)) == (200, _collection_rows(sync_db))
+
+
+def test_create_collection_keeps_a_synced_collections_plex_item(db):
+    _plex_sync(db, ["Marvel"])
+
+    resp = _post_collection(_client(db), tmdb_id=1726)
+
+    row = db.collection.get_by_title_and_instance("Marvel", "plex1", "Movies")
+    assert (resp.status_code, row["plex_id"], row["plex_guid"]) == (200, "1", "c://1")
 
 
 @pytest.mark.parametrize(

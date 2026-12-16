@@ -19,6 +19,7 @@ from backend.util.helper import (
     progress,
 )
 from backend.util.normalization import normalize_titles
+from backend.util.plex_index import pick_collection
 from backend.util.ssrf_guard import is_safe_url
 
 # plexapi defaults these to the MAC and hostname, which change per container —
@@ -297,6 +298,9 @@ class PlexClient:
                     "tmdb_id": tmdb_id,
                     "imdb_id": imdb_id,
                     "tvdb_id": tvdb_id,
+                    # A re-created collection has a new ratingKey and guid.
+                    "plex_id": str(collection.ratingKey),
+                    "plex_guid": collection.guid,
                 }
                 collections_data.append(media_item)
 
@@ -641,16 +645,24 @@ class PlexClient:
         section = self.plex.library.section(library_name)
 
         if is_collection:
-            items = section.search(title=item_title, libtype="collection")
+            # title= also matches substrings: "Star Wars" finds "LEGO Star Wars".
+            wanted = normalize_titles(item_title)
+            alike = [
+                c
+                for c in section.search(title=item_title, libtype="collection")
+                if normalize_titles(c.title) == wanted
+            ]
+            items = pick_collection(alike, item_title, lambda c: c.title)
             if not items:
                 # Not an error: _locate_targets is called per-library across every
                 # library on the instance, so a miss just means the item lives in
                 # a different library. The caller handles "no targets anywhere".
                 self.logger.debug(
                     f"Collection '{item_title}' not found in '{library_name}'"
+                    + (f" ({len(alike)} alike-titled, none exact)" if alike else "")
                 )
                 return []
-            return [items[0]]
+            return items[:1]
 
         # TV Shows / Movies
         items = section.search(title=item_title, year=year)

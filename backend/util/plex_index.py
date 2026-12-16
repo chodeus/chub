@@ -22,7 +22,7 @@ asset_renamerr) — the index is the fast path, not the only path.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from backend.util.helper import YEAR_MATCH_TOLERANCE
 from backend.util.normalization import normalize_titles
@@ -39,6 +39,18 @@ COLLECTION_PRIORITY_KEYS = ["title"]
 # title (parent-scoped for albums, see _search_values / resolve).
 ARTIST_PRIORITY_KEYS = ["mbid", "title"]
 ALBUM_PRIORITY_KEYS = ["mbid", "title"]
+
+
+T = TypeVar("T")
+
+
+def pick_collection(
+    alike: List[T], title: str, title_of: Callable[[T], Any]
+) -> List[T]:
+    """``alike`` (one library's): those titled exactly ``title``, else a lone one."""
+    exact = [c for c in alike if title_of(c) == title]
+    # Several alike-titled, none exact: no way to tell which one is meant.
+    return exact or (alike if len(alike) == 1 else [])
 
 
 def _coerce_year(value: Any) -> Optional[int]:
@@ -245,6 +257,24 @@ class PlexMediaIndex:
         return kept if dropped_wrong_year else entries
 
     @staticmethod
+    def _same_collection(entries: List[Dict], title: Optional[str]) -> List[Dict]:
+        """``pick_collection`` in each library the title hit reaches."""
+        held: Dict[Any, List[Dict]] = {}
+        for entry in entries:
+            held.setdefault(entry.get("library_name"), []).append(entry)
+        kept: List[Dict] = []
+        for copies in held.values():
+            kept += pick_collection(copies, title, lambda e: e.get("title"))
+        return kept
+
+    @staticmethod
+    def _title_targets(entries: List[Dict], values: Dict[str, Any]) -> List[Dict]:
+        """A title hit's targets; collections skip the year check (minYear differs)."""
+        if any(e.get("asset_type") == "collection" for e in entries):
+            return PlexMediaIndex._same_collection(entries, values.get("exact_title"))
+        return PlexMediaIndex._disambiguate_by_year(entries, values.get("year"))
+
+    @staticmethod
     def _match(
         index: Dict[str, List[Dict]], priority_keys: List[str], values: Dict[str, Any]
     ) -> Tuple[List[Dict], Optional[str]]:
@@ -252,17 +282,15 @@ class PlexMediaIndex:
         hits, or ([], None). Entries is the list of every library copy.
 
         Guid hits (tmdb/imdb/tvdb) are exact and returned as-is. A TITLE hit is
-        year-disambiguated against ``values['year']`` so a same-title/different-
-        year collision can't return the wrong release; if that leaves no
-        year-correct copy the title key is treated as a miss (([], None))."""
+        narrowed by ``_title_targets`` (year for items, exact title for
+        collections); if that leaves no target the title key is treated as a
+        miss (([], None))."""
         for key in priority_keys:
             value = values.get(key)
             if value and f"{key}:{value}" in index:
                 entries = index[f"{key}:{value}"]
                 if key == "title":
-                    entries = PlexMediaIndex._disambiguate_by_year(
-                        entries, values.get("year")
-                    )
+                    entries = PlexMediaIndex._title_targets(entries, values)
                     if not entries:
                         return [], None
                 return entries, key.upper()
@@ -284,6 +312,8 @@ class PlexMediaIndex:
             "mbid": (str(asset.get("musicbrainz_id")).lower()
                      if asset.get("musicbrainz_id") else None),
             "title": title_override or (normalize_titles(title) if title else None),
+            # Two collections whose titles normalize alike (see _same_collection).
+            "exact_title": title,
             # Carried for title-match year-disambiguation (see _match). Inert for
             # guid hits; None when the row has no year, which keeps current
             # behavior.

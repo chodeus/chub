@@ -27,7 +27,12 @@ def _sync(db, titles):
     def section(name):
         if titles is None:
             raise NotFound(name)
-        found = [SimpleNamespace(title=t, smart=False, minYear=None) for t in titles]
+        found = [
+            SimpleNamespace(
+                title=t, smart=False, minYear=None, ratingKey=i, guid=f"c://{i}"
+            )
+            for i, t in enumerate(titles, 1)
+        ]
         return SimpleNamespace(search=lambda libtype: found, type="movie")
 
     client = PlexClient.__new__(PlexClient)
