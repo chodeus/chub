@@ -33,7 +33,6 @@ const BundleTreePane = ({
                 isMobile ? '' : 'border-r border-border'
             }`}
         >
-            {/* Tabs */}
             <div className="flex gap-1 p-2 border-b border-border">
                 {[
                     ['all', 'All'],
@@ -65,7 +64,6 @@ const BundleTreePane = ({
                     className="flex-1 min-w-0 bg-transparent border-0 outline-none text-dense text-fg placeholder:text-fg-subtle"
                 />
             </div>
-            {/* Tree list */}
             <div className="overflow-y-auto flex-1">
                 {filteredBundles.length === 0 ? (
                     <div className="text-center text-fg-subtle text-sm p-4">No matches</div>
