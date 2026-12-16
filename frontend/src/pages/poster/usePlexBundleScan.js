@@ -3,7 +3,7 @@ import { useApiData } from '../../hooks/useApiData.js';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { postersAPI } from '../../utils/api/posters.js';
 import { pollJobUntilDone } from '../../utils/jobPoll.js';
-import { buildBundleTree } from './bundleTree.js';
+import { buildBundleTree, isBloat } from './bundleTree.js';
 
 const PAGE_SIZE = 500; // master-detail needs the full bundle list client-side
 
@@ -66,7 +66,7 @@ export const usePlexBundleScan = () => {
             for (const v of b.variants || []) {
                 if (!deletedPaths.has(v.path)) continue;
                 dVariants += 1;
-                if (!v.active && (v.cls?.source || 'uploads') !== 'plex') dBloat += 1;
+                if (isBloat(v)) dBloat += 1;
                 dSize += v.size || 0;
             }
         }

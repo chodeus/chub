@@ -5,6 +5,7 @@ import { TERMINAL_STATUSES } from '../../utils/jobPoll.js';
 import { formatBytes } from '../../utils/tools.js';
 import { Modal } from '../../components/modals/Modal';
 import { Button } from '../../components/ui/index.js';
+import { variantSource } from './bundleTree.js';
 
 export const LiveLogModal = ({ jobId, onClose }) => {
     const [text, setText] = useState('');
@@ -84,8 +85,7 @@ export const LiveLogModal = ({ jobId, onClose }) => {
 export const VariantPreviewModal = ({ target, onClose, onDelete, onSetActive }) => {
     if (!target) return null;
     const { variant, bundle } = target;
-    const source = variant.cls?.source || variant.source || 'uploads';
-    const isPlex = source === 'plex';
+    const isPlex = variantSource(variant) === 'plex';
     const isActive = variant.active;
     const statusLabel = isPlex ? (
         <span className="text-fg-subtle">Plex default (read-only)</span>

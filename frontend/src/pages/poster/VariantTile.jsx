@@ -1,4 +1,5 @@
 import { postersAPI } from '../../utils/api/posters.js';
+import { variantSource } from './bundleTree.js';
 
 // A Plex-owned file in use keeps the Plex frame but is badged active.
 const TILE_FRAMES = {
@@ -30,8 +31,7 @@ const SelectBox = ({ selected, onToggle }) => (
 );
 
 const VariantTile = ({ variant, selected, onToggleSelect, onPreview }) => {
-    const source = variant.cls?.source || variant.source || 'uploads';
-    const isPlex = source === 'plex';
+    const isPlex = variantSource(variant) === 'plex';
     const isActive = !!variant.active;
     const deletable = !isActive && !isPlex;
     const frame = TILE_FRAMES[isPlex ? 'plex' : isActive ? 'active' : 'bloat'];

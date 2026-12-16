@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button, LoadingButton } from '../../components/ui/index.js';
 import { formatBytes } from '../../utils/tools.js';
-import { detailCounts } from './bundleTree.js';
+import { detailCounts, isBloat } from './bundleTree.js';
 import VariantTile from './VariantTile.jsx';
 
 const DetailHeader = ({ detail, selected, isMobile, selectNode, counts }) => {
@@ -89,7 +89,7 @@ const DetailActionBar = ({
     const selectAllBloat = () => {
         const next = new Set(selectedPaths);
         for (const v of detail.variants) {
-            if (!v.active && (v.cls?.source || 'uploads') !== 'plex') next.add(v.path);
+            if (isBloat(v)) next.add(v.path);
         }
         setSelectedPaths(next);
     };
