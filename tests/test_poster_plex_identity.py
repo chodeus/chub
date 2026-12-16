@@ -78,7 +78,7 @@ class _Plex:
 
     def upload_poster(self, *, library_name, plex_id=None, **kw):
         self.calls.append((library_name, plex_id))
-        return library_name not in self.fail
+        return library_name not in self.fail and plex_id not in self.fail
 
     def remove_label(self, *a, **k):
         pass
@@ -305,11 +305,9 @@ def test_a_failed_upload_to_a_re_matched_library_is_tried_again(db, tmp_path):
     plex = _Plex(fail={"Movies"})
 
     _sync(db, row_id, plex, [])
-    libraries = _libraries(db, row_id)
     plex.fail.clear()
     _sync(db, row_id, plex, [])
 
-    assert libraries == ["Movies 4K"]
     assert plex.calls == [("Movies", "7"), ("Movies 4K", "8"), ("Movies", "7")]
     assert _items(db, row_id) == {
         "plex1/Movies": "7:plex://movie/b",
@@ -347,6 +345,71 @@ def test_a_backfill_keeps_another_servers_record(db, tmp_path):
         "plex1/Movies 4K": "8:plex://movie/a",
         "plex2/Films": "3:plex://movie/a",
     }
+
+
+def test_a_re_matched_copy_that_refused_the_poster_is_tried_again(db, tmp_path):
+    row_id = _dune(db, tmp_path)
+    _refresh(db, "Movies", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+    _sync(db, row_id, _Plex(), [])
+    _refresh(db, "Movies", _plex_row(), _plex_row("8", "plex://movie/d"))
+    plex = _Plex(fail={"8"})
+
+    _sync(db, row_id, plex, [])
+    plex.fail.clear()
+    _sync(db, row_id, plex, [])
+
+    assert plex.calls == [("Movies", "7"), ("Movies", "8")] * 2
+    assert _items(db, row_id) == {
+        "plex1/Movies": "7:plex://movie/a,8:plex://movie/d"
+    }
+
+
+def test_a_copy_removed_from_a_library_is_not_called_re_matched(db, tmp_path):
+    row_id, infos = _dune(db, tmp_path), []
+    _refresh(db, "Movies", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+    _sync(db, row_id, _Plex(), [])
+    _refresh(db, "Movies", _plex_row())
+    plex = _Plex()
+
+    result = _sync(db, row_id, plex, infos)
+
+    assert (result.action, plex.calls, _rematch_lines(infos)) == ("skipped", [], [])
+    assert _items(db, row_id) == {"plex1/Movies": "7:plex://movie/a"}
+
+
+def _collection_row(**kw):
+    """A Plex collection's snapshot row carrying an identity (none do yet)."""
+    return _plex_row(
+        plex_id="20",
+        asset_type="collection",
+        title="Dune Collection",
+        normalized_title=normalize_titles("Dune Collection"),
+        guids={},
+        plex_guid="plex://collection/1",
+        **kw,
+    )
+
+
+def test_a_skipped_collection_records_no_plex_item(db, tmp_path):
+    poster = tmp_path / "Dune Collection.jpg"
+    poster.write_bytes(b"collection")
+    _refresh(db, "Movies", _collection_row())
+    writes = []
+    up = _uploader(SimpleNamespace(), [])
+    up.db = SimpleNamespace(collection=SimpleNamespace(update=lambda **kw: writes.append(kw)))
+    collections = PosterUploader._build_indexes(db.plex.get_by_instance("plex1"))[3]
+    asset = {
+        "title": "Dune Collection", "asset_type": "collection",
+        "renamed_file": str(poster), "file_hash": "h",
+        "file_mtime": poster.stat().st_mtime, "uploaded_libraries": '["Movies"]',
+    }
+
+    result = up._sync_single_asset(
+        asset=asset, plex_client=_Plex(), index=collections,
+        priority_keys=["title"], dry_run=False, is_collection=True,
+    )
+
+    assert result.action == "skipped" and writes == []
 
 
 def test_new_poster_bytes_record_only_the_libraries_they_reached(db, tmp_path):
@@ -502,3 +565,49 @@ def test_a_skip_on_the_kometa_path_records_no_plex_item(
 
     assert _items(db, row_id) is None
 
+
+
+def test_renamerr_stages_again_after_a_copy_refused_the_re_match_upload(
+    db, tmp_path, no_plex_refresh
+):
+    row_id, m = _applied_dune(db, tmp_path), _renamerr()
+    _refresh(db, "Movies", _plex_row(), _plex_row(plex_id="8", guid="plex://movie/c"))
+    _staged_ids(m, db)
+    _refresh(db, "Movies", _plex_row(), _plex_row("8", "plex://movie/d"))
+    staged = _staged_ids(m, db)
+    _sync(db, row_id, _Plex(fail={"8"}), [])
+
+    assert staged == [row_id]
+    assert _staged_ids(m, db) == [row_id]
+
+
+def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh):
+    row_id, m = _applied_dune(db, tmp_path), _renamerr()
+    m.config.plex_scope[0].match_collections = True
+    src = tmp_path / "Dune Collection.jpg"
+    src.write_bytes(b"collection")
+    db.collection.upsert(
+        {
+            "title": "Dune Collection",
+            "normalized_title": normalize_titles("Dune Collection"),
+            "library_name": "Movies",
+        },
+        "plex1",
+    )
+    db.collection.update(
+        title="Dune Collection", year=None, library_name="Movies", instance_name="plex1",
+        matched_value=1, original_file=str(src), uploaded_libraries='["Movies"]',
+        source_file_hash=PosterRenamerr._source_hash(str(src)),
+    )
+    collection = db.collection.execute_query(
+        "SELECT id FROM collections_cache", fetch_one=True
+    )
+    # The collection's id now names the Dune media row too, as ids in the two tables can.
+    db.media.execute_query(
+        "UPDATE media_cache SET id=? WHERE id=?", (collection["id"], row_id)
+    )
+    _refresh(db, "Movies", _plex_row(), _collection_row())
+
+    _staged_ids(m, db)
+
+    assert _items(db, collection["id"]) == {"plex1/Movies": "7:plex://movie/a"}

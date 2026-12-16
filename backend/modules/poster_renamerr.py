@@ -1455,6 +1455,8 @@ class PosterRenamerr(ChubModule):
         self, db: ChubDB, row: dict, lib_indexes: List[PlexMediaIndex]
     ) -> None:
         """Note the Plex items a skipped poster sits on (by media_cache id)."""
+        if row.get("asset_type") == "collection":
+            return  # a collections_cache id: that table keeps no uploaded_items
         current = library_items(self._current_targets(row, lib_indexes))
         noted = after_skip(current, parse_items(row.get("uploaded_items")))
         if noted is not None:

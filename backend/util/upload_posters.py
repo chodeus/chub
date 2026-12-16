@@ -818,7 +818,8 @@ class PosterUploader:
             )
             missing_libs = target_libs - recorded_libs
             # A library whose Plex item was re-matched or re-added owes the poster again.
-            current_items = library_items(targets)
+            # collections_cache keeps no uploaded_items.
+            current_items = {} if is_collection else library_items(targets)
             recorded_items = parse_items(asset.get("uploaded_items"))
             gone = moved(recorded_items, current_items)
 
@@ -934,6 +935,7 @@ class PosterUploader:
                 self.logger.info(rematch_note(asset, gone, "poster", dry_run))
             # Upload the poster to the resolved target libraries.
             uploaded_libs: List[str] = []
+            refused = set()
             for entry in upload_targets:
                 ok = plex_client.upload_poster(
                     library_name=entry["library_name"],
@@ -946,6 +948,7 @@ class PosterUploader:
                     plex_id=entry.get("plex_id"),
                 )
                 if not ok:
+                    refused.add(library_key(entry))
                     continue
                 uploaded_libs.append(str(entry.get("library_name")))
                 # Artist art reversion hedge: Plex's music agent re-derives an
@@ -981,20 +984,18 @@ class PosterUploader:
                 # hash/mtime or covered-library set, or a later real run would
                 # skip the asset as already done.
                 if not dry_run:
-                    # Grow (backfill) or reset (new bytes) the covered set; a re-matched
-                    # library counts again only once this upload reached it.
-                    gone_libs = {
-                        str(t.get("library_name")) for t in targets if library_key(t) in gone
-                    }
-                    base = set() if reset_record else recorded_libs - gone_libs
+                    # Grow (backfill) or reset (new bytes) the covered set.
+                    base = set() if reset_record else recorded_libs
                     covered = base | set(uploaded_libs)
+                    # A library where a copy refused it keeps its record, so a re-match there stays owed.
+                    reached = {k: v for k, v in current_items.items() if k not in refused}
                     self._update_asset_database(
                         asset,
                         current_file_hash,
                         current_mtime,
                         uploaded_libraries=json.dumps(sorted(covered)),
                         uploaded_items=self._items_record(
-                            targets, current_items, covered, recorded_items, reset_record
+                            targets, reached, covered, recorded_items, reset_record
                         ),
                         source_file_hash=source_file_hash,
                     )

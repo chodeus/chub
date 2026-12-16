@@ -45,11 +45,13 @@ def parse_items(value: Any) -> Dict[str, str]:
 
 
 def moved(recorded: Dict[str, str], current: Dict[str, Optional[str]]) -> Set[str]:
-    """Keys whose known Plex item is not the one on record; nothing on record or unknown now is not moved."""
+    """Keys now holding a known Plex item the record lacks; nothing on record or unknown now is not moved."""
     return {
         k
         for k, identity in current.items()
-        if identity and k in recorded and recorded[k] != identity
+        if identity
+        and k in recorded
+        and set(identity.split(",")) - set(recorded[k].split(","))
     }
 
 
