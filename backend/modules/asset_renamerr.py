@@ -575,10 +575,8 @@ class AssetRenamerr(ChubModule):
                 return False
             if media is not None and image_type and not self._at_current_target(media, image_type, applied_path):
                 return False
-        # For the plex path, only skip if EVERY currently-targeted library
-        # already received it; otherwise re-apply so a newly-added or
-        # previously-failed library copy gets backfilled (mirrors the poster
-        # uploaded_libraries logic), and while each library's Plex item is the one it reached.
+        # Plex path: skip only while every targeted library got it (a new or failed one is backfilled)
+        # and still holds the Plex item it reached (a re-match or re-add uploads again).
         if apply_method == "plex" and media is not None:
             targets = self._direct_targets(db, media, is_collection)
             if not set(targets).issubset(recorded) or self._rematched(prev, targets):
