@@ -1,11 +1,13 @@
 // Title+year keys: the cached rating_key drifts when Plex re-matches an item.
-// NFKD splits "é" into "e" and a combining mark, which the letter filter drops.
+// NFKD splits "é" into "e" and a mark. Only a Latin letter's marks go: kana voicing
+// marks and Indic vowel signs tell titles apart.
 const normTitle = t =>
     (t || '')
         .normalize('NFKD')
+        .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
         .toLowerCase()
-        .replace(/[^\p{L}\p{N}]/gu, '');
-// null for a title with no letter or digit: such keys would all collide.
+        .replace(/[^\p{L}\p{N}\p{M}]/gu, '');
+// null when nothing of the title is left: such keys would all collide.
 export const titleYearKey = (title, year) => {
     const norm = normTitle(title);
     return norm ? `${norm}|${year ?? ''}` : null;

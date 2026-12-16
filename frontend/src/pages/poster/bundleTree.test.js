@@ -4,20 +4,18 @@ const bundle = (path, title, year) => ({ bundle_path: path, rating_key: null, ti
 const staleFolder = name => ({ rating_key: null, plex_title: '', plex_year: null, name });
 
 describe('attributeStale by title and year', () => {
-    it('keeps two non-Latin titles of one year apart', () => {
+    it.each([
+        ['two Japanese titles', '千と千尋の神隠し', 'メトロポリス'],
+        ['kana that differ by a voicing mark', 'ガメラ', 'カメラ'],
+        ['Hindi titles that differ by a vowel sign', 'कल', 'काल'],
+    ])('keeps %s of one year apart', (_label, first, second) => {
         const { staleByBundle, unmatchedStale } = attributeStale(
-            [
-                staleFolder('千と千尋の神隠し (2001) {tmdb-129}'),
-                staleFolder('メトロポリス (2001) {tmdb-9606}'),
-            ],
-            [
-                bundle('/spirited', '千と千尋の神隠し', 2001),
-                bundle('/metropolis', 'メトロポリス', 2001),
-            ]
+            [staleFolder(`${first} (2001) {tmdb-1}`), staleFolder(`${second} (2001) {tmdb-2}`)],
+            [bundle('/first', first, 2001), bundle('/second', second, 2001)]
         );
         expect([...staleByBundle]).toEqual([
-            ['/spirited', 1],
-            ['/metropolis', 1],
+            ['/first', 1],
+            ['/second', 1],
         ]);
         expect(unmatchedStale).toEqual([]);
     });
