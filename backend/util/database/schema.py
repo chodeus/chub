@@ -278,13 +278,9 @@ class SchemaManager:
                 # file is unchanged (page-cache-friendly fast path). Paired with
                 # file_hash, which remains the authority when mtime differs.
                 ColumnDefinition("file_mtime", "REAL"),
-                # JSON list of Plex library names this poster's current hash has
-                # been uploaded to. A title can live in several enabled libraries
-                # on one server (e.g. an HD and a 4K library); the "skip if
-                # unchanged" check is per-library, not per-file, so a newly-added
-                # library copy is backfilled on the next run without forcing.
+                # Legacy bare library names (plex_identity.coverage); uploads empty it.
                 ColumnDefinition("uploaded_libraries", "TEXT"),
-                # JSON {"instance/library": Plex items}: what the upload reached (see plex_identity).
+                # JSON {"instance/library": Plex items or ""}: where this hash landed.
                 ColumnDefinition("uploaded_items", "TEXT"),
                 # sha256 of the raw SOURCE poster (original_file) at last
                 # successful upload. file_hash above is the STAGED/bordered
@@ -357,8 +353,9 @@ class SchemaManager:
                 # See media_cache.file_mtime — sha256 fast-path.
                 ColumnDefinition("file_hash", "TEXT"),
                 ColumnDefinition("file_mtime", "REAL"),
-                # See media_cache.uploaded_libraries — per-library upload record.
+                # See media_cache.uploaded_libraries and uploaded_items.
                 ColumnDefinition("uploaded_libraries", "TEXT"),
+                ColumnDefinition("uploaded_items", "TEXT"),
                 # See media_cache.source_file_hash — raw-source signature for the
                 # plex "skip unchanged" fast-path.
                 ColumnDefinition("source_file_hash", "TEXT"),

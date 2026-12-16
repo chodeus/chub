@@ -1,7 +1,7 @@
 """The Plex item an upload reached: a re-matched or re-added item no longer shows it."""
 
 import json
-from typing import Any, Dict, Iterable, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 
 def item_identity(entry: Dict[str, Any]) -> Optional[str]:
@@ -34,23 +34,49 @@ def library_items(
 
 
 def parse_items(value: Any) -> Dict[str, str]:
-    """A recorded {key: identity} map; anything else reads as nothing recorded."""
+    """A recorded {key: identity} map ("" = item unknown); anything else reads as nothing recorded."""
     try:
         parsed = json.loads(value) if isinstance(value, str) else value
     except ValueError:
         return {}
     if not isinstance(parsed, dict):
         return {}
-    return {str(k): v for k, v in parsed.items() if isinstance(v, str) and v}
+    return {str(k): v for k, v in parsed.items() if isinstance(v, str)}
+
+
+def _legacy_names(value: Any) -> List[str]:
+    """Bare library names of a record written before keys named the server."""
+    try:
+        parsed = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return []
+    return [str(v) for v in parsed] if isinstance(parsed, list) else []
+
+
+def coverage(row: Dict[str, Any], holders: Dict[str, str]) -> Dict[str, str]:
+    """Each "instance/library" the poster's current bytes reached -> its Plex items; a legacy name counts for its holder."""
+    covered = parse_items(row.get("uploaded_items"))
+    for name in _legacy_names(row.get("uploaded_libraries")):
+        if name in holders:
+            covered.setdefault(f"{holders[name]}/{name}", "")
+    return covered
+
+
+def coverage_json(
+    keys: Iterable[str], current: Dict[str, Optional[str]], recorded: Dict[str, str]
+) -> str:
+    """uploaded_items for ``keys``: the item known now, else the one on record, else ""."""
+    items = {k: current.get(k) or recorded.get(k) or "" for k in keys}
+    return json.dumps(items, sort_keys=True)
 
 
 def moved(recorded: Dict[str, str], current: Dict[str, Optional[str]]) -> Set[str]:
-    """Keys now holding a known Plex item the record lacks; nothing on record or unknown now is not moved."""
+    """Keys now holding a known Plex item the record lacks; nothing known on record or now is not moved."""
     return {
         k
         for k, identity in current.items()
         if identity
-        and k in recorded
+        and recorded.get(k)
         and set(identity.split(",")) - set(recorded[k].split(","))
     }
 

@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from backend.modules.poster_renamerr import PosterRenamerr
-from backend.util.config import PosterRenamerrConfig
+from backend.util.config import PlexScope, PosterRenamerrConfig
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
-from backend.util.upload_posters import PosterUploader
+from backend.util.upload_posters import PosterUploader, library_holders
 from tests.conftest import StubLogger
 
 
@@ -38,8 +38,8 @@ def _plex_row(plex_id="7", guid="plex://movie/a", library="Movies", **kw):
     }
 
 
-def _refresh(db, library, *rows):
-    db.plex.sync_for_library("plex1", library, list(rows))
+def _refresh(db, library, *rows, server="plex1"):
+    db.plex.sync_for_library(server, library, list(rows))
 
 
 def _dune(db, tmp_path, **record):
@@ -76,6 +76,15 @@ class _Plex:
         self.calls = []
         self.fail = set(fail)
 
+    def is_connected(self):
+        return True
+
+    def get_libraries(self):
+        return ["Movies"]
+
+    def section_type(self, name):
+        return "movie"
+
     def upload_poster(self, *, library_name, plex_id=None, **kw):
         self.calls.append((library_name, plex_id))
         return library_name not in self.fail and plex_id not in self.fail
@@ -94,6 +103,8 @@ def _uploader(db, infos):
     up.logger = SimpleNamespace(info=infos.append, debug=noop, warning=noop, error=noop)
     up._live_lib_types = {}
     up._year_discrepancies = []
+    up._server = "plex1"
+    up._holders = library_holders(db, ["plex1"])
     return up
 
 
@@ -171,7 +182,7 @@ def test_a_poster_uploaded_before_the_upgrade_is_recorded_then_followed(
     assert plex.calls == [("Movies", "7")]
 
 
-def _before_the_upgrade(db, row_id, file_hash="h", mtime=None):
+def _before_the_upgrade(db, row_id, file_hash="h", mtime=None, libraries='["Movies"]'):
     """The upload record a poster had before uploaded_items existed."""
     poster = db.media.get_by_id(row_id)["renamed_file"]
     db.media.update(
@@ -182,7 +193,7 @@ def _before_the_upgrade(db, row_id, file_hash="h", mtime=None):
         id=row_id,
         file_hash=file_hash,
         file_mtime=os.stat(poster).st_mtime if mtime is None else mtime,
-        uploaded_libraries='["Movies"]',
+        uploaded_libraries=libraries,
     )
 
 
@@ -221,7 +232,7 @@ def test_only_the_library_whose_item_was_re_matched_gets_it_again(db, tmp_path):
     _sync(db, row_id, plex, [])
 
     assert plex.calls == [("Movies", "7"), ("Movies 4K", "8"), ("Movies 4K", "8")]
-    assert _libraries(db, row_id) == ["Movies", "Movies 4K"]
+    assert _libraries(db, row_id) == []
     assert _items(db, row_id) == {
         "plex1/Movies": "7:plex://movie/a",
         "plex1/Movies 4K": "8:plex://movie/b",
@@ -337,7 +348,6 @@ def _another_server_on_record(db, row_id):
         year="2021",
         instance_name="radarr_main",
         id=row_id,
-        uploaded_libraries=json.dumps(sorted(_libraries(db, row_id) + ["Films"])),
         uploaded_items=json.dumps(
             {**_items(db, row_id), "plex2/Films": "3:plex://movie/a"}
         ),
@@ -353,7 +363,7 @@ def test_a_backfill_keeps_another_servers_record(db, tmp_path):
 
     _sync(db, row_id, _Plex(), [])
 
-    assert _libraries(db, row_id) == ["Films", "Movies", "Movies 4K"]
+    assert _libraries(db, row_id) == []
     assert _items(db, row_id) == {
         "plex1/Movies": "7:plex://movie/a",
         "plex1/Movies 4K": "8:plex://movie/a",
@@ -404,28 +414,6 @@ def _collection_row(**kw):
     )
 
 
-def test_a_skipped_collection_records_no_plex_item(db, tmp_path):
-    poster = tmp_path / "Dune Collection.jpg"
-    poster.write_bytes(b"collection")
-    _refresh(db, "Movies", _collection_row())
-    writes = []
-    up = _uploader(SimpleNamespace(), [])
-    up.db = SimpleNamespace(collection=SimpleNamespace(update=lambda **kw: writes.append(kw)))
-    collections = PosterUploader._build_indexes(db.plex.get_by_instance("plex1"))[3]
-    asset = {
-        "title": "Dune Collection", "asset_type": "collection",
-        "renamed_file": str(poster), "file_hash": "h",
-        "file_mtime": poster.stat().st_mtime, "uploaded_libraries": '["Movies"]',
-    }
-
-    result = up._sync_single_asset(
-        asset=asset, plex_client=_Plex(), index=collections,
-        priority_keys=["title"], dry_run=False, is_collection=True,
-    )
-
-    assert result.action == "skipped" and writes == []
-
-
 def test_new_poster_bytes_record_only_the_libraries_they_reached(db, tmp_path):
     row_id = _dune(db, tmp_path)
     _refresh(db, "Movies", _plex_row())
@@ -439,7 +427,7 @@ def test_new_poster_bytes_record_only_the_libraries_they_reached(db, tmp_path):
 
     _sync(db, row_id, _Plex(fail={"Movies 4K"}), [])
 
-    assert _libraries(db, row_id) == ["Movies"]
+    assert _libraries(db, row_id) == []
     assert _items(db, row_id) == {"plex1/Movies": "7:plex://movie/a"}
 
 
@@ -461,8 +449,9 @@ def test_a_season_found_through_its_show_is_not_called_re_matched_later(
         "renamed_file": str(poster),
     }
     plex, infos, writes = _Plex(), [], []
-    up = _uploader(SimpleNamespace(media=SimpleNamespace(update=writes.append)), infos)
-    up.db.media.update = lambda **kw: writes.append(kw)
+    up = _uploader(db, infos)
+    media = SimpleNamespace(update=lambda **kw: writes.append(kw))
+    up.db = SimpleNamespace(media=media)
 
     def sync(asset):
         _, shows, seasons, *_ = PosterUploader._build_indexes(
@@ -476,8 +465,7 @@ def test_a_season_found_through_its_show_is_not_called_re_matched_later(
     record = ("file_hash", "file_mtime", "uploaded_libraries", "uploaded_items")
     sync({**season, **{k: recorded.get(k) for k in record}})
 
-    assert recorded["uploaded_libraries"] == '["TV"]'
-    assert recorded.get("uploaded_items") is None
+    assert json.loads(recorded["uploaded_items"]) == {"plex1/TV": ""}
     assert plex.calls == [("TV", "10")]
     assert _rematch_lines(infos) == []
 
@@ -623,3 +611,218 @@ def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh)
     _staged_ids(m, db)
 
     assert _items(db, collection["id"]) == {"plex1/Movies": "7:plex://movie/a"}
+
+
+def _run(db, plexes, manifest, force=False, infos=None):
+    """One uploader run over ``plexes`` ({server: client}, config order), as a schedule starts it."""
+    up = _uploader(db, [] if infos is None else infos)
+    up.force, up.refresh_plex, up.manifest = force, False, manifest
+    up.config = SimpleNamespace(
+        upload_delay_ms=0,
+        dry_run=False,
+        plex_scope=[PlexScope(instance=name, add_posters=True) for name in plexes],
+    )
+    servers = {name: SimpleNamespace(url=name, api="key") for name in plexes}
+    up.full_config = SimpleNamespace(instances=SimpleNamespace(plex=servers))
+    up._plex_clients, up._media_indexes = dict(plexes), {}
+    return up.run()
+
+
+def _two_servers_with_movies(db):
+    _refresh(db, "Movies", _plex_row())
+    _refresh(db, "Movies", _plex_row("30", instance_name="plex2"), server="plex2")
+    return {"plex1": _Plex(), "plex2": _Plex()}
+
+
+def test_a_same_named_library_on_a_second_plex_server_gets_the_poster(db, tmp_path):
+    row_id, plexes = _dune(db, tmp_path), _two_servers_with_movies(db)
+
+    _run(db, plexes, {"media_cache": [row_id]})
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "7")]
+    assert plexes["plex2"].calls == [("Movies", "30")]
+    assert _items(db, row_id) == {
+        "plex1/Movies": "7:plex://movie/a",
+        "plex2/Movies": "30:plex://movie/a",
+    }
+
+
+def test_a_legacy_name_two_servers_share_gets_the_poster_once_on_each(db, tmp_path):
+    row_id, plexes = _dune(db, tmp_path), _two_servers_with_movies(db)
+    staged = db.media.get_by_id(row_id)["renamed_file"]
+    _before_the_upgrade(db, row_id, PosterUploader._compute_file_hash(staged))
+
+    _run(db, plexes, {"media_cache": [row_id]})
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "7")]
+    assert plexes["plex2"].calls == [("Movies", "30")]
+    assert _libraries(db, row_id) == []
+    assert _items(db, row_id) == {
+        "plex1/Movies": "7:plex://movie/a",
+        "plex2/Movies": "30:plex://movie/a",
+    }
+
+
+def test_a_legacy_record_counts_for_the_server_that_holds_that_library(db, tmp_path):
+    row_id = _dune(db, tmp_path)
+    _before_the_upgrade(db, row_id)
+    _refresh(db, "Films", _plex_row(library="Films"))
+    _refresh(db, "Movies", _plex_row("30", instance_name="plex2"), server="plex2")
+    plexes = {"plex1": _Plex(), "plex2": _Plex()}
+
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert (plexes["plex1"].calls, plexes["plex2"].calls) == ([("Films", "7")], [])
+
+
+def test_a_legacy_record_on_two_servers_uploads_nothing_again(db, tmp_path):
+    row_id = _dune(db, tmp_path)
+    _before_the_upgrade(db, row_id, libraries='["Films", "Movies"]')
+    _refresh(db, "Movies", _plex_row())
+    films = _plex_row("30", library="Films", instance_name="plex2")
+    _refresh(db, "Films", films, server="plex2")
+    plexes = {"plex1": _Plex(), "plex2": _Plex()}
+
+    _run(db, plexes, {"media_cache": [row_id]})
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert (plexes["plex1"].calls, plexes["plex2"].calls) == ([], [])
+    assert set(_items(db, row_id)) == {"plex1/Movies", "plex2/Films"}
+
+
+def test_a_forced_run_on_unchanged_bytes_keeps_every_servers_record(db, tmp_path):
+    row_id, plexes = _dune(db, tmp_path), _two_servers_with_movies(db)
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    _run(db, plexes, {"media_cache": [row_id]}, force=True)
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "7")] * 2
+    assert plexes["plex2"].calls == [("Movies", "30")] * 2
+    assert set(_items(db, row_id)) == {"plex1/Movies", "plex2/Movies"}
+
+
+def test_new_poster_bytes_reach_every_server_once(db, tmp_path):
+    row_id, plexes = _dune(db, tmp_path), _two_servers_with_movies(db)
+    _run(db, plexes, {"media_cache": [row_id]})
+    poster = db.media.get_by_id(row_id)["renamed_file"]
+    with open(poster, "wb") as f:
+        f.write(b"new-poster-bytes")
+    os.utime(poster, (1, 1))
+
+    _run(db, plexes, {"media_cache": [row_id]})
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "7")] * 2
+    assert plexes["plex2"].calls == [("Movies", "30")] * 2
+    assert set(_items(db, row_id)) == {"plex1/Movies", "plex2/Movies"}
+
+
+def test_a_touched_poster_skips_on_every_server(db, tmp_path):
+    row_id, plexes = _dune(db, tmp_path), _two_servers_with_movies(db)
+    _run(db, plexes, {"media_cache": [row_id]})
+    os.utime(db.media.get_by_id(row_id)["renamed_file"], (1, 1))
+
+    _run(db, plexes, {"media_cache": [row_id]})
+    _run(db, plexes, {"media_cache": [row_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "7")]
+    assert plexes["plex2"].calls == [("Movies", "30")]
+
+
+def test_a_library_that_refused_new_bytes_of_a_legacy_poster_is_tried_again(
+    db, tmp_path
+):
+    row_id = _dune(db, tmp_path)
+    # The poster's bytes changed since (mtime and hash differ).
+    _before_the_upgrade(db, row_id, mtime=1.0, libraries='["Movies", "Movies 4K"]')
+    _refresh(db, "Movies", _plex_row())
+    _refresh(db, "Movies 4K", _plex_row(plex_id="8", library="Movies 4K"))
+    plex = _Plex(fail={"Movies 4K"})
+
+    _run(db, {"plex1": plex}, {"media_cache": [row_id]})
+    plex.fail.clear()
+    _run(db, {"plex1": plex}, {"media_cache": [row_id]})
+
+    assert plex.calls == [("Movies", "7"), ("Movies 4K", "8"), ("Movies 4K", "8")]
+
+
+def _matched_collection(db, tmp_path, server):
+    poster = tmp_path / "Dune Collection.jpg"
+    poster.write_bytes(b"collection")
+    db.collection.upsert(
+        {
+            "title": "Dune Collection",
+            "normalized_title": normalize_titles("Dune Collection"),
+            "library_name": "Movies",
+        },
+        server,
+    )
+    db.collection.update(
+        title="Dune Collection",
+        year=None,
+        library_name="Movies",
+        instance_name=server,
+        matched_value=1,
+        renamed_file=str(poster),
+    )
+    return db.collection.execute_query(
+        "SELECT id FROM collections_cache", fetch_one=True
+    )["id"]
+
+
+def test_a_collection_poster_reaches_a_same_named_library_on_each_server(
+    db, tmp_path
+):
+    plexes = _two_servers_with_movies(db)
+    coll_id = _matched_collection(db, tmp_path, "plex2")
+
+    first = _run(db, plexes, {"collections_cache": [coll_id]})
+    second = _run(db, plexes, {"collections_cache": [coll_id]})
+
+    assert plexes["plex1"].calls == plexes["plex2"].calls == [("Movies", None)]
+    assert [first["payload"]["updated"], second["payload"]["skipped"]] == [2, 2]
+    uploaded = db.collection.get_by_id(coll_id)["uploaded_items"]
+    assert json.loads(uploaded) == {"plex1/Movies": "", "plex2/Movies": ""}
+
+
+def test_a_collection_matched_on_a_server_without_uploads_reaches_one_with_them(
+    db, tmp_path
+):
+    plexes = {"plex1": _Plex()}
+    _refresh(db, "Movies", _plex_row())
+    coll_id = _matched_collection(db, tmp_path, "plex3")
+
+    result = _run(db, plexes, {"collections_cache": [coll_id]})
+
+    assert (result["success"], plexes["plex1"].calls) == (True, [("Movies", None)])
+
+
+def test_a_library_name_two_upload_servers_share_has_no_holder(db):
+    _refresh(db, "Movies", _plex_row())
+    _refresh(db, "Films", _plex_row("8", library="Films"))
+    _refresh(db, "Movies", _plex_row("30", instance_name="plex2"), server="plex2")
+    tv = _plex_row("31", library="TV", instance_name="plex2")
+    _refresh(db, "TV", tv, server="plex2")
+
+    holders = library_holders(db, ["plex1", "plex2"])
+
+    assert holders == {"Films": "plex1", "TV": "plex2"}
+
+
+def test_renamerr_stages_a_legacy_poster_once_for_a_library_two_servers_share(
+    db, tmp_path, no_plex_refresh
+):
+    row_id, m = _applied_dune(db, tmp_path), _renamerr()
+    m.config.plex_scope.append(
+        PlexScope(instance="plex2", library_names=["Movies"], add_posters=True)
+    )
+    plexes = _two_servers_with_movies(db)
+
+    staged = _staged_ids(m, db)
+    _run(db, plexes, {"media_cache": staged})
+    again = _staged_ids(m, db)
+
+    assert (staged, again) == ([row_id], [])

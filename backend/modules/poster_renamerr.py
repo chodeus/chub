@@ -43,12 +43,19 @@ from backend.util.helper import (
 from backend.util.normalization import parse_asset_filename, title_prefix
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
-from backend.util.plex_identity import after_skip, library_items, moved, parse_items
+from backend.util.plex_identity import (
+    after_skip,
+    coverage,
+    library_items,
+    moved,
+    parse_items,
+)
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.public_error import failure_text
 from backend.util.run_summary import RunSummary
 from backend.util.upload_posters import (
     PosterUploader,
+    library_holders,
     upload_enabled_instances,
     upload_skip_reason,
 )
@@ -1049,27 +1056,23 @@ class PosterRenamerr(ChubModule):
             targets.extend(entries)
         return targets
 
-    def _is_unchanged_upload(self, row: dict, lib_indexes=None) -> bool:
-        """Plex path: the source is unchanged since an upload that reached every targeted library and Plex item; lib_indexes None checks the hash only."""
+    def _is_unchanged_upload(
+        self, row: dict, lib_indexes: List[PlexMediaIndex], holders: Dict[str, str]
+    ) -> bool:
+        """Plex path: the source is unchanged since an upload that reached every targeted server library and Plex item."""
         cfg = self.config
         if getattr(cfg, "apply_method", "kometa") != "plex":
             return False
         if not getattr(cfg, "skip_unchanged_uploads", True):
             return False
         stored = row.get("source_file_hash")
-        if not stored or not row.get("uploaded_libraries"):
+        record = coverage(row, holders)
+        if not stored or not record:
             return False
-        if lib_indexes is not None:
-            recorded = PosterUploader._parse_uploaded_libraries(
-                row.get("uploaded_libraries")
-            )
-            targets = self._current_targets(row, lib_indexes)
-            libs = {str(e["library_name"]) for e in targets if e.get("library_name")}
-            if not libs <= recorded:
-                return False
-            # A re-matched or re-added Plex item owes the poster again.
-            if moved(parse_items(row.get("uploaded_items")), library_items(targets)):
-                return False
+        items = library_items(self._current_targets(row, lib_indexes))
+        # A server library not reached yet, or a re-matched or re-added item, owes it.
+        if not set(items) <= set(record) or moved(record, items):
+            return False
         src = row.get("original_file")
         if not src:
             return False
@@ -1411,14 +1414,18 @@ class PosterRenamerr(ChubModule):
     def get_matched_assets(self, db: ChubDB) -> list:
         matched_assets = []
         skipped_unchanged = 0
-        lib_indexes = None
+        lib_indexes: List[PlexMediaIndex] = []
+        holders: Dict[str, str] = {}
         if getattr(self.config, "apply_method", "kometa") == "plex" and getattr(
             self.config, "skip_unchanged_uploads", True
         ):
             lib_indexes = self._build_upload_lib_indexes(db)
+            holders = library_holders(
+                db, upload_enabled_instances(self.config.plex_scope)
+            )
 
         for row in self._to_stage(db):
-            if self._is_unchanged_upload(row, lib_indexes):
+            if self._is_unchanged_upload(row, lib_indexes, holders):
                 skipped_unchanged += 1
                 if not self.config.dry_run:
                     self._note_uploaded_items(db, row, lib_indexes)
@@ -1436,7 +1443,7 @@ class PosterRenamerr(ChubModule):
     ) -> None:
         """Note the Plex items a skipped poster sits on (by media_cache id)."""
         if row.get("asset_type") == "collection":
-            return  # a collections_cache id: that table keeps no uploaded_items
+            return  # a collections_cache id: db.media would write another row
         current = library_items(self._current_targets(row, lib_indexes))
         noted = after_skip(current, parse_items(row.get("uploaded_items")))
         if noted is not None:

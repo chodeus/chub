@@ -4,7 +4,7 @@ import os
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, Generator, List, Optional, Set, Tuple
+from typing import Any, Dict, Generator, Iterable, List, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.database import ChubDB
@@ -16,11 +16,11 @@ from backend.util.public_error import PublicError, failure_text
 from backend.util.plex_index import PlexMediaIndex, _coerce_year
 from backend.util.plex_identity import (
     after_skip,
-    items_json,
+    coverage,
+    coverage_json,
     library_items,
     library_key,
     moved,
-    parse_items,
     rematch_note,
 )
 from backend.util.plex import PlexClient
@@ -46,6 +46,15 @@ def upload_enabled_instances(plex_scope) -> Dict[str, List[str]]:
         else:
             current.extend(lib for lib in libraries if lib not in current)
     return enabled
+
+
+def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
+    """Each library name only one of ``instances`` holds -> that server."""
+    holders: Dict[str, Optional[str]] = {}
+    for instance in instances:
+        for name in db.plex.get_library_names_for_instance(instance):
+            holders[name] = None if name in holders else instance
+    return {name: server for name, server in holders.items() if server}
 
 
 class PosterUploadError(PublicError):
@@ -123,6 +132,9 @@ class PosterUploader:
         # Live library-type map per instance, for the webhook/manual LIVE
         # fallback when an item isn't in the cached snapshot. Filled on first use.
         self._live_lib_types: Dict[str, Dict[str, Optional[str]]] = {}
+        # This pass's Plex server, and the server each legacy library name counts for.
+        self._server: Optional[str] = None
+        self._holders: Dict[str, str] = {}
 
         # ID-matched uploads whose on-disk folder year (from *arr) disagrees
         # with the Plex item's year by more than the normal lag. Accumulated
@@ -152,6 +164,7 @@ class PosterUploader:
             # interactive single-item apply, which reuses the cached snapshot).
             if self.refresh_plex:
                 self._update_plex_database(enabled_instances)
+            self._holders = library_holders(self.db, enabled_instances)
 
             # Process each enabled instance
             instance_results = []
@@ -246,6 +259,7 @@ class PosterUploader:
                     )
 
                 # Process assets
+                self._server = instance_name
                 assets = self._get_assets_from_manifest()
                 upload_results = self._sync_all_assets(
                     assets, plex_client, indexes, self.config.dry_run
@@ -806,22 +820,13 @@ class PosterUploader:
                 dict.fromkeys(str(t.get("library_name")) for t in targets)
             )
 
-            # Per-library skip: "unchanged" is judged per (file × library), not
-            # per file. recorded_libs is the set of libraries this exact hash has
-            # already reached; missing_libs is what's still owed. A title that
-            # gains a new library copy (e.g. a fresh 4K library) is backfilled on
-            # the next run even though the poster bytes never changed — no forced
-            # run required.
-            target_libs = {str(t.get("library_name")) for t in targets}
-            recorded_libs = self._parse_uploaded_libraries(
-                asset.get("uploaded_libraries")
-            )
-            missing_libs = target_libs - recorded_libs
-            # A library whose Plex item was re-matched or re-added owes the poster again.
-            # collections_cache keeps no uploaded_items.
-            current_items = {} if is_collection else library_items(targets)
-            recorded_items = parse_items(asset.get("uploaded_items"))
-            gone = moved(recorded_items, current_items)
+            # Judged per "server/library": a library this hash has not reached on
+            # this server, or whose Plex item was re-matched or re-added, owes it.
+            server = self._server
+            current_items = library_items(targets, server)
+            record = coverage(asset, self._holders)
+            gone = moved(record, current_items)
+            owed = (set(current_items) - set(record)) | gone
 
             # mtime fast-path: a single stat() tells us whether the file changed
             # since the last successful upload. When it matches, skip the sha256
@@ -853,18 +858,14 @@ class PosterUploader:
                 else None
             )
 
-            # reset_record=True means the poster bytes are new (or forced): push
-            # to EVERY matched library and reset the covered-library record.
-            # reset_record=False means bytes are unchanged: only backfill the
-            # libraries still missing it, growing the existing record.
-            reset_record: bool
+            # base = the record entries kept after this pass's uploads.
             if mtime_unchanged:
                 upload_targets = self._owed_targets(
-                    plex_client, targets, missing_libs, gone, season_number, is_collection
+                    plex_client, targets, owed, season_number, is_collection
                 )
                 if not upload_targets:
                     # Unchanged file, every library already has it — true skip.
-                    noted = after_skip(current_items, recorded_items)
+                    noted = after_skip(current_items, record)
                     if noted is not None and not dry_run:
                         self._update_asset_database(
                             asset, record_hash, uploaded_items=noted
@@ -881,7 +882,7 @@ class PosterUploader:
                 # Unchanged bytes but some targets lack it — backfill without
                 # re-reading the file.
                 current_file_hash = record_hash
-                reset_record = False
+                base = record
             else:
                 # mtime missing/changed — fall back to the sha256 comparison.
                 current_file_hash = self._compute_file_hash(poster_path, dry_run)
@@ -897,7 +898,7 @@ class PosterUploader:
 
                 if current_file_hash == record_hash and not self.force:
                     upload_targets = self._owed_targets(
-                        plex_client, targets, missing_libs, gone, season_number, is_collection
+                        plex_client, targets, owed, season_number, is_collection
                     )
                     if not upload_targets:
                         # Same bytes, every library covered: refresh the mtime
@@ -911,8 +912,9 @@ class PosterUploader:
                                 asset,
                                 current_file_hash,
                                 current_mtime,
-                                uploaded_libraries=json.dumps(sorted(recorded_libs)),
-                                uploaded_items=after_skip(current_items, recorded_items),
+                                uploaded_items=coverage_json(
+                                    record, current_items, record
+                                ),
                                 source_file_hash=source_file_hash,
                             )
                         return UploadResult(
@@ -925,18 +927,21 @@ class PosterUploader:
                             match_type=match_type,
                         )
                     # Same bytes, some targets lack it — backfill those.
-                    reset_record = False
+                    base = record
                 else:
                     # New bytes (or forced): (re)push to every matched library.
                     upload_targets = targets
-                    reset_record = True
+                    # New bytes reset the record; a forced pass keeps every server's.
+                    base = record if current_file_hash == record_hash else {}
 
             if gone:
                 self.logger.info(rematch_note(asset, gone, "poster", dry_run))
             # Upload the poster to the resolved target libraries.
             uploaded_libs: List[str] = []
+            reached: Set[str] = set()
             refused: Set[str] = set()
             for entry in upload_targets:
+                key = library_key(entry, server)
                 ok = plex_client.upload_poster(
                     library_name=entry["library_name"],
                     item_title=entry["title"],
@@ -948,9 +953,10 @@ class PosterUploader:
                     plex_id=entry.get("plex_id"),
                 )
                 if not ok:
-                    refused.add(str(entry.get("library_name")))
+                    refused.add(key)
                     continue
                 uploaded_libs.append(str(entry.get("library_name")))
+                reached.add(key)
                 # Artist art reversion hedge: Plex's music agent re-derives an
                 # artist's image from album art on refresh, which would revert a
                 # custom poster. When opted in, lock thumb/art after the upload.
@@ -984,18 +990,13 @@ class PosterUploader:
                 # hash/mtime or covered-library set, or a later real run would
                 # skip the asset as already done.
                 if not dry_run:
-                    # Grow (backfill) or reset (new bytes) the covered set.
-                    base = set() if reset_record else recorded_libs
                     # A library where any copy refused it stays owed.
-                    covered = (base | set(uploaded_libs)) - refused
+                    covered = (set(base) | reached) - refused
                     self._update_asset_database(
                         asset,
                         current_file_hash,
                         current_mtime,
-                        uploaded_libraries=json.dumps(sorted(covered)),
-                        uploaded_items=self._items_record(
-                            targets, current_items, covered, recorded_items, reset_record
-                        ),
+                        uploaded_items=coverage_json(covered, current_items, record),
                         source_file_hash=source_file_hash,
                     )
 
@@ -1106,17 +1107,12 @@ class PosterUploader:
         self,
         plex_client: PlexClient,
         targets: List[Dict],
-        missing_libs: set,
-        gone: set,
+        owed_keys: Set[str],
         season_number: Optional[int],
         is_collection: bool,
     ) -> List[Dict]:
-        """Targets an unchanged poster still owes: libraries missing it or whose Plex item changed, plus (verify_skips) copies showing no upload."""
-        owed = [
-            t
-            for t in targets
-            if str(t.get("library_name")) in missing_libs or library_key(t) in gone
-        ]
+        """Targets an unchanged poster still owes: ``owed_keys`` libraries, plus (verify_skips) copies showing no upload."""
+        owed = [t for t in targets if library_key(t, self._server) in owed_keys]
         if not self.verify_skips:
             return owed
         for t in targets:
@@ -1191,31 +1187,17 @@ class PosterUploader:
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
 
-    @staticmethod
-    def _items_record(
-        targets: List[Dict],
-        current: Dict[str, Optional[str]],
-        covered: set,
-        recorded: Dict[str, str],
-        reset: bool,
-    ) -> Optional[str]:
-        """uploaded_items once ``covered`` holds the poster; a backfill keeps entries outside ``targets``."""
-        target_libs = {library_key(t): str(t.get("library_name")) for t in targets}
-        keys = {k for k, lib in target_libs.items() if k and lib in covered}
-        if not reset:
-            keys |= set(recorded) - set(target_libs)
-        return items_json(current, keys, recorded)
-
     def _update_asset_database(
         self,
         asset: Dict,
         file_hash: str,
         file_mtime: Optional[float] = None,
-        uploaded_libraries: Optional[str] = None,
         source_file_hash: Optional[str] = None,
         uploaded_items: Optional[str] = None,
     ):
-        """Persist the upload record: hashes, mtime, libraries reached and (media rows) the Plex items there."""
+        """Persist the upload record: hashes, mtime and the "server/library" -> Plex items reached."""
+        # uploaded_items now holds what the bare names counted for: retire them.
+        uploaded_libraries = None if uploaded_items is None else "[]"
         try:
             if asset.get("asset_type") == "collection":
                 self.db.collection.update(
@@ -1229,6 +1211,7 @@ class PosterUploader:
                     file_hash=file_hash,
                     file_mtime=file_mtime,
                     uploaded_libraries=uploaded_libraries,
+                    uploaded_items=uploaded_items,
                     source_file_hash=source_file_hash,
                 )
             else:
@@ -1457,23 +1440,6 @@ class PosterUploader:
                 return hashlib.sha256(f.read()).hexdigest()
         except (FileNotFoundError, PermissionError, OSError):
             return None
-
-    @staticmethod
-    def _parse_uploaded_libraries(value: Any) -> set:
-        """Parse the stored JSON list of libraries a poster's hash has reached.
-
-        Tolerates None / empty / malformed values (returns an empty set), so a
-        legacy row with no record is simply treated as "no library covered yet".
-        """
-        if not value:
-            return set()
-        if isinstance(value, (list, set, tuple)):
-            return {str(v) for v in value}
-        try:
-            parsed = json.loads(value)
-            return {str(v) for v in parsed} if isinstance(parsed, list) else set()
-        except (json.JSONDecodeError, TypeError):
-            return set()
 
     @staticmethod
     def _has_overlay(item: Dict) -> bool:

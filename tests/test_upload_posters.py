@@ -331,6 +331,7 @@ def test_sync_single_asset_uploads_to_all_libraries(tmp_path):
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
     up.force = True  # bypass the mtime/hash skip so the upload path runs
+    up._server, up._holders = "plex1", {}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(
@@ -403,6 +404,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
     up.force = True
+    up._server, up._holders = "plex1", {}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
@@ -460,6 +462,7 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
 
     up = object.__new__(PosterUploader)
     up.force = True
+    up._server, up._holders = "plex1", {}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
@@ -511,6 +514,7 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
 
     up = object.__new__(PosterUploader)
     up.force = True
+    up._server, up._holders = "plex1", {}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
@@ -558,6 +562,7 @@ def test_sync_single_asset_dedupes_same_library(tmp_path):
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
     up.force = True
+    up._server, up._holders = "plex1", {}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
@@ -603,6 +608,7 @@ def _plex_id_uploader():
 
     up = object.__new__(PosterUploader)
     up.force = True
+    up._server, up._holders = "plex1", {}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
@@ -695,7 +701,7 @@ def test_sync_single_asset_dedupes_identical_plex_id(tmp_path):
     assert fake_plex.uploads == [("Movies", "111")]
 
 
-# --- per-library skip tracking (hybrid: posterflow-style uploaded_libraries) ---
+# Per server-library skip tracking (uploaded_items; legacy uploaded_libraries).
 
 
 def _two_library_index():
@@ -713,6 +719,8 @@ def _make_uploader(updates):
     up = object.__new__(PosterUploader)
     up.force = False
     up.verify_skips = False
+    up._server = "plex1"
+    up._holders = {"Movies": "plex1", "Movies 4K": "plex1"}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(
@@ -797,7 +805,7 @@ def test_sync_backfills_only_missing_library(tmp_path):
     assert result.library_name == "Movies 4K"
     # Recorded set grows to both libraries.
     assert len(updates) == 1
-    assert json.loads(updates[0]["uploaded_libraries"]) == ["Movies", "Movies 4K"]
+    assert _covered(updates[0]) == {"plex1/Movies": "", "plex1/Movies 4K": ""}
 
 
 def test_sync_legacy_row_backfills_all_libraries(tmp_path):
@@ -829,7 +837,7 @@ def test_sync_legacy_row_backfills_all_libraries(tmp_path):
 
     assert result.success is True
     assert plex.uploads == ["Movies", "Movies 4K"]
-    assert json.loads(updates[0]["uploaded_libraries"]) == ["Movies", "Movies 4K"]
+    assert _covered(updates[0]) == {"plex1/Movies": "", "plex1/Movies 4K": ""}
 
 
 def test_sync_dry_run_does_not_persist_libraries(tmp_path):
@@ -863,13 +871,10 @@ def test_sync_dry_run_does_not_persist_libraries(tmp_path):
     assert len(updates) == 0
 
 
-def test_parse_uploaded_libraries_tolerant():
-    assert PosterUploader._parse_uploaded_libraries(None) == set()
-    assert PosterUploader._parse_uploaded_libraries("") == set()
-    assert PosterUploader._parse_uploaded_libraries("not-json") == set()
-    assert PosterUploader._parse_uploaded_libraries('["A", "B"]') == {"A", "B"}
-    assert PosterUploader._parse_uploaded_libraries(["A", "B"]) == {"A", "B"}
-    assert PosterUploader._parse_uploaded_libraries('{"x": 1}') == set()
+def _covered(update):
+    """The record an uploader write leaves: the legacy names retired into uploaded_items."""
+    assert update["uploaded_libraries"] == "[]"
+    return json.loads(update["uploaded_items"])
 
 
 # --- _write_music_sidecar (LMA disk sidecars, atomic overwrite) ---
@@ -1064,7 +1069,7 @@ def test_webhook_reuploads_where_plex_fell_back_to_a_provider_poster(tmp_path):
 
     assert (result.action, result.library_name) == ("updated", "Movies 4K")
     assert (kept.uploaded, lost.uploaded) == ([], [asset["renamed_file"]])
-    assert json.loads(updates[0]["uploaded_libraries"]) == ["Movies", "Movies 4K"]
+    assert _covered(updates[0]) == {"plex1/Movies": "", "plex1/Movies 4K": ""}
 
 
 def test_unchanged_poster_still_skips_when_plex_shows_an_upload(tmp_path):
