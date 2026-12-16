@@ -1592,3 +1592,77 @@ describe('Poster Cleanarr — detail pane counts and actions', () => {
         expect(promote).toBeDisabled();
     });
 });
+
+describe('Poster Cleanarr — toolbar notes and confirms', () => {
+    const R = '/plex/Metadata/Movies/r/real.bundle/Uploads/posters';
+    const MOVIE = {
+        ...GHOST_A,
+        bundle_path: '/plex/Metadata/Movies/r/real.bundle',
+        rating_key: 4242,
+        title: 'Real Movie',
+        metadata_type_label: 'movie',
+        variants: [
+            variant(`${R}/a_p`, 'a_p', true),
+            variant(`${R}/b1`, 'b1'),
+            variant(`${R}/b2`, 'b2'),
+        ],
+    };
+    const confirmDialog = title => screen.getByText(title).closest('[role="dialog"]');
+
+    beforeEach(() => {
+        scanPayload = payload([MOVIE]);
+    });
+
+    it('notes the PhotoTranscoder cache and the orphaned assets under the header', async () => {
+        scanPayload = { ...payload([MOVIE]), transcoder: { count: 1200, size_bytes: 2048 } };
+        mockPostersAPI.scanKometaAssets.mockResolvedValue({
+            data: { stale: [], orphans: [{ path: '/assets/Lost (2017)/poster.jpg', size: 10 }] },
+        });
+        render(<PosterCleanarrPage />);
+
+        expect(await screen.findByText('orphaned assets: 1 (see below)')).toBeInTheDocument();
+        expect(screen.getByText('1,200 files · 2.0 KB')).toBeInTheDocument();
+        expect(screen.getByText('Clean from Plex Maintenance →')).toBeInTheDocument();
+    });
+
+    it('promotes the ticked variant and deletes the rest once confirmed', async () => {
+        const user = userEvent.setup();
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('Real Movie'));
+        const tile = (await screen.findByAltText('b1')).closest('.relative');
+        await user.click(within(tile).getByRole('button', { name: 'Select variant' }));
+        await user.click(screen.getByRole('button', { name: /Make active & delete rest/i }));
+
+        await user.click(
+            within(confirmDialog('Promote variant and delete rest?')).getByRole('button', {
+                name: /Make active & delete rest/i,
+            })
+        );
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith('Promoted active; deleted 2 variants')
+        );
+        expect(mockPostersAPI.setPlexMetadataActive).toHaveBeenCalledWith(4242, `${R}/b1`);
+        expect(mockPostersAPI.deletePlexMetadataVariant.mock.calls.map(c => c[0]).sort()).toEqual([
+            `${R}/a_p`,
+            `${R}/b2`,
+        ]);
+    });
+
+    it("makes a previewed variant Plex's active poster once confirmed", async () => {
+        const user = userEvent.setup();
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('Real Movie'));
+        await user.click(await screen.findByAltText('b2'));
+        await user.click(await screen.findByRole('button', { name: 'Make active in Plex' }));
+
+        await user.click(
+            within(confirmDialog('Make active in Plex?')).getByRole('button', {
+                name: 'Make active',
+            })
+        );
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith('Active poster updated in Plex')
+        );
+        expect(mockPostersAPI.setPlexMetadataActive).toHaveBeenCalledWith(4242, `${R}/b2`);
+    });
+});
