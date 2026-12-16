@@ -333,6 +333,9 @@ class SchemaManager:
                 # The Plex section type (movie, show, artist), set by each sync
                 ColumnDefinition("library_type", "TEXT"),
                 ColumnDefinition("instance_name", "TEXT"),
+                # The collection's Plex ratingKey and guid at the last sync.
+                ColumnDefinition("plex_id", "TEXT"),
+                ColumnDefinition("plex_guid", "TEXT"),
                 ColumnDefinition("matched", "INTEGER", default=0),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),

@@ -57,6 +57,13 @@ def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
     return {name: server for name, server in holders.items() if server}
 
 
+def collection_rows(db: ChubDB, instance: str) -> List[Dict[str, Any]]:
+    """``instance``'s synced collections of the types a collection poster targets."""
+    types = PosterUploader._PLEX_TYPE_FOR_ASSET["collection"]
+    rows = db.collection.get_by_instance(instance)
+    return [row for row in rows if row.get("library_type") in types]
+
+
 class PosterUploadError(PublicError):
     """Base exception for poster upload operations"""
 
@@ -308,7 +315,9 @@ class PosterUploader:
         if not plex_media_cache:
             return None
 
-        indexes = self._build_indexes(plex_media_cache)
+        # Collections are synced into collections_cache, never into the snapshot.
+        collections = collection_rows(self.db, instance_name)
+        indexes = self._build_indexes(plex_media_cache + collections)
         self._media_indexes[instance_name] = indexes
         return indexes
 
@@ -751,6 +760,7 @@ class PosterUploader:
                     else None
                 ),
                 "title": title_override or normalize_titles(asset_title),
+                "exact_title": asset_title,
                 # Year-disambiguates title-only matches so a same-title/different-
                 # year collision can't upload the wrong release (see
                 # PlexMediaIndex._match). Inert for guid hits.

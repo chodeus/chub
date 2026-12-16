@@ -401,19 +401,6 @@ def test_a_copy_removed_from_a_library_is_not_called_re_matched(db, tmp_path):
     assert _items(db, row_id) == {"plex1/Movies": "7:plex://movie/a"}
 
 
-def _collection_row(**kw):
-    """A Plex collection's snapshot row carrying an identity (none do yet)."""
-    return _plex_row(
-        plex_id="20",
-        asset_type="collection",
-        title="Dune Collection",
-        normalized_title=normalize_titles("Dune Collection"),
-        guids={},
-        plex_guid="plex://collection/1",
-        **kw,
-    )
-
-
 def test_new_poster_bytes_record_only_the_libraries_they_reached(db, tmp_path):
     row_id = _dune(db, tmp_path)
     _refresh(db, "Movies", _plex_row())
@@ -591,6 +578,9 @@ def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh)
             "title": "Dune Collection",
             "normalized_title": normalize_titles("Dune Collection"),
             "library_name": "Movies",
+            "library_type": "movie",
+            "plex_id": "20",
+            "plex_guid": "plex://collection/1",
         },
         "plex1",
     )
@@ -606,11 +596,13 @@ def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh)
     db.media.execute_query(
         "UPDATE media_cache SET id=? WHERE id=?", (collection["id"], row_id)
     )
-    _refresh(db, "Movies", _plex_row(), _collection_row())
+    _refresh(db, "Movies", _plex_row())
 
     _staged_ids(m, db)
 
+    noted = db.collection.get_by_id(collection["id"])["uploaded_items"]
     assert _items(db, collection["id"]) == {"plex1/Movies": "7:plex://movie/a"}
+    assert json.loads(noted) == {"plex1/Movies": "20:plex://collection/1"}
 
 
 def _run(db, plexes, manifest, force=False, infos=None):

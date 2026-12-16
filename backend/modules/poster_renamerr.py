@@ -55,6 +55,7 @@ from backend.util.public_error import failure_text
 from backend.util.run_summary import RunSummary
 from backend.util.upload_posters import (
     PosterUploader,
+    collection_rows,
     library_holders,
     upload_enabled_instances,
     upload_skip_reason,
@@ -1020,6 +1021,8 @@ class PosterRenamerr(ChubModule):
                 continue
             rows = db.plex.get_by_instance(scope.instance)
             if rows:
+                # Mirrors upload_posters._get_media_indexes: collections too.
+                rows = rows + collection_rows(db, scope.instance)
                 indexes.append(PlexMediaIndex(rows))
         return indexes
 
@@ -1441,13 +1444,23 @@ class PosterRenamerr(ChubModule):
     def _note_uploaded_items(
         self, db: ChubDB, row: dict, lib_indexes: List[PlexMediaIndex]
     ) -> None:
-        """Note the Plex items a skipped poster sits on (by media_cache id)."""
-        if row.get("asset_type") == "collection":
-            return  # a collections_cache id: db.media would write another row
+        """Note the Plex items a skipped poster sits on."""
         current = library_items(self._current_targets(row, lib_indexes))
         noted = after_skip(current, parse_items(row.get("uploaded_items")))
-        if noted is not None:
+        if noted is None:
+            return
+        if row.get("asset_type") != "collection":
             db.media.set_uploaded_items(row["id"], noted)
+            return
+        # A collections_cache id: db.media would write an unrelated row.
+        db.collection.update(
+            title=row.get("title"),
+            year=row.get("year"),
+            library_name=row.get("library_name"),
+            instance_name=row.get("instance_name"),
+            id=row["id"],
+            uploaded_items=noted,
+        )
 
     def _to_stage(self, db: ChubDB) -> Iterator[dict]:
         """Rows to stage this run; an adoption already at its destination is recorded instead, on a real run."""

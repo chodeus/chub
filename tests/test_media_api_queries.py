@@ -463,7 +463,12 @@ def _plex_sync(db, titles, library="Movies", instance="plex1"):
 
     from backend.util.plex import PlexClient
 
-    found = [SimpleNamespace(title=t, smart=False, minYear=None) for t in titles]
+    found = [
+        SimpleNamespace(
+            title=t, smart=False, minYear=None, ratingKey=i, guid=f"c://{i}"
+        )
+        for i, t in enumerate(titles, 1)
+    ]
     section = SimpleNamespace(search=lambda libtype: found, type="movie")
     client = PlexClient.__new__(PlexClient)
     client.logger = _StubLog()

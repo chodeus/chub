@@ -297,6 +297,9 @@ class PlexClient:
                     "tmdb_id": tmdb_id,
                     "imdb_id": imdb_id,
                     "tvdb_id": tvdb_id,
+                    # A re-created collection has a new ratingKey and guid.
+                    "plex_id": str(collection.ratingKey),
+                    "plex_guid": collection.guid,
                 }
                 collections_data.append(media_item)
 

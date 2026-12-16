@@ -239,7 +239,8 @@ class AssetRenamerr(ChubModule):
                             "library_name": media.get("library_name"),
                             "title": media_title,
                             "year": media_year,
-                            "plex_id": None,
+                            "plex_id": media.get("plex_id"),
+                            "plex_guid": media.get("plex_guid"),
                         }
                     ],
                 )

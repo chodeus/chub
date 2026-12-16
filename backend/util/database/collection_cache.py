@@ -60,8 +60,8 @@ class CollectionCache(DatabaseBase):
             INSERT INTO collections_cache
                 (asset_type, title, normalized_title, alternate_titles, normalized_alternate_titles, year,
                 tmdb_id, tvdb_id, imdb_id, folder, library_name, library_type,
-                instance_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                instance_name, plex_id, plex_guid)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(title, library_name, instance_name)
             DO UPDATE SET
                 year=excluded.year,
@@ -74,7 +74,9 @@ class CollectionCache(DatabaseBase):
                 -- TMDb id); otherwise a stale id breaks id-based matching.
                 tmdb_id=excluded.tmdb_id,
                 tvdb_id=excluded.tvdb_id,
-                imdb_id=excluded.imdb_id
+                imdb_id=excluded.imdb_id,
+                plex_id=excluded.plex_id,
+                plex_guid=excluded.plex_guid
             """,
             (
                 record.get("asset_type"),
@@ -90,6 +92,8 @@ class CollectionCache(DatabaseBase):
                 record.get("library_name"),
                 record.get("library_type"),
                 record.get("instance_name"),
+                record.get("plex_id"),
+                record.get("plex_guid"),
             ),
         )
 

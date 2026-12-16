@@ -245,6 +245,16 @@ class PlexMediaIndex:
         return kept if dropped_wrong_year else entries
 
     @staticmethod
+    def _same_collection(entries: List[Dict], title: Optional[str]) -> List[Dict]:
+        """Only the collections titled exactly ``title``, if any; else ``entries``."""
+        exact = [
+            e
+            for e in entries
+            if e.get("asset_type") == "collection" and e.get("title") == title
+        ]
+        return exact or entries
+
+    @staticmethod
     def _match(
         index: Dict[str, List[Dict]], priority_keys: List[str], values: Dict[str, Any]
     ) -> Tuple[List[Dict], Optional[str]]:
@@ -265,6 +275,9 @@ class PlexMediaIndex:
                     )
                     if not entries:
                         return [], None
+                    entries = PlexMediaIndex._same_collection(
+                        entries, values.get("exact_title")
+                    )
                 return entries, key.upper()
         return [], None
 
@@ -284,6 +297,8 @@ class PlexMediaIndex:
             "mbid": (str(asset.get("musicbrainz_id")).lower()
                      if asset.get("musicbrainz_id") else None),
             "title": title_override or (normalize_titles(title) if title else None),
+            # Two collections whose titles normalize alike (see _same_collection).
+            "exact_title": title,
             # Carried for title-match year-disambiguation (see _match). Inert for
             # guid hits; None when the row has no year, which keeps current
             # behavior.
