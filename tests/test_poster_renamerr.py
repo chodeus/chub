@@ -3375,20 +3375,27 @@ def test_an_orphan_it_could_not_move_fails_the_line(tmp_path, monkeypatch):
     ]
 
 
-def test_abort_during_the_orphan_pass_leaves_the_orphans_it_found(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("abort_after_scan", "kept"), [(True, True), (False, False)])
+def test_abort_after_the_orphan_scan_keeps_the_orphans_it_found(
+    tmp_path, monkeypatch, abort_after_scan, kept
+):
     m, posters = _orphan_run(tmp_path, monkeypatch, "remove")
     abort = threading.Event()
     m.set_cancel_event(abort)
     find = AssetPasses._find_orphans
+    found = []
 
     def find_then_abort(self, *a, **k):
-        found = find(self, *a, **k)
-        abort.set()
-        return found
+        orphans = find(self, *a, **k)
+        found.extend(os.path.basename(o["path"]) for o in orphans or [])
+        if abort_after_scan:
+            abort.set()
+        return orphans
 
     monkeypatch.setattr(AssetPasses, "_find_orphans", find_then_abort)
     m.run()
-    assert (posters / "Gone Movie (1999).jpg").exists()
+    kept_now = (posters / "Gone Movie (1999).jpg").exists()
+    assert (found, kept_now) == (["Gone Movie (1999).jpg"], kept)
 
 
 def test_an_orphan_pass_that_could_not_run_says_skipped(tmp_path, monkeypatch):
