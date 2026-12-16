@@ -541,17 +541,19 @@ def test_a_skipped_poster_records_its_plex_item_then_is_staged_once_re_matched(
     first = _staged_ids(m, db) + _staged_ids(m, db)
     recorded = _items(db, row_id)
     _refresh(db, "Movies", _plex_row(guid="plex://movie/b"))
+    staged = _staged_ids(m, db)
 
     assert first == [] and recorded == {"plex1/Movies": "7:plex://movie/a"}
-    assert _staged_ids(m, db) == [row_id]
+    assert staged == [row_id]
 
 
 def test_a_dry_run_skip_records_nothing(db, tmp_path, no_plex_refresh):
     row_id = _applied_dune(db, tmp_path)
     _refresh(db, "Movies", _plex_row())
 
-    assert _staged_ids(_renamerr(dry_run=True), db) == []
-    assert _items(db, row_id) is None
+    staged = _staged_ids(_renamerr(dry_run=True), db)
+
+    assert staged == [] and _items(db, row_id) is None
 
 
 def test_a_skip_on_the_kometa_path_records_no_plex_item(
@@ -566,7 +568,6 @@ def test_a_skip_on_the_kometa_path_records_no_plex_item(
     assert _items(db, row_id) is None
 
 
-
 def test_renamerr_stages_again_after_a_copy_refused_the_re_match_upload(
     db, tmp_path, no_plex_refresh
 ):
@@ -576,9 +577,9 @@ def test_renamerr_stages_again_after_a_copy_refused_the_re_match_upload(
     _refresh(db, "Movies", _plex_row(), _plex_row("8", "plex://movie/d"))
     staged = _staged_ids(m, db)
     _sync(db, row_id, _Plex(fail={"8"}), [])
+    again = _staged_ids(m, db)
 
-    assert staged == [row_id]
-    assert _staged_ids(m, db) == [row_id]
+    assert staged == again == [row_id]
 
 
 def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh):
