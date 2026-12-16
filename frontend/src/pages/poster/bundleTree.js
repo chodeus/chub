@@ -1,9 +1,10 @@
 // Title+year keys: the cached rating_key drifts when Plex re-matches an item.
-// NFKD splits "é" into "e" and a mark. Only a Latin letter's marks go: kana voicing
-// marks and Indic vowel signs tell titles apart.
+// NFKD splits "é" into "e" and a mark. Only a Latin letter's marks and glyph-picking variation
+// selectors go: kana voicing marks and Indic vowel signs tell titles apart.
 const normTitle = t =>
     (t || '')
         .normalize('NFKD')
+        .replace(/\p{Variation_Selector}/gu, '')
         .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
         .toLowerCase()
         .replace(/[^\p{L}\p{N}\p{M}]/gu, '');

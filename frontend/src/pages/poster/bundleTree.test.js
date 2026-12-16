@@ -29,9 +29,19 @@ describe('attributeStale by title and year', () => {
         expect(unmatchedStale).toEqual([]);
     });
 
+    it('matches a title whose emoji differs only by its variation selector', () => {
+        const { staleByBundle, unmatchedStale } = attributeStale(
+            [staleFolder('I \u2764\uFE0F NY (2011) {tmdb-7}')],
+            [bundle('/ny', 'I \u2764 NY', 2011)]
+        );
+        expect([...staleByBundle]).toEqual([['/ny', 1]]);
+        expect(unmatchedStale).toEqual([]);
+    });
+
     it.each([
         ['punctuation', '!!!', '?'],
-        ['emoji, which keep a variation selector', '❤️', '☀️'],
+        ['emoji', '❤️', '☀️'],
+        ['an accent, which NFKD turns into a lone mark', '\u00B4', '\u0384'],
     ])('leaves a title of only %s unattributed', (_label, folderTitle, plexTitle) => {
         const stale = staleFolder(`${folderTitle} (2011)`);
         const { staleByBundle, unmatchedStale } = attributeStale(
