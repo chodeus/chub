@@ -347,10 +347,11 @@ class AssetRenamerr(ChubModule):
         is_collection: bool,
         key: Tuple[str, int, str],
     ) -> None:
-        """Record the Plex items a skipped direct asset sits on when the record differs."""
+        """Add the indexed Plex items a skipped direct asset sits on to its record."""
         targets = self._direct_targets(db, media, is_collection)
         recorded = parse_items(prev.get("applied_items"))
-        current = self._items_json(targets, targets, recorded)
+        # A library out of this run's targets keeps its entry: a skip leaves applied_libraries as it was.
+        current = self._items_json(targets, set(targets) | set(recorded), recorded)
         if parse_items(current) != recorded:
             db.media_asset_matches.set_applied_items(*key, current)
 
@@ -648,9 +649,11 @@ class AssetRenamerr(ChubModule):
             label = str(media.get("title"))
             if media.get("season_number") is not None:
                 label += f" season {media['season_number']}"
+            dry = self.config.dry_run
             self.logger.info(
-                f"'{label}' was re-matched or re-added in Plex "
-                f"({', '.join(sorted(gone))}): uploading its {image_type} again"
+                f"{'[DRY RUN] ' if dry else ''}'{label}' was re-matched or re-added in Plex "
+                f"({', '.join(sorted(gone))}): {'would upload' if dry else 'uploading'} "
+                f"its {image_type} again"
             )
         # Only libraries still targeted count: a library dropped from plex_scope must not linger
         done = (recorded & set(targets)) - gone

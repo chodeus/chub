@@ -2436,6 +2436,49 @@ def test_an_unindexed_backfill_keeps_the_item_on_record(db, monkeypatch):
     assert _uploads(calls) == [("Films", "7"), ("Films 4K", None), ("Films", "9")]
 
 
+def test_a_re_add_in_one_of_two_libraries_gets_the_asset_again(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch, libraries=("Films", "Films 4K"))
+    _refresh(db, "Films", _plex_row())
+    _refresh(db, "Films 4K", _plex_row(plex_id="8", library="Films 4K"))
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films 4K")  # deleted from Films 4K only
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films 4K", _plex_row(plex_id="9", library="Films 4K"))
+
+    m.match_and_apply_assets(db)
+
+    assert _uploads(calls) == [("Films", "7"), ("Films 4K", "8"), ("Films 4K", "9")]
+
+
+def test_an_all_libraries_scope_keeps_the_item_on_record(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch, libraries=())
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films")  # gone: the live search has no library list to search
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(plex_id="9"))
+
+    m.match_and_apply_assets(db)
+
+    assert _uploads(calls) == [("Films", "7"), ("Films", "9")]
+
+
+def test_a_dry_run_says_it_would_upload_a_re_matched_asset(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    _refresh(db, "Films", _plex_row(guid="plex://movie/b"))
+    m.config.dry_run = True
+    m._plex_index_cache = {}  # a dry run keeps the last run's index
+
+    m.match_and_apply_assets(db)
+
+    assert _rematch_lines(m) == [
+        "[DRY RUN] '8 A.M. Metro' was re-matched or re-added in Plex (plex1/Films): "
+        "would upload its logo again"
+    ]
+
+
 def test_the_kometa_path_never_asks_plex_for_its_items(db, monkeypatch):
     m, calls = _indexed_apply(db, monkeypatch, apply_method="kometa")
 

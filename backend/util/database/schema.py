@@ -528,7 +528,7 @@ class SchemaManager:
                 # uploaded_libraries column). NULL for the library-agnostic
                 # kometa path.
                 ColumnDefinition("applied_libraries", "TEXT"),
-                # JSON {"instance/library": "ratingKey:guid"}: the Plex item each upload reached.
+                # JSON {"instance/library": "ratingKey:guid"}: the Plex item an upload reached, as the snapshot last showed it.
                 ColumnDefinition("applied_items", "TEXT"),
                 ColumnDefinition("match_status", "TEXT"),
                 # Human-readable outcome detail — on success the applied
