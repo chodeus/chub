@@ -51,9 +51,10 @@ describe('variant source and bloat', () => {
         expect(isBloat(variant)).toBe(bloat);
     });
 
-    it('reads the source from cls, then the raw variant, else uploads', () => {
+    it('reads the source from cls, then the raw variant, then its path, else uploads', () => {
         expect(variantSource({ cls: { source: 'plex' }, source: 'uploads' })).toBe('plex');
         expect(variantSource({ source: 'plex' })).toBe('plex');
+        expect(variantSource({ path: '/m/x.bundle/Contents/_combined/posters/a' })).toBe('plex');
         expect(variantSource({})).toBe('uploads');
     });
 });

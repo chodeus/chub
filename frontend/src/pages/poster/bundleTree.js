@@ -12,8 +12,8 @@ export const titleYearKey = (title, year) => {
     const norm = normTitle(title);
     return norm ? `${norm}|${year ?? ''}` : null;
 };
-// A tree variant carries its source in cls; the API's raw variant carries it itself.
-export const variantSource = v => v.cls?.source || v.source || 'uploads';
+// A tree variant carries its source in cls; a raw one is classified the same way.
+export const variantSource = v => (v.cls || classifyVariant(v)).source;
 export const isBloat = v => !v.active && variantSource(v) !== 'plex';
 // Parse "Show Name (2019) {tvdb-123} Remastered" → { title: 'Show Name', year: 2019 }.
 export const parseFolderTitleYear = name => {
