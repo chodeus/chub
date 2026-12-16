@@ -506,6 +506,12 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "UPDATE media_cache SET renamed_file=? WHERE id=?", (path, id)
         )
 
+    def set_uploaded_items(self, id: int, items: Optional[str]) -> None:
+        """Record which Plex items one media row's uploaded poster reached."""
+        self.execute_query(
+            "UPDATE media_cache SET uploaded_items=? WHERE id=?", (items, id)
+        )
+
     def approve_match(self, id: int) -> None:
         """Promote one reviewed media row to a full-confidence, user-locked match."""
         # Locking here rather than in a second statement — see set_ignored.
@@ -721,6 +727,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         file_hash: Optional[Any] = None,
         file_mtime: Optional[Any] = None,
         uploaded_libraries: Optional[Any] = None,
+        uploaded_items: Optional[Any] = None,
         source_file_hash: Optional[Any] = None,
         poster_url: Optional[Any] = None,
         arr_id: Optional[Any] = None,
@@ -776,6 +783,10 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         if uploaded_libraries is not None:
             set_clauses.append("uploaded_libraries=?")
             params.append(uploaded_libraries)
+
+        if uploaded_items is not None:
+            set_clauses.append("uploaded_items=?")
+            params.append(uploaded_items)
 
         if source_file_hash is not None:
             set_clauses.append("source_file_hash=?")

@@ -345,7 +345,9 @@ class PlexMediaIndex:
     ) -> Tuple[List[Dict], Optional[str]]:
         """Show entries by guid for a season not in the snapshot yet; Plex fetches it via their ratingKey."""
         values = PlexMediaIndex._search_values(asset)
-        return PlexMediaIndex._match(shows, SHOW_GUID_KEYS, values)
+        entries, key = PlexMediaIndex._match(shows, SHOW_GUID_KEYS, values)
+        # Without plex_guid: the show's ratingKey is not the season's Plex identity.
+        return [{**e, "plex_guid": None} for e in entries], key
 
     def is_empty(self) -> bool:
         return not (

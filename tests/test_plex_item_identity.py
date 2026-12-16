@@ -6,7 +6,15 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.plex import PlexClient
-from backend.util.plex_identity import item_identity, items_json, moved, parse_items
+from backend.util.plex_identity import (
+    after_skip,
+    item_identity,
+    items_json,
+    library_items,
+    moved,
+    parse_items,
+)
+from backend.util.plex_index import PlexMediaIndex
 
 
 def _item(guid, **kw):
@@ -115,3 +123,48 @@ def test_items_json_takes_the_known_item_else_the_recorded_one(
 ):
     result = items_json(current, keys, recorded)
     assert (json.loads(result) if result else None) == expected
+
+
+def test_library_items_names_every_copy_in_a_library():
+    entries = [
+        {"instance_name": "plex1", "library_name": "Films", "plex_id": "8", "plex_guid": "g2"},
+        {"instance_name": "plex1", "library_name": "Films", "plex_id": "7", "plex_guid": "g1"},
+        {"instance_name": "plex1", "library_name": "4K", "plex_id": "9", "plex_guid": None},
+        {"instance_name": "plex1", "library_name": "4K", "plex_id": "10", "plex_guid": "g1"},
+        {"library_name": "Live", "plex_id": None},  # a live-search target names no instance
+    ]
+
+    assert library_items(entries) == {"plex1/Films": "7:g1,8:g2", "plex1/4K": None}
+    assert library_items(entries[4:], "plex2") == {"plex2/Live": None}
+
+
+@pytest.mark.parametrize(
+    "current, recorded, expected",
+    [
+        ({"a": "7:g"}, {}, {"a": "7:g"}),  # the first skip records the baseline
+        ({"a": "7:g"}, {"a": "7:g"}, None),  # nothing changed: nothing to write
+        ({"a": None}, {"a": "7:g", "b": "8:g"}, None),  # unknown now, or out of targets
+        ({"a": "7:g"}, {"b": "8:g"}, {"a": "7:g", "b": "8:g"}),
+    ],
+)
+def test_after_skip_adds_what_is_known_and_keeps_the_rest(current, recorded, expected):
+    result = after_skip(current, recorded)
+    assert (json.loads(result) if result else None) == expected
+
+
+def test_a_show_standing_in_for_its_season_carries_no_identity():
+    show = {
+        "plex_id": "10", "instance_name": "plex1", "asset_type": "show",
+        "library_name": "TV", "title": "Daredevil", "normalized_title": "daredevil",
+        "season_number": None, "guids": {"tvdb": "281662"}, "plex_guid": "plex://show/d",
+    }
+    index = PlexMediaIndex([show])
+    asset = {"title": "Daredevil", "tvdb_id": 281662}
+
+    seasons, _ = index.resolve(
+        {**asset, "season_number": 2}, media_type="season", season_number=2
+    )
+    shows, _ = index.resolve(asset, media_type="show")
+
+    assert [(e["plex_id"], item_identity(e)) for e in seasons] == [("10", None)]
+    assert [item_identity(e) for e in shows] == ["10:plex://show/d"]

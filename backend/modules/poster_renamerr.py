@@ -43,6 +43,7 @@ from backend.util.helper import (
 from backend.util.normalization import parse_asset_filename, title_prefix
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
+from backend.util.plex_identity import after_skip, library_items, moved, parse_items
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.public_error import failure_text
 from backend.util.run_summary import RunSummary
@@ -1016,12 +1017,8 @@ class PosterRenamerr(ChubModule):
         return indexes
 
     @staticmethod
-    def _current_target_libs(row: dict, lib_indexes: List[PlexMediaIndex]) -> set:
-        """Libraries the uploader would currently target for ``row``, unioned
-        across every enabled instance (uploaded_libraries is a flat
-        cross-instance record). Empty when the item resolves nowhere — the
-        uploader would only fail "No matching Plex entry found" for those, so
-        an empty result must not block the skip."""
+    def _current_targets(row: dict, lib_indexes: List[PlexMediaIndex]) -> List[Dict]:
+        """Plex entries the uploader would target for ``row`` on every enabled instance; [] (no block on the skip) when it resolves nowhere."""
         asset_type = row.get("asset_type")
         season_number = row.get("season_number")
         title_override = None
@@ -1040,8 +1037,8 @@ class PosterRenamerr(ChubModule):
         elif asset_type in ("collection", "artist", "album"):
             media_type = asset_type
         else:
-            return set()
-        libs: set = set()
+            return []
+        targets: List[Dict] = []
         for idx in lib_indexes:
             entries, _key = idx.resolve(
                 row,
@@ -1049,28 +1046,11 @@ class PosterRenamerr(ChubModule):
                 season_number=season_number if media_type == "season" else None,
                 title_override=title_override,
             )
-            libs.update(
-                str(e["library_name"]) for e in entries if e.get("library_name")
-            )
-        return libs
+            targets.extend(entries)
+        return targets
 
     def _is_unchanged_upload(self, row: dict, lib_indexes=None) -> bool:
-        """Plex apply path only: True when this matched poster can be skipped
-        entirely (no copy, no border, no upload) because its SOURCE is unchanged
-        since it was last successfully uploaded AND it was uploaded before.
-
-        Mirrors PosterFlow's adopt-existing fast-path. Keyed on the raw source
-        (source_file_hash), NOT the staged/bordered file_hash, so it's correct
-        whether or not border_replacerr runs. Fails safe: any missing signal
-        (no prior upload, no stored hash, unreadable source) → not skipped.
-
-        With ``lib_indexes`` the skip additionally requires the recorded
-        uploaded_libraries to cover every library the uploader would currently
-        target, so a newly opted-in library or a partial per-library failure
-        re-flows into the uploader's backfill instead of being skipped forever.
-        ``None`` (caller couldn't build indexes) keeps the legacy hash-only
-        behavior.
-        """
+        """Plex path: the source is unchanged since an upload that reached every targeted library and Plex item; lib_indexes None checks the hash only."""
         cfg = self.config
         if getattr(cfg, "apply_method", "kometa") != "plex":
             return False
@@ -1083,8 +1063,12 @@ class PosterRenamerr(ChubModule):
             recorded = PosterUploader._parse_uploaded_libraries(
                 row.get("uploaded_libraries")
             )
-            targets = self._current_target_libs(row, lib_indexes)
-            if not targets <= recorded:
+            targets = self._current_targets(row, lib_indexes)
+            libs = {str(e["library_name"]) for e in targets if e.get("library_name")}
+            if not libs <= recorded:
+                return False
+            # A re-matched or re-added Plex item owes the poster again.
+            if moved(parse_items(row.get("uploaded_items")), library_items(targets)):
                 return False
         src = row.get("original_file")
         if not src:
@@ -1436,6 +1420,8 @@ class PosterRenamerr(ChubModule):
         for row in self._to_stage(db):
             if self._is_unchanged_upload(row, lib_indexes):
                 skipped_unchanged += 1
+                if not self.config.dry_run:
+                    self._note_uploaded_items(db, row, lib_indexes)
                 continue
             matched_assets.append(row)
         if skipped_unchanged:
@@ -1444,6 +1430,17 @@ class PosterRenamerr(ChubModule):
                 "to Plex (source unchanged since last upload)"
             )
         return matched_assets
+
+    def _note_uploaded_items(
+        self, db: ChubDB, row: dict, lib_indexes: List[PlexMediaIndex]
+    ) -> None:
+        """Note the Plex items a skipped poster sits on (by media_cache id)."""
+        if row.get("asset_type") == "collection":
+            return  # a collections_cache id: that table keeps no uploaded_items
+        current = library_items(self._current_targets(row, lib_indexes))
+        noted = after_skip(current, parse_items(row.get("uploaded_items")))
+        if noted is not None:
+            db.media.set_uploaded_items(row["id"], noted)
 
     def _to_stage(self, db: ChubDB) -> Iterator[dict]:
         """Rows to stage this run; an adoption already at its destination is recorded instead, on a real run."""

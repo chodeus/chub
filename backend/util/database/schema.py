@@ -284,6 +284,8 @@ class SchemaManager:
                 # unchanged" check is per-library, not per-file, so a newly-added
                 # library copy is backfilled on the next run without forcing.
                 ColumnDefinition("uploaded_libraries", "TEXT"),
+                # JSON {"instance/library": Plex items}: what the upload reached (see plex_identity).
+                ColumnDefinition("uploaded_items", "TEXT"),
                 # sha256 of the raw SOURCE poster (original_file) at last
                 # successful upload. file_hash above is the STAGED/bordered
                 # output; this tracks the source so the plex path can skip
