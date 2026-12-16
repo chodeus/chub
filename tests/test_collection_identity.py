@@ -35,12 +35,14 @@ def no_plex_refresh(monkeypatch):
 
 
 def _sync(db, *held, library="Movies", kind="movie"):
-    """Sync plex1's ``library`` as Plex lists it: one (title, ratingKey, guid) each."""
+    """Sync plex1's ``library``: one (title, ratingKey, guid[, minYear]) each."""
     plex = PlexClient.__new__(PlexClient)
     plex.logger = StubLogger()
     found = [
-        SimpleNamespace(title=t, smart=False, minYear=None, ratingKey=k, guid=g)
-        for t, k, g in held
+        SimpleNamespace(
+            title=t, smart=False, minYear=next(iter(y), None), ratingKey=k, guid=g
+        )
+        for t, k, g, *y in held
     ]
     section = SimpleNamespace(search=lambda libtype: found, type=kind)
     rows = plex.section_collections(section, library)
@@ -51,13 +53,13 @@ def _sync_collection(db, rating_key, guid="collection://a", **where):
     _sync(db, ("Dune Collection", rating_key, guid), **where)
 
 
-def _matched(db, tmp_path, title="Dune Collection", **record):
+def _matched(db, tmp_path, title="Dune Collection", year=None, **record):
     """Match a synced Movies collection to a poster; returns its row id."""
     poster = tmp_path / f"{title}.jpg"
     poster.write_bytes(b"collection")
     db.collection.update(
         title=title,
-        year=None,
+        year=year,
         library_name="Movies",
         instance_name="plex1",
         matched_value=1,
@@ -132,6 +134,34 @@ def test_a_poster_goes_only_to_the_collection_with_its_exact_title(db, tmp_path)
     assert plexes["plex1"].calls == [("Movies", "50")]
 
 
+def test_a_library_holding_two_alike_titled_collections_gets_no_poster(db, tmp_path):
+    _fast_and_furious_twins(db)
+    _sync(
+        db,
+        ("FAST & FURIOUS", 60, "collection://c"),
+        ("Fast and Furious", 61, "collection://d"),
+        library="Movies 4K",
+    )
+    coll_id, plexes = _matched(db, tmp_path, "Fast & Furious"), {"plex1": _Plex()}
+
+    _run(db, plexes, {"collections_cache": [coll_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "50")]
+
+
+def test_a_collection_poster_reaches_each_librarys_copy_whatever_its_years(
+    db, tmp_path
+):
+    _refresh(db, "Movies", _plex_row())
+    _sync(db, ("Fast & Furious", 50, "collection://a", 2001))
+    _sync(db, ("Fast and Furious", 60, "collection://c", 2009), library="Movies 4K")
+    coll_id, plexes = _matched(db, tmp_path, "Fast & Furious", 2001), {"plex1": _Plex()}
+
+    _run(db, plexes, {"collections_cache": [coll_id]})
+
+    assert plexes["plex1"].calls == [("Movies", "50"), ("Movies 4K", "60")]
+
+
 def test_a_collection_uploaded_before_the_upgrade_records_its_plex_item_first(
     db, tmp_path
 ):
@@ -200,7 +230,9 @@ def test_renamerr_skips_an_unchanged_collection_beside_a_same_named_one(
         uploaded_items='{"plex1/Movies": "50:collection://a"}',
     )
 
-    assert _staged_ids(m, db) == []
+    staged = _staged_ids(m, db)
+
+    assert staged == []
 
 
 def test_renamerr_records_a_skipped_collections_plex_item_on_its_own_row(

@@ -65,6 +65,16 @@ def test_a_movie_title_hit_keeps_each_library_copy_whatever_its_title_form():
     assert (key, [e["plex_id"] for e in entries]) == ("TITLE", [1, 2])
 
 
+def test_a_movie_title_hit_drops_a_same_titled_film_of_another_year():
+    old, new = _movie(1, "Movies"), _movie(2, "Movies")
+    old["year"], new["year"] = 1957, 2007
+    entries, key = PlexMediaIndex([old, new]).resolve(
+        {"tmdb_id": None, "imdb_id": None, "title": "The Film", "year": 2007},
+        media_type="movie",
+    )
+    assert (key, [e["plex_id"] for e in entries]) == ("TITLE", [2])
+
+
 def test_movie_title_fallback_when_no_guid():
     idx = PlexMediaIndex([_movie(1, "Movies", title="The Film", norm="thefilm")])
     entries, key = idx.resolve(

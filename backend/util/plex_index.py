@@ -246,13 +246,23 @@ class PlexMediaIndex:
 
     @staticmethod
     def _same_collection(entries: List[Dict], title: Optional[str]) -> List[Dict]:
-        """Only the collections titled exactly ``title``, if any; else ``entries``."""
-        exact = [
-            e
-            for e in entries
-            if e.get("asset_type") == "collection" and e.get("title") == title
-        ]
-        return exact or entries
+        """Per library: the collection titled exactly ``title``, else its only one."""
+        held: Dict[Any, List[Dict]] = {}
+        for entry in entries:
+            held.setdefault(entry.get("library_name"), []).append(entry)
+        kept: List[Dict] = []
+        for copies in held.values():
+            exact = [e for e in copies if e.get("title") == title]
+            # Several alike-titled, none exact: no way to tell which one is meant.
+            kept += exact or (copies if len(copies) == 1 else [])
+        return kept
+
+    @staticmethod
+    def _title_targets(entries: List[Dict], values: Dict[str, Any]) -> List[Dict]:
+        """A title hit's targets; collections skip the year check (minYear differs)."""
+        if any(e.get("asset_type") == "collection" for e in entries):
+            return PlexMediaIndex._same_collection(entries, values.get("exact_title"))
+        return PlexMediaIndex._disambiguate_by_year(entries, values.get("year"))
 
     @staticmethod
     def _match(
@@ -262,22 +272,17 @@ class PlexMediaIndex:
         hits, or ([], None). Entries is the list of every library copy.
 
         Guid hits (tmdb/imdb/tvdb) are exact and returned as-is. A TITLE hit is
-        year-disambiguated against ``values['year']`` so a same-title/different-
-        year collision can't return the wrong release; if that leaves no
-        year-correct copy the title key is treated as a miss (([], None))."""
+        narrowed by ``_title_targets`` (year for items, exact title for
+        collections); if that leaves no target the title key is treated as a
+        miss (([], None))."""
         for key in priority_keys:
             value = values.get(key)
             if value and f"{key}:{value}" in index:
                 entries = index[f"{key}:{value}"]
                 if key == "title":
-                    entries = PlexMediaIndex._disambiguate_by_year(
-                        entries, values.get("year")
-                    )
+                    entries = PlexMediaIndex._title_targets(entries, values)
                     if not entries:
                         return [], None
-                    entries = PlexMediaIndex._same_collection(
-                        entries, values.get("exact_title")
-                    )
                 return entries, key.upper()
         return [], None
 
