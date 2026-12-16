@@ -2479,6 +2479,24 @@ def test_a_dry_run_says_it_would_upload_a_re_matched_asset(db, monkeypatch):
     ]
 
 
+def test_an_unchanged_skip_writes_no_record(db, monkeypatch):
+    m, calls = _indexed_apply(db, monkeypatch)
+    _refresh(db, "Films", _plex_row())
+    m.match_and_apply_assets(db)
+    writes = []
+    real = db.media_asset_matches.set_applied_items
+    monkeypatch.setattr(
+        db.media_asset_matches,
+        "set_applied_items",
+        lambda *a: writes.append(a) or real(*a),
+    )
+
+    m.match_and_apply_assets(db)
+
+    assert _uploads(calls) == [("Films", "7")]
+    assert writes == []
+
+
 def test_the_kometa_path_never_asks_plex_for_its_items(db, monkeypatch):
     m, calls = _indexed_apply(db, monkeypatch, apply_method="kometa")
 
@@ -2486,6 +2504,27 @@ def test_the_kometa_path_never_asks_plex_for_its_items(db, monkeypatch):
 
     assert calls == []
     assert db.media_asset_matches.get_one("media", 3, "logo")["applied_items"] is None
+
+
+def test_a_skipped_kometa_logo_records_no_plex_item(db, monkeypatch, tmp_path):
+    dest = tmp_path / "kometa"
+    dest.mkdir()
+    scope = SimpleNamespace(instance="plex1", library_names=["Films"], add_posters=True)
+    m = _standalone_run(db, monkeypatch, tmp_path, dest, plex_scope=[scope])
+    dune = {
+        **_plex_row(),
+        "title": "Dune",
+        "normalized_title": "dune",
+        "year": "2021",
+        "guids": {"tmdb": "438631"},
+    }
+    _refresh(db, "Films", dune)
+    m.run()
+
+    m.run()  # unchanged: skipped
+
+    row = db.media_asset_matches.get_one("media", 1, "logo")
+    assert (row["match_status"], row["applied_items"]) == ("applied", None)
 
 
 def test_re_picking_a_hardlinked_logo_leaves_no_temp_and_the_next_asset_lands(db, tmp_path):
