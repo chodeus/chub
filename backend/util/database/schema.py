@@ -1215,6 +1215,15 @@ class SchemaManager:
             """,
             requires_table="poster_cache",
         )
+        # Same-named TMDB collections were cached as misses; ask again.
+        # The source is tmdb.COLLECTION_SOURCE as of this migration.
+        self._apply_once(
+            conn,
+            "20261217_retry_collection_name_misses",
+            "DELETE FROM tmdb_id_cache"
+            " WHERE source = 'collection_name' AND tmdb_id IS NULL",
+            requires_table="tmdb_id_cache",
+        )
 
     def _apply_once(
         self,

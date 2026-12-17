@@ -1,5 +1,5 @@
 import json
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Set
 
 from backend.util.helper import parse_search_id
 from backend.util.normalization import normalize_titles
@@ -347,6 +347,15 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "SELECT DISTINCT instance_name FROM media_cache", fetch_all=True
         )
         return [row["instance_name"] for row in rows or []]
+
+    def movie_tmdb_ids(self) -> Set[int]:
+        """TMDB ids of every cached movie, across instances."""
+        rows = self.execute_query(
+            "SELECT DISTINCT tmdb_id FROM media_cache"
+            " WHERE asset_type='movie' AND tmdb_id IS NOT NULL",
+            fetch_all=True,
+        )
+        return {row["tmdb_id"] for row in rows or []}
 
     def count_by_instance(self, instance_name: str) -> int:
         """Count rows for one instance without loading them (libraries are large)."""

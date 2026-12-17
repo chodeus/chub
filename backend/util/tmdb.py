@@ -76,6 +76,7 @@ class TMDBClient:
         self._local = threading.local()
         self._memo: dict = {}
         self._memo_lock = threading.Lock()
+        self._owned_movies: Optional[Set[int]] = None
         self._auth_failed = False
         # Circuit-breaker state (see BREAKER_THRESHOLD). Its own lock because
         # backfill_missing_tmdb_ids drives this client from a ThreadPoolExecutor.
@@ -306,7 +307,7 @@ class TMDBClient:
         """GET /3/search/collection, first page, for title or "<title> Collection".
 
         Returns:
-            The one fitting id, _TMDB_NOT_FOUND (none or several), or None (transient).
+            The fitting id (of several, _pick_by_movies's), _TMDB_NOT_FOUND, or None.
         """
         resp = self._request_with_retry(
             f"{self.BASE}/search/collection",
@@ -320,12 +321,8 @@ class TMDBClient:
                 f"TMDB returned {resp.status_code} for collection {title!r}"
             )
             return None
-        try:
-            data = resp.json()
-        except ValueError:
-            return None
-        results = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(results, list):
+        results = _response_list(resp, "results")
+        if results is None:
             return None
         names = {collection_key(title), collection_key(f"{title} Collection")}
         ids = {
@@ -335,7 +332,55 @@ class TMDBClient:
             and isinstance(r.get("id"), int)
             and collection_key(r.get("name")) in names
         }
-        return ids.pop() if len(ids) == 1 else _TMDB_NOT_FOUND
+        if len(ids) > 1:
+            return self._pick_by_movies(ids)
+        return ids.pop() if ids else _TMDB_NOT_FOUND
+
+    def _pick_by_movies(self, ids: Set[int]) -> Any:
+        """Of same-named collections, the one holding the most cached movies.
+
+        Returns:
+            Its id, _TMDB_NOT_FOUND (a tie, all-zero included), or None (a read failed).
+        """
+        owned = self._library_movies()
+        held = {}
+        for collection_id in sorted(ids):
+            parts = self._collection_parts(collection_id)
+            if parts is None:
+                return None
+            held[collection_id] = len(parts & owned)
+        most = max(held.values())
+        best = [collection_id for collection_id, n in held.items() if n == most]
+        return best[0] if len(best) == 1 else _TMDB_NOT_FOUND
+
+    def _library_movies(self) -> Set[int]:
+        """TMDB ids of the cached movies, read once per client."""
+        with self._memo_lock:
+            if self._owned_movies is None:
+                self._owned_movies = self.db.media.movie_tmdb_ids()
+            return self._owned_movies
+
+    def _collection_parts(self, collection_id: int) -> Optional[Set[int]]:
+        """Ids of the movies in a TMDB collection: empty on a 404, None if transient."""
+        what = f"collection/{collection_id}"
+        resp = self._request_with_retry(
+            f"{self.BASE}/{what}", {"api_key": self.cfg.apikey}, what=what
+        )
+        if resp is None:
+            return None
+        if resp.status_code == 404:
+            return set()
+        if not resp.ok:
+            self.logger.warning(f"TMDB returned {resp.status_code} for {what}")
+            return None
+        parts = _response_list(resp, "parts")
+        if parts is None:
+            return None
+        return {
+            p["id"]
+            for p in parts
+            if isinstance(p, dict) and isinstance(p.get("id"), int)
+        }
 
     def get_details(self, tmdb_id: int, media_type: str) -> Optional[dict]:
         """Fetch canonical title/original_title/year/alternative_titles for a
@@ -688,6 +733,16 @@ def backfill_missing_tmdb_ids(
 def collection_key(title: Any) -> str:
     """A collection title as its tmdb_id_cache key: trimmed, NFC and case folded."""
     return fold(str(title or "").strip())
+
+
+def _response_list(resp: requests.Response, field: str) -> Optional[list]:
+    """The list under ``field`` of a JSON object response; None for any other body."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    found = data.get(field) if isinstance(data, dict) else None
+    return found if isinstance(found, list) else None
 
 
 def link_unmatched_collections(db: ChubDB, cfg: TMDBConfig, logger) -> None:
