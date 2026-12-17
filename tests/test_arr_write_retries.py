@@ -184,7 +184,9 @@ def test_a_connect_that_keeps_failing_is_one_error_line(monkeypatch):
 def test_an_instance_name_that_cannot_be_read_is_none(monkeypatch):
     client = _client(monkeypatch, [503])
 
-    assert client.get_instance_name() is None
+    name = client.get_instance_name()
+
+    assert name is None
 
 
 def test_a_read_whose_connection_was_refused_is_tried_again(monkeypatch):

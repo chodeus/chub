@@ -304,11 +304,7 @@ class TMDBClient:
         return _TMDB_NOT_FOUND
 
     def _search_collection(self, title: str) -> Any:
-        """GET /3/search/collection, first page, for title or "<title> Collection".
-
-        Returns:
-            The fitting id (_pick_by_movies's of several), _TMDB_NOT_FOUND, or None.
-        """
+        """Search "<title>" or "<title> Collection": an id, _TMDB_NOT_FOUND, or None."""
         resp = self._request_with_retry(
             f"{self.BASE}/search/collection",
             {"api_key": self.cfg.apikey, "query": title},
@@ -337,11 +333,7 @@ class TMDBClient:
         return ids.pop() if ids else _TMDB_NOT_FOUND
 
     def _pick_by_movies(self, ids: Set[int]) -> Optional[int]:
-        """Of same-named collections, the one holding the most cached movies.
-
-        Returns:
-            Its id, or None (not cached): a read failed, or a tie movies may settle.
-        """
+        """The collection holding most cached movies; None on a tie or a failed read."""
         owned = self._library_movies()
         held = {}
         for collection_id in sorted(ids):

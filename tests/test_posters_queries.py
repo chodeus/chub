@@ -1314,10 +1314,14 @@ def test_an_optimized_poster_shows_its_new_width_at_once(db, tmp_path, monkeypat
     _refresh(db)
     assert _low_res(db, min_width=1200) == []
 
-    assert _optimize(db)["processed"] == 1
+    optimized = _optimize(db)
 
+    assert optimized["processed"] == 1
     assert _low_res(db, min_width=1200) == [("Dune", 1000)]
-    assert _refresh(db)[0] == 0  # the stored size and mtime match the new file
+
+    refreshed = _refresh(db)
+
+    assert refreshed[0] == 0  # the stored size and mtime match the new file
 
 
 def test_a_converted_poster_shows_its_new_width_at_once(db, tmp_path, monkeypatch):
@@ -1325,10 +1329,14 @@ def test_a_converted_poster_shows_its_new_width_at_once(db, tmp_path, monkeypatc
     _seed_oversized(db, tmp_path, monkeypatch, title="Arrival")
     _refresh(db)
 
-    assert _optimize(db, format="png")["processed"] == 1
+    optimized = _optimize(db, format="png")
 
+    assert optimized["processed"] == 1
     assert _low_res(db, min_width=1200) == [("Arrival", 1000)]
-    assert _refresh(db)[0] == 0
+
+    refreshed = _refresh(db)
+
+    assert refreshed[0] == 0
 
 
 def test_a_poster_cached_through_a_link_shows_its_new_width(db, tmp_path, monkeypatch):
@@ -1342,8 +1350,9 @@ def test_a_poster_cached_through_a_link_shows_its_new_width(db, tmp_path, monkey
     monkeypatch.setattr("backend.util.config.load_config", _rooted_config(tmp_path))
     _refresh(db)
 
-    assert _optimize(db)["processed"] == 1
+    optimized = _optimize(db)
 
+    assert optimized["processed"] == 1
     assert _low_res(db, min_width=1200) == [("Dune", 1000)]
     assert os.path.isfile(poster)
 

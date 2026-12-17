@@ -386,9 +386,14 @@ def test_same_named_collections_with_no_clear_owner_stay_unlinked(
     http.parts[70] = _holding(*first)
     http.parts[80] = _holding(*second)
 
-    assert _client(db).find_collection_id("Night Watch") is None
+    first_run = _client(db).find_collection_id("Night Watch")
+
+    assert first_run is None
     assert _cached(db) == {}  # a movie added later may settle it
-    assert _client(db).find_collection_id("Night Watch") is None
+
+    second_run = _client(db).find_collection_id("Night Watch")
+
+    assert second_run is None
     assert http.queries == ["Night Watch", 70, 80] * 2
 
 
@@ -426,7 +431,9 @@ def test_a_collection_tmdb_no_longer_has_holds_nothing(db, http):
     http.parts[70] = _Resp(404)
     http.parts[80] = _holding(501)
 
-    assert _client(db).find_collection_id("Night Watch") == 80
+    found = _client(db).find_collection_id("Night Watch")
+
+    assert found == 80
 
 
 def test_the_upgrade_drops_collection_names_cached_as_misses(tmp_path):

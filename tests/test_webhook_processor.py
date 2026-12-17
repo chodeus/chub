@@ -656,7 +656,7 @@ def test_a_scan_that_outlasts_the_wait_is_a_warning_naming_the_settings(monkeypa
     assert found is False
     assert slept == [30, 20, 20]
     assert wp.logger.messages["warning"] == [
-        "'Imported Movie' not found in Plex after the 70s webhook wait. If Plex "
+        "'Imported Movie' not found in Plex after 70s of webhook delays. If Plex "
         "scans take longer, raise 'Webhook max retries' or 'Webhook retry delay' "
         "in Settings → General."
     ]
@@ -681,10 +681,73 @@ def test_a_plex_that_never_answers_is_a_warning_naming_the_error(monkeypatch):
     assert found is False
     assert slept == [30, 20, 20]
     assert wp.logger.messages["warning"] == [
-        "Could not check Plex for 'Imported Movie' during the 70s webhook wait "
-        "(main: Connection refused). Check the Plex URL and token in "
-        "Settings → Instances."
+        "Could not check Plex for 'Imported Movie' through 70s of webhook delays "
+        "(main: Connection refused). If Plex is unreachable, check its URL and "
+        "token in Settings → Instances."
     ]
+
+
+def _failing_section(kind="movie"):
+    def search(**_kwargs):
+        raise RuntimeError("search failed")
+
+    return SimpleNamespace(type=kind, search=search)
+
+
+def _plex_of(*sections):
+    return SimpleNamespace(library=SimpleNamespace(sections=lambda: list(sections)))
+
+
+def _wait_on(monkeypatch, plex, **kwargs):
+    """Run the webhook wait (30 + 2 x 20 s) against one Plex; return its warnings."""
+    from tests.conftest import StubLogger as RecordingLogger
+
+    wp = _wp_with_plex(monkeypatch)
+    wp.logger = RecordingLogger()
+    wp.initial_delay, wp.retry_delay, wp.max_retries = 30, 20, 2
+    _patch_plex(monkeypatch, [], [])
+    monkeypatch.setattr(
+        "plexapi.server.PlexServer", lambda url, token, timeout=10: plex
+    )
+    found = wp.wait_for_plex_availability("Imported Movie", year=2021, **kwargs)
+    return found, wp.logger.messages["warning"]
+
+
+def test_a_search_that_fails_is_a_failed_check_not_a_slow_scan(monkeypatch):
+    found, warnings = _wait_on(monkeypatch, _plex_of(_failing_section()))
+
+    assert found is False
+    assert warnings == [
+        "Could not check Plex for 'Imported Movie' through 70s of webhook delays "
+        "(main: search failed). If Plex is unreachable, check its URL and "
+        "token in Settings → Instances."
+    ]
+
+
+def test_a_season_that_cannot_be_read_is_a_failed_check(monkeypatch):
+    def seasons():
+        raise RuntimeError("seasons failed")
+
+    show = SimpleNamespace(title="Imported Movie", year=2021, seasons=seasons)
+    section = SimpleNamespace(type="show", search=lambda **k: [show])
+
+    found, warnings = _wait_on(monkeypatch, _plex_of(section), season_number=1)
+
+    assert found is False
+    assert warnings == [
+        "Could not check Plex for 'Imported Movie' Season 1 through 70s of webhook "
+        "delays (main: seasons failed). If Plex is unreachable, check its URL and "
+        "token in Settings → Instances."
+    ]
+
+
+def test_a_failed_section_still_lets_another_section_find_the_item(monkeypatch):
+    holding = _fake_plex_with_items([("Imported Movie", 2021)]).library.sections()[0]
+
+    found, warnings = _wait_on(monkeypatch, _plex_of(_failing_section(), holding))
+
+    assert found is True
+    assert warnings == []
 
 
 def test_item_present_direct_match():
