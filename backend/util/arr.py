@@ -2024,14 +2024,7 @@ class LidarrClient(BaseARRClient):
     def _fetch_albums_by_artist(
         self, artist_ids: List[int], max_workers: int = ARR_READ_THREADS
     ) -> Dict[int, Optional[List[Dict[str, Any]]]]:
-        """Fetch all albums for each artist in parallel.
-
-        Returns {artist_id: [album, ...]}, None for a failed artist. One
-        ``/album?artistId=X`` call per artist (the same count as before) but run
-        concurrently instead of sequentially. Each thread uses its own
-        ``requests.Session`` because ``requests.Session`` is not safe to share
-        across threads.
-        """
+        """Each artist's albums, fetched in parallel; None for a failed artist."""
         result: Dict[int, Optional[List[Dict[str, Any]]]] = {}
         if not artist_ids:
             return result

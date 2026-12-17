@@ -1631,11 +1631,7 @@ class Upgradinatorr(ChubModule):
         instance_type: str,
         app: BaseARRClient,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Convert wanted/missing or wanted/cutoff records into the same dict format
-        that filter_media() expects; None when a series' episodes can't be read.
-        For Sonarr, groups episodes by series.
-        For Radarr, records are already movie-level. For Lidarr, records are album-level
-        and get grouped by artist."""
+        """Wanted records in filter_media()'s shape; None if a series' episodes fail."""
         if instance_type == "radarr":
             tags = app.get_all_tags() or []
             from backend.util.arr import normalize_arr_media
