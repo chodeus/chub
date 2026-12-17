@@ -651,8 +651,9 @@ def test_a_scan_that_outlasts_the_wait_is_a_warning_naming_the_settings(monkeypa
     slept = []
     _patch_plex(monkeypatch, [], slept)
 
-    assert wp.wait_for_plex_availability("Imported Movie", year=2021) is False
+    found = wp.wait_for_plex_availability("Imported Movie", year=2021)
 
+    assert found is False
     assert slept == [30, 20, 20]
     assert wp.logger.messages["warning"] == [
         "'Imported Movie' not found in Plex after the 70s webhook wait. If Plex "
@@ -675,8 +676,9 @@ def test_a_plex_that_never_answers_is_a_warning_naming_the_error(monkeypatch):
 
     monkeypatch.setattr("plexapi.server.PlexServer", refused)
 
-    assert wp.wait_for_plex_availability("Imported Movie", year=2021) is False
+    found = wp.wait_for_plex_availability("Imported Movie", year=2021)
 
+    assert found is False
     assert slept == [30, 20, 20]
     assert wp.logger.messages["warning"] == [
         "Could not check Plex for 'Imported Movie' during the 70s webhook wait "
