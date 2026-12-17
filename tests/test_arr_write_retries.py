@@ -349,8 +349,8 @@ def test_a_rejected_key_is_one_error_naming_its_status(monkeypatch):
     ]
 
 
-def test_a_404_is_left_to_the_caller_and_logged_at_debug(monkeypatch):
-    """A 404 can mean "not there": no ERROR, so no failure notification."""
+def test_a_read_that_404s_is_left_to_the_caller_and_logged_at_debug(monkeypatch):
+    """A read's 404 can mean "not there": no ERROR, so no failure notification."""
     client = _refused(monkeypatch, 404, ARRPermanentError)
 
     assert client.session.methods == ["GET"]
