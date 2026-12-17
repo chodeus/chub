@@ -160,6 +160,18 @@ def _skip_if_disabled(module_name: str, job_id: int, log) -> Optional[Dict[str, 
     }
 
 
+def _arr_media(client: Any, arr_type: str, media_id: Any) -> Tuple[Any, str]:
+    """The *arr's item and its asset type; the item is None once the *arr has none."""
+    from backend.util.arr import ARRPermanentError
+
+    asset_type = "movie" if arr_type == "radarr" else "show"
+    fetch = client.get_movie if asset_type == "movie" else client.get_show
+    try:
+        return fetch(media_id), asset_type
+    except ARRPermanentError:  # a 404: the item left the *arr
+        return None, asset_type
+
+
 def _process_webhook_job(
     payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
 ) -> Dict[str, Any]:
@@ -232,12 +244,7 @@ def _process_webhook_job(
 
             try:
                 # Fetch ONLY the specific media item that triggered the webhook
-                if instance_info["type"] == "radarr":
-                    media = client.get_movie(media_id)
-                    asset_type = "movie"
-                else:
-                    media = client.get_show(media_id)
-                    asset_type = "show"
+                media, asset_type = _arr_media(client, instance_info["type"], media_id)
 
                 if not media:
                     return {

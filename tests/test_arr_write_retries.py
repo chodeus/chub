@@ -322,42 +322,43 @@ def test_a_read_whose_answer_stalled_is_not_tried_again(monkeypatch):
     assert client.sleeps == []
 
 
-@pytest.mark.parametrize(
-    "status, raised, error",
-    [
-        (
-            401,
-            ARRAuthenticationError,
-            "(HTTP 401): ARRAuthenticationError: API request unauthorized. "
-            "Hint: Unauthorized - Verify API key is correct and has proper "
-            "permissions",
-        ),
-        (
-            404,
-            ARRPermanentError,
-            "(HTTP 404): ARRPermanentError: Endpoint not found: "
-            "http://arr.test/api/v3/series. Hint: Not Found - Endpoint may be "
-            "incorrect or resource doesn't exist",
-        ),
-    ],
-    ids=["unauthorized", "not-found"],
-)
-def test_a_read_refused_for_good_is_one_error_naming_its_status(
-    monkeypatch, status, raised, error
-):
-    client = _client(monkeypatch, [status])
+_REFUSED = "GET request to http://arr.test/api/v3/series failed after 1 attempt(s) "
 
+
+def _refused(monkeypatch, status, raised):
+    """A read the *arr refused for good, sent once; returns the client."""
+    client = _client(monkeypatch, [status])
     with pytest.raises(raised):
         client._request_with_retries(
             "GET", "http://arr.test/api/v3/series", params={"term": "x"}
         )
+    return client
+
+
+def test_a_rejected_key_is_one_error_naming_its_status(monkeypatch):
+    client = _refused(monkeypatch, 401, ARRAuthenticationError)
 
     assert client.session.methods == ["GET"]
     assert client.logger.messages["error"] == [
-        "GET request to http://arr.test/api/v3/series failed after 1 attempt(s) "
-        + error
+        _REFUSED + "(HTTP 401): ARRAuthenticationError: API request unauthorized. "
+        "Hint: Unauthorized - Verify API key is correct and has proper permissions"
     ]
     assert client.logger.messages["debug"] == [
+        "Query Params: {'term': 'x'}",
+        'Response: {"id": 1}',
+    ]
+
+
+def test_a_404_is_left_to_the_caller_and_logged_at_debug(monkeypatch):
+    """A 404 can mean "not there": no ERROR, so no failure notification."""
+    client = _refused(monkeypatch, 404, ARRPermanentError)
+
+    assert client.session.methods == ["GET"]
+    assert client.logger.messages["error"] == []
+    assert client.logger.messages["debug"] == [
+        _REFUSED + "(HTTP 404): ARRPermanentError: Endpoint not found: "
+        "http://arr.test/api/v3/series. Hint: Not Found - Endpoint may be "
+        "incorrect or resource doesn't exist",
         "Query Params: {'term': 'x'}",
         'Response: {"id": 1}',
     ]

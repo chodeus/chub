@@ -916,7 +916,7 @@ class BaseARRClient:
                         return response.text
 
             except (ARRAuthenticationError, ARRPermanentError) as e:
-                # Don't retry these
+                # Not retried; a 404 is logged at DEBUG (see _log_request_failure)
                 self._log_request_failure(
                     method, endpoint, e, attempt + 1, response, json, params
                 )
@@ -954,10 +954,13 @@ class BaseARRClient:
         params: Optional[dict] = None,
     ) -> None:
         """One ERROR line per failure (one notification each); details at DEBUG."""
+        # A 404 can mean "not there": the caller judges it, and logs any failure itself.
+        quiet = isinstance(exception, ARRPermanentError)
+        log = self.logger.debug if quiet else self.logger.error
         # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
         status = getattr(response, "status_code", None)
         answer = f"HTTP {status}" if status is not None else "no response"
-        self.logger.error(
+        log(
             f"{method} request to {endpoint} failed after {attempts} attempt(s) "
             f"({answer}): {type(exception).__name__}: {exception}. "
             f"Hint: {self._get_error_hint(status)}"

@@ -923,3 +923,37 @@ def test_a_module_run_job_keeps_the_counts_run_returns(
     data = json.loads(body["data"]["job"]["result"])["data"]
     assert data.get("result") == (returned if kept else None)
     assert ("result" in data) is kept
+
+
+def test_a_webhook_for_a_movie_the_arr_no_longer_has_is_media_not_found(monkeypatch):
+    """Radarr answers 404 for the movie: a clear result, and no ERROR line."""
+    from types import SimpleNamespace as NS
+
+    from backend.util.arr import RadarrClient
+    from tests.test_arr_write_retries import _client
+
+    arr = RadarrClient.__new__(RadarrClient)
+    arr.__dict__.update(_client(monkeypatch, [404]).__dict__, connect_status=True)
+    arr.session.close = lambda: None
+
+    class _Processor:
+        def __init__(self, logger):
+            pass
+
+        def _validate_webhook(self, data, client):
+            info = {"type": "radarr", "name": "Radarr", "url": "u", "api": "k"}
+            return {"success": True, "instance_info": info, "media_id": 7}
+
+    monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", _Processor)
+    monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *a: arr)
+    webhook = {"webhook_data": {"eventType": "Download"}}
+
+    result = jp._process_webhook_job(webhook, _logger(), 1, NS())
+
+    assert (result["success"], result["error_code"], result["message"]) == (
+        False,
+        "MEDIA_NOT_FOUND",
+        "Media item 7 not found in Radarr",
+    )
+    assert arr.session.methods == ["GET"]
+    assert arr.logger.messages["error"] == []

@@ -10,6 +10,8 @@ import pytest
 from backend.api.nestarr import (
     FixRequest,
     _get_arr_client,
+    fix_nested_media,
+    preview_fix,
     _scan_nested_media_sync,
     _validate_target_path,
     get_cached_scan_results,
@@ -732,3 +734,40 @@ def test_scan_warns_when_file_records_could_not_load(
         "File check skipped for 1 item(s) in radarr_main: "
         "their file records could not be loaded."
     ]
+
+
+@pytest.mark.parametrize("route", [preview_fix, fix_nested_media])
+@pytest.mark.parametrize(
+    "status, answer",
+    [
+        (404, (404, "MEDIA_NOT_FOUND", "Media item 7 not found")),
+        (
+            503,
+            (502, "CONNECTION_FAILED", "Could not read media item 7 from radarr_main"),
+        ),
+    ],
+    ids=["gone", "unreadable"],
+)
+def test_an_item_the_arr_cannot_give_says_why(monkeypatch, route, status, answer):
+    """A 404 is "not found"; a read that kept failing is not called a missing item."""
+    from tests.conftest import StubLogger
+    from tests.test_arr_write_retries import _client
+
+    arr = _client(monkeypatch, [status])
+    monkeypatch.setattr("backend.api.nestarr.load_config", lambda: None)
+    monkeypatch.setattr(
+        "backend.api.nestarr.get_module_logger", lambda *a: StubLogger()
+    )
+    monkeypatch.setattr("backend.api.nestarr._get_arr_client", lambda *a: (arr, None))
+    body = FixRequest(
+        instance_type="radarr",
+        instance_name="radarr_main",
+        media_id=7,
+        target_path="/data/movies/Dune (2021)",
+    )
+    args = (SimpleNamespace(), body) + ((None,) if route is fix_nested_media else ())
+
+    response = route(*args)
+
+    payload = _response_payload(response)
+    assert (response.status_code, payload["error_code"], payload["message"]) == answer
