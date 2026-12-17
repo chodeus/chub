@@ -267,7 +267,7 @@ describe('MediaManagePage Nestarr scan warnings', () => {
         media.fetchCollections.mockResolvedValue({ data: { collections: [] } });
     });
 
-    it('announces the checks the last scan skipped', async () => {
+    it('shows the checks the last scan skipped in a status region that was there first', async () => {
         nestarr.getResults.mockResolvedValue({ data: { issues: [], warnings: [SKIPPED] } });
         render(<MediaManagePage />);
         const regions = screen.getAllByRole('status');

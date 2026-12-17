@@ -16,7 +16,7 @@ describe('ScanWarnings', () => {
         expect(screen.getByRole('status')).toBeEmptyDOMElement();
     });
 
-    it('announces lines that arrive after it is shown, in the region already there', () => {
+    it('puts lines that arrive later in the status region already there', () => {
         const { rerender } = render(<ScanWarnings warnings={[]} />);
         const region = screen.getByRole('status');
         rerender(<ScanWarnings warnings={LINES} />);
@@ -25,7 +25,7 @@ describe('ScanWarnings', () => {
         for (const line of LINES) expect(region).toContainElement(screen.getByText(line));
     });
 
-    it('announces every line in one status box', () => {
+    it('puts every line in one status region', () => {
         render(<ScanWarnings warnings={LINES} />);
 
         const [box, ...others] = screen.getAllByRole('status');

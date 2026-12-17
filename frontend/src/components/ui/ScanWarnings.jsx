@@ -6,7 +6,7 @@ export const ScanWarnings = ({ warnings, className = '' }) => (
     // empty:absolute keeps the empty region out of flex gaps and margins.
     <div role="status" className={`empty:absolute ${className}`}>
         {warnings?.length > 0 && (
-            <div className="p-3 rounded-lg bg-warning/10 border border-warning/20 text-sm text-fg-muted">
+            <div className="p-3 rounded-lg bg-warning/10 border border-warning/20 text-sm text-fg-muted break-words">
                 {warnings.map(warning => (
                     <div key={warning}>
                         <span

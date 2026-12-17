@@ -1718,7 +1718,7 @@ describe('Poster Cleanarr — folders a scan could not list', () => {
         expect(screen.queryByText(/looks clean/)).not.toBeInTheDocument();
     });
 
-    it('announces them in a region that was there before the scan', async () => {
+    it('shows them in a status region that was there before the scan', async () => {
         const user = userEvent.setup();
         scanPayload = { ...payload([]), warnings: [SKIPPED] };
         mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
