@@ -621,7 +621,12 @@ class WebhookProcessor:
                     )
                     time.sleep(self.retry_delay)
 
-            log.debug(f"{label} not found in Plex after {self.max_retries} retries")
+            waited = self.initial_delay + self.max_retries * self.retry_delay
+            log.warning(
+                f"{label} not found in Plex after the {waited}s webhook wait. "
+                "If Plex scans take longer, raise 'Webhook max retries' or "
+                "'Webhook retry delay' in Settings → General."
+            )
             return False
 
         except ImportError:

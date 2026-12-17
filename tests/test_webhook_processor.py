@@ -642,6 +642,25 @@ def test_wait_retries_for_genuine_import_not_yet_scanned(monkeypatch):
     assert len(slept) >= 1
 
 
+def test_a_scan_that_outlasts_the_wait_is_a_warning_naming_the_settings(monkeypatch):
+    from tests.conftest import StubLogger as RecordingLogger
+
+    wp = _wp_with_plex(monkeypatch)
+    wp.logger = RecordingLogger()
+    wp.initial_delay, wp.retry_delay, wp.max_retries = 30, 20, 2
+    slept = []
+    _patch_plex(monkeypatch, [], slept)
+
+    assert wp.wait_for_plex_availability("Imported Movie", year=2021) is False
+
+    assert slept == [30, 20, 20]
+    assert wp.logger.messages["warning"] == [
+        "'Imported Movie' not found in Plex after the 70s webhook wait. If Plex "
+        "scans take longer, raise 'Webhook max retries' or 'Webhook retry delay' "
+        "in Settings → General."
+    ]
+
+
 def test_item_present_direct_match():
     plex = _fake_plex_with_items([("The Movie", 2020)])
     assert WebhookProcessor._item_present(plex, "The Movie", 2020) is True

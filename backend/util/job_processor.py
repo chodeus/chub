@@ -60,6 +60,11 @@ def unregister_cancel_event(job_id: int) -> None:
         _cancel_registry.pop(job_id, None)
 
 
+def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
+    """Delay of a webhook's upload retry: 10 min when Plex outlasted the scan wait."""
+    return 60 if in_plex or is_added_event else 600
+
+
 # Job types that do a module's work; module_run names its module in the payload.
 _JOB_TYPE_MODULE = {
     "webhook": "poster_renamerr",
@@ -297,7 +302,7 @@ def _process_webhook_job(
         # Wait for the item to appear in Plex before processing posters. For a
         # Sonarr season import, wait for that specific season folder to be
         # scanned (not just the show) so the season poster has somewhere to land.
-        processor.wait_for_plex_availability(
+        in_plex = processor.wait_for_plex_availability(
             media["title"],
             year=media.get("year"),
             season_number=webhook_season if instance_info["type"] == "sonarr" else None,
@@ -350,11 +355,12 @@ def _process_webhook_job(
                 # worker's backoff covers repeat failures. Never forced:
                 # already-covered posters skip via their recorded hashes.
                 label, _message, code = _apply_failure(up)
+                delay = _upload_retry_seconds(in_plex, is_added_event)
                 retry = {
                     "payload": {"media_items": media_items},
                     "job_type": "poster_rename",
                     "scheduled_at": (
-                        datetime.now(timezone.utc) + timedelta(seconds=60)
+                        datetime.now(timezone.utc) + timedelta(seconds=delay)
                     ).isoformat(),
                 }
                 try:
@@ -382,7 +388,8 @@ def _process_webhook_job(
                     }
                 log.warning(
                     f"[JOB:{job_id}] {label} "
-                    f"({up.get('message')}); queued a poster_rename retry"
+                    f"({up.get('message')}); queued a poster_rename retry "
+                    f"in {delay // 60} min"
                 )
                 message += f" ({label}; retry queued)"
             return {
