@@ -11,13 +11,12 @@ const media = {
     fetchOrphaned: vi.fn(),
     fetchIncompleteMetadata: vi.fn(),
 };
+const nestarr = { getResults: vi.fn(() => Promise.resolve({ data: null })) };
 const poll = { pollJobUntilDone: vi.fn(), POLL_UNREACHABLE: 'unreachable' };
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() };
 
 vi.mock('../../utils/api/media.js', () => ({ mediaAPI: media }));
-vi.mock('../../utils/api/nestarr.js', () => ({
-    nestarrAPI: { getResults: vi.fn(() => Promise.resolve({ data: null })) },
-}));
+vi.mock('../../utils/api/nestarr.js', () => ({ nestarrAPI: nestarr }));
 vi.mock('../../utils/jobPoll.js', () => poll);
 vi.mock('../../contexts/ToastContext.jsx', () => ({ useToast: () => toast }));
 
@@ -257,5 +256,22 @@ describe('MediaManagePage Collections', () => {
         expect(within(section).getByText('Marvel Cinematic Universe')).toBeTruthy();
         expect(within(section).getByText(/Create, rename or delete them in Plex/)).toBeTruthy();
         expect(within(section).queryAllByRole('button')).toEqual([]);
+    });
+});
+
+describe('MediaManagePage Nestarr scan warnings', () => {
+    const SKIPPED = 'Unmatched check skipped for plex/Movies: Plex could not be refreshed.';
+
+    beforeEach(() => {
+        media.fetchDuplicates.mockResolvedValue({ data: { duplicates: [] } });
+        media.fetchCollections.mockResolvedValue({ data: { collections: [] } });
+    });
+
+    it('announces the checks the last scan skipped', async () => {
+        nestarr.getResults.mockResolvedValue({ data: { issues: [], warnings: [SKIPPED] } });
+        render(<MediaManagePage />);
+
+        const line = await screen.findByText(SKIPPED);
+        expect(line.closest('[role="status"]')).not.toBeNull();
     });
 });

@@ -4,6 +4,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
 import Spinner from '../../components/ui/Spinner.jsx';
+import { ScanWarnings } from '../../components/ui/ScanWarnings.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
 import { attributeStale, detailFor, variantSource } from './bundleTree.js';
 import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
@@ -312,21 +313,7 @@ const PosterCleanarrPage = () => {
                 onRun={runCleanup}
             />
 
-            {plexShown && scanWarnings.length > 0 && (
-                <div
-                    role="status"
-                    className="p-3 rounded-lg bg-warning/10 border border-warning/20 text-sm text-fg-muted"
-                >
-                    {scanWarnings.map(warning => (
-                        <div key={warning}>
-                            <span className="material-symbols-outlined text-warning align-middle mr-1 text-base">
-                                warning
-                            </span>
-                            {warning}
-                        </div>
-                    ))}
-                </div>
-            )}
+            {plexShown && <ScanWarnings warnings={scanWarnings} />}
 
             {/* Scan empty / loading / loaded states */}
             {!hasScanned ? (
