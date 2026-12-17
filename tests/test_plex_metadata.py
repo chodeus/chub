@@ -1,5 +1,6 @@
 """Tests for backend/util/plex_metadata.py — variant classification & DB helpers."""
 
+import errno
 import os
 import sqlite3
 
@@ -17,6 +18,7 @@ from backend.util.plex_metadata import (
     is_uploaded_theme,
     resolve_in_metadata_dir,
     scan_bundles,
+    walk_metadata,
 )
 
 
@@ -626,3 +628,28 @@ def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch):
     shown = json.loads(page.body)["data"]
     titles = [b["title"] for b in shown["bundles"]]
     assert (titles, shown["warnings"]) == (["The Matrix"], [_skipped(movies / "b")])
+
+
+@pytest.mark.parametrize(
+    "code, reported",
+    [(errno.EACCES, True), (errno.ENOENT, False), (errno.ENOTDIR, False)],
+    ids=["refused", "removed-since", "now-a-file"],
+)
+def test_a_walk_reports_a_folder_that_refused_its_listing_not_one_gone(
+    tmp_path, monkeypatch, code, reported
+):
+    folder = tmp_path / "Metadata" / "Movies" / "b"
+    _touch(folder / "x.bundle" / "Uploads" / "posters" / "old")
+    real = os.scandir
+
+    def scandir(path="."):
+        if os.fspath(path) == str(folder):
+            raise OSError(code, os.strerror(code), os.fspath(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    seen = []
+
+    list(walk_metadata(str(tmp_path / "Metadata"), onerror=seen.append))
+
+    assert [e.filename for e in seen] == ([str(folder)] if reported else [])

@@ -1718,3 +1718,24 @@ describe('Poster Cleanarr — folders a scan could not list', () => {
         expect(screen.queryByText(/looks clean/)).not.toBeInTheDocument();
     });
 });
+
+describe('Poster Cleanarr — a scan warning shows only with its scan', () => {
+    const SKIPPED = "Could not list 1 folder(s) in Plex's Metadata; their images were skipped.";
+
+    it.each([
+        [
+            'beside a failed read',
+            [GHOST_A],
+            new Error('Plex DB locked'),
+            /Couldn.t read Plex metadata/,
+        ],
+        ['before a scan is shown', [], null, 'Ready to scan'],
+    ])('is not shown %s', async (_, bundles, err, state) => {
+        scanPayload = { ...payload(bundles), warnings: [SKIPPED] };
+        scanError = err;
+        render(<PosterCleanarrPage />);
+
+        expect(await screen.findByText(state)).toBeInTheDocument();
+        expect(screen.queryByText(SKIPPED)).not.toBeInTheDocument();
+    });
+});

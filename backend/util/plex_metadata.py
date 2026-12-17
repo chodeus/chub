@@ -41,6 +41,8 @@ Public surface:
 from __future__ import annotations
 
 import contextlib
+import errno
+import functools
 import os
 import re
 import shutil
@@ -127,11 +129,18 @@ def is_uploaded_theme(path: str) -> bool:
     return _UPLOADED_THEMES in os.path.join(path, "")
 
 
+def _report_unlisted(onerror: Optional[Callable[[OSError], Any]], err: OSError) -> None:
+    """Pass ``err`` on, unless its folder was removed since the walk listed it."""
+    if onerror and err.errno not in (errno.ENOENT, errno.ENOTDIR):
+        onerror(err)
+
+
 def walk_metadata(
     metadata_dir: str, onerror: Optional[Callable[[OSError], Any]] = None
 ) -> Iterator[Tuple[str, List[str], List[str]]]:
     """os.walk over Metadata/ that never enters a hidden folder or Uploads/themes/."""
-    for root, dirs, files in os.walk(metadata_dir, onerror=onerror):
+    unlisted = functools.partial(_report_unlisted, onerror)
+    for root, dirs, files in os.walk(metadata_dir, onerror=unlisted):
         # mirrors poster_cleanarr._held_files: Restore puts back no hidden folder
         dirs[:] = [
             d

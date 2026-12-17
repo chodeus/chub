@@ -529,7 +529,7 @@ def format_for_discord(
                     "value": f"{unlisted} could not be listed; check the log",
                 }
             )
-        # mirrors PosterCleanarr._print_report's rows
+        # named as in PosterCleanarr._print_report; only passes that found files
         for name, key in (
             ("Bloat Images", "bloat"),
             ("Orphan Assets", "orphan"),

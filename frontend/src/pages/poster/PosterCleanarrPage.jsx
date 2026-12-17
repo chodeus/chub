@@ -312,7 +312,7 @@ const PosterCleanarrPage = () => {
                 onRun={runCleanup}
             />
 
-            {scanWarnings.length > 0 && (
+            {plexShown && scanWarnings.length > 0 && (
                 <div
                     role="status"
                     className="p-3 rounded-lg bg-warning/10 border border-warning/20 text-sm text-fg-muted"
