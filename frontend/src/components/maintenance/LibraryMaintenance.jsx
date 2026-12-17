@@ -55,7 +55,7 @@ const MaintenanceCard = ({
 
 const OrphanedCacheCard = () => {
     const [data, setData] = useState(null);
-    const [selected, setSelected] = useState(new Set());
+    const [selected, setSelected] = useState(() => new Set());
     const [confirmPurge, setConfirmPurge] = useState(false);
 
     const { execute: runCheck, isLoading: isChecking } = useApiMutation(
@@ -215,7 +215,7 @@ const INCOMPLETE_FIELDS = [
 
 const IncompleteMetadataCard = () => {
     const [data, setData] = useState(null);
-    const [fields, setFields] = useState(new Set(['tmdb_id', 'tvdb_id', 'imdb_id', 'year']));
+    const [fields, setFields] = useState(() => new Set(['tmdb_id', 'tvdb_id', 'imdb_id', 'year']));
 
     const { execute: runCheck, isLoading: isChecking } = useApiMutation(async () => {
         const result = await mediaAPI.fetchIncompleteMetadata({
