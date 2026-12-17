@@ -1215,7 +1215,7 @@ class SchemaManager:
             """,
             requires_table="poster_cache",
         )
-        # Same-named TMDB collections were cached as misses; ask again.
+        # Every collection-name miss: same-named TMDB ties were cached among them.
         # The source is tmdb.COLLECTION_SOURCE as of this migration.
         self._apply_once(
             conn,

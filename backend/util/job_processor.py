@@ -61,7 +61,7 @@ def unregister_cancel_event(job_id: int) -> None:
 
 
 def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
-    """Delay of a webhook's upload retry: 10 min when the wait never saw the item."""
+    """Delay of a webhook's upload retry: 10 min when an import's Plex wait ran out."""
     return 60 if in_plex or is_added_event else 600
 
 

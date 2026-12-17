@@ -361,7 +361,7 @@ class TMDBClient:
             return self._owned_movies
 
     def _collection_parts(self, collection_id: int) -> Optional[Set[int]]:
-        """Ids of the movies in a TMDB collection: empty on a 404, None if transient."""
+        """Movie ids in a TMDB collection: empty on a 404, None if the read failed."""
         what = f"collection/{collection_id}"
         resp = self._request_with_retry(
             f"{self.BASE}/{what}", {"api_key": self.cfg.apikey}, what=what
