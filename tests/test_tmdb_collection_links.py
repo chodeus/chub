@@ -28,7 +28,7 @@ class _Resp:
 
 @pytest.fixture
 def http(monkeypatch):
-    """TMDB as tables of search query and collection id -> response; records each ask."""
+    """TMDB as tables of search query and collection id -> response; logs each ask."""
     table = {}
     parts = {}
     queries = []
@@ -415,8 +415,8 @@ def test_a_collection_tmdb_no_longer_has_holds_nothing(db, http):
     assert _client(db).find_collection_id("Night Watch") == 80
 
 
-def test_the_upgrade_asks_again_for_names_cached_as_misses(tmp_path):
-    """The one-shot migration drops collection misses only; links and other caches stay."""
+def test_the_upgrade_drops_collection_names_cached_as_misses(tmp_path):
+    """The one-shot migration drops cached collection misses and nothing else."""
     import sqlite3
 
     from backend.util.database.schema import SchemaManager

@@ -38,7 +38,7 @@ def _unlink_on_exit(path: str):
 
 
 def _record_sizes(db, logger, rows: list) -> None:
-    """Store rewritten posters' (file, size, mtime, width, height) for the low-resolution report."""
+    """Store rewritten posters' sizes so the low-resolution report shows them."""
     try:
         db.poster.save_dimensions(rows)
         db.poster.apply_dimensions()

@@ -942,7 +942,7 @@ class BaseARRClient:
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """One ERROR line per failure (one notification each); the details go to DEBUG."""
+        """One ERROR line per failure (one notification each); details at DEBUG."""
         # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
         status = getattr(response, "status_code", None)
         answer = f"HTTP {status}" if status is not None else "no response"

@@ -1309,7 +1309,7 @@ def _optimize(db, **body):
 
 
 def test_an_optimized_poster_shows_its_new_width_at_once(db, tmp_path, monkeypatch):
-    """The report lists the resized width right after Optimize, not after the next run."""
+    """The report lists the resized width right after Optimize, not a run later."""
     _seed_oversized(db, tmp_path, monkeypatch)
     _refresh(db)
     assert _low_res(db, min_width=1200) == []
@@ -1350,6 +1350,8 @@ def test_a_poster_cached_through_a_link_shows_its_new_width(db, tmp_path, monkey
 
 def test_a_failed_size_write_is_warned_and_the_optimize_still_counts(db, tmp_path):
     """The files are rewritten either way; the warning says the next run catches up."""
+    from PIL import Image
+
     from backend.util.poster_images import optimize_poster_files
     from tests.conftest import StubLogger
 
@@ -1368,6 +1370,8 @@ def test_a_failed_size_write_is_warned_and_the_optimize_still_counts(db, tmp_pat
     )
 
     assert data["processed"] == 1
+    with Image.open(poster) as img:
+        assert img.size == (1000, 1500)
     assert log.messages["warning"] == [
         "Could not store the new sizes of 1 optimized poster(s); the next Poster "
         "Renamerr run reads them: database is locked"
