@@ -2911,7 +2911,7 @@ def test_a_plex_run_does_not_count_a_kometa_copy_as_the_pick(tmp_path):
     assert make_module(apply_method="kometa")._placed_file(locked) == str(placed)
 
 
-def _dune_in(db, instance, folder):
+def _dune_in(db, instance, folder, **ids):
     """Dune as a second *arr instance lists it, in its own folder."""
     db.media.upsert(
         {
@@ -2923,6 +2923,7 @@ def _dune_in(db, instance, folder):
             "folder": folder,
             "status": "released",
             "has_content": 1,
+            **ids,
         },
         "movie",
         "radarr",
@@ -2970,14 +2971,17 @@ def test_a_moved_logo_two_instances_place_at_one_path_is_applied_for_both(
     assert files == {"Dune (2021)_logo.png": b"png"}
 
 
+@pytest.mark.parametrize(
+    "ids", [{}, {"imdb_id": "tt1160419"}], ids=["same-ids", "an-imdb-id-too"]
+)
 def test_an_instance_that_adds_the_movie_after_a_move_gets_its_logo(
-    db, monkeypatch, tmp_path
+    db, monkeypatch, tmp_path, ids
 ):
     dest = tmp_path / "kometa"
     dest.mkdir()
     m = _standalone_run(db, monkeypatch, tmp_path, dest, action_type="move")
     m.run()
-    _dune_in(db, "radarr2", "Dune (2021) {tmdb-438631}")
+    _dune_in(db, "radarr2", "Dune (2021) {tmdb-438631}", **ids)
     m.config.instances = ["radarr1", "radarr2"]
     m.run()
     rows, files = _logos(db, dest)

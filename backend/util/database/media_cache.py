@@ -9,6 +9,9 @@ from .media_edit_history import EditHistoryMixin
 from .media_metadata import MetadataCompletenessMixin
 from .media_stats import StatsMixin
 
+# The id each *arr keys its items by, so every instance's row has it
+_ARR_OWN_ID = {"movie": "tmdb_id", "show": "tvdb_id"}
+
 
 def _stored_tags(raw: Any) -> List[str]:
     try:
@@ -39,7 +42,11 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
 
     @classmethod
     def media_identity(cls, row: dict) -> str:
-        """A row's media identity across instances."""
+        """A row's identity across instances: by the *arr's own id when it has one."""
+        own = _ARR_OWN_ID.get(row.get("asset_type"))
+        keyed = own and str(row.get(own) or "").strip().isdigit()
+        # IMDb first would split an item between instances that differ on IMDb
+        row = {**row, "imdb_id": None} if keyed else row
         return cls._identity_key(row, row.get("asset_type"), "")
 
     @staticmethod

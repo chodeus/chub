@@ -6,6 +6,7 @@ import tempfile
 import pytest
 
 from backend.util.database import ChubDB
+from backend.util.database.media_cache import MediaCache
 from backend.util.normalization import normalize_titles
 from tests.conftest import StubLogger
 
@@ -282,3 +283,35 @@ def test_collection_skip_columns_survive_resync(db):
     assert got2["file_hash"] == "feedface"  # preserved
     assert float(got2["file_mtime"]) == 123.0  # preserved
     assert got2["original_file"] == "/posters/Marvel Collection.jpg"  # preserved
+
+
+@pytest.mark.parametrize(
+    "row, identity",
+    [
+        ({"asset_type": "movie", "tmdb_id": 438631}, "|movie|tmdb:438631"),
+        ({"asset_type": "show", "tvdb_id": 371572}, "|show|tvdb:371572"),
+        (
+            {"asset_type": "show", "tvdb_id": 371572, "season_number": 2},
+            "|show|tvdb:371572|s:2",
+        ),
+    ],
+    ids=["movie", "show", "season"],
+)
+def test_one_item_has_one_identity_across_instances_whatever_their_imdb_ids(
+    row, identity
+):
+    """Radarr and Sonarr key items by tmdb and tvdb, so every instance's row has it."""
+    without_imdb = MediaCache.media_identity({"title": "Dune", "year": 2021, **row})
+    with_imdb = MediaCache.media_identity(
+        {"title": "Dune", "year": 2021, "imdb_id": "tt1160419", **row}
+    )
+
+    assert (without_imdb, with_imdb) == (identity, identity)
+
+
+def test_a_row_without_its_arr_s_own_id_still_matches_by_imdb():
+    row = {"asset_type": "movie", "title": "Dune", "imdb_id": "tt1160419"}
+
+    identity = MediaCache.media_identity(row)
+
+    assert identity == "|movie|imdb:tt1160419"
