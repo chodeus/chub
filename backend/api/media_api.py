@@ -29,7 +29,12 @@ from backend.api.utils import (
     read_request_json,
     worker_error,
 )
-from backend.util.arr import arr_api_version, create_arr_client
+from backend.util.arr import (
+    ARRAuthenticationError,
+    ARRPermanentError,
+    arr_api_version,
+    create_arr_client,
+)
 from backend.util.arr_delete import ArrDeleter, ArrOutcome
 from backend.util.arr_instances import instance_detail
 from backend.util.config import ConfigError, load_config
@@ -1336,7 +1341,11 @@ def _live_arr_ids_by_instance(config, logger) -> Dict[str, Optional[Set[int]]]:
     def _fetch(target):
         name, info = target
         client = create_arr_client(info.url, info.api, logger)
-        items = client.get_all_media() if client and client.connect_status else None
+        try:
+            items = client.get_all_media() if client and client.connect_status else None
+        except (ARRAuthenticationError, ARRPermanentError) as e:
+            logger.warning(f"Orphan check could not read {name}'s library: {e}")
+            items = None
         if items is None:
             return name, None
         return name, {it.get("arr_id") for it in items if it.get("arr_id") is not None}

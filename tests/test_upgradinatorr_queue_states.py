@@ -529,7 +529,7 @@ class _UnreadSonarr(FakeARR):
 
 
 def test_an_unread_library_is_not_a_finished_rotation():
-    """Read as empty it looked fully tagged, so the reset wiped the season progress."""
+    """An unread library keeps its recorded season progress."""
     from backend.util.database import ChubDB
 
     with ChubDB(logger=StubLogger()) as db:
@@ -552,7 +552,7 @@ def test_an_unread_library_is_not_a_finished_rotation():
 def test_a_wanted_series_whose_episodes_cannot_be_read_is_an_unread_library(
     monkeypatch,
 ):
-    """Without its episodes a wanted season counted as fully monitored."""
+    """A wanted series whose episodes fail to load makes the library unread."""
     from backend.util.arr import SonarrClient
     from tests.test_arr_library_read import SERIES, library_client
 
