@@ -434,7 +434,7 @@ def _bloat(m, monkeypatch, in_use, paths):
     monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: in_use)
     bloat = [{"path": str(p), "size": 1} for p in paths]
-    monkeypatch.setattr(m, "_scan_bloat_images", lambda metadata_dir, used: bloat)
+    monkeypatch.setattr(m, "_scan_bloat_images", lambda metadata_dir, used: (bloat, 0))
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root ignores folder permissions")
@@ -723,3 +723,29 @@ def test_a_run_with_the_checks_off_skipped_none(tmp_path, monkeypatch):
     assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (False, False)
     [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
     assert ("Orphan Assets" in table, "Stale Duplicates" in table) == (False, False)
+
+
+def test_a_run_reports_the_folders_it_could_not_list_and_still_succeeds(
+    tmp_path, monkeypatch
+):
+    from tests.test_plex_metadata import _skipped, _touch, _unlistable
+
+    m, _ = _module(tmp_path, monkeypatch, "report")
+    movies = tmp_path / "plex" / "Metadata" / "Movies"
+    _touch(movies / "a" / "x.bundle" / "Uploads" / "posters" / "old")
+    _touch(movies / "b" / "y.bundle" / "Uploads" / "posters" / "unseen")
+    _unlistable(monkeypatch, movies / "b")
+    monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
+    monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"live"})
+
+    output = m.run()
+
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for message in m.logger.messages["info"]
+        for line in message.splitlines()
+        if "Skipped" in line
+    ]
+    assert (output["bloat"]["count"], output["bloat"]["unlisted"]) == (1, 1)
+    assert m.logger.messages["warning"] == [_skipped(movies / "b")]
+    assert rows == [["Skipped (unlisted folders)", "1", "—"]]

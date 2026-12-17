@@ -166,6 +166,8 @@ const PosterCleanarrPage = () => {
     const plexBusyEmpty = (scanning || loading) && bundles.length === 0;
     // The server holds no scan (a scan that could not read Plex caches none).
     const scanMissing = Boolean(byMedia.data?.data?.scan_required);
+    // Folders the last scan could not list; kept until the next scan
+    const scanWarnings = byMedia.data?.data?.warnings || [];
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
     const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;
     const staleListed = plexShown ? unmatchedStale : staleItems;
@@ -310,6 +312,22 @@ const PosterCleanarrPage = () => {
                 onRun={runCleanup}
             />
 
+            {scanWarnings.length > 0 && (
+                <div
+                    role="status"
+                    className="p-3 rounded-lg bg-warning/10 border border-warning/20 text-sm text-fg-muted"
+                >
+                    {scanWarnings.map(warning => (
+                        <div key={warning}>
+                            <span className="material-symbols-outlined text-warning align-middle mr-1 text-base">
+                                warning
+                            </span>
+                            {warning}
+                        </div>
+                    ))}
+                </div>
+            )}
+
             {/* Scan empty / loading / loaded states */}
             {!hasScanned ? (
                 <div className="text-center py-16 px-6 rounded-lg border border-border-light bg-surface-alt text-sm text-fg-subtle">
@@ -338,6 +356,8 @@ const PosterCleanarrPage = () => {
                             Report mode, click <span className="font-semibold">Run scan</span> to
                             try again.
                         </>
+                    ) : scanWarnings.length > 0 ? (
+                        'No poster variants found in the folders that could be listed.'
                     ) : (
                         'No poster variants found. Plex metadata looks clean.'
                     )}

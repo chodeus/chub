@@ -134,9 +134,11 @@ def test_scan_bloat_images_skips_uploaded_themes(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x")
 
-    bloat = make_module()._scan_bloat_images(str(tmp_path / "Metadata"), {"active"})
+    bloat, unlisted = make_module()._scan_bloat_images(
+        str(tmp_path / "Metadata"), {"active"}
+    )
 
-    assert [b["name"] for b in bloat] == ["old"]
+    assert ([b["name"] for b in bloat], unlisted) == (["old"], 0)
 
 
 def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch, local_disk):

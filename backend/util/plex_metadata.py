@@ -26,7 +26,8 @@ Public surface:
     get_plex_metadata_dir(plex_path) -> str
     resolve_in_metadata_dir(file_path, plex_path) -> Optional[str]
     get_in_use_hashes(db_path) -> Set[str]
-    walk_metadata(metadata_dir) / is_uploaded_theme(path)
+    walk_metadata(metadata_dir, onerror=None) / is_uploaded_theme(path)
+    unlisted_warning(unlisted) -> str
     transcoder_root(plex_path) / transcoder_files(plex_path) -> Iterator[(path, size)]
     copy_plex_db(plex_path, dest) -> Optional[str]
     scan_bundles(plex_path, *, force=False) -> Dict
@@ -126,9 +127,11 @@ def is_uploaded_theme(path: str) -> bool:
     return _UPLOADED_THEMES in os.path.join(path, "")
 
 
-def walk_metadata(metadata_dir: str) -> Iterator[Tuple[str, List[str], List[str]]]:
+def walk_metadata(
+    metadata_dir: str, onerror: Optional[Callable[[OSError], Any]] = None
+) -> Iterator[Tuple[str, List[str], List[str]]]:
     """os.walk over Metadata/ that never enters a hidden folder or Uploads/themes/."""
-    for root, dirs, files in os.walk(metadata_dir):
+    for root, dirs, files in os.walk(metadata_dir, onerror=onerror):
         # mirrors poster_cleanarr._held_files: Restore puts back no hidden folder
         dirs[:] = [
             d
@@ -136,6 +139,15 @@ def walk_metadata(metadata_dir: str) -> Iterator[Tuple[str, List[str], List[str]
             if not d.startswith(".") and not is_uploaded_theme(os.path.join(root, d))
         ]
         yield root, dirs, files
+
+
+def unlisted_warning(unlisted: List[OSError]) -> str:
+    """The warning for the Metadata folders a walk could not list."""
+    first = unlisted[0]
+    return (
+        f"Could not list {len(unlisted)} folder(s) in Plex's Metadata, such as "
+        f"{first.filename} ({first.strerror}); their images were skipped."
+    )
 
 
 def plex_db_file(plex_path: str) -> str:
@@ -584,7 +596,8 @@ def scan_bundles(plex_path: str, *, force: bool = False) -> Dict[str, Any]:
     # delete/selection only on uploads and the active swap on both.
     # bundle_files[bundle_path] = [{filename, path, size, mtime, kind, source}, ...]
     bundle_files: Dict[str, List[Dict[str, Any]]] = {}
-    for root, dirs, files in walk_metadata(metadata_dir):
+    unlisted: List[OSError] = []
+    for root, dirs, files in walk_metadata(metadata_dir, onerror=unlisted.append):
         bundle_root = root
         while bundle_root and not bundle_root.endswith(".bundle"):
             parent = os.path.dirname(bundle_root)
@@ -801,6 +814,7 @@ def scan_bundles(plex_path: str, *, force: bool = False) -> Dict[str, Any]:
         "libraries": libraries,
         "media_types": present_media_types,
         "variant_kinds": present_variant_kinds,
+        "warnings": [unlisted_warning(unlisted)] if unlisted else [],
         "stats": {
             "bundle_count": len(bundles),
             "variant_count": variant_count,
