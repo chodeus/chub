@@ -378,7 +378,7 @@ def test_health_checkarr_formatters_fallback_when_instance_metadata_missing():
 
 
 def test_a_library_that_cannot_be_read_is_skipped_with_a_warning(monkeypatch):
-    """Read as empty, it said no local media matched the removed ids."""
+    """An unreadable library deletes nothing and never reports "no matching" media."""
     from tests.conftest import StubLogger as RecordingLogger
 
     fake = FakeARR(
