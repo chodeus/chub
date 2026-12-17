@@ -1690,3 +1690,52 @@ describe('Poster Cleanarr — toolbar notes and confirms', () => {
         expect(mockPostersAPI.setPlexMetadataActive).toHaveBeenCalledWith(4242, `${R}/b2`);
     });
 });
+
+describe('Poster Cleanarr — folders a scan could not list', () => {
+    const SKIPPED =
+        "Could not list 1 folder(s) in Plex's Metadata, such as /plex/Metadata/Movies/b " +
+        '(Permission denied); their images were skipped.';
+
+    it('says so beside what the scan found', async () => {
+        scanPayload = { ...payload([GHOST_A]), warnings: [SKIPPED] };
+        render(<PosterCleanarrPage />);
+
+        expect(await screen.findByText(SKIPPED)).toBeInTheDocument();
+    });
+
+    it('does not call a scan that skipped folders clean', async () => {
+        const user = userEvent.setup();
+        scanPayload = { ...payload([]), warnings: [SKIPPED] };
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        mockPostersAPI.enqueueKometaAssetsScan.mockResolvedValue({ data: { job_id: 2 } });
+        render(<PosterCleanarrPage />);
+        await user.click(screen.getByRole('button', { name: 'Run scan' }));
+
+        expect(
+            await screen.findByText('No poster variants found in the folders that could be listed.')
+        ).toBeInTheDocument();
+        expect(screen.getByText(SKIPPED)).toBeInTheDocument();
+        expect(screen.queryByText(/looks clean/)).not.toBeInTheDocument();
+    });
+});
+
+describe('Poster Cleanarr — a scan warning shows only with its scan', () => {
+    const SKIPPED = "Could not list 1 folder(s) in Plex's Metadata; their images were skipped.";
+
+    it.each([
+        [
+            'beside a failed read',
+            [GHOST_A],
+            new Error('Plex DB locked'),
+            /Couldn.t read Plex metadata/,
+        ],
+        ['before a scan is shown', [], null, 'Ready to scan'],
+    ])('is not shown %s', async (_, bundles, err, state) => {
+        scanPayload = { ...payload(bundles), warnings: [SKIPPED] };
+        scanError = err;
+        render(<PosterCleanarrPage />);
+
+        expect(await screen.findByText(state)).toBeInTheDocument();
+        expect(screen.queryByText(SKIPPED)).not.toBeInTheDocument();
+    });
+});

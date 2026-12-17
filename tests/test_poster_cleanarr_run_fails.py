@@ -434,7 +434,7 @@ def _bloat(m, monkeypatch, in_use, paths):
     monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: in_use)
     bloat = [{"path": str(p), "size": 1} for p in paths]
-    monkeypatch.setattr(m, "_scan_bloat_images", lambda metadata_dir, used: bloat)
+    monkeypatch.setattr(m, "_scan_bloat_images", lambda metadata_dir, used: (bloat, 0))
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root ignores folder permissions")
@@ -723,3 +723,85 @@ def test_a_run_with_the_checks_off_skipped_none(tmp_path, monkeypatch):
     assert (output["orphan"]["skipped"], output["stale"]["skipped"]) == (False, False)
     [table] = [i for i in m.logger.messages["info"] if "Space Recovered" in i]
     assert ("Orphan Assets" in table, "Stale Duplicates" in table) == (False, False)
+
+
+def test_a_run_warns_of_folders_it_could_not_list_and_still_succeeds(
+    tmp_path, monkeypatch
+):
+    from tests.test_plex_metadata import _skipped, _touch, _unlistable
+
+    m, _ = _module(tmp_path, monkeypatch, "report")
+    movies = tmp_path / "plex" / "Metadata" / "Movies"
+    _touch(movies / "a" / "x.bundle" / "Uploads" / "posters" / "old")
+    _touch(movies / "b" / "y.bundle" / "Uploads" / "posters" / "unseen")
+    _unlistable(monkeypatch, movies / "b")
+    monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
+    monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"live"})
+
+    output = m.run()
+
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for message in m.logger.messages["info"]
+        for line in message.splitlines()
+        if "Skipped" in line
+    ]
+    assert (output["bloat"]["count"], output["bloat"]["unlisted"]) == (1, 1)
+    assert m.logger.messages["warning"] == [_skipped(movies / "b")]
+    assert rows == [["Skipped (unlisted folders)", "1", "—"]]
+
+
+def _notified(m, monkeypatch):
+    """Runs ``m``; the notification's fields as (name, text), Duration left out."""
+    from backend.util.notification_formatting import format_for_discord
+
+    sent = []
+    monkeypatch.setattr(
+        "backend.modules.poster_cleanarr.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+    m.run()
+    module = SimpleNamespace(module_name="poster_cleanarr")
+    return [
+        (field["name"], field["value"].strip("`"))
+        for output in sent
+        for chunk in format_for_discord(module, output)[0].values()
+        for field in chunk
+        if field["name"] != "Duration"
+    ]
+
+
+def test_a_run_that_could_not_list_folders_notifies_even_with_nothing_found(
+    tmp_path, monkeypatch
+):
+    from tests.test_plex_metadata import _touch, _unlistable
+
+    m, _ = _module(tmp_path, monkeypatch, "report")
+    movies = tmp_path / "plex" / "Metadata" / "Movies"
+    _touch(movies / "b" / "y.bundle" / "Uploads" / "posters" / "unseen")
+    _unlistable(monkeypatch, movies / "b")
+    monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
+    monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"live"})
+
+    fields = _notified(m, monkeypatch)
+
+    assert fields == [
+        ("Mode", "Report"),
+        ("Skipped Folders", "1 could not be listed; check the log"),
+    ]
+
+
+def test_a_run_notifies_the_orphan_and_stale_files_it_found(tmp_path, monkeypatch):
+    m, _ = _module(tmp_path, monkeypatch, "report")
+    _bloat(m, monkeypatch, {"live"}, [])
+    orphan = {"count": 2, "total_size": 2048, "mode": "report"}
+    stale = {"count": 1, "total_size": 1, "mode": "report"}
+    monkeypatch.setattr(m, "_run_asset_passes", lambda: (orphan, stale))
+
+    fields = _notified(m, monkeypatch)
+
+    assert fields == [
+        ("Mode", "Report"),
+        ("Orphan Assets", "2 files (2.0 KB)"),
+        ("Stale Duplicates", "1 files (1.0 B)"),
+    ]

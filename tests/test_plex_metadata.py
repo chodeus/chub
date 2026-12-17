@@ -1,5 +1,6 @@
 """Tests for backend/util/plex_metadata.py — variant classification & DB helpers."""
 
+import errno
 import os
 import sqlite3
 
@@ -17,6 +18,7 @@ from backend.util.plex_metadata import (
     is_uploaded_theme,
     resolve_in_metadata_dir,
     scan_bundles,
+    walk_metadata,
 )
 
 
@@ -568,3 +570,86 @@ def test_scan_bundles_never_lists_uploaded_themes(tmp_path, monkeypatch):
     listed = {v["filename"] for b in scan["bundles"] for v in b["variants"]}
     assert listed == {"show_thumb", "show_old"}
     assert [e["filename"] for e in bloat_flat_from_scan(scan)] == ["show_old"]
+
+
+def _unlistable(monkeypatch, folder):
+    """``folder`` refuses to be listed, as a folder Plex's user cannot read does."""
+    real = os.scandir
+
+    def scandir(path="."):
+        if os.fspath(path) == str(folder):
+            raise PermissionError(13, "Permission denied", os.fspath(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
+def _skipped(folder):
+    return (
+        f"Could not list 1 folder(s) in Plex's Metadata, such as {folder} "
+        "(Permission denied); their images were skipped."
+    )
+
+
+def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch):
+    import json
+
+    from backend.api.posters import plex_metadata as api
+    from tests.conftest import StubLogger
+
+    plex = tmp_path / "plex"
+    _make_indexed_db(
+        plex / "Plug-in Support" / "Databases" / PLEX_DB_NAME,
+        rows=[(1, "The Matrix", 1999, 1, 1, "upload://posters/matrix_thumb")],
+        sections=[(1, "Films", 1)],
+    )
+    movies = plex / "Metadata" / "Movies"
+    _touch(movies / "a" / "matrix.bundle" / "Uploads" / "posters" / "matrix_thumb")
+    _touch(movies / "b" / "dune.bundle" / "Uploads" / "posters" / "dune_old")
+    _unlistable(monkeypatch, movies / "b")
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
+    invalidate_cache()
+
+    monkeypatch.setattr(api, "get_plex_path", lambda: str(plex))
+    monkeypatch.setattr(api, "get_excluded_libraries", lambda: [])
+
+    scan_bundles(str(plex), force=True)
+    page = api.list_plex_metadata_by_media(
+        request=None,
+        limit=50,
+        offset=0,
+        only_bloat=False,
+        media_type="all",
+        library_id=0,
+        variant_kind="all",
+        logger=StubLogger(),
+    )
+
+    shown = json.loads(page.body)["data"]
+    titles = [b["title"] for b in shown["bundles"]]
+    assert (titles, shown["warnings"]) == (["The Matrix"], [_skipped(movies / "b")])
+
+
+@pytest.mark.parametrize(
+    "code, reported",
+    [(errno.EACCES, True), (errno.ENOENT, False), (errno.ENOTDIR, False)],
+    ids=["refused", "removed-since", "now-a-file"],
+)
+def test_a_walk_reports_a_folder_that_refused_its_listing_not_one_gone(
+    tmp_path, monkeypatch, code, reported
+):
+    folder = tmp_path / "Metadata" / "Movies" / "b"
+    _touch(folder / "x.bundle" / "Uploads" / "posters" / "old")
+    real = os.scandir
+
+    def scandir(path="."):
+        if os.fspath(path) == str(folder):
+            raise OSError(code, os.strerror(code), os.fspath(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    seen = []
+
+    list(walk_metadata(str(tmp_path / "Metadata"), onerror=seen.append))
+
+    assert [e.filename for e in seen] == ([str(folder)] if reported else [])

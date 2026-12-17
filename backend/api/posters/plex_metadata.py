@@ -144,6 +144,7 @@ def list_plex_metadata_by_media(
                 ],
                 "media_types": scan.get("media_types", []),
                 "variant_kinds": scan.get("variant_kinds", []),
+                "warnings": scan.get("warnings", []),
                 "total": total,
                 "limit": limit,
                 "offset": offset,

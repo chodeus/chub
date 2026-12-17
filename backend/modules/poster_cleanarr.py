@@ -224,6 +224,7 @@ class PosterCleanarr(ChubModule):
 
             # === Bloat image operations ===
             bloat_stats = {"count": 0, "total_size": 0, "files": []}
+            unlisted = 0
 
             if self.mode in ("report", "move", "remove"):
                 try:
@@ -241,7 +242,7 @@ class PosterCleanarr(ChubModule):
 
                     # Scan for bloat
                     scan_start = time.time()
-                    bloat_list = self._scan_bloat_images(metadata_dir, in_use)
+                    bloat_list, unlisted = self._scan_bloat_images(metadata_dir, in_use)
                     scan_elapsed = time.time() - scan_start
                     flagged = len(bloat_list)  # unfiltered, for the 0 in-use check
 
@@ -344,7 +345,11 @@ class PosterCleanarr(ChubModule):
             # === Report ===
             elapsed = time.time() - start_time
             output = self._build_output(
-                bloat_stats, orphan_stats, stale_stats, empty_dirs, elapsed
+                {**bloat_stats, "unlisted": unlisted},
+                orphan_stats,
+                stale_stats,
+                empty_dirs,
+                elapsed,
             )
             self._print_report(output)
 
@@ -353,6 +358,7 @@ class PosterCleanarr(ChubModule):
                 bloat_stats.get("count", 0) > 0
                 or orphan_stats.get("count", 0) > 0
                 or stale_stats.get("count", 0) > 0
+                or unlisted > 0
             )
             if has_activity:
                 try:
@@ -681,13 +687,14 @@ class PosterCleanarr(ChubModule):
 
     def _scan_bloat_images(
         self, metadata_dir: str, in_use: Set[str]
-    ) -> List[Dict[str, Any]]:
-        """Walk Metadata directory and find bloat images."""
-        from backend.util.plex_metadata import walk_metadata
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Bloat images under Metadata, and how many folders could not be listed."""
+        from backend.util.plex_metadata import unlisted_warning, walk_metadata
 
         bloat: List[Dict[str, Any]] = []
+        unlisted: List[OSError] = []
 
-        for root, dirs, files in walk_metadata(metadata_dir):
+        for root, dirs, files in walk_metadata(metadata_dir, onerror=unlisted.append):
             if self.is_cancelled():
                 break
 
@@ -696,20 +703,19 @@ class PosterCleanarr(ChubModule):
                 continue
 
             for filename in files:
-                # Plex custom images have no file extension (no dot in name)
-                if "." in filename:
+                # Plex custom images have no extension; one Plex uses is not bloat
+                if "." in filename or filename in in_use:
                     continue
+                filepath = os.path.join(root, filename)
+                try:
+                    size = os.path.getsize(filepath)
+                except OSError:
+                    size = 0
+                bloat.append({"path": filepath, "size": size, "name": filename})
 
-                # If filename is not in the in-use set, it's bloat
-                if filename not in in_use:
-                    filepath = os.path.join(root, filename)
-                    try:
-                        size = os.path.getsize(filepath)
-                    except OSError:
-                        size = 0
-                    bloat.append({"path": filepath, "size": size, "name": filename})
-
-        return bloat
+        if unlisted:
+            self.logger.warning(unlisted_warning(unlisted))
+        return bloat, len(unlisted)
 
     # =========================================================================
     # Mode execution
@@ -1001,6 +1007,7 @@ class PosterCleanarr(ChubModule):
                 "size": bloat_stats.get("total_size", 0),
                 "size_human": format_bytes(bloat_stats.get("total_size", 0)),
                 "ignored_non_overlay": bloat_stats.get("ignored_non_overlay", 0),
+                "unlisted": bloat_stats.get("unlisted", 0),
             },
             "orphan": {
                 "count": orphan_stats.get("count", 0),
@@ -1048,24 +1055,14 @@ class PosterCleanarr(ChubModule):
             if row:
                 summary_rows.append(row)
 
-        if output["empty_dirs"] > 0:
-            summary_rows.append(
-                [
-                    "Empty Directories",
-                    str(output["empty_dirs"]),
-                    "—",
-                ]
-            )
-
-        ignored_non_overlay = output["bloat"].get("ignored_non_overlay", 0)
-        if ignored_non_overlay:
-            summary_rows.append(
-                [
-                    "Skipped (non-overlay)",
-                    str(ignored_non_overlay),
-                    "—",
-                ]
-            )
+        bloat = output["bloat"]
+        for name, count in (
+            ("Empty Directories", output["empty_dirs"]),
+            ("Skipped (non-overlay)", bloat.get("ignored_non_overlay", 0)),
+            ("Skipped (unlisted folders)", bloat.get("unlisted", 0)),
+        ):
+            if count > 0:
+                summary_rows.append([name, str(count), "—"])
 
         self.logger.info(create_table(summary_rows))
 
