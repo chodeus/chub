@@ -552,7 +552,7 @@ def test_an_unread_library_is_not_a_finished_rotation():
 def test_a_wanted_series_whose_episodes_cannot_be_read_is_an_unread_library(
     monkeypatch,
 ):
-    """Without its episodes a wanted season read as fully monitored and was searched."""
+    """Without its episodes a wanted season counted as fully monitored."""
     from backend.util.arr import SonarrClient
     from tests.test_arr_library_read import SERIES, library_client
 

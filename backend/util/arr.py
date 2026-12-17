@@ -1012,7 +1012,7 @@ class BaseARRClient:
     def get_all_media(
         self, include_episode: bool = False
     ) -> Optional[List[Dict[str, Any]]]:
-        """Every item, normalized; None when a read failed (a refused one raises)."""
+        """Every item, normalized; None on a failed read; a refused item list raises."""
         items = self.get_media()
         if not isinstance(items, list):
             return None

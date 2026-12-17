@@ -1,4 +1,4 @@
-"""A library read that failed is None (a refused one raises), never an empty library."""
+"""A failed library read is None, never empty; a refused item list raises."""
 
 import json
 
