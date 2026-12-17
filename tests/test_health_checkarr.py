@@ -395,3 +395,35 @@ def test_a_library_that_cannot_be_read_is_skipped_with_a_warning(monkeypatch):
         "[radarr] 'main': its library couldn't be read; skipping."
     ]
     assert not [m for m in module.logger.messages["info"] if "no matching" in m]
+
+
+def test_a_stop_while_matching_ends_the_run_before_any_delete(monkeypatch):
+    """Stopped mid-match: no delete is announced and no "no match" line follows."""
+    import threading
+
+    from tests.conftest import StubLogger as RecordingLogger
+
+    stop = threading.Event()
+
+    class _StoppedWhileReading(FakeARR):
+        def get_all_media(self):
+            stop.set()
+            return super().get_all_media()
+
+    fake = _StoppedWhileReading(
+        health=[{"source": "RemovedMovieCheck", "message": "tmdb 100"}],
+        media=[{"tmdb_id": 100, "title": "Inception", "media_id": 42}],
+    )
+    module = make_module(dry_run=False)
+    module._cancel_event = stop
+    module.logger = RecordingLogger()
+    _patch_arr(monkeypatch, fake)
+
+    module.run()
+
+    assert fake.deleted == []
+    assert not [
+        line
+        for line in module.logger.messages["info"]
+        if line.startswith("Deleting") or "no matching" in line
+    ]

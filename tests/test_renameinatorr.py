@@ -340,29 +340,26 @@ def test_a_dry_run_does_not_create_a_missing_cycle_tag():
 
 
 class UnreadFakeApp(ResetFakeApp):
-    """Reads its library ``good_reads`` times, then cannot (None)."""
+    """Answers each library read in turn: True reads it, False cannot (None)."""
 
-    def __init__(self, media, tags, good_reads):
+    def __init__(self, media, tags, reads):
         super().__init__(media, tags)
-        self.good_reads = good_reads
+        self.reads = list(reads)
 
     def get_all_media(self):
-        if not self.good_reads:
-            return None
-        self.good_reads -= 1
-        return super().get_all_media()
+        return super().get_all_media() if self.reads.pop(0) else None
 
 
 @pytest.mark.parametrize(
-    "good_reads, cleared",
-    [(0, []), (1, [1])],
+    "reads, cleared",
+    [([False, True], []), ([True, False], [1])],
     ids=["first-read", "re-read-after-the-cycle-reset"],
 )
 def test_a_library_that_cannot_be_read_stops_the_instance_and_says_why(
-    good_reads, cleared
+    reads, cleared
 ):
     tags = [{"id": 50, "label": "renamed"}]
-    app = UnreadFakeApp([_item(1, ["renamed"])], tags, good_reads)
+    app = UnreadFakeApp([_item(1, ["renamed"])], tags, reads)
     m = object.__new__(Renameinatorr)
     m._cancel_event = None
 
@@ -370,6 +367,21 @@ def test_a_library_that_cannot_be_read_stops_the_instance_and_says_why(
 
     assert result == ([], "its library couldn't be read")
     assert (app.removed_ids, app.fetched_rename_ids) == (cleared, [])
+
+
+@pytest.mark.parametrize(
+    "count, batching, sizes",
+    [(0, False, [5]), (2, False, [2]), (2, True, [2, 2, 1]), (0, True, [5])],
+    ids=["all-at-once", "first-count-only", "every-batch", "default-batch"],
+)
+def test_a_run_without_a_tag_cycle_chunks_by_count_and_batching(
+    count, batching, sizes
+):
+    items = [_item(i, []) for i in range(5)]
+
+    chunks = Renameinatorr._plain_chunks(items, count, batching, 100, StubLogger())
+
+    assert [len(chunk) for chunk in chunks] == sizes
 
 
 def test_a_tag_with_id_zero_still_cycles():
