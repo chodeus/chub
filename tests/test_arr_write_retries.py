@@ -76,6 +76,16 @@ def test_a_read_that_got_a_server_error_is_tried_again(monkeypatch):
     assert client.session.methods == ["GET", "GET"]
 
 
+@pytest.mark.parametrize("status", [400, 409])
+def test_a_read_the_instance_refused_as_bad_is_not_tried_again(monkeypatch, status):
+    client = _client(monkeypatch, [status, 200])
+
+    result = client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert result is None
+    assert client.session.methods == ["GET"]
+
+
 def test_a_rate_limited_write_is_tried_again(monkeypatch):
     client = _client(monkeypatch, [429, 200])
 
@@ -128,16 +138,16 @@ def test_a_failed_write_is_one_error_naming_its_status(monkeypatch):
 
 
 def test_a_failure_with_no_answer_does_not_name_an_earlier_status(monkeypatch):
-    """A 503 then a refused connection: the error says no response came."""
-    refused = requests.ConnectionError("Connection refused")
-    client = _client(monkeypatch, [503, refused])
+    """A 503 then a read timeout: the error says no response came."""
+    slow = requests.ReadTimeout("Read timed out")
+    client = _client(monkeypatch, [503, slow])
 
     client._request_with_retries("GET", "http://arr.test/api/v3/series")
 
     assert client.session.methods == ["GET", "GET"]
     assert client.logger.messages["error"] == [
         "GET request to http://arr.test/api/v3/series failed after 2 attempt(s) "
-        "(no response): ConnectionError: Connection refused. "
+        "(no response): ReadTimeout: Read timed out. "
         "Hint: No HTTP response received. Check if the service is running and URL "
         "is correct."
     ]
@@ -175,3 +185,66 @@ def test_an_instance_name_that_cannot_be_read_is_none(monkeypatch):
     client = _client(monkeypatch, [503])
 
     assert client.get_instance_name() is None
+
+
+def test_a_read_whose_connection_was_refused_is_tried_again(monkeypatch):
+    refused = requests.ConnectionError("Connection refused")
+    client = _client(monkeypatch, [refused, 200])
+
+    result = client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert result == {"id": 1}
+    assert client.session.methods == ["GET", "GET"]
+
+
+def test_a_write_whose_connection_was_refused_is_sent_once(monkeypatch):
+    refused = requests.ConnectionError("Connection refused")
+    client = _client(monkeypatch, [refused, 200])
+
+    result = client._request_with_retries("POST", "http://arr.test/api/v3/command")
+
+    assert result is None
+    assert client.session.methods == ["POST"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.ReadTimeout("Read timed out"),
+        requests.ConnectTimeout("Connect timed out"),
+        requests.exceptions.SSLError("certificate verify failed"),
+    ],
+    ids=["read-timeout", "connect-timeout", "certificate"],
+)
+def test_a_read_that_timed_out_or_failed_its_certificate_is_not_tried_again(
+    monkeypatch, failure
+):
+    client = _client(monkeypatch, [failure, 200])
+
+    result = client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert result is None
+    assert client.session.methods == ["GET"]
+    assert client.sleeps == []
+
+
+def test_a_connect_refused_once_still_connects(monkeypatch):
+    """An *arr restarting refuses the first status check; the next try connects."""
+    monkeypatch.setattr(arr_mod.time, "sleep", lambda _s: None)
+    answers = [
+        requests.ConnectionError("Connection refused"),
+        _response(200, {"appName": "Sonarr", "instanceName": "Sonarr"}),
+    ]
+
+    def get(_session, _url, **_kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(requests.Session, "get", get)
+
+    client = BaseARRClient("http://arr.test", "key", StubLogger())
+
+    assert client.connect_status is True
+    assert client.instance_name == "Sonarr"

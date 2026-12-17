@@ -175,12 +175,12 @@ class RetryHandler:
         ):
             return True
 
-        # Retry specific HTTP errors
-        if isinstance(exception, requests.exceptions.RequestException):
-            if hasattr(exception, "response") and exception.response:
-                status_code = exception.response.status_code
-                # Retry server errors and rate limits
-                return status_code >= 500 or status_code == 429
+        # A refused or dropped connection (an *arr restarting); not a timeout, which
+        # already waited 10-60 s, nor a certificate error, which a retry cannot fix.
+        if isinstance(exception, requests.exceptions.ConnectionError):
+            return not isinstance(
+                exception, (requests.exceptions.Timeout, requests.exceptions.SSLError)
+            )
 
         return False
 
