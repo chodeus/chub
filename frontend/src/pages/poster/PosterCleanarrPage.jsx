@@ -313,7 +313,7 @@ const PosterCleanarrPage = () => {
                 onRun={runCleanup}
             />
 
-            {plexShown && <ScanWarnings warnings={scanWarnings} />}
+            <ScanWarnings warnings={plexShown ? scanWarnings : []} />
 
             {/* Scan empty / loading / loaded states */}
             {!hasScanned ? (

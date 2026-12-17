@@ -11,9 +11,18 @@ describe('ScanWarnings', () => {
         ['no list', undefined],
         ['an empty list', []],
     ])('shows nothing for %s', (_, warnings) => {
-        const { container } = render(<ScanWarnings warnings={warnings} />);
+        render(<ScanWarnings warnings={warnings} />);
 
-        expect(container).toBeEmptyDOMElement();
+        expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    });
+
+    it('announces lines that arrive after it is shown, in the region already there', () => {
+        const { rerender } = render(<ScanWarnings warnings={[]} />);
+        const region = screen.getByRole('status');
+        rerender(<ScanWarnings warnings={LINES} />);
+
+        expect(screen.getByRole('status')).toBe(region);
+        for (const line of LINES) expect(region).toContainElement(screen.getByText(line));
     });
 
     it('announces every line in one status box', () => {

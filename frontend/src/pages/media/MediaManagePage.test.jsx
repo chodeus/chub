@@ -270,8 +270,9 @@ describe('MediaManagePage Nestarr scan warnings', () => {
     it('announces the checks the last scan skipped', async () => {
         nestarr.getResults.mockResolvedValue({ data: { issues: [], warnings: [SKIPPED] } });
         render(<MediaManagePage />);
+        const regions = screen.getAllByRole('status');
 
         const line = await screen.findByText(SKIPPED);
-        expect(line.closest('[role="status"]')).not.toBeNull();
+        expect(regions).toContain(line.closest('[role="status"]'));
     });
 });
