@@ -1,50 +1,58 @@
 """A write that got a server error is never sent again; reads and rate-limited writes are."""
 
+import json
+
 import pytest
+import requests
 
 from backend.util import arr as arr_mod
-from backend.util.arr import ARRTemporaryError, BaseARRClient, RetryHandler
+from backend.util.arr import (
+    ARRConnectionError,
+    ARRTemporaryError,
+    BaseARRClient,
+    RetryHandler,
+)
+from tests.conftest import StubLogger
 
 
-class _Silent:
-    def _noop(self, *_a, **_k):
-        return None
-
-    debug = info = warning = error = exception = _noop
-
-
-class _Response:
-    def __init__(self, status, body=None):
-        self.status_code = status
-        self.headers = {}
-        self.text = ""
-        self._body = body
-
-    def raise_for_status(self):
-        return None
-
-    def json(self):
-        return self._body
+def _response(status, body):
+    """A real requests.Response: one with a 4xx/5xx status is falsy."""
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    return response
 
 
 class _Session:
+    """Answers each request with the next status; an exception in the list is raised."""
+
     def __init__(self, statuses):
         self.statuses = list(statuses)
         self.methods = []
+        self.timeout = 5
 
     def request(self, method, endpoint, **_kwargs):
         self.methods.append(method)
         status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
-        return _Response(status, {"id": 1})
+        if isinstance(status, Exception):
+            raise status
+        return _response(status, {"id": 1})
+
+    def get(self, endpoint, **kwargs):
+        return self.request("GET", endpoint, **kwargs)
 
 
 def _client(monkeypatch, statuses):
-    monkeypatch.setattr(arr_mod.time, "sleep", lambda _seconds: None)
+    sleeps = []
+    monkeypatch.setattr(arr_mod.time, "sleep", sleeps.append)
     client = BaseARRClient.__new__(BaseARRClient)
-    client.logger = _Silent()
+    client.logger = StubLogger()
     client.retry_handler = RetryHandler()
     client.session = _Session(statuses)
     client.timeout = 5
+    client.url = "http://arr.test"
+    client.api_version = "v3"
+    client.sleeps = sleeps
     return client
 
 
@@ -81,3 +89,66 @@ def test_retry_decisions_default_to_a_read():
     retry = RetryHandler().should_retry(0, ARRTemporaryError("Server error: 500"))
 
     assert retry is True
+
+
+def test_a_read_that_keeps_failing_stops_after_its_last_try(monkeypatch):
+    """Five tries and four waits: the last failure is reported, not retried."""
+    client = _client(monkeypatch, [503])
+
+    result = client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert result is None
+    assert client.session.methods == ["GET"] * 5
+    assert len(client.sleeps) == 4
+    assert len(client.logger.messages["warning"]) == 4
+    assert client.logger.messages["error"] == [
+        "GET request to http://arr.test/api/v3/series failed after 5 attempt(s) "
+        "(HTTP 503): ARRTemporaryError: Server error: 503. "
+        "Hint: Service Unavailable - Service may be down or overloaded"
+    ]
+
+
+def test_a_failed_write_is_one_error_naming_its_status(monkeypatch):
+    """The status the instance answered is named; payload and body go to DEBUG."""
+    client = _client(monkeypatch, [500])
+
+    client._request_with_retries(
+        "POST", "http://arr.test/api/v3/command", json={"name": "RefreshSeries"}
+    )
+
+    assert client.logger.messages["error"] == [
+        "POST request to http://arr.test/api/v3/command failed after 1 attempt(s) "
+        "(HTTP 500): ARRTemporaryError: Server error: 500. "
+        "Hint: Internal Server Error - Check service logs, may be temporary"
+    ]
+    assert client.logger.messages["debug"] == [
+        "Payload: {'name': 'RefreshSeries'}",
+        'Response: {"id": 1}',
+    ]
+
+
+def test_a_failure_with_no_answer_does_not_name_an_earlier_status(monkeypatch):
+    """A 503 then a refused connection: the error says no response came."""
+    refused = requests.ConnectionError("Connection refused")
+    client = _client(monkeypatch, [503, refused])
+
+    client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert client.session.methods == ["GET", "GET"]
+    assert client.logger.messages["error"] == [
+        "GET request to http://arr.test/api/v3/series failed after 2 attempt(s) "
+        "(no response): ConnectionError: Connection refused. "
+        "Hint: No HTTP response received. Check if the service is running and URL "
+        "is correct."
+    ]
+
+
+def test_a_status_check_that_keeps_failing_names_the_server_error(monkeypatch):
+    """The connect check stops after its last try with the error it got."""
+    client = _client(monkeypatch, [503])
+
+    with pytest.raises(ARRConnectionError, match="Server error: 503"):
+        client._get_system_status_with_retry()
+
+    assert client.session.methods == ["GET"] * 5
+    assert len(client.sleeps) == 4

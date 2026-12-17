@@ -157,7 +157,8 @@ class RetryHandler:
         self, attempt: int, exception: Exception, method: str = "GET"
     ) -> bool:
         """Determine if we should retry based on attempt count and exception type"""
-        if attempt >= self.config.max_attempts:
+        # attempt counts from 0: the last one has nothing left to retry
+        if attempt + 1 >= self.config.max_attempts:
             return False
 
         # A write that got a server error may already have been applied, so only a 429 retries it
@@ -854,6 +855,7 @@ class BaseARRClient:
         req_session = session or self.session
 
         for attempt in range(self.retry_handler.config.max_attempts):
+            response = None  # an earlier attempt's answer must not name this failure
             try:
                 response = req_session.request(
                     method,
@@ -912,12 +914,7 @@ class BaseARRClient:
             except Exception as e:
                 if not self.retry_handler.should_retry(attempt, e, method):
                     self._log_request_failure(
-                        method,
-                        endpoint,
-                        e,
-                        response if "response" in locals() else None,
-                        json,
-                        params,
+                        method, endpoint, e, attempt + 1, response, json, params
                     )
                     return None
 
@@ -940,44 +937,28 @@ class BaseARRClient:
         method: str,
         endpoint: str,
         exception: Exception,
+        attempts: int,
         response: Any = None,
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """Comprehensive logging for request failures"""
-        status_code = (
-            getattr(response, "status_code", "No response")
-            if response
-            else "No response"
-        )
-
+        """One ERROR line per failure (one notification each); the details go to DEBUG."""
+        # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
+        status = getattr(response, "status_code", None)
+        answer = f"HTTP {status}" if status is not None else "no response"
         self.logger.error(
-            f"{method} request failed after {self.retry_handler.config.max_attempts} attempts"
+            f"{method} request to {endpoint} failed after {attempts} attempt(s) "
+            f"({answer}): {type(exception).__name__}: {exception}. "
+            f"Hint: {self._get_error_hint(status)}"
         )
-        self.logger.error(f"Endpoint: {endpoint}")
-        self.logger.error(f"Status Code: {status_code}")
-        self.logger.error(f"Exception: {type(exception).__name__}: {exception}")
-
         if payload:
-            self.logger.error(f"Payload: {payload}")
+            self.logger.debug(f"Payload: {payload}")
         if params:
-            self.logger.error(f"Query Params: {params}")
-
-        if response and hasattr(response, "text"):
-            # Truncate very long responses
-            response_text = (
-                response.text[:1000] + "..."
-                if len(response.text) > 1000
-                else response.text
-            )
-            self.logger.error(f"Response: {response_text}")
-
-        # Provide helpful hints
-        hint = self._get_error_hint(
-            status_code if isinstance(status_code, int) else None
-        )
-        if hint:
-            self.logger.error(f"Hint: {hint}")
+            self.logger.debug(f"Query Params: {params}")
+        text = getattr(response, "text", None)
+        if text:
+            more = "..." if len(text) > 1000 else ""
+            self.logger.debug(f"Response: {text[:1000]}{more}")
 
     def _get_error_hint(self, status_code: Optional[int]) -> str:
         """Get helpful error hints based on status code"""
