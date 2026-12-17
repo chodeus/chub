@@ -8,7 +8,7 @@ fixes, duplicate detection, import/export, and ARR integration.
 
 import csv
 import io
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 from fastapi import APIRouter, Depends, Query, Request
@@ -1321,7 +1321,7 @@ def get_incomplete_metadata(
         )
 
 
-def _live_arr_ids_by_instance(config, logger) -> dict:
+def _live_arr_ids_by_instance(config, logger) -> Dict[str, Optional[Set[int]]]:
     """Live media ids per enabled *arr; None for one not reached or read."""
     from concurrent.futures import ThreadPoolExecutor
 
