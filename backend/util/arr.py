@@ -605,12 +605,7 @@ class BaseARRClient:
         return response["id"]
 
     def get_instance_name(self) -> Optional[str]:
-        """
-        Get instance name.
-
-        Returns:
-            Optional[str]: Instance name, or None when the status cannot be read.
-        """
+        """The instance's name, or None when its status cannot be read."""
         try:
             status = self._get_system_status_with_retry()
         except ARRConnectionError:
