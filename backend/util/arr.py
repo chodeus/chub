@@ -1012,7 +1012,7 @@ class BaseARRClient:
     def get_all_media(
         self, include_episode: bool = False
     ) -> Optional[List[Dict[str, Any]]]:
-        """Every item, normalized; None when the library could not be read."""
+        """Every item, normalized; None when a read failed (a refused one raises)."""
         items = self.get_media()
         if not isinstance(items, list):
             return None
@@ -1800,17 +1800,20 @@ class SonarrClient(BaseARRClient):
 
     def _fetch_episodes_by_series(
         self, series_ids: List[int], max_workers: int = ARR_READ_THREADS
-    ) -> Dict[int, Dict[int, List[Dict[str, Any]]]]:
+    ) -> Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]]:
         """Fetch all episodes for each series in parallel, grouped by season.
 
-        Returns {series_id: {season_number: [episode, ...]}}; a failed series maps to {}.
+        Returns {series_id: {season_number: [episode, ...]}}; None for a failed series.
         """
-        result: Dict[int, Dict[int, List[Dict[str, Any]]]] = {}
+        result: Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]] = {}
         for sid, data in self._fetch_per_series(
             "episode", series_ids, max_workers
         ).items():
+            if not isinstance(data, list):
+                result[sid] = None
+                continue
             by_season: Dict[int, List[Dict[str, Any]]] = {}
-            for ep in data or []:
+            for ep in data:
                 by_season.setdefault(ep.get("seasonNumber"), []).append(ep)
             result[sid] = by_season
         return result
@@ -1826,7 +1829,7 @@ class SonarrClient(BaseARRClient):
         items: List[Dict[str, Any]],
         tags: List[Dict[str, Any]],
         include_episode: bool,
-    ) -> List[Dict[str, Any]]:
+    ) -> Optional[List[Dict[str, Any]]]:
         # Only for Sonarr, we can optionally pull episode data for each season.
         # Prefetch every series' episodes in parallel (one call per series),
         # then back episode_lookup with the in-memory map so normalization
@@ -1836,6 +1839,8 @@ class SonarrClient(BaseARRClient):
             episode_map = self._fetch_episodes_by_series(
                 [s["id"] for s in items if s.get("id") is not None]
             )
+            if None in episode_map.values():
+                return None  # a series without its episodes would read as empty
 
             def episode_lookup(media_id, season_number, _map=episode_map):
                 return _map.get(media_id, {}).get(season_number, [])
@@ -2018,15 +2023,16 @@ class LidarrClient(BaseARRClient):
 
     def _fetch_albums_by_artist(
         self, artist_ids: List[int], max_workers: int = ARR_READ_THREADS
-    ) -> Dict[int, List[Dict[str, Any]]]:
+    ) -> Dict[int, Optional[List[Dict[str, Any]]]]:
         """Fetch all albums for each artist in parallel.
 
-        Returns {artist_id: [album, ...]}. One ``/album?artistId=X`` call per
-        artist (the same count as before) but run concurrently instead of
-        sequentially. Each thread uses its own ``requests.Session`` because
-        ``requests.Session`` is not safe to share across threads.
+        Returns {artist_id: [album, ...]}, None for a failed artist. One
+        ``/album?artistId=X`` call per artist (the same count as before) but run
+        concurrently instead of sequentially. Each thread uses its own
+        ``requests.Session`` because ``requests.Session`` is not safe to share
+        across threads.
         """
-        result: Dict[int, List[Dict[str, Any]]] = {}
+        result: Dict[int, Optional[List[Dict[str, Any]]]] = {}
         if not artist_ids:
             return result
 
@@ -2036,11 +2042,9 @@ class LidarrClient(BaseARRClient):
             data = self.make_get_request_threadsafe(
                 f"{self.api_base}/album?artistId={aid}"
             )
-            if data is None:
-                self.logger.warning(
-                    f"Failed to fetch albums for artist {aid} after retries"
-                )
-                return aid, []
+            if not isinstance(data, list):
+                self.logger.warning(f"Failed to fetch albums for artist {aid}")
+                return aid, None
             return aid, data
 
         workers = min(max_workers, len(artist_ids))
@@ -2053,7 +2057,7 @@ class LidarrClient(BaseARRClient):
                     result[aid] = albums
                 except Exception as e:
                     self.logger.warning(f"Failed to fetch albums for artist {aid}: {e}")
-                    result[aid] = []
+                    result[aid] = None
         return result
 
     def _normalize_all(
@@ -2061,8 +2065,8 @@ class LidarrClient(BaseARRClient):
         items: List[Dict[str, Any]],
         tags: List[Dict[str, Any]],
         include_episode: bool,
-    ) -> List[Dict[str, Any]]:
-        """Every artist, with its albums when ``include_episode``."""
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Every artist, with its albums when asked; None when one's albums failed."""
         # Prefetch every artist's albums in parallel (one call per artist),
         # then back album_lookup with the in-memory map so normalization makes
         # no further HTTP calls.
@@ -2071,6 +2075,8 @@ class LidarrClient(BaseARRClient):
             album_map = self._fetch_albums_by_artist(
                 [a["id"] for a in items if a.get("id") is not None]
             )
+            if None in album_map.values():
+                return None  # an artist without its albums would read as empty
 
             def album_lookup(artist_id, _season_number=None, _map=album_map):
                 return _map.get(artist_id, [])

@@ -1574,14 +1574,66 @@ class Upgradinatorr(ChubModule):
             self.logger.info(f"{line}.")
         return holds
 
+    def _wanted_series(
+        self, wanted_records: List[Dict[str, Any]], app: BaseARRClient
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Sonarr's wanted episodes grouped by series; None if one's episodes fail."""
+        series_map: Dict[int, Dict[str, Any]] = {}
+        for ep in wanted_records:
+            series_data = ep.get("series", {})
+            series_id = series_data.get("id")
+            if series_id is None:
+                continue
+            if series_id not in series_map:
+                series_map[series_id] = series_data
+                series_map[series_id]["_wanted_seasons"] = set()
+            season_num = ep.get("seasonNumber")
+            if season_num is not None:
+                series_map[series_id]["_wanted_seasons"].add(season_num)
+
+        # Normalize each unique series
+        tags = app.get_all_tags() or []
+        from backend.util.arr import normalize_arr_media
+
+        # Prefetch every series' episodes in parallel (one call per series)
+        # instead of one blocking call per season inside normalization.
+        episode_map: Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]] = {}
+        if hasattr(app, "_fetch_episodes_by_series"):
+            episode_map = app._fetch_episodes_by_series(list(series_map.keys()))
+        if None in episode_map.values():
+            return None
+
+        def _wanted_episode_lookup(sid, sn, _map=episode_map):
+            return _map.get(sid, {}).get(sn, [])
+
+        result = []
+        for series_data in series_map.values():
+            wanted_seasons = series_data.pop("_wanted_seasons", set())
+            normalized = normalize_arr_media(
+                series_data,
+                tags,
+                arr_type="sonarr",
+                include_episode=True,
+                episode_lookup=_wanted_episode_lookup,
+                logger=self.logger,
+            )
+            # Mark only the wanted seasons as monitored, rest as unmonitored
+            if normalized.get("seasons"):
+                for season in normalized["seasons"]:
+                    if season["season_number"] not in wanted_seasons:
+                        season["monitored"] = False
+            result.append(normalized)
+        return result
+
     def _convert_wanted_to_media_dict(
         self,
         wanted_records: List[Dict[str, Any]],
         instance_type: str,
         app: BaseARRClient,
-    ) -> List[Dict[str, Any]]:
+    ) -> Optional[List[Dict[str, Any]]]:
         """Convert wanted/missing or wanted/cutoff records into the same dict format
-        that filter_media() expects. For Sonarr, groups episodes by series.
+        that filter_media() expects; None when a series' episodes can't be read.
+        For Sonarr, groups episodes by series.
         For Radarr, records are already movie-level. For Lidarr, records are album-level
         and get grouped by artist."""
         if instance_type == "radarr":
@@ -1594,51 +1646,7 @@ class Upgradinatorr(ChubModule):
             ]
 
         elif instance_type == "sonarr":
-            # Sonarr wanted endpoints return episodes — group by series
-            series_map: Dict[int, Dict[str, Any]] = {}
-            for ep in wanted_records:
-                series_data = ep.get("series", {})
-                series_id = series_data.get("id")
-                if series_id is None:
-                    continue
-                if series_id not in series_map:
-                    series_map[series_id] = series_data
-                    series_map[series_id]["_wanted_seasons"] = set()
-                season_num = ep.get("seasonNumber")
-                if season_num is not None:
-                    series_map[series_id]["_wanted_seasons"].add(season_num)
-
-            # Normalize each unique series
-            tags = app.get_all_tags() or []
-            from backend.util.arr import normalize_arr_media
-
-            # Prefetch every series' episodes in parallel (one call per series)
-            # instead of one blocking call per season inside normalization.
-            episode_map: Dict[int, Dict[int, List[Dict[str, Any]]]] = {}
-            if hasattr(app, "_fetch_episodes_by_series"):
-                episode_map = app._fetch_episodes_by_series(list(series_map.keys()))
-
-            def _wanted_episode_lookup(sid, sn, _map=episode_map):
-                return _map.get(sid, {}).get(sn, [])
-
-            result = []
-            for series_data in series_map.values():
-                wanted_seasons = series_data.pop("_wanted_seasons", set())
-                normalized = normalize_arr_media(
-                    series_data,
-                    tags,
-                    arr_type="sonarr",
-                    include_episode=True,
-                    episode_lookup=_wanted_episode_lookup,
-                    logger=self.logger,
-                )
-                # Mark only the wanted seasons as monitored, rest as unmonitored
-                if normalized.get("seasons"):
-                    for season in normalized["seasons"]:
-                        if season["season_number"] not in wanted_seasons:
-                            season["monitored"] = False
-                result.append(normalized)
-            return result
+            return self._wanted_series(wanted_records, app)
 
         elif instance_type == "lidarr":
             # Lidarr wanted endpoints return albums — group by artist

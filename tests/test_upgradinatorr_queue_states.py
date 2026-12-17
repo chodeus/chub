@@ -547,3 +547,57 @@ def test_an_unread_library_is_not_a_finished_rotation():
         "Could not read sonarr_unread's library; aborting this Upgradinatorr profile."
         in module.logger.messages["warning"]
     )
+
+
+def test_a_wanted_series_whose_episodes_cannot_be_read_is_an_unread_library(
+    monkeypatch,
+):
+    """Without its episodes a wanted season read as fully monitored and was searched."""
+    from backend.util.arr import SonarrClient
+    from tests.test_arr_library_read import SERIES, library_client
+
+    wanted = {"records": [{"seasonNumber": 1, "series": dict(SERIES)}]}
+    app = library_client(
+        monkeypatch,
+        SonarrClient,
+        {"wanted/missing": (200, wanted), "tag": (200, []), "episode": (500, {})},
+    )
+    app.instance_name = "sonarr_main"
+    module = make_upgradinatorr(dry_run=False)
+    module.logger = StubLogger()
+
+    assert module._gather_media(app, "sonarr", "missing", 0) is None
+    assert (
+        "Could not read sonarr_main's library; aborting this Upgradinatorr profile."
+        in module.logger.messages["warning"]
+    )
+
+
+def test_wanted_episodes_become_their_series_with_only_wanted_seasons_monitored(
+    monkeypatch,
+):
+    from backend.util.arr import SonarrClient
+    from tests.test_arr_library_read import SERIES, library_client
+
+    seasons = [{"seasonNumber": n, "monitored": True} for n in (1, 2)]
+    series = dict(SERIES, seasons=seasons)
+    wanted = {
+        "records": [
+            {"seasonNumber": 1, "series": series},
+            {"seasonNumber": 1, "series": {"title": "No id"}},
+        ]
+    }
+    episodes = [{"id": 1, "seasonNumber": 1}, {"id": 2, "seasonNumber": 2}]
+    app = library_client(
+        monkeypatch,
+        SonarrClient,
+        {"wanted/missing": (200, wanted), "tag": (200, []), "episode": (200, episodes)},
+    )
+    module = make_upgradinatorr(dry_run=False)
+
+    [show] = module._gather_media(app, "sonarr", "missing", 0)[0]
+
+    assert [
+        (s["season_number"], s["monitored"], len(s["episode_data"]))
+        for s in show["seasons"]
+    ] == [(1, True, 1), (2, False, 1)]
