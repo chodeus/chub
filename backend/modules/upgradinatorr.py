@@ -1524,7 +1524,7 @@ class Upgradinatorr(ChubModule):
     def _gather_media(
         self, app: BaseARRClient, instance_type: str, search_mode: str, min_age_days: int
     ) -> Optional[Tuple[List[Dict[str, Any]], Optional[int], Dict[str, int]]]:
-        """(media, wanted count, release-hold counts); None when the wanted list is unreadable."""
+        """(media, wanted count, release-hold counts); None when media is unreadable."""
         wanted_count: Optional[int] = None
         if search_mode in ("missing", "cutoff"):
             wanted_records = self._get_all_wanted(app, search_mode)
@@ -1536,7 +1536,14 @@ class Upgradinatorr(ChubModule):
             media = app.get_all_media(include_episode=True)
         else:
             media = app.get_all_media()
-        holds = self._hold_new_releases(media or [], instance_type, min_age_days)
+        if media is None:
+            # Read as empty it looks fully tagged: an unattended run resets the rotation
+            self.logger.warning(
+                f"Could not read {app.instance_name}'s library; "
+                "aborting this Upgradinatorr profile."
+            )
+            return None
+        holds = self._hold_new_releases(media, instance_type, min_age_days)
         return media, wanted_count, holds
 
     def _hold_new_releases(

@@ -42,6 +42,47 @@ class HealthCheckarr(ChubModule):
 
         return ids
 
+    def _flagged_items(
+        self,
+        app: Any,
+        media_dict: List[Dict[str, Any]],
+        removed_ids: Set[int],
+        instance_type: str,
+        instance_name: str,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Items whose TMDB/TVDB id the *arr reports removed; None when cancelled."""
+        output: List[Dict[str, Any]] = []
+        with progress(
+            media_dict,
+            desc=f"Processing {instance_type}",
+            unit="items",
+            logger=self.logger,
+            leave=True,
+        ) as pbar:
+            for item in pbar:
+                if self.is_cancelled():
+                    return None
+
+                db_id = item.get("tmdb_id" if instance_type == "radarr" else "tvdb_id")
+                if db_id not in removed_ids:
+                    continue
+
+                self.logger.debug(
+                    f"Found {item.get('title', 'Untitled')} with: {db_id}"
+                )
+                enriched_item = dict(item)
+                enriched_item.update(
+                    {
+                        "config_instance_name": instance_name,
+                        "instance_name": app.instance_name or instance_name,
+                        "instance_type": instance_type,
+                        "db_id": db_id,
+                        "dry_run": bool(self.config.dry_run),
+                    }
+                )
+                output.append(enriched_item)
+        return output
+
     def run(self) -> None:
         """
         Process Radarr and Sonarr instances to identify and delete media items flagged by health checks
@@ -103,44 +144,18 @@ class HealthCheckarr(ChubModule):
                             )
                             continue
 
-                        media_dict = app.get_all_media()  # List of dicts
-                        output: List[Dict[str, Any]] = []
-
-                        # Match health-check IDs with media library entries
-                        with progress(
-                            media_dict,
-                            desc=f"Processing {instance_type}",
-                            unit="items",
-                            logger=self.logger,
-                            leave=True,
-                        ) as pbar:
-                            for item in pbar:
-                                if self.is_cancelled():
-                                    return
-
-                                db_id = item.get(
-                                    "tmdb_id"
-                                    if instance_type == "radarr"
-                                    else "tvdb_id"
-                                )
-                                if db_id not in removed_ids:
-                                    continue
-
-                                self.logger.debug(
-                                    f"Found {item.get('title', 'Untitled')} with: {db_id}"
-                                )
-                                enriched_item = dict(item)
-                                enriched_item.update(
-                                    {
-                                        "config_instance_name": instance_name,
-                                        "instance_name": app.instance_name
-                                        or instance_name,
-                                        "instance_type": instance_type,
-                                        "db_id": db_id,
-                                        "dry_run": bool(self.config.dry_run),
-                                    }
-                                )
-                                output.append(enriched_item)
+                        media_dict = app.get_all_media()
+                        if media_dict is None:
+                            self.logger.warning(
+                                f"[{instance_type}] '{instance_name}': its library "
+                                "couldn't be read; skipping."
+                            )
+                            continue
+                        output = self._flagged_items(
+                            app, media_dict, removed_ids, instance_type, instance_name
+                        )
+                        if output is None:
+                            return
 
                         if not output:
                             self.logger.info(

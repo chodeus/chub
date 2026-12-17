@@ -339,6 +339,39 @@ def test_a_dry_run_does_not_create_a_missing_cycle_tag():
     assert app.fetched_rename_ids == [1]
 
 
+class UnreadFakeApp(ResetFakeApp):
+    """Reads its library ``good_reads`` times, then cannot (None)."""
+
+    def __init__(self, media, tags, good_reads):
+        super().__init__(media, tags)
+        self.good_reads = good_reads
+
+    def get_all_media(self):
+        if not self.good_reads:
+            return None
+        self.good_reads -= 1
+        return super().get_all_media()
+
+
+@pytest.mark.parametrize(
+    "good_reads, cleared",
+    [(0, []), (1, [1])],
+    ids=["first-read", "re-read-after-the-cycle-reset"],
+)
+def test_a_library_that_cannot_be_read_stops_the_instance_and_says_why(
+    good_reads, cleared
+):
+    tags = [{"id": 50, "label": "renamed"}]
+    app = UnreadFakeApp([_item(1, ["renamed"])], tags, good_reads)
+    m = object.__new__(Renameinatorr)
+    m._cancel_event = None
+
+    result = m.process_instance(app, "radarr", _reset_cfg(), StubLogger())
+
+    assert result == ([], "its library couldn't be read")
+    assert (app.removed_ids, app.fetched_rename_ids) == (cleared, [])
+
+
 def test_a_tag_with_id_zero_still_cycles():
     tags = [{"id": 0, "label": "renamed"}]
     app = ResetFakeApp([_item(1, ["renamed"]), _item(2, [])], tags)

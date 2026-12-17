@@ -116,6 +116,11 @@ const OrphanedCacheCard = () => {
                             {items.length} orphaned · instances checked:{' '}
                             {(data.instances_checked || []).join(', ') || 'none'}
                         </span>
+                        {data.instances_unread?.length > 0 && (
+                            <span className="text-sm text-warning">
+                                Could not check: {data.instances_unread.join(', ')} (see the log)
+                            </span>
+                        )}
                         {selected.size > 0 && (
                             <LoadingButton
                                 loading={isPurging}

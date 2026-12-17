@@ -288,6 +288,22 @@ class Nohl(ChubModule):
         return nohl_data
 
     @staticmethod
+    def _library(
+        app: Any, instance_type: str, server_name: str, logger: Any
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Its media (Sonarr's with episodes); None, logged, when there is none."""
+        media = (
+            app.get_all_media(include_episode=True)
+            if instance_type == "sonarr"
+            else app.get_all_media()
+        )
+        if media is None:
+            logger.warning(f"Skipped {server_name}: its library couldn't be read")
+        elif not media:
+            logger.info(f"No media found for server: {server_name}")
+        return media or None
+
+    @staticmethod
     def build_instance_index(instances, instances_config):
         index = {}
         # Iterate over known ARR instance types from the InstancesConfig model
@@ -1050,13 +1066,8 @@ class Nohl(ChubModule):
                         f"No non-hardlinked files found for server: {server_name}"
                     )
                     continue
-                media_dict = (
-                    app.get_all_media(include_episode=True)
-                    if instance_type == "sonarr"
-                    else app.get_all_media()
-                )
+                media_dict = cls._library(app, instance_type, server_name, logger)
                 if not media_dict:
-                    logger.info(f"No media found for server: {server_name}")
                     continue
                 data_list = cls.filter_media(
                     app, media_dict, nohl_data, instance_type, config, logger

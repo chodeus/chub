@@ -325,3 +325,33 @@ def test_a_movie_is_refreshed_then_searched_even_when_the_refresh_fails(status, 
     assert app.calls == [("delete", [3]), ("RefreshMovie", [7]), ("search", 7)]
     assert searched == [item]
     assert any("not confirmed" in m for m in warnings) is warned
+
+
+def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch):
+    from tests.test_arr_library_read import library_client
+
+    client = library_client(
+        monkeypatch,
+        RadarrClient,
+        {
+            "system/status": (200, {"instanceName": "Radarr 4K"}),
+            "movie": (500, {"message": "database is locked"}),
+        },
+    )
+    client.connect_status = True
+    monkeypatch.setattr("backend.modules.nohl.create_arr_client", lambda *_a: client)
+    logger = CapturingLogger()
+    radarr = {"radarr_4k": SimpleNamespace(url="http://radarr-4k", api="k")}
+
+    out = Nohl.process_arr_instances(
+        SimpleNamespace(instances=["radarr_4k"]),
+        {"movies": [{"title": "Arrival"}], "series": []},
+        logger,
+        SimpleNamespace(radarr=radarr, sonarr={}),
+    )
+
+    assert out == {}
+    assert ("warning", "Skipped Radarr 4K: its library couldn't be read") in (
+        logger.records
+    )
+    assert not [m for _, m in logger.records if m.startswith("No media found")]

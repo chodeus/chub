@@ -16,6 +16,7 @@ from backend.modules.upgradinatorr import QUEUE_MAX_PAGES, Upgradinatorr
 from backend.util.arr import classify_queue_row
 from backend.util.notification_formatting import format_for_discord
 
+from tests.conftest import StubLogger
 from tests.test_config import FakeARR, make_upgradinatorr, upgradinatorr_media_item
 
 NOW = datetime(2026, 8, 28, 15, 0, tzinfo=timezone.utc)
@@ -518,3 +519,31 @@ def test_page_cap_discards_the_partial_queue_read():
     app = _EndlessQueueARR()
     assert module._fetch_queue_records(app) is None
     assert app.pages == QUEUE_MAX_PAGES
+
+
+class _UnreadSonarr(FakeARR):
+    """A Sonarr that connects but cannot read its library (None)."""
+
+    instance_name = "sonarr_unread"
+    instance_type = "Sonarr"
+
+
+def test_an_unread_library_is_not_a_finished_rotation():
+    """Read as empty it looked fully tagged, so the reset wiped the season progress."""
+    from backend.util.database import ChubDB
+
+    with ChubDB(logger=StubLogger()) as db:
+        db.upgradinatorr_progress.record_processed_child("sonarr_unread", 11, "1")
+    module = make_upgradinatorr(dry_run=False)
+    module.logger = StubLogger()
+    app = _UnreadSonarr([None])
+
+    module.process_instance("sonarr", _settings(unattended=True), app)
+
+    with ChubDB(logger=StubLogger()) as db:
+        kept = db.upgradinatorr_progress.get_processed_children("sonarr_unread", 11)
+    assert (app.remove_calls, app.search_calls, kept) == ([], [], {"1"})
+    assert (
+        "Could not read sonarr_unread's library; aborting this Upgradinatorr profile."
+        in module.logger.messages["warning"]
+    )

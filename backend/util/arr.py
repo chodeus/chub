@@ -1009,6 +1009,15 @@ class BaseARRClient:
         """The tag list, read only after ``read`` succeeded: one outage, one ERROR."""
         return (self.get_all_tags() or []) if read else []
 
+    def get_all_media(
+        self, include_episode: bool = False
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Every item, normalized; None when the library could not be read."""
+        items = self.get_media()
+        if not isinstance(items, list):
+            return None
+        return self._normalize_all(items, self._tags_for(items), include_episode)
+
     def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
         """One item, normalized with the tag list; None when its read fails."""
         result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
@@ -1372,12 +1381,12 @@ class RadarrClient(BaseARRClient):
         }
         return self._requester(threadsafe)(endpoint, params=params)
 
-    def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
-        items = self.get_media()
-        tags = self._tags_for(items)
+    def _normalize_all(
+        self, items: List[Dict[str, Any]], tags: List[Dict[str, Any]], _episodes: bool
+    ) -> List[Dict[str, Any]]:
         return [
             normalize_arr_media(item, tags, arr_type="radarr", logger=self.logger)
-            for item in items or []
+            for item in items
         ]
 
 
@@ -1812,9 +1821,12 @@ class SonarrClient(BaseARRClient):
         """Episode-file records per series, fetched in parallel; None marks a failed fetch."""
         return self._fetch_per_series("episodefile", series_ids)
 
-    def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
-        items = self.get_media()
-        tags = self._tags_for(items)
+    def _normalize_all(
+        self,
+        items: List[Dict[str, Any]],
+        tags: List[Dict[str, Any]],
+        include_episode: bool,
+    ) -> List[Dict[str, Any]]:
         # Only for Sonarr, we can optionally pull episode data for each season.
         # Prefetch every series' episodes in parallel (one call per series),
         # then back episode_lookup with the in-memory map so normalization
@@ -1837,7 +1849,7 @@ class SonarrClient(BaseARRClient):
                 episode_lookup=episode_lookup,
                 logger=self.logger,
             )
-            for item in items or []
+            for item in items
         ]
 
     def refresh_queue(self) -> Any:
@@ -2044,11 +2056,13 @@ class LidarrClient(BaseARRClient):
                     result[aid] = []
         return result
 
-    def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
-        """Get all artists, optionally with album data."""
-        items = self.get_media()
-        tags = self._tags_for(items)
-
+    def _normalize_all(
+        self,
+        items: List[Dict[str, Any]],
+        tags: List[Dict[str, Any]],
+        include_episode: bool,
+    ) -> List[Dict[str, Any]]:
+        """Every artist, with its albums when ``include_episode``."""
         # Prefetch every artist's albums in parallel (one call per artist),
         # then back album_lookup with the in-memory map so normalization makes
         # no further HTTP calls.
@@ -2070,7 +2084,7 @@ class LidarrClient(BaseARRClient):
                 episode_lookup=album_lookup,
                 logger=self.logger,
             )
-            for item in items or []
+            for item in items
         ]
 
     def get_wanted_missing(
