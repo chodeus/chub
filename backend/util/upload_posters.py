@@ -1393,6 +1393,8 @@ class PosterUploader:
         sites stay unchanged; each key maps to a *list* of entries (the same
         title can live in more than one enabled library on a server, e.g. a
         "Movies" and a "Movies 4K" library — every copy must get the poster).
+        The collections dict is one such index per library kind: pick one with
+        collections_of_kind before matching.
         """
         idx = PlexMediaIndex(media_cache)
         return (

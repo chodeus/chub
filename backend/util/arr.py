@@ -953,9 +953,9 @@ class BaseARRClient:
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """An ERROR per failure, so one notification; a 404 and details at DEBUG."""
-        # A 404 can mean "not there", so the caller judges it
-        quiet = isinstance(exception, ARRPermanentError)
+        """An ERROR per failure, so one notification; details at DEBUG."""
+        # A GET/DELETE 404 means "not there", left to the caller; a write's is a failure
+        quiet = isinstance(exception, ARRPermanentError) and method in ("GET", "DELETE")
         log = self.logger.debug if quiet else self.logger.error
         # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
         status = getattr(response, "status_code", None)
@@ -1012,10 +1012,11 @@ class BaseARRClient:
     def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
         """One item, normalized with the tag list; None when its read fails."""
         result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
-        if result:
-            return normalize_arr_media(
-                result, self._tags_for(result), arr_type=arr_type, logger=self.logger
-            )
+        if not result:
+            return None
+        return normalize_arr_media(
+            result, self._tags_for(result), arr_type=arr_type, logger=self.logger
+        )
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """

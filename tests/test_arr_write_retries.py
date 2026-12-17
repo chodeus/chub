@@ -365,6 +365,22 @@ def test_a_404_is_left_to_the_caller_and_logged_at_debug(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "method, errors",
+    [("DELETE", 0), ("POST", 1), ("PUT", 1)],
+    ids=["delete", "post", "put"],
+)
+def test_a_write_that_404s_is_a_failure_but_a_delete_is_already_done(
+    monkeypatch, method, errors
+):
+    client = _client(monkeypatch, [404])
+
+    with pytest.raises(ARRPermanentError):
+        client._request_with_retries(method, "http://arr.test/api/v3/movie/7")
+
+    assert len(client.logger.messages["error"]) == errors
+
+
+@pytest.mark.parametrize(
     "client_type, one",
     [
         (arr_mod.RadarrClient, "get_movie"),
