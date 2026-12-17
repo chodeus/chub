@@ -926,25 +926,26 @@ def test_a_module_run_job_keeps_the_counts_run_returns(
 
 
 @pytest.mark.parametrize(
-    "status, code, message, errors",
+    "status, attempts, error, errors",
     [
-        (404, "MEDIA_NOT_FOUND", "Media item 7 not found in Radarr", 0),
-        (503, "CONNECTION_FAILED", "Could not read media item 7 from Radarr", 1),
+        (404, 1, "Job failed: Media item 7 not found in Radarr", 0),
+        (503, 3, "Job failed: Could not read media item 7 from Radarr", 3),
     ],
     ids=["gone", "unreadable"],
 )
 def test_a_webhook_for_a_movie_the_arr_cannot_give_says_why(
-    monkeypatch, status, code, message, errors
+    monkeypatch, tmp_path, status, attempts, error, errors
 ):
-    """Gone (404) is no failure to notify; an unreadable movie is, and says so."""
-    from types import SimpleNamespace as NS
-
+    """Gone (404): one try, no notification. Unreadable: retried, one ERROR a try."""
     from backend.util.arr import RadarrClient
+    from backend.util.database import ChubDB
+    from tests.conftest import StubLogger
     from tests.test_arr_write_retries import _client
 
+    log = StubLogger()
     arr = RadarrClient.__new__(RadarrClient)
     arr.__dict__.update(_client(monkeypatch, [status]).__dict__, connect_status=True)
-    arr.session.close = lambda: None
+    arr.logger, arr.session.close = log, lambda: None
 
     class _Processor:
         def __init__(self, logger):
@@ -956,13 +957,25 @@ def test_a_webhook_for_a_movie_the_arr_cannot_give_says_why(
 
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", _Processor)
     monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *a: arr)
-    webhook = {"webhook_data": {"eventType": "Download"}}
+    monkeypatch.setattr("backend.util.config.module_is_disabled", lambda name: False)
 
-    result = jp._process_webhook_job(webhook, _logger(), 1, NS())
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        worker = db.worker
+        worker.logger, worker.job_type_filter = log, "webhook"
+        payload = {"webhook_data": {"eventType": "Download"}}
+        jid = worker.enqueue_job("jobs", payload, job_type="webhook")["data"]["job_id"]
 
-    assert (result["success"], result["error_code"], result["message"]) == (
-        False,
-        code,
-        message,
-    )
-    assert len(arr.logger.messages["error"]) == errors
+        def run(job, _log):
+            worker.running = False  # one job a pass: an empty queue polls forever
+            return jp.process_job(job, log, db)
+
+        for _ in range(5):
+            if worker.get_job_by_id("jobs", jid)["status"] != "pending":
+                break
+            worker.execute_query("UPDATE jobs SET scheduled_at=NULL WHERE id=?", (jid,))
+            worker.running = True
+            worker.process_pending_jobs("jobs", run)
+        row = worker.get_job_by_id("jobs", jid)
+
+    assert (row["status"], row["attempts"], row["error"]) == ("error", attempts, error)
+    assert len(log.messages["error"]) == errors

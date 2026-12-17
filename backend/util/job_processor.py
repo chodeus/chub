@@ -171,7 +171,7 @@ def _arr_media(
     fetch = client.get_movie if asset_type == "movie" else client.get_show
     try:
         media = fetch(media_id)
-    except ARRPermanentError:  # a 404: the item left the *arr
+    except ARRPermanentError:  # a 404: gone for good, and no failure to notify
         return (
             None,
             asset_type,
@@ -179,6 +179,8 @@ def _arr_media(
                 "success": False,
                 "message": f"Media item {media_id} not found in {name}",
                 "error_code": "MEDIA_NOT_FOUND",
+                "retryable": False,
+                "already_logged": True,
             },
         )
     if not media:  # the read failed; its ERROR line names why
@@ -189,6 +191,7 @@ def _arr_media(
                 "success": False,
                 "message": f"Could not read media item {media_id} from {name}",
                 "error_code": "CONNECTION_FAILED",
+                "already_logged": True,
             },
         )
     return media, asset_type, None

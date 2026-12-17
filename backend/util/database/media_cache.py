@@ -44,7 +44,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
     def media_identity(cls, row: dict) -> str:
         """A row's identity across instances: by the *arr's own id when it has one."""
         own = _ARR_OWN_ID.get(row.get("asset_type"))
-        keyed = own and str(row.get(own) or "").strip().isdigit()
+        keyed = own and row.get(own)
         # IMDb first would split an item between instances that differ on IMDb
         row = {**row, "imdb_id": None} if keyed else row
         return cls._identity_key(row, row.get("asset_type"), "")

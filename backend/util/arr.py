@@ -304,7 +304,7 @@ class BaseARRClient:
 
     def get_command_state(self, command_id: int) -> Optional[Dict[str, Any]]:
         """The command's resource, or None when it is gone or unreadable."""
-        # Not make_get_request: its 404 ERROR log fires a failure notification.
+        # Not make_get_request: a poll's failed read is a WARNING, not a notification.
         endpoint = f"{self.api_base}/command/{command_id}"
         try:
             response = self.session.get(
