@@ -501,6 +501,21 @@ class WebhookProcessor:
                     return True
         return False
 
+    @staticmethod
+    def _missed_message(label, waited, checked, failures) -> str:
+        """Why the webhook wait missed the item: a slow scan, or no Plex answered."""
+        if checked:
+            return (
+                f"{label} not found in Plex after the {waited}s webhook wait. "
+                "If Plex scans take longer, raise 'Webhook max retries' or "
+                "'Webhook retry delay' in Settings → General."
+            )
+        errors = "; ".join(f"{name}: {e}" for name, e in failures.items())
+        return (
+            f"Could not check Plex for {label} during the {waited}s webhook wait "
+            f"({errors}). Check the Plex URL and token in Settings → Instances."
+        )
+
     @classmethod
     def _found(cls, plex, lookups, season_number) -> bool:
         """True when any (title, year) lookup finds the item, or its season, in this Plex."""
@@ -576,6 +591,8 @@ class WebhookProcessor:
             # Plex's own (title, year) for the items the snapshot matched by guid.
             lookups = list(dict.fromkeys([(media_title, year), *plex_matches]))
 
+            checked, failures = set(), {}
+
             def _present() -> bool:
                 # One pass across every instance; True on the first hit. Sharing a
                 # single budget (vs a retry loop nested per instance) keeps M
@@ -585,8 +602,10 @@ class WebhookProcessor:
                         plex = PlexServer(url, token, timeout=10)
                         if self._found(plex, lookups, season_number):
                             return True
+                        checked.add(name)
                     except Exception as e:
                         log.debug(f"Plex check failed for {name}: {e}")
+                        failures[name] = e
                 return False
 
             label = (
@@ -622,11 +641,7 @@ class WebhookProcessor:
                     time.sleep(self.retry_delay)
 
             waited = self.initial_delay + self.max_retries * self.retry_delay
-            log.warning(
-                f"{label} not found in Plex after the {waited}s webhook wait. "
-                "If Plex scans take longer, raise 'Webhook max retries' or "
-                "'Webhook retry delay' in Settings → General."
-            )
+            log.warning(self._missed_message(label, waited, checked, failures))
             return False
 
         except ImportError:

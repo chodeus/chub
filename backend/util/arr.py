@@ -609,9 +609,12 @@ class BaseARRClient:
         Get instance name.
 
         Returns:
-            Optional[str]: Instance name.
+            Optional[str]: Instance name, or None when the status cannot be read.
         """
-        status = self._get_system_status_with_retry()
+        try:
+            status = self._get_system_status_with_retry()
+        except ARRConnectionError:
+            return None
         return status.get("instanceName") if status else None
 
     def get_system_status(self) -> Optional[Dict[str, Any]]:
@@ -825,7 +828,8 @@ class BaseARRClient:
                 raise
             except Exception as e:
                 if not self.retry_handler.should_retry(attempt, e):
-                    self.logger.error(
+                    # Not ERROR: a failed connect's own ERROR line carries this cause.
+                    self.logger.warning(
                         f"Failed to get system status after {attempt + 1} attempts: {e}"
                     )
                     raise ARRConnectionError(f"System status check failed: {e}")

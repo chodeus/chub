@@ -28,7 +28,7 @@ class _Resp:
 
 @pytest.fixture
 def http(monkeypatch):
-    """TMDB as tables of search query and collection id -> response; logs each ask."""
+    """TMDB as tables of search query and collection id -> answer; logs each ask."""
     table = {}
     parts = {}
     queries = []
@@ -42,7 +42,10 @@ def http(monkeypatch):
             assert base.endswith("/collection"), url
             queries.append(int(collection_id))
             answer = parts[int(collection_id)]
-        return answer.pop(0) if isinstance(answer, list) else answer
+        answer = answer.pop(0) if isinstance(answer, list) else answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     monkeypatch.setattr(tmdb.requests.Session, "get", get)
     monkeypatch.setattr(tmdb.TMDBClient, "BACKOFF_SECONDS", (0, 0))
@@ -384,16 +387,27 @@ def test_same_named_collections_with_no_clear_owner_stay_unlinked(
     http.parts[80] = _holding(*second)
 
     assert _client(db).find_collection_id("Night Watch") is None
-    assert _cached(db) == {"night watch": None}
+    assert _cached(db) == {}  # a movie added later may settle it
+    assert _client(db).find_collection_id("Night Watch") is None
+    assert http.queries == ["Night Watch", 70, 80] * 2
 
 
-def test_a_failed_collection_read_is_asked_again_next_run(db, http):
+@pytest.mark.parametrize(
+    "failure",
+    [
+        [_Resp(503)] * 3,
+        [tmdb.requests.ConnectionError("down")] * 3,
+        [_Resp(200, {"id": 70})],
+    ],
+    ids=["server-error", "unreachable", "no-parts-list"],
+)
+def test_a_failed_collection_read_is_asked_again_next_run(db, http, failure):
     films = _sync(db, "Films", "movie", "Night Watch")
     _movies(db, "radarr", 501)
     http.table["Night Watch"] = _found(
         ("Night Watch Collection", 70), ("Night Watch Collection", 80)
     )
-    http.parts[70] = [_Resp(503)] * 3 + [_holding(900)]
+    http.parts[70] = failure + [_holding(900)]
     http.parts[80] = _holding(501)
 
     tmdb.link_unmatched_collections(db, KEY, StubLogger())

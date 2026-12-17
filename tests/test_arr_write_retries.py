@@ -152,3 +152,26 @@ def test_a_status_check_that_keeps_failing_names_the_server_error(monkeypatch):
 
     assert client.session.methods == ["GET"] * 5
     assert len(client.sleeps) == 4
+
+
+def test_a_connect_that_keeps_failing_is_one_error_line(monkeypatch):
+    """The connect failure is the one ERROR (one notification); the check warns."""
+    monkeypatch.setattr(arr_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda self, url, **kw: _response(503, {})
+    )
+    logger = StubLogger()
+
+    with pytest.raises(ARRConnectionError):
+        BaseARRClient("http://arr.test", "key", logger)
+
+    assert logger.messages["error"] == [
+        "Connection failed for http://arr.test: Connection verification failed: "
+        "System status check failed: Server error: 503"
+    ]
+
+
+def test_an_instance_name_that_cannot_be_read_is_none(monkeypatch):
+    client = _client(monkeypatch, [503])
+
+    assert client.get_instance_name() is None

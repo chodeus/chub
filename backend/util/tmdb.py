@@ -307,7 +307,7 @@ class TMDBClient:
         """GET /3/search/collection, first page, for title or "<title> Collection".
 
         Returns:
-            The fitting id (of several, _pick_by_movies's), _TMDB_NOT_FOUND, or None.
+            The fitting id (_pick_by_movies's of several), _TMDB_NOT_FOUND, or None.
         """
         resp = self._request_with_retry(
             f"{self.BASE}/search/collection",
@@ -336,11 +336,11 @@ class TMDBClient:
             return self._pick_by_movies(ids)
         return ids.pop() if ids else _TMDB_NOT_FOUND
 
-    def _pick_by_movies(self, ids: Set[int]) -> Any:
+    def _pick_by_movies(self, ids: Set[int]) -> Optional[int]:
         """Of same-named collections, the one holding the most cached movies.
 
         Returns:
-            Its id, _TMDB_NOT_FOUND (a tie, all-zero included), or None (a read failed).
+            Its id, or None (not cached): a read failed, or a tie movies may settle.
         """
         owned = self._library_movies()
         held = {}
@@ -351,7 +351,7 @@ class TMDBClient:
             held[collection_id] = len(parts & owned)
         most = max(held.values())
         best = [collection_id for collection_id, n in held.items() if n == most]
-        return best[0] if len(best) == 1 else _TMDB_NOT_FOUND
+        return best[0] if len(best) == 1 else None
 
     def _library_movies(self) -> Set[int]:
         """TMDB ids of the cached movies, read once per client."""

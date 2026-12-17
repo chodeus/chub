@@ -661,6 +661,30 @@ def test_a_scan_that_outlasts_the_wait_is_a_warning_naming_the_settings(monkeypa
     ]
 
 
+def test_a_plex_that_never_answers_is_a_warning_naming_the_error(monkeypatch):
+    from tests.conftest import StubLogger as RecordingLogger
+
+    wp = _wp_with_plex(monkeypatch)
+    wp.logger = RecordingLogger()
+    wp.initial_delay, wp.retry_delay, wp.max_retries = 30, 20, 2
+    slept = []
+    _patch_plex(monkeypatch, [], slept)
+
+    def refused(url, token, timeout=10):
+        raise ConnectionError("Connection refused")
+
+    monkeypatch.setattr("plexapi.server.PlexServer", refused)
+
+    assert wp.wait_for_plex_availability("Imported Movie", year=2021) is False
+
+    assert slept == [30, 20, 20]
+    assert wp.logger.messages["warning"] == [
+        "Could not check Plex for 'Imported Movie' during the 70s webhook wait "
+        "(main: Connection refused). Check the Plex URL and token in "
+        "Settings → Instances."
+    ]
+
+
 def test_item_present_direct_match():
     plex = _fake_plex_with_items([("The Movie", 2020)])
     assert WebhookProcessor._item_present(plex, "The Movie", 2020) is True
