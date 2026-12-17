@@ -66,7 +66,9 @@ def library_client(monkeypatch, cls, answers):
 def test_a_library_that_could_not_be_read_is_none(monkeypatch, cls, resource, answer):
     client = library_client(monkeypatch, cls, {resource: answer})
 
-    assert client.get_all_media() is None
+    media = client.get_all_media()
+
+    assert media is None
     assert "tag" not in client.session.paths
 
 
@@ -74,7 +76,9 @@ def test_a_library_that_could_not_be_read_is_none(monkeypatch, cls, resource, an
 def test_an_empty_library_is_an_empty_list(monkeypatch, cls, resource):
     client = library_client(monkeypatch, cls, {resource: (200, [])})
 
-    assert client.get_all_media() == []
+    media = client.get_all_media()
+
+    assert media == []
     assert client.logger.messages["error"] == []
 
 
@@ -175,4 +179,6 @@ def test_an_item_whose_children_could_not_be_read_fails_the_library_read(
     """A series without its episodes, or an artist without its albums, is no library."""
     client = library_client(monkeypatch, cls, answers)
 
-    assert client.get_all_media(include_episode=True) is None
+    media = client.get_all_media(include_episode=True)
+
+    assert media is None

@@ -566,7 +566,9 @@ def test_a_wanted_series_whose_episodes_cannot_be_read_is_an_unread_library(
     module = make_upgradinatorr(dry_run=False)
     module.logger = StubLogger()
 
-    assert module._gather_media(app, "sonarr", "missing", 0) is None
+    gathered = module._gather_media(app, "sonarr", "missing", 0)
+
+    assert gathered is None
     assert (
         "Could not read sonarr_main's library; aborting this Upgradinatorr profile."
         in module.logger.messages["warning"]

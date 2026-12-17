@@ -1801,10 +1801,7 @@ class SonarrClient(BaseARRClient):
     def _fetch_episodes_by_series(
         self, series_ids: List[int], max_workers: int = ARR_READ_THREADS
     ) -> Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]]:
-        """Fetch all episodes for each series in parallel, grouped by season.
-
-        Returns {series_id: {season_number: [episode, ...]}}; None for a failed series.
-        """
+        """Each series' episodes by season, in parallel; None for a failed series."""
         result: Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]] = {}
         for sid, data in self._fetch_per_series(
             "episode", series_ids, max_workers
