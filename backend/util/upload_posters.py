@@ -1385,17 +1385,9 @@ class PosterUploader:
     def _build_indexes(
         media_cache: List[Dict],
     ) -> Tuple[Dict, Dict, Dict, Dict, Dict, Dict]:
-        """Build the type-separated lookup indexes for fast asset matching.
-
-        Thin wrapper over the shared :class:`PlexMediaIndex` (single source of
-        truth for the guid-first keying, shared with asset_renamerr's plex
-        apply path). Returns the six raw dicts so the existing _sync_* call
-        sites stay unchanged; each key maps to a *list* of entries (the same
-        title can live in more than one enabled library on a server, e.g. a
-        "Movies" and a "Movies 4K" library — every copy must get the poster).
-        The collections dict is one such index per library kind: pick one with
-        collections_of_kind before matching.
-        """
+        """PlexMediaIndex's six dicts; each key maps to a list (one per library)."""
+        # collections is one such index per library kind: pick one with
+        # collections_of_kind before matching
         idx = PlexMediaIndex(media_cache)
         return (
             idx.movies,
