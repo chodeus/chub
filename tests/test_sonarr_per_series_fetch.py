@@ -21,7 +21,7 @@ def test_episode_files_mark_a_failed_series_none(stub_logger):
     assert any("/episodefile for series 2" in m for m in stub_logger.messages["warning"])
 
 
-def test_episodes_by_series_still_group_by_season_and_map_failures_to_empty(
+def test_episodes_by_series_still_group_by_season_and_mark_a_failed_series_none(
     stub_logger,
 ):
     episodes = [{"seasonNumber": 1, "id": 10}, {"seasonNumber": 2, "id": 20}]
@@ -29,4 +29,4 @@ def test_episodes_by_series_still_group_by_season_and_map_failures_to_empty(
 
     result = client._fetch_episodes_by_series([1, 2])
 
-    assert result == {1: {1: [episodes[0]], 2: [episodes[1]]}, 2: {}}
+    assert result == {1: {1: [episodes[0]], 2: [episodes[1]]}, 2: None}

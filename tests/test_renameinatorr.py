@@ -339,6 +339,51 @@ def test_a_dry_run_does_not_create_a_missing_cycle_tag():
     assert app.fetched_rename_ids == [1]
 
 
+class UnreadFakeApp(ResetFakeApp):
+    """Answers each library read in turn: True reads it, False cannot (None)."""
+
+    def __init__(self, media, tags, reads):
+        super().__init__(media, tags)
+        self.reads = list(reads)
+
+    def get_all_media(self):
+        return super().get_all_media() if self.reads.pop(0) else None
+
+
+@pytest.mark.parametrize(
+    "reads, cleared",
+    [([False, True], []), ([True, False], [1])],
+    ids=["first-read", "re-read-after-the-cycle-reset"],
+)
+def test_a_library_that_cannot_be_read_stops_the_instance_and_says_why(
+    reads, cleared
+):
+    tags = [{"id": 50, "label": "renamed"}]
+    app = UnreadFakeApp([_item(1, ["renamed"])], tags, reads)
+    m = object.__new__(Renameinatorr)
+    m._cancel_event = None
+
+    result = m.process_instance(app, "radarr", _reset_cfg(), StubLogger())
+
+    assert result == ([], "its library couldn't be read")
+    assert (app.removed_ids, app.fetched_rename_ids) == (cleared, [])
+
+
+@pytest.mark.parametrize(
+    "count, batching, sizes",
+    [(0, False, [5]), (2, False, [2]), (2, True, [2, 2, 1]), (0, True, [5])],
+    ids=["all-at-once", "first-count-only", "every-batch", "default-batch"],
+)
+def test_a_run_without_a_tag_cycle_chunks_by_count_and_batching(
+    count, batching, sizes
+):
+    items = [_item(i, []) for i in range(5)]
+
+    chunks = Renameinatorr._plain_chunks(items, count, batching, 100, StubLogger())
+
+    assert [len(chunk) for chunk in chunks] == sizes
+
+
 def test_a_tag_with_id_zero_still_cycles():
     tags = [{"id": 0, "label": "renamed"}]
     app = ResetFakeApp([_item(1, ["renamed"]), _item(2, [])], tags)

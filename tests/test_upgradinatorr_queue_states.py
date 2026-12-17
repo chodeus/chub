@@ -16,6 +16,7 @@ from backend.modules.upgradinatorr import QUEUE_MAX_PAGES, Upgradinatorr
 from backend.util.arr import classify_queue_row
 from backend.util.notification_formatting import format_for_discord
 
+from tests.conftest import StubLogger
 from tests.test_config import FakeARR, make_upgradinatorr, upgradinatorr_media_item
 
 NOW = datetime(2026, 8, 28, 15, 0, tzinfo=timezone.utc)
@@ -518,3 +519,87 @@ def test_page_cap_discards_the_partial_queue_read():
     app = _EndlessQueueARR()
     assert module._fetch_queue_records(app) is None
     assert app.pages == QUEUE_MAX_PAGES
+
+
+class _UnreadSonarr(FakeARR):
+    """A Sonarr that connects but cannot read its library (None)."""
+
+    instance_name = "sonarr_unread"
+    instance_type = "Sonarr"
+
+
+def test_an_unread_library_is_not_a_finished_rotation():
+    """An unread library keeps its recorded season progress."""
+    from backend.util.database import ChubDB
+
+    with ChubDB(logger=StubLogger()) as db:
+        db.upgradinatorr_progress.record_processed_child("sonarr_unread", 11, "1")
+    module = make_upgradinatorr(dry_run=False)
+    module.logger = StubLogger()
+    app = _UnreadSonarr([None])
+
+    module.process_instance("sonarr", _settings(unattended=True), app)
+
+    with ChubDB(logger=StubLogger()) as db:
+        kept = db.upgradinatorr_progress.get_processed_children("sonarr_unread", 11)
+    assert (app.remove_calls, app.search_calls, kept) == ([], [], {"1"})
+    assert (
+        "Could not read sonarr_unread's library; aborting this Upgradinatorr profile."
+        in module.logger.messages["warning"]
+    )
+
+
+def test_a_wanted_series_whose_episodes_cannot_be_read_is_an_unread_library(
+    monkeypatch,
+):
+    """A wanted series whose episodes fail to load makes the library unread."""
+    from backend.util.arr import SonarrClient
+    from tests.test_arr_library_read import SERIES, library_client
+
+    wanted = {"records": [{"seasonNumber": 1, "series": dict(SERIES)}]}
+    app = library_client(
+        monkeypatch,
+        SonarrClient,
+        {"wanted/missing": (200, wanted), "tag": (200, []), "episode": (500, {})},
+    )
+    app.instance_name = "sonarr_main"
+    module = make_upgradinatorr(dry_run=False)
+    module.logger = StubLogger()
+
+    gathered = module._gather_media(app, "sonarr", "missing", 0)
+
+    assert gathered is None
+    assert (
+        "Could not read sonarr_main's library; aborting this Upgradinatorr profile."
+        in module.logger.messages["warning"]
+    )
+
+
+def test_wanted_episodes_become_their_series_with_only_wanted_seasons_monitored(
+    monkeypatch,
+):
+    from backend.util.arr import SonarrClient
+    from tests.test_arr_library_read import SERIES, library_client
+
+    seasons = [{"seasonNumber": n, "monitored": True} for n in (1, 2)]
+    series = dict(SERIES, seasons=seasons)
+    wanted = {
+        "records": [
+            {"seasonNumber": 1, "series": series},
+            {"seasonNumber": 1, "series": {"title": "No id"}},
+        ]
+    }
+    episodes = [{"id": 1, "seasonNumber": 1}, {"id": 2, "seasonNumber": 2}]
+    app = library_client(
+        monkeypatch,
+        SonarrClient,
+        {"wanted/missing": (200, wanted), "tag": (200, []), "episode": (200, episodes)},
+    )
+    module = make_upgradinatorr(dry_run=False)
+
+    [show] = module._gather_media(app, "sonarr", "missing", 0)[0]
+
+    assert [
+        (s["season_number"], s["monitored"], len(s["episode_data"]))
+        for s in show["seasons"]
+    ] == [(1, True, 1), (2, False, 1)]

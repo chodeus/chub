@@ -374,6 +374,52 @@ def test_orphaned_route_reports_rows_missing_from_their_arr(db, monkeypatch):
     assert [i["title"] for i in body["data"]["items"]] == ["Gone"]
 
 
+def test_an_instance_the_check_could_not_read_orphans_none_of_its_rows(db, monkeypatch):
+    """A failed or refused library read orphans none of its rows; the card names it."""
+    import backend.api.media_api as media_api
+    from backend.util.arr import RadarrClient
+    from backend.util.config import InstanceDetail, InstancesConfig
+    from tests.test_arr_library_read import library_client
+
+    _seed(db, "Gone", arr_id=9)
+    _seed(db, "Kept", instance_name="radarr_4k", arr_id=4)
+    _seed(db, "Away", instance_name="radarr_down", arr_id=8)
+    _seed(db, "Held", instance_name="radarr_hd", arr_id=6)
+    answers = {
+        "http://radarr": {"movie": (200, [{"id": 5, "title": "P", "path": "/m/P"}])},
+        "http://radarr-4k": {"movie": (500, {"message": "database is locked"})},
+        "http://radarr-hd": {"movie": (404, {"message": "NotFound"})},
+        "http://radarr-key": {"movie": (401, {"message": "Unauthorized"})},
+    }
+
+    def connect(url, _api, _logger):
+        if url not in answers:
+            return None
+        client = library_client(monkeypatch, RadarrClient, answers[url])
+        client.connect_status = True
+        return client
+
+    radarr = {
+        name: InstanceDetail(url=f"http://{name.replace('_', '-')}", api="k")
+        for name in ("radarr", "radarr_4k", "radarr_down", "radarr_hd", "radarr_key")
+    }
+    config = ChubConfig(instances=InstancesConfig(radarr=radarr))
+    monkeypatch.setattr(media_api, "load_config", lambda: config)
+    monkeypatch.setattr(media_api, "create_arr_client", connect)
+
+    data = _client(db).get("/api/media/orphaned").json()["data"]
+
+    assert (
+        [i["title"] for i in data["items"]],
+        data["instances_checked"],
+        data["instances_unread"],
+    ) == (
+        ["Gone"],
+        ["radarr"],
+        ["radarr_4k", "radarr_down", "radarr_hd", "radarr_key"],
+    )
+
+
 def test_orphaned_purge_route_deletes_and_guards_empty_ids(db):
     """POST /orphaned/purge deletes the listed rows; an empty list is a 400."""
     client = _client(db)

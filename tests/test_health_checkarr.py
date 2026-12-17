@@ -375,3 +375,55 @@ def test_health_checkarr_formatters_fallback_when_instance_metadata_missing():
 
     assert ok is True
     assert discord_fields[1][1]["name"] == "Unknown Instance"
+
+
+def test_a_library_that_cannot_be_read_is_skipped_with_a_warning(monkeypatch):
+    """An unreadable library deletes nothing and never reports "no matching" media."""
+    from tests.conftest import StubLogger as RecordingLogger
+
+    fake = FakeARR(
+        health=[{"source": "RemovedMovieCheck", "message": "tmdb 100"}], media=None
+    )
+    module = make_module(dry_run=False)
+    module.logger = RecordingLogger()
+    _patch_arr(monkeypatch, fake)
+
+    module.run()
+
+    assert fake.deleted == []
+    assert module.logger.messages["warning"] == [
+        "[radarr] 'main': its library couldn't be read; skipping."
+    ]
+    assert not [m for m in module.logger.messages["info"] if "no matching" in m]
+
+
+def test_a_stop_while_matching_ends_the_run_before_any_delete(monkeypatch):
+    """Stopped mid-match: no delete is announced and no "no match" line follows."""
+    import threading
+
+    from tests.conftest import StubLogger as RecordingLogger
+
+    stop = threading.Event()
+
+    class _StoppedWhileReading(FakeARR):
+        def get_all_media(self):
+            stop.set()
+            return super().get_all_media()
+
+    fake = _StoppedWhileReading(
+        health=[{"source": "RemovedMovieCheck", "message": "tmdb 100"}],
+        media=[{"tmdb_id": 100, "title": "Inception", "media_id": 42}],
+    )
+    module = make_module(dry_run=False)
+    module._cancel_event = stop
+    module.logger = RecordingLogger()
+    _patch_arr(monkeypatch, fake)
+
+    module.run()
+
+    assert fake.deleted == []
+    assert not [
+        line
+        for line in module.logger.messages["info"]
+        if line.startswith("Deleting") or "no matching" in line
+    ]

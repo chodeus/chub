@@ -38,6 +38,7 @@ _THREADS = 4
 # Sonarr and Radarr answer a title they can't parse before any library lookup, so only a parser that's down fails it
 _PARSER_CHECK = "renameinatorr parser check"
 _UNEXPECTED_ERROR = "an unexpected error (the server log has the details)"
+_LIBRARY_UNREAD = "its library couldn't be read"
 
 
 def _in_parallel(fn: Callable[[Any], Any], items: List[Any]) -> List[Any]:
@@ -163,6 +164,22 @@ class Renameinatorr(ChubModule):
         logger.info(f"using count= {count} for instance_type= {instance_type}")
         return count
 
+    @classmethod
+    def _plain_chunks(
+        cls,
+        media_dict: List[Dict[str, Any]],
+        count: int,
+        enable_batching: bool,
+        batch_size: int,
+        logger: Logger,
+    ) -> List[List[Dict[str, Any]]]:
+        """A run's chunks with no tag cycle: every batch, or only the first."""
+        if enable_batching:
+            return cls.get_chunks_for_run(media_dict, count or batch_size, logger)
+        if not count:
+            return [media_dict]
+        return cls.get_chunks_for_run(media_dict, count, logger)[:1]
+
     @staticmethod
     def get_chunks_for_run(
         media_dict: List[Dict[str, Any]], chunk_size: int, logger: Logger
@@ -250,7 +267,7 @@ class Renameinatorr(ChubModule):
         ignore_labels: Set[str],
         dry_run: bool,
         logger: Logger,
-    ) -> List[List[Dict[str, Any]]]:
+    ) -> Optional[List[List[Dict[str, Any]]]]:
         """The untagged chunks of the tag cycle; once every item is tagged, clears the tags and starts again."""
         chunks = self.get_untagged_chunks_for_run(
             media_dict, cycle_tag, chunk_size, all_in_single_run, logger
@@ -266,7 +283,10 @@ class Renameinatorr(ChubModule):
             )
         logger.info("All media is tagged. Removing tags...")
         app.remove_tags([item["media_id"] for item in media_dict], tag_id)
-        media_dict = self.filter_ignored(app.get_all_media(), ignore_labels)
+        media_dict = app.get_all_media()
+        if media_dict is None:
+            return None  # the re-read after clearing the tags failed
+        media_dict = self.filter_ignored(media_dict, ignore_labels)
         return self.get_untagged_chunks_for_run(
             media_dict, cycle_tag, chunk_size, all_in_single_run, logger
         )
@@ -283,7 +303,9 @@ class Renameinatorr(ChubModule):
         logger.debug(create_table(table))
         default_batch_size: int = 100
         instance_start_time: float = time.time()
-        media_dict: List[Dict[str, Any]] = app.get_all_media()
+        media_dict = app.get_all_media()
+        if media_dict is None:
+            return [], _LIBRARY_UNREAD
         # Before the ignore filter: ignored items still occupy their folders
         taken = taken_paths(media_dict)
         count: int = self.get_count_for_instance_type(config, instance_type, logger)
@@ -332,6 +354,8 @@ class Renameinatorr(ChubModule):
                     dry_run,
                     logger,
                 )
+                if chunks_to_process_this_run is None:
+                    return [], _LIBRARY_UNREAD
                 if not enable_batching and chunks_to_process_this_run:
                     # Non-batched: only process the first chunk
                     chunks_to_process_this_run = [chunks_to_process_this_run[0]]
@@ -339,26 +363,9 @@ class Renameinatorr(ChubModule):
                 # tag_name set but tag doesn't exist yet — process all media
                 chunks_to_process_this_run = [media_dict] if media_dict else []
         else:
-            # No tagging — chunk all media
-            if not enable_batching:
-                if not count:
-                    chunks_to_process_this_run: List[List[Dict[str, Any]]] = [
-                        media_dict
-                    ]
-                else:
-                    chunks_to_process_this_run = self.get_chunks_for_run(
-                        media_dict, count, logger
-                    )
-                    chunks_to_process_this_run = (
-                        [chunks_to_process_this_run[0]]
-                        if chunks_to_process_this_run
-                        else []
-                    )
-            else:
-                count = count if count else default_batch_size
-                chunks_to_process_this_run = self.get_chunks_for_run(
-                    media_dict, count, logger
-                )
+            chunks_to_process_this_run = self._plain_chunks(
+                media_dict, count, enable_batching, default_batch_size, logger
+            )
         logger.info(f"num_chunks= {len(chunks_to_process_this_run)}")
         final_media_dict: List[Dict[str, Any]] = []
         stopped: Optional[str] = None

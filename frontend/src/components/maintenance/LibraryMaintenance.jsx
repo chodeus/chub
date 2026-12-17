@@ -55,7 +55,7 @@ const MaintenanceCard = ({
 
 const OrphanedCacheCard = () => {
     const [data, setData] = useState(null);
-    const [selected, setSelected] = useState(new Set());
+    const [selected, setSelected] = useState(() => new Set());
     const [confirmPurge, setConfirmPurge] = useState(false);
 
     const { execute: runCheck, isLoading: isChecking } = useApiMutation(
@@ -116,6 +116,11 @@ const OrphanedCacheCard = () => {
                             {items.length} orphaned · instances checked:{' '}
                             {(data.instances_checked || []).join(', ') || 'none'}
                         </span>
+                        {data.instances_unread?.length > 0 && (
+                            <span className="text-sm text-warning">
+                                Could not check: {data.instances_unread.join(', ')} (see the log)
+                            </span>
+                        )}
                         {selected.size > 0 && (
                             <LoadingButton
                                 loading={isPurging}
@@ -210,7 +215,7 @@ const INCOMPLETE_FIELDS = [
 
 const IncompleteMetadataCard = () => {
     const [data, setData] = useState(null);
-    const [fields, setFields] = useState(new Set(['tmdb_id', 'tvdb_id', 'imdb_id', 'year']));
+    const [fields, setFields] = useState(() => new Set(['tmdb_id', 'tvdb_id', 'imdb_id', 'year']));
 
     const { execute: runCheck, isLoading: isChecking } = useApiMutation(async () => {
         const result = await mediaAPI.fetchIncompleteMetadata({

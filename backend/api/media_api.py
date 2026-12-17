@@ -8,7 +8,7 @@ fixes, duplicate detection, import/export, and ARR integration.
 
 import csv
 import io
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 from fastapi import APIRouter, Depends, Query, Request
@@ -29,7 +29,12 @@ from backend.api.utils import (
     read_request_json,
     worker_error,
 )
-from backend.util.arr import arr_api_version, create_arr_client
+from backend.util.arr import (
+    ARRAuthenticationError,
+    ARRPermanentError,
+    arr_api_version,
+    create_arr_client,
+)
 from backend.util.arr_delete import ArrDeleter, ArrOutcome
 from backend.util.arr_instances import instance_detail
 from backend.util.config import ConfigError, load_config
@@ -1321,10 +1326,8 @@ def get_incomplete_metadata(
         )
 
 
-def _live_arr_ids_by_instance(config, logger) -> dict:
-    """For each enabled ARR instance we can reach, return the set of live
-    media ids. Unreachable instances are omitted so rows from them aren't
-    mistakenly labelled orphaned."""
+def _live_arr_ids_by_instance(config, logger) -> Dict[str, Optional[Set[int]]]:
+    """Live media ids per enabled *arr; None for one not reached or read."""
     from concurrent.futures import ThreadPoolExecutor
 
     targets = []
@@ -1338,19 +1341,19 @@ def _live_arr_ids_by_instance(config, logger) -> dict:
     def _fetch(target):
         name, info = target
         client = create_arr_client(info.url, info.api, logger)
-        if not client or not client.connect_status:
-            return None
-        items = client.get_all_media() or []
+        try:
+            items = client.get_all_media() if client and client.connect_status else None
+        except (ARRAuthenticationError, ARRPermanentError) as e:
+            logger.warning(f"Orphan check could not read {name}'s library: {e}")
+            items = None
+        if items is None:
+            return name, None
         return name, {it.get("arr_id") for it in items if it.get("arr_id") is not None}
 
-    live: dict[str, set] = {}
-    if targets:
-        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
-            for result in pool.map(_fetch, targets):
-                if result is not None:
-                    name, ids = result
-                    live[name] = ids
-    return live
+    if not targets:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+        return dict(pool.map(_fetch, targets))
 
 
 @router.get("/orphaned", summary="List cache rows whose ARR entry no longer exists")
@@ -1362,19 +1365,22 @@ def get_orphaned_cache(
     try:
         config = load_config()
         live = _live_arr_ids_by_instance(config, logger)
+        # An unread instance lists none of its rows (an empty answer would orphan all)
+        read = {name: ids for name, ids in live.items() if ids is not None}
         rows = db.media.get_arr_linked()
         orphaned = [
             dict(r)
             for r in rows
-            if r["instance_name"] in live
-            and r["arr_id"] not in live[r["instance_name"]]
+            if r["instance_name"] in read
+            and r["arr_id"] not in read[r["instance_name"]]
         ]
         return ok(
             f"Found {len(orphaned)} orphaned cache row(s)",
             {
                 "items": orphaned,
                 "total": len(orphaned),
-                "instances_checked": sorted(live.keys()),
+                "instances_checked": sorted(read),
+                "instances_unread": sorted(set(live) - set(read)),
             },
         )
     except ConfigError:
