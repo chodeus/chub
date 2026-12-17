@@ -3575,7 +3575,7 @@ def test_the_summary_counts_unmatched_items_and_near_misses(tmp_path, monkeypatc
     )
 
 
-def _add_dune(tmp_path, instance, folder):
+def _add_dune(tmp_path, instance, folder, **ids):
     from backend.util.database import ChubDB
     from tests.conftest import StubLogger
 
@@ -3590,6 +3590,7 @@ def _add_dune(tmp_path, instance, folder):
                 "folder": folder,
                 "status": "released",
                 "has_content": 1,
+                **ids,
             },
             "movie",
             "radarr",
@@ -3663,19 +3664,22 @@ def test_a_shared_poster_that_cannot_reach_one_instance_keeps_its_source(
     assert (_placed(posters), src.exists()) == (both, False)
 
 
-def _added_later(tmp_path, monkeypatch, folder="Dune 4K (2021)"):
+def _added_later(tmp_path, monkeypatch, folder="Dune 4K (2021)", **ids):
     """radarr1's Dune moved its poster; radarr2 then adds Dune in ``folder``."""
     m, posters, src = _shared_by_instances(tmp_path, monkeypatch)
     m.run()
-    _add_dune(tmp_path, "radarr2", folder)
+    _add_dune(tmp_path, "radarr2", folder, **ids)
     m.config.instances = ["radarr1", "radarr2"]
     return m, posters, src
 
 
+@pytest.mark.parametrize(
+    "ids", [{}, {"imdb_id": "tt1160419"}], ids=["same-ids", "an-imdb-id-too"]
+)
 def test_a_moved_poster_reaches_an_instance_that_adds_the_movie_later(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, ids
 ):
-    m, posters, src = _added_later(tmp_path, monkeypatch)
+    m, posters, src = _added_later(tmp_path, monkeypatch, **ids)
     m.run()
     each = [("Dune (2021).jpg", b"poster"), ("Dune 4K (2021).jpg", b"poster")]
     assert (_placed(posters), src.exists(), m.logger.messages["warning"]) == (

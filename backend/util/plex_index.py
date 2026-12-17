@@ -39,6 +39,21 @@ COLLECTION_PRIORITY_KEYS = ["title"]
 # title (parent-scoped for albums, see _search_values / resolve).
 ARTIST_PRIORITY_KEYS = ["mbid", "title"]
 ALBUM_PRIORITY_KEYS = ["mbid", "title"]
+_VIDEO_SECTIONS = ("movie", "show")
+
+
+def collection_sections(library_type: Optional[str]) -> Tuple[str, ...]:
+    """Section types sharing a collection's poster: movie + show, or its own type."""
+    if not library_type or library_type in _VIDEO_SECTIONS:
+        return _VIDEO_SECTIONS
+    return (library_type,)
+
+
+def collections_of_kind(
+    collections: Dict[Tuple[str, ...], Dict[str, List[Dict]]], row: Dict
+) -> Dict[str, List[Dict]]:
+    """The collection title index of ``row``'s kind of library."""
+    return collections.get(collection_sections(row.get("library_type")), {})
 
 
 T = TypeVar("T")
@@ -132,7 +147,7 @@ class PlexMediaIndex:
         self.movies: Dict[str, List[Dict]] = {}
         self.shows: Dict[str, List[Dict]] = {}
         self.seasons: Dict[str, List[Dict]] = {}
-        self.collections: Dict[str, List[Dict]] = {}
+        self.collections: Dict[Tuple[str, ...], Dict[str, List[Dict]]] = {}
         self.artists: Dict[str, List[Dict]] = {}
         self.albums: Dict[str, List[Dict]] = {}
         self._build(media_cache or [])
@@ -185,7 +200,12 @@ class PlexMediaIndex:
 
                 elif typ == "collection":
                     if norm_title:
-                        self._add(self.collections, f"title:{norm_title}", entry)
+                        kind = collection_sections(entry.get("library_type"))
+                        self._add(
+                            self.collections.setdefault(kind, {}),
+                            f"title:{norm_title}",
+                            entry,
+                        )
 
                 elif typ == "artist":
                     # MBID keys are lower-cased on both build and lookup sides
@@ -356,7 +376,8 @@ class PlexMediaIndex:
         if media_type in ("show", "tvshow"):
             return self._match(self.shows, SHOW_PRIORITY_KEYS, values)
         if media_type == "collection":
-            return self._match(self.collections, COLLECTION_PRIORITY_KEYS, values)
+            index = collections_of_kind(self.collections, asset)
+            return self._match(index, COLLECTION_PRIORITY_KEYS, values)
         if media_type == "artist":
             return self._match(self.artists, ARTIST_PRIORITY_KEYS, values)
         if media_type == "album":

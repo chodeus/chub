@@ -322,42 +322,81 @@ def test_a_read_whose_answer_stalled_is_not_tried_again(monkeypatch):
     assert client.sleeps == []
 
 
-@pytest.mark.parametrize(
-    "status, raised, error",
-    [
-        (
-            401,
-            ARRAuthenticationError,
-            "(HTTP 401): ARRAuthenticationError: API request unauthorized. "
-            "Hint: Unauthorized - Verify API key is correct and has proper "
-            "permissions",
-        ),
-        (
-            404,
-            ARRPermanentError,
-            "(HTTP 404): ARRPermanentError: Endpoint not found: "
-            "http://arr.test/api/v3/series. Hint: Not Found - Endpoint may be "
-            "incorrect or resource doesn't exist",
-        ),
-    ],
-    ids=["unauthorized", "not-found"],
-)
-def test_a_read_refused_for_good_is_one_error_naming_its_status(
-    monkeypatch, status, raised, error
-):
-    client = _client(monkeypatch, [status])
+_REFUSED = "GET request to http://arr.test/api/v3/series failed after 1 attempt(s) "
 
+
+def _refused(monkeypatch, status, raised):
+    """A read the *arr refused for good, sent once; returns the client."""
+    client = _client(monkeypatch, [status])
     with pytest.raises(raised):
         client._request_with_retries(
             "GET", "http://arr.test/api/v3/series", params={"term": "x"}
         )
+    return client
+
+
+def test_a_rejected_key_is_one_error_naming_its_status(monkeypatch):
+    client = _refused(monkeypatch, 401, ARRAuthenticationError)
 
     assert client.session.methods == ["GET"]
     assert client.logger.messages["error"] == [
-        "GET request to http://arr.test/api/v3/series failed after 1 attempt(s) "
-        + error
+        _REFUSED + "(HTTP 401): ARRAuthenticationError: API request unauthorized. "
+        "Hint: Unauthorized - Verify API key is correct and has proper permissions"
     ]
     assert client.logger.messages["debug"] == [
         "Query Params: {'term': 'x'}",
         'Response: {"id": 1}',
     ]
+
+
+def test_a_read_that_404s_is_left_to_the_caller_and_logged_at_debug(monkeypatch):
+    """A read's 404 can mean "not there": no ERROR, so no failure notification."""
+    client = _refused(monkeypatch, 404, ARRPermanentError)
+
+    assert client.session.methods == ["GET"]
+    assert client.logger.messages["error"] == []
+    assert client.logger.messages["debug"] == [
+        _REFUSED + "(HTTP 404): ARRPermanentError: Endpoint not found: "
+        "http://arr.test/api/v3/series. Hint: Not Found - Endpoint may be "
+        "incorrect or resource doesn't exist",
+        "Query Params: {'term': 'x'}",
+        'Response: {"id": 1}',
+    ]
+
+
+@pytest.mark.parametrize(
+    "method, errors",
+    [("DELETE", 0), ("POST", 1), ("PUT", 1)],
+    ids=["delete", "post", "put"],
+)
+def test_a_write_that_404s_is_a_failure_but_a_delete_is_already_done(
+    monkeypatch, method, errors
+):
+    client = _client(monkeypatch, [404])
+
+    with pytest.raises(ARRPermanentError):
+        client._request_with_retries(method, "http://arr.test/api/v3/movie/7")
+
+    assert len(client.logger.messages["error"]) == errors
+
+
+@pytest.mark.parametrize(
+    "client_type, one",
+    [
+        (arr_mod.RadarrClient, "get_movie"),
+        (arr_mod.SonarrClient, "get_show"),
+        (arr_mod.LidarrClient, "get_artist"),
+    ],
+    ids=["radarr", "sonarr", "lidarr"],
+)
+@pytest.mark.parametrize("every", [True, False], ids=["all", "one"])
+def test_an_unreadable_arr_is_one_error_not_one_per_read(
+    monkeypatch, client_type, one, every
+):
+    """The tag list is not read after the media read failed: one ERROR per outage."""
+    arr = client_type.__new__(client_type)
+    arr.__dict__.update(_client(monkeypatch, [503]).__dict__)
+
+    got = arr.get_all_media() if every else getattr(arr, one)(7)
+
+    assert (got or None, len(arr.logger.messages["error"])) == (None, 1)

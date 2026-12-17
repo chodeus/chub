@@ -304,7 +304,7 @@ class BaseARRClient:
 
     def get_command_state(self, command_id: int) -> Optional[Dict[str, Any]]:
         """The command's resource, or None when it is gone or unreadable."""
-        # Not make_get_request: its 404 ERROR log fires a failure notification.
+        # Not make_get_request: a poll's failed read is a WARNING, not a notification.
         endpoint = f"{self.api_base}/command/{command_id}"
         try:
             response = self.session.get(
@@ -916,7 +916,7 @@ class BaseARRClient:
                         return response.text
 
             except (ARRAuthenticationError, ARRPermanentError) as e:
-                # Don't retry these
+                # Not retried; a GET/DELETE 404 is at DEBUG (see _log_request_failure)
                 self._log_request_failure(
                     method, endpoint, e, attempt + 1, response, json, params
                 )
@@ -953,11 +953,14 @@ class BaseARRClient:
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """One ERROR line per failure (one notification each); details at DEBUG."""
+        """An ERROR per failure (a GET/DELETE 404 is none), so one notification."""
+        # A GET/DELETE 404 means "not there", left to the caller; a write's is a failure
+        quiet = isinstance(exception, ARRPermanentError) and method in ("GET", "DELETE")
+        log = self.logger.debug if quiet else self.logger.error
         # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
         status = getattr(response, "status_code", None)
         answer = f"HTTP {status}" if status is not None else "no response"
-        self.logger.error(
+        log(
             f"{method} request to {endpoint} failed after {attempts} attempt(s) "
             f"({answer}): {type(exception).__name__}: {exception}. "
             f"Hint: {self._get_error_hint(status)}"
@@ -1001,6 +1004,19 @@ class BaseARRClient:
         """
         endpoint = f"{self.api_base}/tag"
         return self.make_get_request(endpoint)
+
+    def _tags_for(self, read: Any) -> List[Dict[str, Any]]:
+        """The tag list, read only after ``read`` succeeded: one outage, one ERROR."""
+        return (self.get_all_tags() or []) if read else []
+
+    def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
+        """One item, normalized with the tag list; None when its read fails."""
+        result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
+        if not result:
+            return None
+        return normalize_arr_media(
+            result, self._tags_for(result), arr_type=arr_type, logger=self.logger
+        )
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """
@@ -1110,13 +1126,7 @@ class RadarrClient(BaseARRClient):
         return self.make_get_request(endpoint)
 
     def get_movie(self, media_id: int) -> Any:
-        endpoint = f"{self.api_base}/movie/{media_id}"
-        result = self.make_get_request(endpoint)
-        tags = self.get_all_tags() or []
-        if result:
-            return normalize_arr_media(
-                result, tags, arr_type="radarr", logger=self.logger
-            )
+        return self._get_one("movie", media_id, "radarr")
 
     def add_tags(self, media_id: Union[int, List[int]], tag_id: int) -> Any:
         """
@@ -1364,7 +1374,7 @@ class RadarrClient(BaseARRClient):
 
     def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
         items = self.get_media()
-        tags = self.get_all_tags() or []
+        tags = self._tags_for(items)
         return [
             normalize_arr_media(item, tags, arr_type="radarr", logger=self.logger)
             for item in items or []
@@ -1410,13 +1420,7 @@ class SonarrClient(BaseARRClient):
         return self.make_get_request(endpoint)
 
     def get_show(self, media_id: int) -> Any:
-        endpoint = f"{self.api_base}/series/{media_id}"
-        result = self.make_get_request(endpoint)
-        tags = self.get_all_tags() or []
-        if result:
-            return normalize_arr_media(
-                result, tags, arr_type="sonarr", logger=self.logger
-            )
+        return self._get_one("series", media_id, "sonarr")
 
     def add_tags(self, media_id: Union[int, List[int]], tag_id: int) -> Any:
         """
@@ -1810,7 +1814,7 @@ class SonarrClient(BaseARRClient):
 
     def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
         items = self.get_media()
-        tags = self.get_all_tags() or []
+        tags = self._tags_for(items)
         # Only for Sonarr, we can optionally pull episode data for each season.
         # Prefetch every series' episodes in parallel (one call per series),
         # then back episode_lookup with the in-memory map so normalization
@@ -1891,13 +1895,7 @@ class LidarrClient(BaseARRClient):
 
     def get_artist(self, media_id: int) -> Any:
         """Get a single artist by ID."""
-        endpoint = f"{self.api_base}/artist/{media_id}"
-        result = self.make_get_request(endpoint)
-        tags = self.get_all_tags() or []
-        if result:
-            return normalize_arr_media(
-                result, tags, arr_type="lidarr", logger=self.logger
-            )
+        return self._get_one("artist", media_id, "lidarr")
 
     def get_albums(self, artist_id: int) -> Optional[List[Dict[str, Any]]]:
         """Get all albums for an artist."""
@@ -2049,7 +2047,7 @@ class LidarrClient(BaseARRClient):
     def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
         """Get all artists, optionally with album data."""
         items = self.get_media()
-        tags = self.get_all_tags() or []
+        tags = self._tags_for(items)
 
         # Prefetch every artist's albums in parallel (one call per artist),
         # then back album_lookup with the in-memory map so normalization makes

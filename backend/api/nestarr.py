@@ -16,7 +16,7 @@ from backend.modules.nestarr import (
     nestarr_config_fingerprint,
     save_scan_results,
 )
-from backend.util.arr import create_arr_client
+from backend.util.arr import ARRPermanentError, create_arr_client
 from backend.util.config import ConfigError, load_config
 from backend.util.database import ChubDB
 
@@ -175,6 +175,26 @@ def _resource_for_instance(instance_type: str) -> str:
     return {"radarr": "movie", "sonarr": "series", "lidarr": "artist"}[instance_type]
 
 
+def _read_media(app, resource: str, body: FixRequest):
+    """(the *arr's raw item, None), or (None, the error: gone (404) or unreadable)."""
+    try:
+        raw = app.make_get_request(f"{app.api_base}/{resource}/{body.media_id}")
+    except ARRPermanentError:  # a 404: the *arr no longer has it
+        return None, error(
+            message=f"Media item {body.media_id} not found",
+            code="MEDIA_NOT_FOUND",
+            status_code=404,
+        )
+    if not raw:  # the request failed; its ERROR line names why
+        return None, error(
+            message=f"Could not read media item {body.media_id} from "
+            f"{body.instance_name}",
+            code="CONNECTION_FAILED",
+            status_code=502,
+        )
+    return raw, None
+
+
 def _paths_equal(left: str, right: str) -> bool:
     return os.path.normcase(os.path.normpath(left)) == os.path.normcase(
         os.path.normpath(right)
@@ -232,13 +252,9 @@ def preview_fix(request: Request, body: FixRequest):
 
         resource = _resource_for_instance(body.instance_type)
 
-        raw_media = app.make_get_request(f"{app.api_base}/{resource}/{body.media_id}")
-        if not raw_media:
-            return error(
-                message=f"Media item {body.media_id} not found",
-                code="MEDIA_NOT_FOUND",
-                status_code=404,
-            )
+        raw_media, err_response = _read_media(app, resource, body)
+        if err_response:
+            return err_response
 
         old_path = raw_media.get("path") or raw_media.get("folderPath") or ""
         new_path, err_response = _validate_target_path(raw_media, body)
@@ -307,13 +323,9 @@ def fix_nested_media(
         resource = _resource_for_instance(body.instance_type)
 
         # 1. GET the raw media object from the ARR API
-        raw_media = app.make_get_request(f"{app.api_base}/{resource}/{body.media_id}")
-        if not raw_media:
-            return error(
-                message=f"Media item {body.media_id} not found",
-                code="MEDIA_NOT_FOUND",
-                status_code=404,
-            )
+        raw_media, err_response = _read_media(app, resource, body)
+        if err_response:
+            return err_response
 
         old_path = raw_media.get("path") or raw_media.get("folderPath") or ""
         new_path, err_response = _validate_target_path(raw_media, body)
