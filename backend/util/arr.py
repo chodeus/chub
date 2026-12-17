@@ -1005,13 +1005,16 @@ class BaseARRClient:
         endpoint = f"{self.api_base}/tag"
         return self.make_get_request(endpoint)
 
+    def _tags_for(self, read: Any) -> List[Dict[str, Any]]:
+        """The tag list, read only after ``read`` succeeded: one outage, one ERROR."""
+        return (self.get_all_tags() or []) if read else []
+
     def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
         """One item, normalized with the tag list; None when its read fails."""
         result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
-        if result:  # tags only then, so a failed read is not reported twice
-            tags = self.get_all_tags() or []
+        if result:
             return normalize_arr_media(
-                result, tags, arr_type=arr_type, logger=self.logger
+                result, self._tags_for(result), arr_type=arr_type, logger=self.logger
             )
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
@@ -1370,7 +1373,7 @@ class RadarrClient(BaseARRClient):
 
     def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
         items = self.get_media()
-        tags = self.get_all_tags() or []
+        tags = self._tags_for(items)
         return [
             normalize_arr_media(item, tags, arr_type="radarr", logger=self.logger)
             for item in items or []
@@ -1810,7 +1813,7 @@ class SonarrClient(BaseARRClient):
 
     def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
         items = self.get_media()
-        tags = self.get_all_tags() or []
+        tags = self._tags_for(items)
         # Only for Sonarr, we can optionally pull episode data for each season.
         # Prefetch every series' episodes in parallel (one call per series),
         # then back episode_lookup with the in-memory map so normalization
@@ -2043,7 +2046,7 @@ class LidarrClient(BaseARRClient):
     def get_all_media(self, include_episode: bool = False) -> List[Dict[str, Any]]:
         """Get all artists, optionally with album data."""
         items = self.get_media()
-        tags = self.get_all_tags() or []
+        tags = self._tags_for(items)
 
         # Prefetch every artist's albums in parallel (one call per artist),
         # then back album_lookup with the in-memory map so normalization makes

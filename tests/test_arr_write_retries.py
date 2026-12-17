@@ -362,3 +362,25 @@ def test_a_404_is_left_to_the_caller_and_logged_at_debug(monkeypatch):
         "Query Params: {'term': 'x'}",
         'Response: {"id": 1}',
     ]
+
+
+@pytest.mark.parametrize(
+    "client_type, one",
+    [
+        (arr_mod.RadarrClient, "get_movie"),
+        (arr_mod.SonarrClient, "get_show"),
+        (arr_mod.LidarrClient, "get_artist"),
+    ],
+    ids=["radarr", "sonarr", "lidarr"],
+)
+@pytest.mark.parametrize("every", [True, False], ids=["all", "one"])
+def test_an_unreadable_arr_is_one_error_not_one_per_read(
+    monkeypatch, client_type, one, every
+):
+    """The tag list is not read after the media read failed: one ERROR per outage."""
+    arr = client_type.__new__(client_type)
+    arr.__dict__.update(_client(monkeypatch, [503]).__dict__)
+
+    got = arr.get_all_media() if every else getattr(arr, one)(7)
+
+    assert (got or None, len(arr.logger.messages["error"])) == (None, 1)
