@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import requests
 from unidecode import unidecode
+from urllib3.exceptions import ReadTimeoutError
 
 from backend.util.constants import year_regex
 from backend.util.helper import extract_year
@@ -133,6 +134,20 @@ class RetryConfig:
     jitter: bool = True
 
 
+def _connection_dropped(exception: Exception) -> bool:
+    """A connection not made, or broken off: never a timeout or certificate error."""
+    if isinstance(exception, requests.exceptions.ChunkedEncodingError):
+        return True
+    if not isinstance(exception, requests.exceptions.ConnectionError):
+        return False
+    # requests raises an answer that stalled part-way as a plain ConnectionError
+    if exception.args and isinstance(exception.args[0], ReadTimeoutError):
+        return False
+    return not isinstance(
+        exception, (requests.exceptions.Timeout, requests.exceptions.SSLError)
+    )
+
+
 class RetryHandler:
     """Handles exponential backoff retry logic with jitter"""
 
@@ -175,14 +190,9 @@ class RetryHandler:
         ):
             return True
 
-        # A refused or dropped connection (an *arr restarting); not a timeout, which
+        # A connection not made or broken off (an *arr restarting); not a timeout, which
         # already waited 10-60 s, nor a certificate error, which a retry cannot fix.
-        if isinstance(exception, requests.exceptions.ConnectionError):
-            return not isinstance(
-                exception, (requests.exceptions.Timeout, requests.exceptions.SSLError)
-            )
-
-        return False
+        return _connection_dropped(exception)
 
 
 @contextmanager
@@ -605,7 +615,7 @@ class BaseARRClient:
         return response["id"]
 
     def get_instance_name(self) -> Optional[str]:
-        """The instance's name, or None when its status cannot be read."""
+        """Name, or None if unnamed or its status check fails; a rejected key raises."""
         try:
             status = self._get_system_status_with_retry()
         except ARRConnectionError:
@@ -905,9 +915,11 @@ class BaseARRClient:
                         self.logger.warning(f"Failed to parse JSON response: {e}")
                         return response.text
 
-            except (ARRAuthenticationError, ARRPermanentError):
+            except (ARRAuthenticationError, ARRPermanentError) as e:
                 # Don't retry these
-                self.logger.error(f"{method} request to {endpoint} failed permanently")
+                self._log_request_failure(
+                    method, endpoint, e, attempt + 1, response, json, params
+                )
                 raise
 
             except Exception as e:

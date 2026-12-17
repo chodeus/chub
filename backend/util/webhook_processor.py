@@ -507,20 +507,23 @@ class WebhookProcessor:
         return False
 
     @staticmethod
-    def _missed_message(label, waited, checked, failures) -> str:
-        """Why the webhook wait missed the item: a slow scan, or no check finished."""
-        if checked:
-            return (
-                f"{label} not found in Plex after {waited}s of webhook delays. "
-                "If Plex scans take longer, raise 'Webhook max retries' or "
-                "'Webhook retry delay' in Settings → General."
-            )
-        errors = "; ".join(f"{name}: {e}" for name, e in failures.items())
-        return (
-            f"Could not check Plex for {label} through {waited}s of webhook delays "
-            f"({errors}). If Plex is unreachable, check its URL and token in "
-            "Settings → Instances."
+    def _missed_message(label, waited, outcomes) -> str:
+        """Why the webhook wait missed the item, from each instance's last check."""
+        failed = "; ".join(f"{n}: {e}" for n, e in outcomes.items() if e is not None)
+        unreachable = (
+            "If Plex is unreachable, check its URL and token in Settings → Instances."
         )
+        if all(e is not None for e in outcomes.values()):
+            return (
+                f"Could not check Plex for {label} through {waited}s of webhook "
+                f"delays ({failed}). {unreachable}"
+            )
+        slow = (
+            f"{label} not found in Plex after {waited}s of webhook delays. "
+            "If Plex scans take longer, raise 'Webhook max retries' or "
+            "'Webhook retry delay' in Settings → General."
+        )
+        return f"{slow} Could not check {failed}. {unreachable}" if failed else slow
 
     @classmethod
     def _found(cls, plex, lookups, season_number, errors) -> bool:
@@ -609,7 +612,7 @@ class WebhookProcessor:
             # Plex's own (title, year) for the items the snapshot matched by guid.
             lookups = list(dict.fromkeys([(media_title, year), *plex_matches]))
 
-            checked, failures = set(), {}
+            outcomes = {}  # each instance's last check: None, or why it failed
 
             def _present() -> bool:
                 # One pass across every instance; True on the first hit. Sharing a
@@ -621,11 +624,9 @@ class WebhookProcessor:
                     )
                     if found:
                         return True
-                    if error is None:
-                        checked.add(name)
-                        continue
-                    log.debug(f"Plex check failed for {name}: {error}")
-                    failures[name] = error
+                    outcomes[name] = error
+                    if error is not None:
+                        log.debug(f"Plex check failed for {name}: {error}")
                 return False
 
             label = (
@@ -661,7 +662,7 @@ class WebhookProcessor:
                     time.sleep(self.retry_delay)
 
             waited = self.initial_delay + self.max_retries * self.retry_delay
-            log.warning(self._missed_message(label, waited, checked, failures))
+            log.warning(self._missed_message(label, waited, outcomes))
             return False
 
         except ImportError:

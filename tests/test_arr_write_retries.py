@@ -1,13 +1,18 @@
 """A write that got a server error is never sent again; reads and rate-limited writes are."""
 
+import io
 import json
+import socket
 
 import pytest
 import requests
+import urllib3
 
 from backend.util import arr as arr_mod
 from backend.util.arr import (
+    ARRAuthenticationError,
     ARRConnectionError,
+    ARRPermanentError,
     ARRTemporaryError,
     BaseARRClient,
     RetryHandler,
@@ -250,3 +255,109 @@ def test_a_connect_refused_once_still_connects(monkeypatch):
 
     assert client.connect_status is True
     assert client.instance_name == "Sonarr"
+
+
+class _Stalled(io.RawIOBase):
+    """A socket that sent the headers, then nothing within the read timeout."""
+
+    def readable(self):
+        return True
+
+    def readinto(self, _buffer):
+        raise socket.timeout("timed out")
+
+
+def _whole():
+    return io.BytesIO(b'{"id": 1}'.ljust(100))
+
+
+def _broken_off():
+    return io.BytesIO(b'{"id":')
+
+
+class _Adapter(requests.adapters.HTTPAdapter):
+    """Real requests and urllib3 over a fake socket: each answer's body in turn."""
+
+    def __init__(self, bodies):
+        super().__init__()
+        self.bodies, self.sent = list(bodies), 0
+
+    def send(self, request, **_kwargs):
+        self.sent += 1
+        raw = urllib3.HTTPResponse(
+            body=self.bodies.pop(0)(),
+            headers={"Content-Length": "100"},
+            status=200,
+            preload_content=False,
+        )
+        return self.build_response(request, raw)
+
+
+def _over_requests(monkeypatch, bodies):
+    client = _client(monkeypatch, [200])
+    adapter = _Adapter(bodies)
+    client.session = requests.Session()
+    client.session.mount("http://", adapter)
+    return client, adapter
+
+
+def test_a_read_whose_answer_broke_off_is_tried_again(monkeypatch):
+    """An *arr restarting mid-answer: requests raises ChunkedEncodingError."""
+    client, adapter = _over_requests(monkeypatch, [_broken_off, _whole])
+
+    result = client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert result == {"id": 1}
+    assert adapter.sent == 2
+
+
+def test_a_read_whose_answer_stalled_is_not_tried_again(monkeypatch):
+    """A timeout part-way through the answer, which requests calls ConnectionError."""
+    client, adapter = _over_requests(monkeypatch, [_Stalled, _whole])
+
+    result = client._request_with_retries("GET", "http://arr.test/api/v3/series")
+
+    assert result is None
+    assert adapter.sent == 1
+    assert client.sleeps == []
+
+
+@pytest.mark.parametrize(
+    "status, raised, error",
+    [
+        (
+            401,
+            ARRAuthenticationError,
+            "(HTTP 401): ARRAuthenticationError: API request unauthorized. "
+            "Hint: Unauthorized - Verify API key is correct and has proper "
+            "permissions",
+        ),
+        (
+            404,
+            ARRPermanentError,
+            "(HTTP 404): ARRPermanentError: Endpoint not found: "
+            "http://arr.test/api/v3/series. Hint: Not Found - Endpoint may be "
+            "incorrect or resource doesn't exist",
+        ),
+    ],
+    ids=["unauthorized", "not-found"],
+)
+def test_a_read_refused_for_good_is_one_error_naming_its_status(
+    monkeypatch, status, raised, error
+):
+    client = _client(monkeypatch, [status])
+
+    with pytest.raises(raised):
+        client._request_with_retries(
+            "GET", "http://arr.test/api/v3/series", params={"term": "x"}
+        )
+
+    assert client.session.methods == ["GET"]
+    assert client.logger.messages["error"] == [
+        "GET request to http://arr.test/api/v3/series failed after 1 attempt(s) "
+        + error
+    ]
+    assert client.logger.messages["debug"] == [
+        "Query Params: {'term': 'x'}",
+        'Response: {"id": 1}',
+    ]
