@@ -925,15 +925,25 @@ def test_a_module_run_job_keeps_the_counts_run_returns(
     assert ("result" in data) is kept
 
 
-def test_a_webhook_for_a_movie_the_arr_no_longer_has_is_media_not_found(monkeypatch):
-    """Radarr answers 404 for the movie: a clear result, and no ERROR line."""
+@pytest.mark.parametrize(
+    "status, code, message, errors",
+    [
+        (404, "MEDIA_NOT_FOUND", "Media item 7 not found in Radarr", 0),
+        (503, "CONNECTION_FAILED", "Could not read media item 7 from Radarr", 1),
+    ],
+    ids=["gone", "unreadable"],
+)
+def test_a_webhook_for_a_movie_the_arr_cannot_give_says_why(
+    monkeypatch, status, code, message, errors
+):
+    """Gone (404) is no failure to notify; an unreadable movie is, and says so."""
     from types import SimpleNamespace as NS
 
     from backend.util.arr import RadarrClient
     from tests.test_arr_write_retries import _client
 
     arr = RadarrClient.__new__(RadarrClient)
-    arr.__dict__.update(_client(monkeypatch, [404]).__dict__, connect_status=True)
+    arr.__dict__.update(_client(monkeypatch, [status]).__dict__, connect_status=True)
     arr.session.close = lambda: None
 
     class _Processor:
@@ -952,8 +962,7 @@ def test_a_webhook_for_a_movie_the_arr_no_longer_has_is_media_not_found(monkeypa
 
     assert (result["success"], result["error_code"], result["message"]) == (
         False,
-        "MEDIA_NOT_FOUND",
-        "Media item 7 not found in Radarr",
+        code,
+        message,
     )
-    assert arr.session.methods == ["GET"]
-    assert arr.logger.messages["error"] == []
+    assert len(arr.logger.messages["error"]) == errors

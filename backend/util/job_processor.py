@@ -160,16 +160,38 @@ def _skip_if_disabled(module_name: str, job_id: int, log) -> Optional[Dict[str, 
     }
 
 
-def _arr_media(client: Any, arr_type: str, media_id: Any) -> Tuple[Any, str]:
-    """The *arr's item and its asset type; the item is None once the *arr has none."""
+def _arr_media(
+    client: Any, instance: Dict[str, Any], media_id: Any
+) -> Tuple[Any, str, Optional[Dict[str, Any]]]:
+    """The *arr's item and its asset type, or the job's failure in place of the item."""
     from backend.util.arr import ARRPermanentError
 
-    asset_type = "movie" if arr_type == "radarr" else "show"
+    name = instance["name"]
+    asset_type = "movie" if instance["type"] == "radarr" else "show"
     fetch = client.get_movie if asset_type == "movie" else client.get_show
     try:
-        return fetch(media_id), asset_type
+        media = fetch(media_id)
     except ARRPermanentError:  # a 404: the item left the *arr
-        return None, asset_type
+        return (
+            None,
+            asset_type,
+            {
+                "success": False,
+                "message": f"Media item {media_id} not found in {name}",
+                "error_code": "MEDIA_NOT_FOUND",
+            },
+        )
+    if not media:  # the read failed; its ERROR line names why
+        return (
+            None,
+            asset_type,
+            {
+                "success": False,
+                "message": f"Could not read media item {media_id} from {name}",
+                "error_code": "CONNECTION_FAILED",
+            },
+        )
+    return media, asset_type, None
 
 
 def _process_webhook_job(
@@ -244,14 +266,9 @@ def _process_webhook_job(
 
             try:
                 # Fetch ONLY the specific media item that triggered the webhook
-                media, asset_type = _arr_media(client, instance_info["type"], media_id)
-
-                if not media:
-                    return {
-                        "success": False,
-                        "message": f"Media item {media_id} not found in {instance_info['name']}",
-                        "error_code": "MEDIA_NOT_FOUND",
-                    }
+                media, asset_type, failure = _arr_media(client, instance_info, media_id)
+                if failure:
+                    return failure
 
                 log.debug(
                     f"[JOB:{job_id}] Fetched {media['title']} from {instance_info['name']}"

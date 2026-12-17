@@ -953,8 +953,8 @@ class BaseARRClient:
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """One ERROR line per failure (one notification each); details at DEBUG."""
-        # A 404 can mean "not there": the caller judges it, and logs any failure itself.
+        """An ERROR per failure, so one notification; a 404 and details at DEBUG."""
+        # A 404 can mean "not there", so the caller judges it
         quiet = isinstance(exception, ARRPermanentError)
         log = self.logger.debug if quiet else self.logger.error
         # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
@@ -1004,6 +1004,15 @@ class BaseARRClient:
         """
         endpoint = f"{self.api_base}/tag"
         return self.make_get_request(endpoint)
+
+    def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
+        """One item, normalized with the tag list; None when its read fails."""
+        result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
+        if result:  # tags only then, so a failed read is not reported twice
+            tags = self.get_all_tags() or []
+            return normalize_arr_media(
+                result, tags, arr_type=arr_type, logger=self.logger
+            )
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """
@@ -1113,13 +1122,7 @@ class RadarrClient(BaseARRClient):
         return self.make_get_request(endpoint)
 
     def get_movie(self, media_id: int) -> Any:
-        endpoint = f"{self.api_base}/movie/{media_id}"
-        result = self.make_get_request(endpoint)
-        tags = self.get_all_tags() or []
-        if result:
-            return normalize_arr_media(
-                result, tags, arr_type="radarr", logger=self.logger
-            )
+        return self._get_one("movie", media_id, "radarr")
 
     def add_tags(self, media_id: Union[int, List[int]], tag_id: int) -> Any:
         """
@@ -1413,13 +1416,7 @@ class SonarrClient(BaseARRClient):
         return self.make_get_request(endpoint)
 
     def get_show(self, media_id: int) -> Any:
-        endpoint = f"{self.api_base}/series/{media_id}"
-        result = self.make_get_request(endpoint)
-        tags = self.get_all_tags() or []
-        if result:
-            return normalize_arr_media(
-                result, tags, arr_type="sonarr", logger=self.logger
-            )
+        return self._get_one("series", media_id, "sonarr")
 
     def add_tags(self, media_id: Union[int, List[int]], tag_id: int) -> Any:
         """
@@ -1894,13 +1891,7 @@ class LidarrClient(BaseARRClient):
 
     def get_artist(self, media_id: int) -> Any:
         """Get a single artist by ID."""
-        endpoint = f"{self.api_base}/artist/{media_id}"
-        result = self.make_get_request(endpoint)
-        tags = self.get_all_tags() or []
-        if result:
-            return normalize_arr_media(
-                result, tags, arr_type="lidarr", logger=self.logger
-            )
+        return self._get_one("artist", media_id, "lidarr")
 
     def get_albums(self, artist_id: int) -> Optional[List[Dict[str, Any]]]:
         """Get all albums for an artist."""
