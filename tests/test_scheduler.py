@@ -18,13 +18,6 @@ check_schedule = scheduler.check_schedule
 print_schedule_table = scheduler.print_schedule_table
 
 
-@pytest.fixture(autouse=True)
-def _reset_schedule_state():
-    # The per-minute fired guard is module state; reset it between tests.
-    scheduler._last_fired.clear()
-    yield
-
-
 # --- Weekday normalization ---
 
 

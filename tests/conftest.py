@@ -98,6 +98,14 @@ class StubLogger:
 
 
 @pytest.fixture(autouse=True)
+def _reset_schedule_state():
+    """Clear the scheduler's per-minute fired guard (module state) for each test."""
+    from backend.util import scheduler
+
+    scheduler._last_fired.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_mount_table(monkeypatch):
     """No disk reads as local unless a test lays out its own mount table (``local_disk``)."""
     monkeypatch.setattr("backend.util.plex_metadata.MOUNTINFO", os.devnull)
