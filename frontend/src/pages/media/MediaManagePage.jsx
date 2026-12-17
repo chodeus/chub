@@ -6,7 +6,7 @@ import { mediaAPI } from '../../utils/api/media.js';
 import { nestarrAPI } from '../../utils/api/nestarr.js';
 import { apiCore } from '../../utils/api/core.js';
 import { Modal } from '../../components/modals/Modal';
-import { Button, LoadingButton } from '../../components/ui/index.js';
+import { Button, LoadingButton, ScanWarnings } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { LibraryMaintenance } from '../../components/maintenance/LibraryMaintenance.jsx';
@@ -861,18 +861,7 @@ const MediaManagePage = () => {
                         to enable it. Nested and stray-file detection still run.
                     </div>
                 )}
-                {scanWarnings.length > 0 && (
-                    <div className="mb-3 p-3 rounded-lg bg-warning/10 border border-warning/20 text-sm text-fg-muted">
-                        {scanWarnings.map(warning => (
-                            <div key={warning}>
-                                <span className="material-symbols-outlined text-warning align-middle mr-1 text-base">
-                                    warning
-                                </span>
-                                {warning}
-                            </div>
-                        ))}
-                    </div>
-                )}
+                <ScanWarnings warnings={scanWarnings} className="mb-3" />
                 {nestedIssues.length > 0 ? (
                     <div className="grid gap-2">
                         {nestedIssues.map(issue => {

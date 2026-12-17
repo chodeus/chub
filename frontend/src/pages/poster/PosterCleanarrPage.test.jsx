@@ -1717,6 +1717,19 @@ describe('Poster Cleanarr — folders a scan could not list', () => {
         expect(screen.getByText(SKIPPED)).toBeInTheDocument();
         expect(screen.queryByText(/looks clean/)).not.toBeInTheDocument();
     });
+
+    it('shows them in a status region that was there before the scan', async () => {
+        const user = userEvent.setup();
+        scanPayload = { ...payload([]), warnings: [SKIPPED] };
+        mockPostersAPI.enqueuePlexMetadataScan.mockResolvedValue({ data: { job_id: 3 } });
+        mockPostersAPI.enqueueKometaAssetsScan.mockResolvedValue({ data: { job_id: 2 } });
+        render(<PosterCleanarrPage />);
+        const regions = screen.getAllByRole('status');
+        await user.click(screen.getByRole('button', { name: 'Run scan' }));
+
+        const line = await screen.findByText(SKIPPED);
+        expect(regions).toContain(line.closest('[role="status"]'));
+    });
 });
 
 describe('Poster Cleanarr — a scan warning shows only with its scan', () => {

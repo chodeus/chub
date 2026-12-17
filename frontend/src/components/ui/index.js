@@ -20,6 +20,7 @@ export { default as MenuItem } from './MenuItem';
 export { Modal } from '../modals/Modal';
 export { PageHeader } from './PageHeader';
 export { default as Pagination } from './Pagination';
+export { ScanWarnings } from './ScanWarnings';
 export { ServiceIcon } from './ServiceIcon';
 export { default as Spinner } from './Spinner';
 export { Skeleton } from './Skeleton';
