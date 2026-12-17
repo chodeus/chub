@@ -450,18 +450,26 @@ class WebhookProcessor:
         return name
 
     @staticmethod
-    def _season_present(plex, media_title: str, year, season_number: int) -> bool:
+    def _search(section, title: str, errors: list) -> list:
+        """A section's title search; a failure goes to errors, not read as no match."""
+        try:
+            return section.search(title=title)
+        except Exception as e:
+            errors.append(e)
+            return []
+
+    @classmethod
+    def _season_present(
+        cls, plex, media_title: str, year, season_number: int, errors=None
+    ) -> bool:
         """True when `media_title` exists as a show in Plex AND its season
         `season_number` is present with at least one episode (i.e. Plex has
         actually scanned the newly-grabbed season folder, not just the show)."""
+        errors = [] if errors is None else errors
         for section in plex.library.sections():
             if getattr(section, "type", None) != "show":
                 continue
-            try:
-                results = section.search(title=media_title)
-            except Exception:
-                results = []
-            for show in results:
+            for show in cls._search(section, media_title, errors):
                 if show.title.lower() != media_title.lower():
                     continue
                 if year is not None and getattr(show, "year", None) not in (None, year):
@@ -474,24 +482,21 @@ class WebhookProcessor:
                     ]
                     if seasons and seasons[0].episodes():
                         return True
-                except Exception:
-                    continue
+                except Exception as e:
+                    errors.append(e)
         return False
 
-    @staticmethod
-    def _item_present(plex, media_title: str, year) -> bool:
+    @classmethod
+    def _item_present(cls, plex, media_title: str, year, errors=None) -> bool:
         """True when a movie/show titled `media_title` (matching `year` when
         given) already exists in ANY Plex library section. A direct title search,
         so an item scanned long ago is found immediately — unlike a
         `recentlyAdded` scan, which only sees the last N additions and so misses
         an already-present item, forcing the old code to burn the full retry
         budget on re-imports and existing shows."""
+        errors = [] if errors is None else errors
         for section in plex.library.sections():
-            try:
-                results = section.search(title=media_title)
-            except Exception:
-                results = []
-            for item in results:
+            for item in cls._search(section, media_title, errors):
                 try:
                     if item.title.lower() != media_title.lower():
                         continue
@@ -501,15 +506,46 @@ class WebhookProcessor:
                     return True
         return False
 
+    @staticmethod
+    def _missed_message(label, waited, outcomes) -> str:
+        """Why the webhook wait missed the item, from each instance's last check."""
+        failed = "; ".join(f"{n}: {e}" for n, e in outcomes.items() if e is not None)
+        unreachable = (
+            "If Plex is unreachable, check its URL and token in Settings → Instances."
+        )
+        if all(e is not None for e in outcomes.values()):
+            return (
+                f"Could not check Plex for {label} through {waited}s of webhook "
+                f"delays ({failed}). {unreachable}"
+            )
+        slow = (
+            f"{label} not found in Plex after {waited}s of webhook delays. "
+            "If Plex scans take longer, raise 'Webhook max retries' or "
+            "'Webhook retry delay' in Settings → General."
+        )
+        return f"{slow} Could not check {failed}. {unreachable}" if failed else slow
+
     @classmethod
-    def _found(cls, plex, lookups, season_number) -> bool:
+    def _found(cls, plex, lookups, season_number, errors) -> bool:
         """True when any (title, year) lookup finds the item, or its season, in this Plex."""
         return any(
-            cls._season_present(plex, title, title_year, season_number)
+            cls._season_present(plex, title, title_year, season_number, errors)
             if season_number is not None
-            else cls._item_present(plex, title, title_year)
+            else cls._item_present(plex, title, title_year, errors)
             for title, title_year in lookups
         )
+
+    @classmethod
+    def _search_server(cls, plex_server, url, token, lookups, season_number):
+        """(found, why the check could not finish: None when every search answered)."""
+        errors = []
+        try:
+            plex = plex_server(url, token, timeout=10)
+            if cls._found(plex, lookups, season_number, errors):
+                return True, None
+        except Exception as e:
+            errors.append(e)
+        return False, errors[-1] if errors else None
 
     def wait_for_plex_availability(
         self,
@@ -576,17 +612,21 @@ class WebhookProcessor:
             # Plex's own (title, year) for the items the snapshot matched by guid.
             lookups = list(dict.fromkeys([(media_title, year), *plex_matches]))
 
+            outcomes = {}  # each instance's last check: None, or why it failed
+
             def _present() -> bool:
                 # One pass across every instance; True on the first hit. Sharing a
                 # single budget (vs a retry loop nested per instance) keeps M
                 # instances from multiplying the wait to M × retries × delay.
                 for name, url, token in targets:
-                    try:
-                        plex = PlexServer(url, token, timeout=10)
-                        if self._found(plex, lookups, season_number):
-                            return True
-                    except Exception as e:
-                        log.debug(f"Plex check failed for {name}: {e}")
+                    found, error = self._search_server(
+                        PlexServer, url, token, lookups, season_number
+                    )
+                    if found:
+                        return True
+                    outcomes[name] = error
+                    if error is not None:
+                        log.debug(f"Plex check failed for {name}: {error}")
                 return False
 
             label = (
@@ -621,7 +661,8 @@ class WebhookProcessor:
                     )
                     time.sleep(self.retry_delay)
 
-            log.debug(f"{label} not found in Plex after {self.max_retries} retries")
+            waited = self.initial_delay + self.max_retries * self.retry_delay
+            log.warning(self._missed_message(label, waited, outcomes))
             return False
 
         except ImportError:

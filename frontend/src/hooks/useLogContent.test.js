@@ -28,7 +28,9 @@ const read = (text, { offset = text.length, id = 'i1', start = 0, reset = true }
 });
 
 describe('useLogContent', () => {
-    beforeEach(() => logsAPI.fetchLogContent.mockReset());
+    beforeEach(() => {
+        logsAPI.fetchLogContent.mockReset();
+    });
 
     it('discards a refresh that was in flight when the selection changed', async () => {
         const initial = deferred();

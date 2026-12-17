@@ -28,23 +28,44 @@ class _Resp:
 
 @pytest.fixture
 def http(monkeypatch):
-    """TMDB as a table of search query -> response; records every query sent."""
+    """TMDB as tables of search query and collection id -> answer; logs each ask."""
     table = {}
+    parts = {}
     queries = []
 
     def get(_session, url, params=None, timeout=None):
-        assert url.endswith("/search/collection"), url
-        queries.append(params["query"])
-        answer = table[params["query"]]
-        return answer.pop(0) if isinstance(answer, list) else answer
+        if url.endswith("/search/collection"):
+            queries.append(params["query"])
+            answer = table[params["query"]]
+        else:
+            base, _, collection_id = url.rpartition("/")
+            assert base.endswith("/collection"), url
+            queries.append(int(collection_id))
+            answer = parts[int(collection_id)]
+        answer = answer.pop(0) if isinstance(answer, list) else answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     monkeypatch.setattr(tmdb.requests.Session, "get", get)
     monkeypatch.setattr(tmdb.TMDBClient, "BACKOFF_SECONDS", (0, 0))
-    return types.SimpleNamespace(table=table, queries=queries)
+    return types.SimpleNamespace(table=table, parts=parts, queries=queries)
 
 
 def _found(*names_ids):
     return _Resp(200, {"results": [{"id": i, "name": n} for n, i in names_ids]})
+
+
+def _holding(*movie_ids):
+    """GET /collection/{id}: a collection whose parts are these movies."""
+    return _Resp(200, {"id": 1, "parts": [{"id": m, "title": "x"} for m in movie_ids]})
+
+
+def _movies(db, instance, *tmdb_ids):
+    """Cache one instance's movies through the real media_cache writer."""
+    for tmdb_id in tmdb_ids:
+        item = {"title": f"Movie {tmdb_id}", "year": 2001, "tmdb_id": tmdb_id}
+        db.media.upsert(item, "movie", "radarr", instance)
 
 
 @pytest.fixture
@@ -104,10 +125,9 @@ def _client(db):
         ("Alien Collection", [("alien collection", 8091)], 8091),
         ("Alien", [("Alien Collection", 8091), ("Aliens vs Predator", 115762)], 8091),
         ("Alien", [("Alien Anthology", 1)], None),
-        ("Alien", [("Alien", 1), ("Alien Collection", 2)], None),
         ("Alien", [], None),
     ],
-    ids=["exact-any-case", "plus-collection", "no-name-fits", "two-fit", "no-results"],
+    ids=["exact-any-case", "plus-collection", "no-name-fits", "no-results"],
 )
 def test_pick_is_the_one_exact_name(db, http, title, results, expected):
     http.table[title] = _found(*results)
@@ -326,3 +346,124 @@ def test_run_step_failure_warns_and_never_aborts(db, http, monkeypatch):
 
     [warning] = run.logger.messages["warning"]
     assert warning.startswith("TMDB collection links skipped: no such table")
+
+
+def test_same_named_collections_link_the_one_holding_your_movies(db, http):
+    """Two TMDB collections share the name: the one with more cached movies wins."""
+    films = _sync(db, "Films", "movie", "Night Watch")
+    _movies(db, "radarr", 501, 502)
+    _movies(db, "radarr4k", 601)
+    http.table["Night Watch"] = _found(
+        ("Night Watch Collection", 70), ("Night Watch Collection", 80)
+    )
+    http.parts[70] = _holding(601, 602)
+    http.parts[80] = _holding(501, 502, 503)
+    log = StubLogger()
+
+    tmdb.link_unmatched_collections(db, KEY, log)
+
+    assert tmdb.collection_links(db, KEY) == {films["Night Watch"]: 80}
+    assert _cached(db) == {"night watch": 80}
+    assert http.queries == ["Night Watch", 70, 80]
+    assert log.messages["info"] == [
+        "TMDB collection found for 1 of 1 unmatched collection(s)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [((501,), (502,)), ((900,), (901,))],
+    ids=["even", "none-held"],
+)
+def test_same_named_collections_with_no_clear_owner_stay_unlinked(
+    db, http, first, second
+):
+    _sync(db, "Films", "movie", "Night Watch")
+    _movies(db, "radarr", 501, 502)
+    http.table["Night Watch"] = _found(
+        ("Night Watch", 70), ("Night Watch Collection", 80)
+    )
+    http.parts[70] = _holding(*first)
+    http.parts[80] = _holding(*second)
+
+    first_run = _client(db).find_collection_id("Night Watch")
+
+    assert first_run is None
+    assert _cached(db) == {}  # a movie added later may settle it
+
+    second_run = _client(db).find_collection_id("Night Watch")
+
+    assert second_run is None
+    assert http.queries == ["Night Watch", 70, 80] * 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        [_Resp(503)] * 3,
+        [tmdb.requests.ConnectionError("down")] * 3,
+        [_Resp(200, {"id": 70})],
+    ],
+    ids=["server-error", "unreachable", "no-parts-list"],
+)
+def test_a_failed_collection_read_is_asked_again_next_run(db, http, failure):
+    films = _sync(db, "Films", "movie", "Night Watch")
+    _movies(db, "radarr", 501)
+    http.table["Night Watch"] = _found(
+        ("Night Watch Collection", 70), ("Night Watch Collection", 80)
+    )
+    http.parts[70] = failure + [_holding(900)]
+    http.parts[80] = _holding(501)
+
+    tmdb.link_unmatched_collections(db, KEY, StubLogger())
+    assert (_cached(db), tmdb.collection_links(db, KEY)) == ({}, {})
+
+    tmdb.link_unmatched_collections(db, KEY, StubLogger())
+    assert tmdb.collection_links(db, KEY) == {films["Night Watch"]: 80}
+
+
+def test_a_collection_tmdb_no_longer_has_holds_nothing(db, http):
+    _sync(db, "Films", "movie", "Night Watch")
+    _movies(db, "radarr", 501)
+    http.table["Night Watch"] = _found(
+        ("Night Watch Collection", 70), ("Night Watch Collection", 80)
+    )
+    http.parts[70] = _Resp(404)
+    http.parts[80] = _holding(501)
+
+    found = _client(db).find_collection_id("Night Watch")
+
+    assert found == 80
+
+
+def test_the_upgrade_drops_collection_names_cached_as_misses(tmp_path):
+    """The one-shot migration drops cached collection misses and nothing else."""
+    import sqlite3
+
+    from backend.util.database.schema import SchemaManager
+
+    conn = sqlite3.connect(str(tmp_path / "old.db"))
+    SchemaManager.init_database(conn)
+    for external_id, source, media_type, tmdb_id in [
+        ("night watch", tmdb.COLLECTION_SOURCE, tmdb.COLLECTION_TYPE, None),
+        ("alien", tmdb.COLLECTION_SOURCE, tmdb.COLLECTION_TYPE, 8091),
+        ("tt0000001", "imdb_id", "movie", None),
+    ]:
+        conn.execute(
+            "INSERT INTO tmdb_id_cache (external_id, source, media_type, tmdb_id,"
+            " cached_at) VALUES (?, ?, ?, ?, '2026-12-01 00:00:00')",
+            (external_id, source, media_type, tmdb_id),
+        )
+    conn.execute(
+        "DELETE FROM schema_migrations"
+        " WHERE name = '20261217_retry_collection_name_misses'"
+    )
+    conn.commit()
+
+    SchemaManager.init_database(conn)
+
+    left = conn.execute(
+        "SELECT external_id, tmdb_id FROM tmdb_id_cache ORDER BY external_id"
+    ).fetchall()
+    conn.close()
+    assert left == [("alien", 8091), ("tt0000001", None)]

@@ -37,6 +37,18 @@ def _unlink_on_exit(path: str):
             pass
 
 
+def _record_sizes(db, logger, rows: list) -> None:
+    """Store rewritten posters' sizes so the low-resolution report shows them."""
+    try:
+        db.poster.save_dimensions(rows)
+        db.poster.apply_dimensions()
+    except Exception as e:
+        logger.warning(
+            f"Could not store the new sizes of {len(rows)} optimized poster(s); "
+            f"the next Poster Renamerr run reads them: {e}"
+        )
+
+
 def resolve_format(name: Optional[str]) -> Tuple[str, str]:
     """Map a requested format name to its (PIL format, file extension) pair."""
     pil_format = _PIL_FORMATS.get((name or "").lower(), "JPEG")
@@ -73,6 +85,7 @@ def optimize_poster_files(
     failed = 0
     bytes_saved = 0
     details = []
+    sizes = []
 
     for poster in posters:
         file_path = poster.get("file", "")
@@ -137,7 +150,9 @@ def optimize_poster_files(
                         save_kwargs["quality"] = quality
                         save_kwargs["optimize"] = True
                     img.save(tmp.name, **save_kwargs)
-                    new_size = os.path.getsize(tmp.name)
+                    # A same-folder move keeps this size and mtime.
+                    written = os.stat(tmp.name)
+                    new_size = written.st_size
 
                     if new_size < original_size:
                         import shutil
@@ -183,6 +198,10 @@ def optimize_poster_files(
                             poster["file"] = dest_path
                             if os.path.exists(full_path):
                                 os.remove(full_path)
+                        # Keyed like poster_cache.file, which may not be the realpath.
+                        sizes.append(
+                            (poster["file"], new_size, written.st_mtime_ns, *img.size)
+                        )
                         bytes_saved += original_size - new_size
                         processed += 1
                     else:
@@ -193,6 +212,7 @@ def optimize_poster_files(
             logger.warning(f"Failed to optimize {full_path}: {e}")
             failed += 1
 
+    _record_sizes(db, logger, sizes)
     saved_mb = round(bytes_saved / (1024 * 1024), 1)
     result_data = {
         "processed": processed,

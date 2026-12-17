@@ -7,6 +7,7 @@ than propagating out of the worker.
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -472,7 +473,7 @@ def test_poster_rename_job_fails_with_the_reason_when_its_folder_refuses(
     assert notes == []
 
 
-def _refused_webhook(tmp_path, monkeypatch, enqueue):
+def _refused_webhook(tmp_path, monkeypatch, enqueue, in_plex=True, event="Download"):
     """A real webhook job for one show whose kometa folder refuses its poster."""
     from types import SimpleNamespace as NS
 
@@ -493,7 +494,7 @@ def _refused_webhook(tmp_path, monkeypatch, enqueue):
             return {"success": True, "instance_info": info, "media_id": 1}
 
         def wait_for_plex_availability(self, *a, **k):
-            pass
+            return in_plex
 
     arr = NS(
         is_connected=lambda: True,
@@ -513,9 +514,36 @@ def _refused_webhook(tmp_path, monkeypatch, enqueue):
     monkeypatch.setattr(jp, "_instance_force_reupload", lambda info: False)
     kometa.chmod(0o555)
     try:
-        return jp._process_webhook_job({"webhook_data": {}}, _logger(), 1, db)
+        webhook = {"webhook_data": {"eventType": event}}
+        return jp._process_webhook_job(webhook, _logger(), 1, db)
     finally:
         kometa.chmod(0o755)
+
+
+@_SKIP_AS_ROOT
+@pytest.mark.parametrize(
+    "in_plex, event, minutes",
+    [(True, "Download", 1), (False, "Download", 10), (False, "SeriesAdd", 1)],
+    ids=["found", "scan-outlasted-the-wait", "pre-download-add"],
+)
+def test_webhook_retry_waits_longer_when_plex_outlasted_the_wait(
+    tmp_path, monkeypatch, in_plex, event, minutes
+):
+    """A scan still running after the wait gets 10 minutes before the upload retry."""
+    queued = []
+
+    def _enqueue(table, payload, job_type, scheduled_at=None):
+        queued.append(datetime.fromisoformat(scheduled_at))
+        return {"success": True, "message": "Job enqueued successfully", "data": {}}
+
+    before = datetime.now(timezone.utc)
+    result = _refused_webhook(tmp_path, monkeypatch, _enqueue, in_plex, event)
+    after = datetime.now(timezone.utc)
+
+    assert result["success"] is True
+    assert len(queued) == 1
+    wait = timedelta(minutes=minutes)
+    assert before + wait <= queued[0] <= after + wait
 
 
 @_SKIP_AS_ROOT

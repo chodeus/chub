@@ -34,7 +34,9 @@ const reply = (text, headers, status = 200) =>
     }));
 
 describe('Logs page reading a log', () => {
-    beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
+    beforeEach(() => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.restoreAllMocks();

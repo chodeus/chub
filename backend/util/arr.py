@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import requests
 from unidecode import unidecode
+from urllib3.exceptions import ReadTimeoutError
 
 from backend.util.constants import year_regex
 from backend.util.helper import extract_year
@@ -133,6 +134,20 @@ class RetryConfig:
     jitter: bool = True
 
 
+def _connection_dropped(exception: Exception) -> bool:
+    """A connection not made, or broken off: never a timeout or certificate error."""
+    if isinstance(exception, requests.exceptions.ChunkedEncodingError):
+        return True
+    if not isinstance(exception, requests.exceptions.ConnectionError):
+        return False
+    # requests raises an answer that stalled part-way as a plain ConnectionError
+    if exception.args and isinstance(exception.args[0], ReadTimeoutError):
+        return False
+    return not isinstance(
+        exception, (requests.exceptions.Timeout, requests.exceptions.SSLError)
+    )
+
+
 class RetryHandler:
     """Handles exponential backoff retry logic with jitter"""
 
@@ -157,7 +172,8 @@ class RetryHandler:
         self, attempt: int, exception: Exception, method: str = "GET"
     ) -> bool:
         """Determine if we should retry based on attempt count and exception type"""
-        if attempt >= self.config.max_attempts:
+        # attempt counts from 0: the last one has nothing left to retry
+        if attempt + 1 >= self.config.max_attempts:
             return False
 
         # A write that got a server error may already have been applied, so only a 429 retries it
@@ -174,14 +190,9 @@ class RetryHandler:
         ):
             return True
 
-        # Retry specific HTTP errors
-        if isinstance(exception, requests.exceptions.RequestException):
-            if hasattr(exception, "response") and exception.response:
-                status_code = exception.response.status_code
-                # Retry server errors and rate limits
-                return status_code >= 500 or status_code == 429
-
-        return False
+        # A connection not made or broken off (an *arr restarting); not a timeout, which
+        # already waited 10-60 s, nor a certificate error, which a retry cannot fix.
+        return _connection_dropped(exception)
 
 
 @contextmanager
@@ -604,13 +615,11 @@ class BaseARRClient:
         return response["id"]
 
     def get_instance_name(self) -> Optional[str]:
-        """
-        Get instance name.
-
-        Returns:
-            Optional[str]: Instance name.
-        """
-        status = self._get_system_status_with_retry()
+        """Name, or None if unnamed or its status check fails; a rejected key raises."""
+        try:
+            status = self._get_system_status_with_retry()
+        except ARRConnectionError:
+            return None
         return status.get("instanceName") if status else None
 
     def get_system_status(self) -> Optional[Dict[str, Any]]:
@@ -824,7 +833,8 @@ class BaseARRClient:
                 raise
             except Exception as e:
                 if not self.retry_handler.should_retry(attempt, e):
-                    self.logger.error(
+                    # Not ERROR: a failed connect's own ERROR line carries this cause.
+                    self.logger.warning(
                         f"Failed to get system status after {attempt + 1} attempts: {e}"
                     )
                     raise ARRConnectionError(f"System status check failed: {e}")
@@ -854,6 +864,7 @@ class BaseARRClient:
         req_session = session or self.session
 
         for attempt in range(self.retry_handler.config.max_attempts):
+            response = None  # an earlier attempt's answer must not name this failure
             try:
                 response = req_session.request(
                     method,
@@ -904,20 +915,17 @@ class BaseARRClient:
                         self.logger.warning(f"Failed to parse JSON response: {e}")
                         return response.text
 
-            except (ARRAuthenticationError, ARRPermanentError):
+            except (ARRAuthenticationError, ARRPermanentError) as e:
                 # Don't retry these
-                self.logger.error(f"{method} request to {endpoint} failed permanently")
+                self._log_request_failure(
+                    method, endpoint, e, attempt + 1, response, json, params
+                )
                 raise
 
             except Exception as e:
                 if not self.retry_handler.should_retry(attempt, e, method):
                     self._log_request_failure(
-                        method,
-                        endpoint,
-                        e,
-                        response if "response" in locals() else None,
-                        json,
-                        params,
+                        method, endpoint, e, attempt + 1, response, json, params
                     )
                     return None
 
@@ -940,44 +948,28 @@ class BaseARRClient:
         method: str,
         endpoint: str,
         exception: Exception,
+        attempts: int,
         response: Any = None,
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """Comprehensive logging for request failures"""
-        status_code = (
-            getattr(response, "status_code", "No response")
-            if response
-            else "No response"
-        )
-
+        """One ERROR line per failure (one notification each); details at DEBUG."""
+        # Never `if response`: a requests.Response with a 4xx/5xx status is falsy.
+        status = getattr(response, "status_code", None)
+        answer = f"HTTP {status}" if status is not None else "no response"
         self.logger.error(
-            f"{method} request failed after {self.retry_handler.config.max_attempts} attempts"
+            f"{method} request to {endpoint} failed after {attempts} attempt(s) "
+            f"({answer}): {type(exception).__name__}: {exception}. "
+            f"Hint: {self._get_error_hint(status)}"
         )
-        self.logger.error(f"Endpoint: {endpoint}")
-        self.logger.error(f"Status Code: {status_code}")
-        self.logger.error(f"Exception: {type(exception).__name__}: {exception}")
-
         if payload:
-            self.logger.error(f"Payload: {payload}")
+            self.logger.debug(f"Payload: {payload}")
         if params:
-            self.logger.error(f"Query Params: {params}")
-
-        if response and hasattr(response, "text"):
-            # Truncate very long responses
-            response_text = (
-                response.text[:1000] + "..."
-                if len(response.text) > 1000
-                else response.text
-            )
-            self.logger.error(f"Response: {response_text}")
-
-        # Provide helpful hints
-        hint = self._get_error_hint(
-            status_code if isinstance(status_code, int) else None
-        )
-        if hint:
-            self.logger.error(f"Hint: {hint}")
+            self.logger.debug(f"Query Params: {params}")
+        text = getattr(response, "text", None)
+        if text:
+            more = "..." if len(text) > 1000 else ""
+            self.logger.debug(f"Response: {text[:1000]}{more}")
 
     def _get_error_hint(self, status_code: Optional[int]) -> str:
         """Get helpful error hints based on status code"""
