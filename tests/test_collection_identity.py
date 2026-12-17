@@ -18,6 +18,7 @@ from tests.test_poster_plex_identity import (
     _renamerr,
     _run,
     _staged_ids,
+    _uploader,
 )
 
 
@@ -53,21 +54,23 @@ def _sync_collection(db, rating_key, guid="collection://a", **where):
     _sync(db, ("Dune Collection", rating_key, guid), **where)
 
 
-def _matched(db, tmp_path, title="Dune Collection", year=None, **record):
-    """Match a synced Movies collection to a poster; returns its row id."""
+def _matched(
+    db, tmp_path, title="Dune Collection", year=None, library="Movies", **record
+):
+    """Match a synced collection of ``library`` to a poster; returns its row id."""
     poster = tmp_path / f"{title}.jpg"
     poster.write_bytes(b"collection")
     db.collection.update(
         title=title,
         year=year,
-        library_name="Movies",
+        library_name=library,
         instance_name="plex1",
         matched_value=1,
         renamed_file=str(poster),
         original_file=str(poster),
         **record,
     )
-    rows = db.collection.get_by_instance_and_library("plex1", "Movies")
+    rows = db.collection.get_by_instance_and_library("plex1", library)
     return next(row["id"] for row in rows if row["title"] == title)
 
 
@@ -114,6 +117,63 @@ def test_a_same_named_collection_in_a_music_library_gets_no_poster(db, tmp_path)
     _run(db, plexes, {"collections_cache": [coll_id]})
 
     assert plexes["plex1"].calls == [("Movies", "50")]
+
+
+@pytest.mark.parametrize(
+    "library, kind", [("Music", "artist"), ("Photos", "photo")], ids=["music", "photo"]
+)
+def test_a_collection_poster_goes_only_to_its_own_kind_of_library(
+    db, tmp_path, library, kind
+):
+    _refresh(db, "Movies", _plex_row())
+    _sync_collection(db, 50)
+    _sync_collection(db, 60, "collection://m", library=library, kind=kind)
+    coll_id, plexes = _matched(db, tmp_path, library=library), {"plex1": _Plex()}
+
+    _run(db, plexes, {"collections_cache": [coll_id]})
+
+    assert plexes["plex1"].calls == [(library, "60")]
+
+
+def test_the_unchanged_upload_check_targets_a_music_collection_s_own_library(
+    db, no_plex_refresh
+):
+    _refresh(db, "Movies", _plex_row())
+    _sync_collection(db, 50)
+    _sync_collection(db, 60, "collection://m", library="Music", kind="artist")
+    row = db.collection.get_by_instance_and_library("plex1", "Music")[0]
+
+    indexes = _renamerr()._build_upload_lib_indexes(db)
+    targets = PosterRenamerr._current_targets(row, indexes)
+
+    assert [(t["library_name"], t["plex_id"]) for t in targets] == [("Music", "60")]
+
+
+class _Libraries(_Plex):
+    """A Plex server with a movie, a TV and a music library."""
+
+    def get_libraries(self):
+        return ["Movies", "TV Shows", "Music"]
+
+    def section_type(self, name):
+        return {"Movies": "movie", "TV Shows": "show", "Music": "artist"}[name]
+
+
+@pytest.mark.parametrize(
+    "library_type, searched",
+    [("artist", ["Music"]), ("movie", ["Movies", "TV Shows"])],
+    ids=["music", "video"],
+)
+def test_a_live_search_for_a_collection_stays_in_its_kind_of_library(
+    db, library_type, searched
+):
+    collection = {"asset_type": "collection", "library_type": library_type}
+
+    targets = _uploader(db, [])._live_fallback_targets(
+        _Libraries(), collection, "collection", "Dune Collection"
+    )
+
+    assert [t["library_name"] for t in targets] == searched
 
 
 def _fast_and_furious_twins(db):

@@ -13,7 +13,12 @@ from backend.util.helper import progress, YEAR_MATCH_TOLERANCE
 from backend.util.logger import Logger
 from backend.util.normalization import normalize_titles
 from backend.util.public_error import PublicError, failure_text
-from backend.util.plex_index import PlexMediaIndex, _coerce_year
+from backend.util.plex_index import (
+    PlexMediaIndex,
+    _coerce_year,
+    collection_sections,
+    collections_of_kind,
+)
 from backend.util.plex_identity import (
     after_skip,
     coverage,
@@ -58,10 +63,8 @@ def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
 
 
 def collection_rows(db: ChubDB, instance: str) -> List[Dict[str, Any]]:
-    """``instance``'s synced collections of the types a collection poster targets."""
-    types = PosterUploader._PLEX_TYPE_FOR_ASSET["collection"]
-    rows = db.collection.get_by_instance(instance)
-    return [row for row in rows if row.get("library_type") in types]
+    """``instance``'s synced collections, of every library kind."""
+    return db.collection.get_by_instance(instance)
 
 
 class PosterUploadError(PublicError):
@@ -600,7 +603,7 @@ class PosterUploader:
                     result = self._sync_single_asset(
                         asset=collection,
                         plex_client=plex_client,
-                        index=collection_index,
+                        index=collections_of_kind(collection_index, collection),
                         priority_keys=["title"],
                         dry_run=dry_run,
                         is_collection=True,
@@ -1049,13 +1052,12 @@ class PosterUploader:
             )
 
     # Plex section type(s) an asset of each type can live in — targets the LIVE
-    # fallback at only the right kind of library.
+    # fallback at only the right kind of library. A collection's: collection_sections.
     _PLEX_TYPE_FOR_ASSET = {
         "movie": ("movie",),
         "show": ("show",),
         "artist": ("artist",),
         "album": ("artist",),
-        "collection": ("movie", "show"),
     }
 
     def _live_fallback_targets(
@@ -1073,7 +1075,11 @@ class PosterUploader:
         hold the item and no-opping the rest. This is the instant path a webhook
         needs: a just-scanned import absent from the TTL-guarded plex_media_cache
         is still found and pushed, with zero reliance on the snapshot."""
-        plex_types = self._PLEX_TYPE_FOR_ASSET.get(asset_type)
+        plex_types = (
+            collection_sections(asset.get("library_type"))
+            if asset_type == "collection"
+            else self._PLEX_TYPE_FOR_ASSET.get(asset_type)
+        )
         if not plex_types or not asset_title:
             return []
         # Per Plex server: the asset's instance_name is its *arr instance.

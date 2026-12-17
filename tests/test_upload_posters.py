@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.plex import PlexClient
+from backend.util.plex_index import collections_of_kind
 from backend.util.upload_posters import PosterUploader
 
 
@@ -64,7 +65,8 @@ def test_build_indexes_season_indexed_separately():
 def test_build_indexes_collection():
     cache = [{"asset_type": "collection", "normalized_title": "marvelcinematic"}]
     _, _, _, coll_idx, _, _ = PosterUploader._build_indexes(cache)
-    assert "title:marvelcinematic" in coll_idx
+    movies = collections_of_kind(coll_idx, {"library_type": "movie"})
+    assert "title:marvelcinematic" in movies
 
 
 def test_build_indexes_parses_json_guids_string():
