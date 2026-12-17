@@ -166,7 +166,7 @@ const PosterCleanarrPage = () => {
     const plexBusyEmpty = (scanning || loading) && bundles.length === 0;
     // The server holds no scan (a scan that could not read Plex caches none).
     const scanMissing = Boolean(byMedia.data?.data?.scan_required);
-    // Folders the last scan could not list; kept until the next scan
+    // Folders the scan on show could not list
     const scanWarnings = byMedia.data?.data?.warnings || [];
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
     const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;

@@ -358,6 +358,7 @@ class PosterCleanarr(ChubModule):
                 bloat_stats.get("count", 0) > 0
                 or orphan_stats.get("count", 0) > 0
                 or stale_stats.get("count", 0) > 0
+                or unlisted > 0
             )
             if has_activity:
                 try:

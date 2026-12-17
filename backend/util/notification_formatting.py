@@ -521,48 +521,30 @@ def format_for_discord(
         mode = o.get("mode", "unknown").capitalize()
         fields.append({"name": "Mode", "value": mode, "inline": True})
 
-        bloat = o.get("bloat", {})
-        if bloat.get("count", 0) > 0:
+        unlisted = o.get("bloat", {}).get("unlisted", 0)
+        if unlisted > 0:
             fields.append(
                 {
-                    "name": "Bloat Images",
-                    "value": f"{bloat['count']} files ({bloat.get('size_human', '0 B')})",
-                    "inline": True,
+                    "name": "Skipped Folders",
+                    "value": f"{unlisted} could not be listed; check the log",
                 }
             )
-
-        orphaned = o.get("orphaned", {})
-        if orphaned.get("count", 0) > 0:
-            fields.append(
-                {
-                    "name": "Orphaned Posters",
-                    "value": str(orphaned["count"]),
-                    "inline": True,
-                }
-            )
-
-        pt = o.get("photo_transcoder", {})
-        if pt.get("count", 0) > 0:
-            fields.append(
-                {
-                    "name": "PhotoTranscoder",
-                    "value": f"{pt['count']} files ({pt.get('size_human', '0 B')})",
-                    "inline": True,
-                }
-            )
-
-        maintenance = o.get("maintenance", {})
-        if maintenance:
-            lines = []
-            for task, status in maintenance.items():
-                icon = "✅" if status == "success" else "❌"
-                lines.append(f"{icon} {task}: {status}")
-            fields.append(
-                {
-                    "name": "Plex Maintenance",
-                    "value": "\n".join(lines),
-                }
-            )
+        # mirrors PosterCleanarr._print_report's rows
+        for name, key in (
+            ("Bloat Images", "bloat"),
+            ("Orphan Assets", "orphan"),
+            ("Stale Duplicates", "stale"),
+        ):
+            part = o.get(key, {})
+            if part.get("count", 0) > 0:
+                size = part.get("size_human", "0 B")
+                fields.append(
+                    {
+                        "name": name,
+                        "value": f"{part['count']} files ({size})",
+                        "inline": True,
+                    }
+                )
 
         elapsed = o.get("elapsed", 0)
         fields.append({"name": "Duration", "value": f"{elapsed}s", "inline": True})

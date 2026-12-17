@@ -589,7 +589,7 @@ def _skipped(folder):
     )
 
 
-def test_a_scan_says_which_folders_it_could_not_list(tmp_path, monkeypatch):
+def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch):
     import json
 
     from backend.api.posters import plex_metadata as api
