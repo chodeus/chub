@@ -1299,3 +1299,76 @@ def test_prune_drops_sizes_of_files_gone_from_the_cache(db, tmp_path):
     pruned = db.poster.prune_dimensions()
     assert pruned == 1
     assert _stored_files(db) == [keep]
+
+
+def _optimize(db, **body):
+    """POST /api/posters/optimize in optimize mode; return its data."""
+    resp = _client(db).post("/api/posters/optimize", json={"mode": "optimize", **body})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]
+
+
+def test_an_optimized_poster_shows_its_new_width_at_once(db, tmp_path, monkeypatch):
+    """The report lists the resized width right after Optimize, not after the next run."""
+    _seed_oversized(db, tmp_path, monkeypatch)
+    _refresh(db)
+    assert _low_res(db, min_width=1200) == []
+
+    assert _optimize(db)["processed"] == 1
+
+    assert _low_res(db, min_width=1200) == [("Dune", 1000)]
+    assert _refresh(db)[0] == 0  # the stored size and mtime match the new file
+
+
+def test_a_converted_poster_shows_its_new_width_at_once(db, tmp_path, monkeypatch):
+    """A format change moves the row to the new file; its size comes with it."""
+    _seed_oversized(db, tmp_path, monkeypatch, title="Arrival")
+    _refresh(db)
+
+    assert _optimize(db, format="png")["processed"] == 1
+
+    assert _low_res(db, min_width=1200) == [("Arrival", 1000)]
+    assert _refresh(db)[0] == 0
+
+
+def test_a_poster_cached_through_a_link_shows_its_new_width(db, tmp_path, monkeypatch):
+    """The size is stored under the row's own path, not the resolved one."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    poster = _image(real / "Dune.jpg", (2000, 3000))
+    linked = str(tmp_path / "link" / "Dune.jpg")
+    _seed_poster(db, "Dune", file=linked, folder=str(tmp_path / "link"))
+    monkeypatch.setattr("backend.util.config.load_config", _rooted_config(tmp_path))
+    _refresh(db)
+
+    assert _optimize(db)["processed"] == 1
+
+    assert _low_res(db, min_width=1200) == [("Dune", 1000)]
+    assert os.path.isfile(poster)
+
+
+def test_a_failed_size_write_is_warned_and_the_optimize_still_counts(db, tmp_path):
+    """The files are rewritten either way; the warning says the next run catches up."""
+    from backend.util.poster_images import optimize_poster_files
+    from tests.conftest import StubLogger
+
+    poster = _image(tmp_path / "Dune.jpg", (2000, 3000))
+    _seed_poster(db, "Dune", file=poster, folder=str(tmp_path))
+    config = ChubConfig()
+    config.poster_renamerr.source_dirs = [str(tmp_path)]
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("database is locked")
+
+    db.poster.save_dimensions = _boom
+    log = StubLogger()
+    _msg, data = optimize_poster_files(
+        db, log, config, 1000, 1500, "JPEG", ".jpg", 85, "optimize"
+    )
+
+    assert data["processed"] == 1
+    assert log.messages["warning"] == [
+        "Could not store the new sizes of 1 optimized poster(s); the next Poster "
+        "Renamerr run reads them: database is locked"
+    ]
