@@ -26,8 +26,7 @@ Public surface:
     get_plex_metadata_dir(plex_path) -> str
     resolve_in_metadata_dir(file_path, plex_path) -> Optional[str]
     get_in_use_hashes(db_path) -> Set[str]
-    walk_metadata(metadata_dir, onerror=None) / is_uploaded_theme(path)
-    unlisted_warning(unlisted) -> str
+    walk_metadata(metadata_dir) / is_uploaded_theme(path)
     transcoder_root(plex_path) / transcoder_files(plex_path) -> Iterator[(path, size)]
     copy_plex_db(plex_path, dest) -> Optional[str]
     scan_bundles(plex_path, *, force=False) -> Dict
