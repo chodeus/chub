@@ -916,7 +916,7 @@ class BaseARRClient:
                         return response.text
 
             except (ARRAuthenticationError, ARRPermanentError) as e:
-                # Not retried; a 404 is logged at DEBUG (see _log_request_failure)
+                # Not retried; a GET/DELETE 404 is at DEBUG (see _log_request_failure)
                 self._log_request_failure(
                     method, endpoint, e, attempt + 1, response, json, params
                 )
@@ -953,7 +953,7 @@ class BaseARRClient:
         payload: Any = None,
         params: Optional[dict] = None,
     ) -> None:
-        """An ERROR per failure, so one notification; details at DEBUG."""
+        """An ERROR per failure (a GET/DELETE 404 is none), so one notification."""
         # A GET/DELETE 404 means "not there", left to the caller; a write's is a failure
         quiet = isinstance(exception, ARRPermanentError) and method in ("GET", "DELETE")
         log = self.logger.debug if quiet else self.logger.error
