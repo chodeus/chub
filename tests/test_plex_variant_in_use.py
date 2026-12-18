@@ -142,10 +142,14 @@ def test_off_a_local_disk_a_delete_never_reads_plex_and_keeps_the_file(
     table = tmp_path / "mountinfo"
     table.write_text(mounts.format(root=tmp_path))
     monkeypatch.setattr("backend.util.plex_metadata.MOUNTINFO", str(table))
+    opened = []
+    monkeypatch.setattr(
+        "backend.util.plex_metadata.sqlite3.connect", lambda *a, **k: opened.append(a)
+    )
 
     outcome = delete_variant(str(unused), plex_path=plex_path)
 
-    assert outcome == "not_local"
+    assert (outcome, opened) == ("not_local", [])
     assert unused.exists()
 
 

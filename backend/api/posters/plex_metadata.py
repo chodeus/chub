@@ -21,6 +21,7 @@ from backend.util.poster_cleanarr_settings import (
     build_cleanup_overrides,
     get_excluded_libraries,
     get_plex_path,
+    no_page_plex_instance,
     page_plex_instance,
 )
 from backend.api.posters._shared import get_cleanarr_logger, router
@@ -484,10 +485,7 @@ async def set_plex_metadata_active(
         name = page_plex_instance(cfg)
         if name is None:
             return error(
-                "Poster Cleanarr has no Plex instance: pick one in Settings → "
-                "Modules → Poster Cleanarr → Plex Instances",
-                code="NO_PLEX_INSTANCE",
-                status_code=400,
+                no_page_plex_instance(cfg), code="NO_PLEX_INSTANCE", status_code=400
             )
         instance_cfg = cfg.instances.plex[name]
 

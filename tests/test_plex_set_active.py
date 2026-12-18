@@ -79,9 +79,20 @@ def test_make_active_uploads_to_poster_cleanarr_s_plex(
     assert uploads == [(used, 7, variant)]
 
 
-@pytest.mark.parametrize("servers", [["a", "b"], []], ids=["two-servers", "no-server"])
-def test_make_active_with_no_server_to_use_uploads_nothing(
-    monkeypatch, tmp_path, servers
+@pytest.mark.parametrize(
+    "servers, message",
+    [
+        (
+            ["a", "b"],
+            "Poster Cleanarr has no Plex instance: pick one in Settings → Modules → "
+            "Poster Cleanarr → Plex Instances",
+        ),
+        ([], "No Plex instance is set up: add one in Settings → Instances"),
+    ],
+    ids=["two-servers", "no-server"],
+)
+def test_make_active_with_no_server_to_use_says_where_and_uploads_nothing(
+    monkeypatch, tmp_path, servers, message
 ):
     client, uploads, variant = _client(monkeypatch, tmp_path, servers, [])
 
@@ -92,8 +103,5 @@ def test_make_active_with_no_server_to_use_uploads_nothing(
 
     assert res.status_code == 400
     assert res.json()["error_code"] == "NO_PLEX_INSTANCE"
-    assert res.json()["message"] == (
-        "Poster Cleanarr has no Plex instance: pick one in Settings → Modules → "
-        "Poster Cleanarr → Plex Instances"
-    )
+    assert res.json()["message"] == message
     assert uploads == []

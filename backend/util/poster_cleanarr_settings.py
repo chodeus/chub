@@ -50,6 +50,16 @@ def page_plex_instance(cfg: ChubConfig) -> Optional[str]:
     return name
 
 
+def no_page_plex_instance(cfg: ChubConfig) -> str:
+    """Why page_plex_instance found none, and where to fix it."""
+    if not cfg.instances.plex:
+        return "No Plex instance is set up: add one in Settings → Instances"
+    return (
+        "Poster Cleanarr has no Plex instance: pick one in Settings → Modules → "
+        "Poster Cleanarr → Plex Instances"
+    )
+
+
 def get_excluded_libraries() -> List[str]:
     """Plex library names the user opted out of in poster_cleanarr config.
 
