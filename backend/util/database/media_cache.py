@@ -522,6 +522,14 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "UPDATE media_cache SET renamed_file=? WHERE id=?", (path, id)
         )
 
+    def clear_staged(self, id: int) -> None:
+        """Forget an unmatched media row's staged poster and its last match's file."""
+        self.execute_query(
+            "UPDATE media_cache SET renamed_file=NULL, staged_source=NULL,"
+            " staged_source_mtime=NULL, original_file=NULL WHERE id=?",
+            (id,),
+        )
+
     def set_staged_source_mtime(self, id: int, mtime: float) -> None:
         """Record the mtime of one media row's staged source while it is current."""
         self.execute_query(

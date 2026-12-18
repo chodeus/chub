@@ -4,7 +4,7 @@ import re
 import sys
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import plexapi
 import plexapi.utils as plexutils
@@ -856,6 +856,69 @@ class PlexClient:
                 f"Could not read the selected poster for '{item_title}' in '{library_name}': {e}"
             )
             return None
+
+    def reset_upload(
+        self,
+        library_name: str,
+        item_title: str,
+        ours: Callable[[str, Callable[[], Optional[bytes]]], bool],
+        *,
+        year: Any = None,
+        season_number: Any = None,
+        plex_id: Any = None,
+        dry_run: bool = False,
+    ) -> Optional[List[str]]:
+        """Per copy "reset", "upload", "none" or "own" (_reset_copy); None on error."""
+        try:
+            targets = self._locate_targets(
+                library_name,
+                item_title,
+                year=year,
+                season_number=season_number,
+                plex_id=plex_id,
+            )
+            return [self._reset_copy(tgt, ours, dry_run) for tgt in targets]
+        except Exception as e:
+            self.logger.debug(
+                f"Could not reset the poster of '{item_title}' in '{library_name}': {e}"
+            )
+            return None
+
+    def _reset_copy(
+        self,
+        target: Any,
+        ours: Callable[[str, Callable[[], Optional[bytes]]], bool],
+        dry_run: bool,
+    ) -> str:
+        """Select Plex's own poster (unlocked) when ``ours`` owns the one shown."""
+        posters = target.posters()
+        selected = next((p for p in posters if p.selected), None)
+        if selected is None:
+            return "none"  # not proof Plex shows its own
+        shown = str(selected.ratingKey)
+        if not shown.startswith("upload://"):
+            return "own"
+        own = next(
+            (p for p in posters if not str(p.ratingKey).startswith("upload://")), None
+        )
+        if own is None or not ours(shown, lambda: self._poster_bytes(selected)):
+            return "upload"
+        if not dry_run:
+            target.setPoster(own)
+            target.unlockPoster()
+        return "reset"
+
+    def _poster_bytes(self, poster: Any) -> Optional[bytes]:
+        """The bytes Plex serves for ``poster`` (plexapi's token header); 404 = None."""
+        plex = self.plex
+        response = plex._session.get(
+            plex.url(poster.key), headers=plex._headers(), timeout=plex._timeout
+        )
+        if response.status_code == 404:
+            self.logger.debug(f"Plex has no file for poster {poster.ratingKey}")
+            return None
+        response.raise_for_status()  # anything else: reset_upload waits a run
+        return response.content
 
     def upload_poster(
         self,
