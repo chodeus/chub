@@ -185,8 +185,9 @@ class SchemaManager:
                 ColumnDefinition("source", "TEXT"),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),
-                # The source file renamed_file was staged from
+                # The source file renamed_file was staged from, and its mtime then
                 ColumnDefinition("staged_source", "TEXT"),
+                ColumnDefinition("staged_source_mtime", "REAL"),
                 ColumnDefinition("file_hash", "TEXT"),
                 ColumnDefinition("poster_url", "TEXT"),
                 ColumnDefinition(
@@ -339,8 +340,9 @@ class SchemaManager:
                 ColumnDefinition("matched", "INTEGER", default=0),
                 ColumnDefinition("original_file", "TEXT"),
                 ColumnDefinition("renamed_file", "TEXT"),
-                # The source file renamed_file was staged from
+                # The source file renamed_file was staged from, and its mtime then
                 ColumnDefinition("staged_source", "TEXT"),
+                ColumnDefinition("staged_source_mtime", "REAL"),
                 # Match transparency / lifecycle — mirrors media_cache. See the
                 # media_cache definition above for column semantics.
                 ColumnDefinition("match_status", "TEXT"),

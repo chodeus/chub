@@ -317,6 +317,13 @@ class CollectionCache(DatabaseBase):
             "UPDATE collections_cache SET renamed_file=? WHERE id=?", (path, id)
         )
 
+    def set_staged_source_mtime(self, id: int, mtime: float) -> None:
+        """Record the mtime of one collection row's staged source while current."""
+        self.execute_query(
+            "UPDATE collections_cache SET staged_source_mtime=? WHERE id=?",
+            (mtime, id),
+        )
+
     def approve_match(self, id: int) -> None:
         """Promote one reviewed collection row to a full-confidence, user-locked match."""
         # Locking here rather than in a second statement — see set_ignored.
@@ -405,6 +412,7 @@ class CollectionCache(DatabaseBase):
         ignored: Optional[Any] = None,
         conflict_ids: Optional[Any] = None,
         staged_source: Optional[Any] = None,
+        staged_source_mtime: Optional[Any] = None,
         id: Optional[Any] = None,
     ) -> None:
         """Update fields for a given collection."""
@@ -419,13 +427,15 @@ class CollectionCache(DatabaseBase):
             set_clauses.append("original_file=?")
             params.append(original_file)
 
-        if renamed_file is not None:
-            set_clauses.append("renamed_file=?")
-            params.append(renamed_file)
-
-        if staged_source is not None:
-            set_clauses.append("staged_source=?")
-            params.append(staged_source)
+        staging = (
+            ("renamed_file", renamed_file),
+            ("staged_source", staged_source),
+            ("staged_source_mtime", staged_source_mtime),
+        )
+        for column, value in staging:
+            if value is not None:
+                set_clauses.append(f"{column}=?")
+                params.append(value)
 
         if file_hash is not None:
             set_clauses.append("file_hash=?")

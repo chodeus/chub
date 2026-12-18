@@ -10,6 +10,13 @@ import threading
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
+from backend.modules.poster_staging import (
+    kept_gone,
+    note_source_mtime,
+    source_mtime,
+    source_updated,
+    staged_from_elsewhere,
+)
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector
 from backend.util.constants import (
@@ -66,6 +73,7 @@ from backend.util.file_ops import (
     link_into_place,
     move_into_place,
     remove_superseded,
+    removing_takes,
     stale_link,
     symlink_into_place,
 )
@@ -552,7 +560,8 @@ class PosterRenamerr(ChubModule):
         Returns:
             candidate (best row or None), matched, win_reason, conflicting,
             matched_candidates (accepted matches, best first), candidates, reasons,
-            miss_reason ("" on a match), near_miss (no match; a poster shared id/title).
+            miss_reason ("" on a match), near_miss (no match; a poster shared id/title),
+            beside_id_hit (an id matched, so a yearless title poster is not firm).
         """
         asset_type = media.get("asset_type")
         title = media.get("title")
@@ -645,6 +654,7 @@ class PosterRenamerr(ChubModule):
             "reasons": reasons,
             "miss_reason": "" if passed else _miss_reason(media, missed),
             "near_miss": bool(missed) and not passed,
+            "beside_id_hit": bool(id_hits),
         }
 
     @staticmethod
@@ -1082,41 +1092,29 @@ class PosterRenamerr(ChubModule):
         current = self._source_hash(src)
         return bool(current) and current == stored
 
-    def _needs_staging(self, row: dict) -> bool:
+    def _needs_staging(self, row: dict, db: ChubDB) -> bool:
         """True when the staged file is missing, stale or not the match's."""
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
             return True
-        if self._staged_from_elsewhere(row):
-            return True
         cfg = self.config
+        if staged_from_elsewhere(row, cfg.action_type, self._scan_plan, db):
+            return True
         # Plex uploads read through a link; border replacerr's full pass replaces links itself.
         kometa_reads = getattr(cfg, "apply_method", "kometa") != "plex" and not cfg.run_border_replacerr
         if kometa_reads and stale_link(current, cfg.action_type):
             return True
         expected = self._staged_dest(row)
-        return bool(expected) and os.path.normpath(current) != os.path.normpath(
+        stale_path = bool(expected) and os.path.normpath(current) != os.path.normpath(
             expected
         )
-
-    def _staged_from_elsewhere(self, row: dict) -> bool:
-        """True when the file staged for ``row`` may not be its match's."""
-        staged_from = row.get("staged_source")
-        if not staged_from:
-            # Staged before the upgrade: restage, which compares first. Not under move,
-            # where the staged poster may be the only copy left.
-            return self.config.action_type != "move"
-        if staged_from == row.get("original_file"):
-            return False
-        # A source still there was matched over; a card never stays.
-        return os.path.lexists(staged_from) or self._is_card(staged_from)
-
-    @staticmethod
-    def _is_card(path: str) -> bool:
-        """True for an episode title card, never a poster to keep."""
-        folder = os.path.basename(os.path.dirname(path))
-        name = os.path.splitext(os.path.basename(path))[0]
-        return parse_asset_type(name, folder)[0] == "card"
+        # Here staged_source is the match's own file, gone, or unrecorded.
+        return stale_path or (
+            kometa_reads
+            and source_updated(
+                row.get("staged_source"), current, row.get("staged_source_mtime")
+            )
+        )
 
     def _moved_source(self, row: dict) -> Optional[str]:
         """Under move, the file staged last time once its source is gone: the only copy left to stage from."""
@@ -1128,6 +1126,14 @@ class PosterRenamerr(ChubModule):
         if not staged or not os.path.isfile(staged):
             return None
         return None if self._has_source(row) else staged
+
+    def _kept_source(self, item: dict, db: ChubDB) -> Optional[str]:
+        """The staged file of a gone poster ``item`` keeps: staged from it again."""
+        kept = kept_gone(item, self.config.action_type, self._scan_plan, db)
+        if kept:
+            # So _record_staged keeps the gone poster as staged_source.
+            item["original_file"] = item["staged_source"]
+        return kept
 
     def _carries_moves(self) -> bool:
         """Under move, dry runs too; border_replacerr places its own posters."""
@@ -1238,6 +1244,18 @@ class PosterRenamerr(ChubModule):
         )
         return True
 
+    def _dry_run_leaves(self, *paths: Optional[str]) -> bool:
+        """True in a dry run while a file sits at any of ``paths``: it records none."""
+        return self.config.dry_run and any(p and os.path.lexists(p) for p in paths)
+
+    def _release_held(
+        self, item: dict, previous: Optional[str], new: str, db: ChubDB
+    ) -> None:
+        """A pick leaving ``previous``: the rows it held there restage their own."""
+        picked = previous and item.get("user_confirmed")
+        if picked and not removing_takes(previous, new):
+            db.unstage_path(previous)
+
     def _carry_action(
         self, source: str, dest: str, moved: Optional[str], db: ChubDB
     ) -> str:
@@ -1280,6 +1298,7 @@ class PosterRenamerr(ChubModule):
                 original_file=original_file,
                 renamed_file=new_file_path,
                 staged_source=source,
+                staged_source_mtime=source_mtime(source),
                 id=item.get("id"),
             )
         else:
@@ -1298,13 +1317,14 @@ class PosterRenamerr(ChubModule):
                 original_file=original_file,
                 renamed_file=new_file_path,
                 staged_source=source,
+                staged_source_mtime=source_mtime(source),
                 rename_history=history_json,
                 id=item.get("id"),
             )
 
     def rename_file(self, item: dict, db: ChubDB) -> Optional[dict]:
         asset_type = item.get("asset_type")
-        moved = self._moved_source(item)
+        moved = self._moved_source(item) or self._kept_source(item, db)
         source = item.get("original_file") or item.get("file")
         file = moved or source
         folder = item.get("folder", item.get("media_folder", "")) or ""
@@ -1361,8 +1381,7 @@ class PosterRenamerr(ChubModule):
             return None  # keeps its own staged file and record while the pick holds
         item["renamed_file"] = new_file_path
 
-        # A dry run never replaces a staged path that still holds a file: the next real run moves or cleans up from it.
-        if not (config.dry_run and previous_renamed and os.path.lexists(previous_renamed)):
+        if not self._dry_run_leaves(previous_renamed, new_file_path):
             self._record_staged(item, db, new_file_path)
 
         messages = []
@@ -1390,7 +1409,7 @@ class PosterRenamerr(ChubModule):
                     f"File operation failed for {file} -> {new_file_path}",
                 )
                 # What is there is not this file: un-stage it so the next run retries;
-                # a moved poster keeps its staged path, the only copy left to retry from.
+                # a poster staged from its staged path keeps it, the only copy left.
                 item["renamed_file"] = moved
                 table = db.collection if asset_type == "collection" else db.media
                 table.set_renamed_file(item.get("id"), moved)
@@ -1400,6 +1419,7 @@ class PosterRenamerr(ChubModule):
         # Now that the asset is staged at its current path, drop any copy left
         # behind at the previous path (folder-rename self-cleanup).
         if file_ops_enabled and not config.dry_run:
+            self._release_held(item, previous_renamed, new_file_path, db)
             self._remove_superseded(previous_renamed, new_file_path, db)
 
         if messages or discord_message:
@@ -1463,13 +1483,20 @@ class PosterRenamerr(ChubModule):
         )
 
     def _to_stage(self, db: ChubDB) -> Iterator[dict]:
-        """Rows to stage this run; an adoption already at its destination is recorded instead, on a real run."""
+        """Rows to stage this run; on a real run the others settle (_settle)."""
         for row, carry, adopted in self._with_carried_files(self._rows_in_scope(db)):
             # A moved poster's row goes unmatched once its source is gone, but its file still follows the destination.
-            if (row.get("matched") or carry) and self._needs_staging(row):
+            if (row.get("matched") or carry) and self._needs_staging(row, db):
                 yield row
-            elif adopted and not self.config.dry_run:
-                self._record_staged(row, db, row["renamed_file"])
+            elif not self.config.dry_run:
+                self._settle(row, adopted, db)
+
+    def _settle(self, row: dict, adopted: bool, db: ChubDB) -> None:
+        """Record an adoption already at its destination, else the source mtime."""
+        if adopted:
+            self._record_staged(row, db, row["renamed_file"])
+        else:
+            note_source_mtime(row, db)
 
     def _run_match_quality_pass(self, db: ChubDB) -> None:
         """Automatic refinement after matching: fuzzy near-miss flagging
@@ -1785,8 +1812,7 @@ class PosterRenamerr(ChubModule):
         # Music source dirs (custom artist/album art) are scanned with the
         # music classifier appended after the regular dirs so their bottom-wins
         # priority is highest. They feed the same poster_cache.
-        music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
-        scan_plan = [(d, False) for d in source_dirs] + [(d, True) for d in music_dirs]
+        scan_plan = self._scan_plan(source_dirs)
 
         per_dir_assets = []
         total_all = 0
@@ -1857,6 +1883,14 @@ class PosterRenamerr(ChubModule):
         minutes, seconds = divmod(remainder, 60)
         formatted_duration = f"{int(hours)}h {int(minutes)}m {int(seconds)}s"
         self.logger.info(f"Merge run time: {formatted_duration}")
+
+    def _scan_plan(
+        self, source_dirs: Optional[List[str]] = None
+    ) -> List[Tuple[str, bool]]:
+        """Each dir merge_assets scans, music or not; its index is its priority."""
+        dirs = self._scan_source_dirs() if source_dirs is None else source_dirs
+        music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
+        return [(d, False) for d in dirs] + [(d, True) for d in music_dirs]
 
     def _gdrive_match_locations(self) -> List[str]:
         """gdrive_list locations folded into poster matching — every drive
