@@ -10,6 +10,11 @@ import threading
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
+from backend.modules.poster_staging import (
+    source_mtime,
+    source_updated,
+    staged_from_elsewhere,
+)
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector
 from backend.util.constants import (
@@ -66,6 +71,7 @@ from backend.util.file_ops import (
     link_into_place,
     move_into_place,
     remove_superseded,
+    removing_takes,
     stale_link,
     symlink_into_place,
 )
@@ -1087,36 +1093,24 @@ class PosterRenamerr(ChubModule):
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
             return True
-        if self._staged_from_elsewhere(row):
-            return True
         cfg = self.config
+        if staged_from_elsewhere(row, cfg.action_type, self._scan_plan):
+            return True
         # Plex uploads read through a link; border replacerr's full pass replaces links itself.
         kometa_reads = getattr(cfg, "apply_method", "kometa") != "plex" and not cfg.run_border_replacerr
         if kometa_reads and stale_link(current, cfg.action_type):
             return True
         expected = self._staged_dest(row)
-        return bool(expected) and os.path.normpath(current) != os.path.normpath(
+        stale_path = bool(expected) and os.path.normpath(current) != os.path.normpath(
             expected
         )
-
-    def _staged_from_elsewhere(self, row: dict) -> bool:
-        """True when the file staged for ``row`` may not be its match's."""
-        staged_from = row.get("staged_source")
-        if not staged_from:
-            # Staged before the upgrade: restage, which compares first. Not under move,
-            # where the staged poster may be the only copy left.
-            return self.config.action_type != "move"
-        if staged_from == row.get("original_file"):
-            return False
-        # A source still there was matched over; a card never stays.
-        return os.path.lexists(staged_from) or self._is_card(staged_from)
-
-    @staticmethod
-    def _is_card(path: str) -> bool:
-        """True for an episode title card, never a poster to keep."""
-        folder = os.path.basename(os.path.dirname(path))
-        name = os.path.splitext(os.path.basename(path))[0]
-        return parse_asset_type(name, folder)[0] == "card"
+        # Here staged_source is the match's own file, gone, or unrecorded.
+        return stale_path or (
+            kometa_reads
+            and source_updated(
+                row.get("staged_source"), current, row.get("staged_source_mtime")
+            )
+        )
 
     def _moved_source(self, row: dict) -> Optional[str]:
         """Under move, the file staged last time once its source is gone: the only copy left to stage from."""
@@ -1238,6 +1232,20 @@ class PosterRenamerr(ChubModule):
         )
         return True
 
+    def _release_held(
+        self, item: dict, previous: Optional[str], new: str, db: ChubDB
+    ) -> None:
+        """A pick leaving ``previous``: the rows it held there restage their own."""
+        if not (previous and item.get("user_confirmed")):
+            return
+        cfg = self.config
+        plex = getattr(cfg, "apply_method", "kometa") == "plex"
+        # Under move a held row's source may be gone: it keeps the pick's file.
+        if plex or cfg.action_type == "move":
+            return
+        if not removing_takes(previous, new):
+            db.unstage_path(previous)
+
     def _carry_action(
         self, source: str, dest: str, moved: Optional[str], db: ChubDB
     ) -> str:
@@ -1280,6 +1288,7 @@ class PosterRenamerr(ChubModule):
                 original_file=original_file,
                 renamed_file=new_file_path,
                 staged_source=source,
+                staged_source_mtime=source_mtime(source),
                 id=item.get("id"),
             )
         else:
@@ -1298,6 +1307,7 @@ class PosterRenamerr(ChubModule):
                 original_file=original_file,
                 renamed_file=new_file_path,
                 staged_source=source,
+                staged_source_mtime=source_mtime(source),
                 rename_history=history_json,
                 id=item.get("id"),
             )
@@ -1400,6 +1410,7 @@ class PosterRenamerr(ChubModule):
         # Now that the asset is staged at its current path, drop any copy left
         # behind at the previous path (folder-rename self-cleanup).
         if file_ops_enabled and not config.dry_run:
+            self._release_held(item, previous_renamed, new_file_path, db)
             self._remove_superseded(previous_renamed, new_file_path, db)
 
         if messages or discord_message:
@@ -1785,8 +1796,7 @@ class PosterRenamerr(ChubModule):
         # Music source dirs (custom artist/album art) are scanned with the
         # music classifier appended after the regular dirs so their bottom-wins
         # priority is highest. They feed the same poster_cache.
-        music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
-        scan_plan = [(d, False) for d in source_dirs] + [(d, True) for d in music_dirs]
+        scan_plan = self._scan_plan(source_dirs)
 
         per_dir_assets = []
         total_all = 0
@@ -1857,6 +1867,14 @@ class PosterRenamerr(ChubModule):
         minutes, seconds = divmod(remainder, 60)
         formatted_duration = f"{int(hours)}h {int(minutes)}m {int(seconds)}s"
         self.logger.info(f"Merge run time: {formatted_duration}")
+
+    def _scan_plan(
+        self, source_dirs: Optional[List[str]] = None
+    ) -> List[Tuple[str, bool]]:
+        """Each dir merge_assets scans, music or not; its index is its priority."""
+        dirs = self._scan_source_dirs() if source_dirs is None else source_dirs
+        music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
+        return [(d, False) for d in dirs] + [(d, True) for d in music_dirs]
 
     def _gdrive_match_locations(self) -> List[str]:
         """gdrive_list locations folded into poster matching — every drive

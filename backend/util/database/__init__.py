@@ -62,6 +62,20 @@ _PICK_LOOKUPS = (
     ),
 )
 
+# unstage_path's updates, by table attribute
+_UNSTAGE = (
+    (
+        "media",
+        "UPDATE media_cache SET renamed_file=NULL"
+        " WHERE renamed_file=? AND user_confirmed IS NOT 1",
+    ),
+    (
+        "collection",
+        "UPDATE collections_cache SET renamed_file=NULL"
+        " WHERE renamed_file=? AND user_confirmed IS NOT 1",
+    ),
+)
+
 
 class ChubDB:
     """
@@ -459,6 +473,17 @@ class ChubDB:
                 f"Treating {path} as picked: could not check whether it was picked: {e}"
             )
             return True
+
+    def unstage_path(self, path: str) -> None:
+        """Un-stage each poster row but a pick recording ``path``: each restages."""
+        try:
+            self._ensure_initialized()
+            for table, sql in _UNSTAGE:
+                getattr(self, table).execute_query(sql, (path,))
+        except sqlite3.Error as e:
+            self.logger.get_adapter("DATABASE").warning(
+                f"Keeping {path}: could not un-stage the rows that record it: {e}"
+            )
 
     def close(self) -> None:
         """
