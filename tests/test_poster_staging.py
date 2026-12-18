@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.modules.poster_renamerr import PosterRenamerr
-from backend.modules.poster_staging import staged_from_elsewhere
+from backend.modules.poster_staging import note_source_mtime, staged_from_elsewhere
 from backend.util.database import ChubDB
 from tests.conftest import StubLogger
 from tests.test_episode_cards import FOLDER, SHOW, _show_run
@@ -291,6 +291,25 @@ def test_a_poster_updated_while_its_row_was_unmatched_is_staged_again(
     m.run()
 
     assert staged.read_bytes() == b"v2"
+
+
+def test_a_collection_records_its_source_mtime_on_its_own_row(tmp_path):
+    poster = tmp_path / "Alien Collection.jpg"
+    poster.write_bytes(b"x")
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.collection.upsert({"title": "Alien", "library_name": "Films"}, "plex")
+        collection = dict(db.collection.get_unmatched()[0], asset_type="collection")
+        db.media.upsert({"title": "Dune", "year": 2021}, "movie", "radarr", "radarr1")
+        movie = db.media.get_unmatched()[0]
+        source = {"matched": 1, "staged_source": str(poster)}
+        note_source_mtime(dict(collection, **source), db)
+        recorded = (
+            db.collection.get_by_id(collection["id"])["staged_source_mtime"],
+            db.media.get_by_id(movie["id"])["staged_source_mtime"],
+        )
+
+    assert movie["id"] == collection["id"]  # the ids a wrong table would cross
+    assert recorded == (os.path.getmtime(poster), None)
 
 
 def test_with_borders_a_rewritten_source_is_bordered_not_listed(tmp_path, monkeypatch):
