@@ -1,4 +1,4 @@
-"""Episode cards staged for shows that now match nothing: cleared, Plex reset."""
+"""Episode cards left staged for unmatched shows: cleared; Plex reset if proven."""
 
 import hashlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -75,7 +75,7 @@ class CardLeftovers:
 
     def _settle(self, row: dict) -> None:
         kometa = getattr(self.config, "apply_method", "kometa") != "plex"
-        # The bytes Plex got: Kometa reads the asset folder, the Plex path the source.
+        # Plex got these bytes unless bordered or overlaid (asset file or source).
         card = row.get("renamed_file") if kometa else row.get("staged_source")
         copies = self._reset(row, upload_key(card))
         if copies is None:
