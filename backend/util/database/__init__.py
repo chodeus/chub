@@ -475,7 +475,7 @@ class ChubDB:
             return True
 
     def unstage_path(self, path: str) -> None:
-        """Un-stage each poster row but a pick recording ``path``: each restages."""
+        """Un-stage the non-pick poster rows recording ``path``: each restages."""
         try:
             self._ensure_initialized()
             for table, sql in _UNSTAGE:

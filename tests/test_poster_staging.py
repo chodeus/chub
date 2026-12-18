@@ -1,4 +1,4 @@
-"""A staged poster gives way to a better one once its file is gone; updates follow."""
+"""Restaging: a gone poster gives way, an update follows, a pick frees its folder."""
 
 import json
 import os
