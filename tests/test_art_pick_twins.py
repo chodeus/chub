@@ -1,0 +1,177 @@
+"""Plex path: an art pick on one row of an item holds its Plex copies against the item's other rows."""
+
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from backend.util.database import ChubDB
+from tests.conftest import StubLogger
+from tests.test_asset_renamerr import _standalone_run
+
+DUNE = {"guids": {"tmdb": "438631"}, "title": "Dune", "normalized_title": "dune", "year": 2021}
+COPIES = [("Films", "100"), ("Films 4K", "200")]
+LOGO = "Dune (2021) {tmdb-438631} - Logo.png"
+
+
+@pytest.fixture
+def db(tmp_path):
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as database:
+        yield database
+
+
+class FakePlex:
+    """Plex at its client: what each copy shows, per upload method."""
+
+    def __init__(self):
+        self.shown = {}
+
+    def section_type(self, library_name):
+        return "movie"
+
+    def _upload(self, method, library_name, filepath, plex_id):
+        with open(filepath, "rb") as f:
+            self.shown[(library_name, plex_id, method)] = f.read()
+        return True
+
+    def upload_logo(self, library_name, item_title, filepath=None, plex_id=None, **kw):
+        return self._upload("logo", library_name, filepath, plex_id)
+
+    def upload_art(self, library_name, item_title, filepath=None, plex_id=None, **kw):
+        return self._upload("background", library_name, filepath, plex_id)
+
+
+def _twin(db, instance, folder="Dune (2021)"):
+    db.media.upsert(
+        {
+            "title": "Dune",
+            "normalized_title": "dune",
+            "alternate_titles": "[]",
+            "year": 2021,
+            "tmdb_id": 438631,
+            "folder": folder,
+            "status": "released",
+            "has_content": 1,
+        },
+        "movie",
+        "radarr",
+        instance,
+    )
+    return db.media.get_by_instance(instance)[0]["id"]
+
+
+def _plex_run(db, monkeypatch, tmp_path, instances=("radarr1", "radarr4k"), types=("logo",)):
+    """A real run() on the Plex path: radarr1's Dune (from _standalone_run) and its radarr4k twin, two Plex copies."""
+    m = _standalone_run(
+        db,
+        monkeypatch,
+        tmp_path,
+        tmp_path / "unused",
+        apply_method="plex",
+        plex_scope=[
+            SimpleNamespace(
+                instance="plex1", library_names=["Films", "Films 4K"], add_posters=True
+            )
+        ],
+    )
+    m.config.instances = list(instances)
+    m.config.asset_types = list(types)
+    _twin(db, "radarr4k")
+    for library, plex_id in COPIES:
+        db.plex.upsert(
+            {"plex_id": plex_id, "instance_name": "plex1", "asset_type": "movie",
+             "library_name": library, "labels": [], "season_number": None, **DUNE}
+        )
+    plex = FakePlex()
+    m._plex_clients = {"plex1": plex}
+    monkeypatch.setattr(
+        "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *a, **k: False
+    )
+    return m, plex
+
+
+def _pick(db, tmp_path, media_id, image_type="logo", kind="media"):
+    picks = tmp_path / "picks"
+    picks.mkdir(exist_ok=True)
+    path = picks / f"{image_type}.png"
+    path.write_bytes(b"pick")
+    db.media_asset_matches.set_user_confirmed(
+        kind, media_id, image_type, True, matched_file=str(path)
+    )
+
+
+def _shows(plex, method="logo"):
+    return {plex.shown.get((library, plex_id, method)) for library, plex_id in COPIES}
+
+
+def _update_source(tmp_path, name=LOGO):
+    later = time.time() + 60
+    os.utime(tmp_path / "src" / name, (later, later))
+
+
+@pytest.mark.parametrize("picked_row", ["radarr1", "radarr4k"])
+def test_a_pick_on_either_twin_stays_in_every_plex_copy(db, monkeypatch, tmp_path, picked_row):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    _pick(db, tmp_path, db.media.get_by_instance(picked_row)[0]["id"])
+    m.run()
+    assert _shows(plex) == {b"pick"}
+    assert m.logger.messages["info"].count(
+        "Did not upload 1 artwork image(s): another row for the same Plex item"
+        " has a picked image of that type"
+    ) == 1
+    # The twin's drive file is updated: its new art still never covers the pick.
+    _update_source(tmp_path)
+    m.run()
+    assert _shows(plex) == {b"pick"}
+
+
+def test_with_no_pick_both_twins_upload_their_art(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    m.run()
+    assert _shows(plex) == {b"png"}
+    assert db.media_asset_matches.get_one("media", 2, "logo")["match_status"] == "applied"
+
+
+def test_a_pick_holds_only_its_own_image_type(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path, types=("logo", "background"))
+    (tmp_path / "src" / "Dune (2021) {tmdb-438631} - Background.png").write_bytes(b"art")
+    _pick(db, tmp_path, 1, "logo")
+    m.run()
+    assert _shows(plex, "logo") == {b"pick"}
+    assert _shows(plex, "background") == {b"art"}
+
+
+def test_a_pick_on_a_row_outside_the_run_still_holds_its_twin(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path, instances=("radarr4k",))
+    _pick(db, tmp_path, 1)
+    m.run()
+    assert _shows(plex) == {None}
+
+
+def test_a_collection_pick_never_holds_a_movie_with_its_id(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    _pick(db, tmp_path, 1, kind="collection")
+    m.run()
+    assert _shows(plex) == {b"png"}
+
+
+def test_a_pick_whose_media_row_is_gone_holds_nothing(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    _pick(db, tmp_path, 999)
+    m.run()
+    assert _shows(plex) == {b"png"}
+
+
+def test_on_the_kometa_path_a_twin_with_its_own_folder_gets_its_own_art(db, monkeypatch, tmp_path):
+    dest = tmp_path / "kometa"
+    dest.mkdir()
+    m = _standalone_run(db, monkeypatch, tmp_path, dest)
+    m.config.instances = ["radarr1", "radarr4k"]
+    _twin(db, "radarr4k", folder="Dune 4K (2021)")
+    _pick(db, tmp_path, 1)
+    m.run()
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == {
+        "Dune (2021)_logo.png": b"pick",
+        "Dune 4K (2021)_logo.png": b"png",
+    }

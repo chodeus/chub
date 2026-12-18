@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.base_module import ChubModule
 from backend.modules.asset_moves import AssetMoves
+from backend.modules.poster_staging import art_held_by_pick, picked_art
 from backend.util.connector import Connector
 from backend.util.constants import ASSET_IMAGE_EXTENSIONS, illegal_chars_regex
 from backend.util.database import ChubDB
@@ -1035,6 +1036,9 @@ class AssetRenamerr(ChubModule):
         refusals: List[WriteRefused] = []
         kept_sources: List[OSError] = []
         attempted = 0
+        # Plex path: every row of an item uploads to all its copies, so a pick holds them against the rest.
+        held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
+        held_back = 0
         for idx, media in enumerate(all_media, 1):
             if self.is_cancelled():
                 break
@@ -1076,6 +1080,9 @@ class AssetRenamerr(ChubModule):
                     if target_id is not None
                     else None
                 )
+                if art_held_by_pick(media, image_type, locked, held):
+                    held_back += 1
+                    continue
                 # applied_map predates the loop: re-check for a pick made or changed since before applying or writing over it.
                 unlocked_at_start = not (locked and locked.get("user_confirmed"))
                 picked = (
@@ -1287,6 +1294,11 @@ class AssetRenamerr(ChubModule):
                         f"{media.get('title')} -> {detail}"
                     )
         poster_conn.close()
+        if held_back:
+            self.logger.info(
+                f"Did not upload {held_back} artwork image(s): another row for the"
+                " same Plex item has a picked image of that type"
+            )
         log_kept_sources(self.logger, kept_sources, "asset")
         log_refusals(self.logger, refusals, "asset")
         if refusals and len(refusals) == attempted:

@@ -1,7 +1,7 @@
-"""Whether a row's staged poster still shows its match, and what a pick holds."""
+"""Whether a row's staged poster still shows its match, and what a poster or art pick holds."""
 
 import os
-from typing import Callable, Optional, Sequence, Set, Tuple
+from typing import Callable, Iterable, Optional, Sequence, Set, Tuple
 
 from backend.util.constants import parse_asset_type
 from backend.util.database import ChubDB
@@ -158,3 +158,27 @@ def picked_items(db: ChubDB) -> Set[str]:
 def held_by_pick(row: dict, picked: Set[str]) -> bool:
     """True when ``row`` is no pick and a pick uploads to the same Plex items."""
     return not row.get("user_confirmed") and plex_item(row) in picked
+
+
+def picked_art(db: ChubDB, matches: Iterable[dict]) -> Set[Tuple[str, str]]:
+    """(Plex item, image type) of every art pick on a media row."""
+    picked = set()
+    for match in matches:
+        if not (match.get("user_confirmed") and match.get("target_kind") == "media"):
+            continue
+        media = db.media.get_by_id(match["target_id"])
+        if media:  # the pick can outlive its media row
+            picked.add((MediaCache.media_identity(media), match.get("image_type")))
+    return picked
+
+
+def art_held_by_pick(
+    media: dict,
+    image_type: str,
+    match: Optional[dict],
+    picked: Set[Tuple[str, str]],
+) -> bool:
+    """True when this art is no pick and a pick of its type uploads to the same Plex items."""
+    if not picked or (match or {}).get("user_confirmed"):
+        return False
+    return (MediaCache.media_identity(media), image_type) in picked
