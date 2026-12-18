@@ -23,6 +23,9 @@ def _renames(tmp_path):
     return len(json.loads(row["rename_history"]))
 
 
+PICK = "The Agency (2024) {tvdb-430769}.jpg"
+
+
 def _rewrite(path, data, shift):
     """Write ``data`` to ``path`` dated ``shift`` seconds from now, as a sync would."""
     path.write_bytes(data)
@@ -101,19 +104,23 @@ def test_a_renamed_poster_in_the_same_drive_is_staged_again(tmp_path, monkeypatc
     assert staged.read_bytes() == b"new"
 
 
-def test_a_poster_from_a_drive_no_longer_scanned_gives_way(tmp_path, monkeypatch):
+@pytest.mark.parametrize("action, shown", [("copy", b"lower"), ("move", b"top")])
+def test_a_gone_poster_of_a_drive_no_longer_scanned_stays_only_under_move(
+    tmp_path, monkeypatch, action, shown
+):
     m, staged, cfg = _show_run(
         tmp_path,
         monkeypatch,
         {"CL2K": {f"{SHOW}.jpg": b"lower"}, "MM2K": {f"{SHOW}.jpg": b"top"}},
     )
+    cfg.poster_renamerr.action_type = action
     m.run()
-    (tmp_path / "MM2K" / f"{SHOW}.jpg").unlink()
+    (tmp_path / "MM2K" / f"{SHOW}.jpg").unlink(missing_ok=True)
     cfg.poster_renamerr.source_dirs = [str(tmp_path / "CL2K")]
 
     m.run()
 
-    assert staged.read_bytes() == b"lower"
+    assert staged.read_bytes() == shown
 
 
 def test_a_gone_poster_of_other_ids_gives_way(tmp_path, monkeypatch):
@@ -133,22 +140,84 @@ def test_a_gone_poster_of_other_ids_gives_way(tmp_path, monkeypatch):
     assert staged.read_bytes() == b"right"
 
 
-def test_a_poster_kept_when_the_match_is_outside_every_drive(tmp_path):
+def test_a_gone_poster_stays_while_nothing_else_matches(tmp_path):
     drive = tmp_path / "MM2K"
     drive.mkdir()
     row = {
+        "asset_type": "show",
         "title": "The Agency",
         "normalized_title": "theagency",
         "year": 2024,
         "tmdb_id": 219971,
         "season_number": None,
         "staged_source": str(drive / f"{SHOW}.jpg"),
-        "original_file": str(tmp_path / "picked" / "The Agency.jpg"),
+        "original_file": str(drive / "The Agency (2024).jpg"),
     }
 
-    restage = staged_from_elsewhere(row, "copy", lambda: [(str(drive), False)])
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        restage = staged_from_elsewhere(row, "copy", lambda: [(str(drive), False)], db)
 
     assert restage is False
+
+
+def test_a_gone_yearless_poster_gives_way_once_an_id_poster_appears(
+    tmp_path, monkeypatch
+):
+    m, _staged, _cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {
+            "ID": {},
+            "YEARED": {"The Agency (2024) - Season 1.jpg": b"yeared"},
+            "TOP": {"The Agency - Season 1.jpg": b"yearless"},
+        },
+    )
+    season = _add_season(tmp_path, 1)
+    m.run()
+    first = season.read_bytes()
+    (tmp_path / "TOP" / "The Agency - Season 1.jpg").unlink()
+    (tmp_path / "ID" / f"{SHOW} - Season 1.jpg").write_bytes(b"by id")
+
+    m.run()
+
+    assert (first, season.read_bytes()) == (b"yearless", b"yeared")
+
+
+def test_a_gone_id_poster_outranks_a_title_one_beside_it(tmp_path, monkeypatch):
+    m, _staged, _cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {
+            "CL2K": {
+                f"{SHOW} - Season 1.jpg": b"by id",
+                "The Agency (2024) - Season 1.jpg": b"by title",
+            }
+        },
+    )
+    season = _add_season(tmp_path, 1)
+    m.run()
+    (tmp_path / "CL2K" / f"{SHOW} - Season 1.jpg").unlink()
+
+    m.run()
+
+    assert season.read_bytes() == b"by id"
+
+
+def test_a_pick_made_in_a_dry_run_lands_once_it_ends(tmp_path, monkeypatch):
+    m, staged, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {"CL2K": {PICK: b"pick"}, "MM2K": {f"{SHOW}.jpg": b"auto"}},
+    )
+    m.run()
+    (tmp_path / "MM2K" / f"{SHOW}.jpg").unlink()  # outranks the pick, gone or not
+    cfg.poster_renamerr.dry_run = True
+    _pick(tmp_path)
+    cfg.poster_renamerr.dry_run = False
+
+    m.run()
+
+    assert staged.read_bytes() == b"pick"
 
 
 @pytest.mark.parametrize("action", ["copy", "hardlink"])
@@ -230,20 +299,28 @@ def test_a_collection_poster_updated_under_the_same_name_is_staged_again(tmp_pat
         open(staged, "wb").close()
         m._record_staged(item, db, staged)
         row = dict(db.collection.get_by_id(cid), asset_type="collection")
-    unchanged = m._needs_staging(row)
+    unchanged = m._needs_staging(row, db)
     _rewrite(poster, b"v2", -3600)
 
-    assert (unchanged, m._needs_staging(row)) == (False, True)
+    assert (unchanged, m._needs_staging(row, db)) == (False, True)
 
 
-def test_a_pick_leaving_a_shared_folder_frees_the_other_instance(tmp_path, monkeypatch):
-    from backend.api.posters.matching import apply_match
+def _history(tmp_path, instance):
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        row = db.media.execute_query(
+            "SELECT rename_history FROM media_cache WHERE instance_name=?",
+            (instance,),
+            fetch_one=True,
+        )
+    return len(json.loads(row["rename_history"] or "[]"))
 
+
+def _two_instances(tmp_path, monkeypatch, action="copy"):
+    """Two instances' rows of the show staged to one folder; a pick waits on CL2K."""
     m, shared, cfg = _show_run(
-        tmp_path,
-        monkeypatch,
-        {"CL2K": {"The Agency (2024) {tvdb-430769}.jpg": b"pick"}, "MM2K": {}},
+        tmp_path, monkeypatch, {"CL2K": {PICK: b"pick"}, "MM2K": {}}
     )
+    cfg.poster_renamerr.action_type = action
     (tmp_path / "MM2K" / f"{SHOW}.jpg").write_bytes(b"auto")
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         show = dict(db.media.execute_query("SELECT * FROM media_cache", fetch_one=True))
@@ -251,6 +328,13 @@ def test_a_pick_leaving_a_shared_folder_frees_the_other_instance(tmp_path, monke
         db.media.upsert(show, "show", "sonarr", "sonarr2")
     cfg.poster_renamerr.instances = ["sonarr1", "sonarr2"]
     m.run()
+    return m, shared
+
+
+def _pick(tmp_path):
+    """sonarr1's row picks the CL2K poster, through the picker's own endpoint."""
+    from backend.api.posters.matching import apply_match
+
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         row = db.media.execute_query(
             "SELECT id FROM media_cache WHERE instance_name='sonarr1'", fetch_one=True
@@ -259,9 +343,20 @@ def test_a_pick_leaving_a_shared_folder_frees_the_other_instance(tmp_path, monke
             "SELECT id FROM poster_cache WHERE file LIKE '%CL2K%'", fetch_one=True
         )
         apply_match(row["id"], pick["id"], "media", StubLogger(), db)
-        db.media.execute_query(  # sonarr1 renamed the show's folder
-            "UPDATE media_cache SET folder='The Agency' WHERE id=?", (row["id"],)
+
+
+def _rename_folder(tmp_path, instance):
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query(
+            "UPDATE media_cache SET folder='The Agency' WHERE instance_name=?",
+            (instance,),
         )
+
+
+def test_a_pick_leaving_a_shared_folder_frees_the_other_instance(tmp_path, monkeypatch):
+    m, shared = _two_instances(tmp_path, monkeypatch)
+    _pick(tmp_path)
+    _rename_folder(tmp_path, "sonarr1")
 
     m.run()
     m.run()
@@ -269,3 +364,25 @@ def test_a_pick_leaving_a_shared_folder_frees_the_other_instance(tmp_path, monke
     moved = tmp_path / "assets" / "The Agency" / "poster.jpg"
     assert (shared.read_bytes(), moved.read_bytes()) == (b"auto", b"pick")
     assert shared.parent.name == FOLDER
+
+
+def test_a_poster_leaving_a_shared_folder_leaves_the_other_row_as_it_was(
+    tmp_path, monkeypatch
+):
+    m, shared = _two_instances(tmp_path, monkeypatch)
+    _rename_folder(tmp_path, "sonarr1")
+
+    m.run()
+
+    assert (shared.read_bytes(), _history(tmp_path, "sonarr2")) == (b"auto", 1)
+
+
+def test_a_pick_updated_in_place_leaves_the_rows_it_holds(tmp_path, monkeypatch):
+    m, shared = _two_instances(tmp_path, monkeypatch)
+    _pick(tmp_path)
+    _rewrite(tmp_path / "CL2K" / PICK, b"pick v2", 60)
+
+    m.run()
+    m.run()
+
+    assert (shared.read_bytes(), _history(tmp_path, "sonarr2")) == (b"pick v2", 1)

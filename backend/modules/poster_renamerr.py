@@ -558,7 +558,8 @@ class PosterRenamerr(ChubModule):
         Returns:
             candidate (best row or None), matched, win_reason, conflicting,
             matched_candidates (accepted matches, best first), candidates, reasons,
-            miss_reason ("" on a match), near_miss (no match; a poster shared id/title).
+            miss_reason ("" on a match), near_miss (no match; a poster shared id/title),
+            beside_id_hit (an id matched, so a yearless title poster is not firm).
         """
         asset_type = media.get("asset_type")
         title = media.get("title")
@@ -651,6 +652,7 @@ class PosterRenamerr(ChubModule):
             "reasons": reasons,
             "miss_reason": "" if passed else _miss_reason(media, missed),
             "near_miss": bool(missed) and not passed,
+            "beside_id_hit": bool(id_hits),
         }
 
     @staticmethod
@@ -1088,13 +1090,13 @@ class PosterRenamerr(ChubModule):
         current = self._source_hash(src)
         return bool(current) and current == stored
 
-    def _needs_staging(self, row: dict) -> bool:
+    def _needs_staging(self, row: dict, db: ChubDB) -> bool:
         """True when the staged file is missing, stale or not the match's."""
         current = row.get("renamed_file")
         if not current or not os.path.exists(current):
             return True
         cfg = self.config
-        if staged_from_elsewhere(row, cfg.action_type, self._scan_plan):
+        if staged_from_elsewhere(row, cfg.action_type, self._scan_plan, db):
             return True
         # Plex uploads read through a link; border replacerr's full pass replaces links itself.
         kometa_reads = getattr(cfg, "apply_method", "kometa") != "plex" and not cfg.run_border_replacerr
@@ -1236,14 +1238,8 @@ class PosterRenamerr(ChubModule):
         self, item: dict, previous: Optional[str], new: str, db: ChubDB
     ) -> None:
         """A pick leaving ``previous``: the rows it held there restage their own."""
-        if not (previous and item.get("user_confirmed")):
-            return
-        cfg = self.config
-        plex = getattr(cfg, "apply_method", "kometa") == "plex"
-        # Under move a held row's source may be gone: it keeps the pick's file.
-        if plex or cfg.action_type == "move":
-            return
-        if not removing_takes(previous, new):
+        picked = previous and item.get("user_confirmed")
+        if picked and not removing_takes(previous, new):
             db.unstage_path(previous)
 
     def _carry_action(
@@ -1477,7 +1473,7 @@ class PosterRenamerr(ChubModule):
         """Rows to stage this run; an adoption already at its destination is recorded instead, on a real run."""
         for row, carry, adopted in self._with_carried_files(self._rows_in_scope(db)):
             # A moved poster's row goes unmatched once its source is gone, but its file still follows the destination.
-            if (row.get("matched") or carry) and self._needs_staging(row):
+            if (row.get("matched") or carry) and self._needs_staging(row, db):
                 yield row
             elif adopted and not self.config.dry_run:
                 self._record_staged(row, db, row["renamed_file"])

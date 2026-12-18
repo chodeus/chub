@@ -4,6 +4,7 @@ import os
 from typing import Callable, Optional, Sequence, Tuple
 
 from backend.util.constants import parse_asset_type
+from backend.util.database import ChubDB
 from backend.util.helper import is_id_match_reason, is_match
 
 # Each scanned dir and whether it holds music; its index is its priority (bottom wins).
@@ -18,7 +19,7 @@ def is_card(path: str) -> bool:
 
 
 def staged_from_elsewhere(
-    row: dict, action_type: str, drives: Callable[[], Drives]
+    row: dict, action_type: str, drives: Callable[[], Drives], db: ChubDB
 ) -> bool:
     """True when the file staged for ``row`` may not be its match's."""
     staged_from = row.get("staged_source")
@@ -28,34 +29,48 @@ def staged_from_elsewhere(
         return action_type != "move"
     if staged_from == row.get("original_file"):
         return False
-    # A source still there was matched over; a card never stays.
-    if os.path.lexists(staged_from) or is_card(staged_from):
+    picked = bool(row.get("user_confirmed"))
+    # A pick is never ranked; a source still there was matched over; a card never stays.
+    if picked or os.path.lexists(staged_from) or is_card(staged_from):
         return True
     # Gone (moved, deleted or renamed): it stays only while it would still win.
-    return not _still_wins(staged_from, row, drives())
+    wins = _still_wins(staged_from, row, drives(), db)
+    if wins is None:
+        # Outside every scanned dir: under move it may be the only copy left.
+        return action_type != "move"
+    return not wins
 
 
-def _still_wins(gone: str, row: dict, drives: Drives) -> bool:
-    """True when ``gone`` would outrank the row's match: firm first, then priority."""
+def _still_wins(
+    gone: str, row: dict, drives: Drives, db: ChubDB
+) -> Optional[bool]:
+    """Whether ``gone`` would win the match step again; None outside every scan."""
     from backend.modules.poster_renamerr import PosterRenamerr  # it imports this module
 
     old = _record(gone, drives)
-    matched, old_reason = is_match(old, dict(row)) if old else (False, "")
-    new = _record(row.get("original_file"), drives)
-    if not (matched and new):
-        return matched
-    # The match step's own verdict on the new match, read from its row.
-    ranked = ((old, old_reason), (new, row.get("match_reason") or ""))
-    beside_id_hit = any(is_id_match_reason(reason) for _poster, reason in ranked)
+    if old is None:
+        return None
+    matched, old_reason = is_match(old, dict(row))
+    if not matched:
+        return False
+    found = PosterRenamerr.find_asset_candidate(
+        row, db, is_collection=row.get("asset_type") == "collection"
+    )
+    if not found["candidate"]:
+        return True
+    beside_id_hit = found["beside_id_hit"] or is_id_match_reason(old_reason)
     old_rank, new_rank = (
-        PosterRenamerr._match_rank(passed, beside_id_hit)[:2] for passed in ranked
+        # An id hit outranks a title poster of its priority: those are not fetched.
+        PosterRenamerr._match_rank(passed, beside_id_hit)[:2]
+        + (is_id_match_reason(passed[1]),)
+        for passed in ((old, old_reason), (found["candidate"], found["win_reason"]))
     )
     return old_rank > new_rank
 
 
-def _record(path: Optional[str], drives: Drives) -> Optional[dict]:
+def _record(path: str, drives: Drives) -> Optional[dict]:
     """``path``'s poster cache record as its scan builds it; None outside every scan."""
-    drive = _drive_of(path, drives) if path else None
+    drive = _drive_of(path, drives)
     if drive is None:
         return None
     from backend.modules.poster_renamerr import build_asset_record

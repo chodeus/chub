@@ -1661,7 +1661,7 @@ def test_staged_dest_uses_current_folder():
     )
 
 
-def test_needs_staging_when_folder_renamed(tmp_path):
+def test_needs_staging_when_folder_renamed(tmp_path, db):
     """A matched asset staged under the OLD folder name (file still on disk)
     must be re-queued once the media folder is renamed — not skipped just
     because the stale file exists. This is the Bourdain/Dune-class bug."""
@@ -1679,11 +1679,13 @@ def test_needs_staging_when_folder_renamed(tmp_path):
         "season_number": None,
         "renamed_file": str(staged),  # still points at the old hyphen folder
     }
-    assert m._needs_staging(row) is True
+    assert m._needs_staging(row, db) is True
 
 
 @pytest.mark.parametrize("apply_method, restage", [("kometa", True), ("plex", False)])
-def test_a_staged_link_is_restaged_only_where_kometa_reads_it(tmp_path, apply_method, restage):
+def test_a_staged_link_is_restaged_only_where_kometa_reads_it(
+    tmp_path, db, apply_method, restage
+):
     m = _staging_module(destination_dir=str(tmp_path))
     m.config.apply_method = apply_method
     folder = "Dune (2021) {tmdb-1}"
@@ -1694,12 +1696,12 @@ def test_a_staged_link_is_restaged_only_where_kometa_reads_it(tmp_path, apply_me
     staged.symlink_to(src)
     row = {"asset_type": "movie", "matched": 1, "folder": folder, "original_file": str(src), "season_number": None}
     needs = m._needs_staging(
-        dict(row, renamed_file=str(staged), staged_source=str(src))
+        dict(row, renamed_file=str(staged), staged_source=str(src)), db
     )
     assert needs is restage
 
 
-def test_needs_staging_false_when_path_current(tmp_path):
+def test_needs_staging_false_when_path_current(tmp_path, db):
     m = _staging_module(destination_dir=str(tmp_path))
     folder = "Dune Prophecy (2024) {tvdb-367118}"
     d = tmp_path / folder
@@ -1715,10 +1717,10 @@ def test_needs_staging_false_when_path_current(tmp_path):
         "season_number": None,
         "renamed_file": str(staged),
     }
-    assert m._needs_staging(row) is False
+    assert m._needs_staging(row, db) is False
 
 
-def test_needs_staging_when_nothing_staged():
+def test_needs_staging_when_nothing_staged(db):
     m = _staging_module()
     row = {
         "asset_type": "movie",
@@ -1728,7 +1730,7 @@ def test_needs_staging_when_nothing_staged():
         "season_number": None,
         "renamed_file": None,
     }
-    assert m._needs_staging(row) is True
+    assert m._needs_staging(row, db) is True
 
 
 def test_remove_superseded_drops_old_folder(tmp_path, db):
@@ -2876,7 +2878,7 @@ def test_a_collection_poster_whose_link_failed_is_left_for_the_next_run(tmp_path
         m.rename_file(item, db)
         after = db.collection.get_by_id(row["id"])
     assert (staged.read_bytes(), item["renamed_file"], after["renamed_file"]) == (b"poster", None, None)
-    assert m._needs_staging(after)
+    assert m._needs_staging(after, db)
 
 
 @pytest.mark.parametrize("link", [os.link, os.symlink], ids=["hardlink", "symlink"])

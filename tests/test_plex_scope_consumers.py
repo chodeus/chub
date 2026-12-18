@@ -158,7 +158,7 @@ def _fake_matched_db(media_rows, collection_rows):
 def _make_poster_module(config: PosterRenamerrConfig) -> PosterRenamerr:
     m = object.__new__(PosterRenamerr)
     m.config = config
-    m._needs_staging = lambda row: True  # isolate from filesystem staging logic
+    m._needs_staging = lambda row, db: True  # isolate from filesystem staging logic
     return m
 
 

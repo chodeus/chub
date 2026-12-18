@@ -394,8 +394,8 @@ def test_a_collection_restages_when_its_match_moves_on(tmp_path):
         m._record_staged(item, db, staged)
         row = dict(db.collection.get_by_id(item["id"]), asset_type="collection")
 
-    assert (row["staged_source"], m._needs_staging(row)) == (str(old), False)
-    assert m._needs_staging(dict(row, original_file=str(new))) is True
+    assert (row["staged_source"], m._needs_staging(row, db)) == (str(old), False)
+    assert m._needs_staging(dict(row, original_file=str(new)), db) is True
 
 
 def _legacy_db(tmp_path, original, history, cached):
