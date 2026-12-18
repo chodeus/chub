@@ -240,12 +240,13 @@ def _collection_run(tmp_path, monkeypatch, drives, collections, items=()):
     return m, plex
 
 
-def _pick_collection(tmp_path, library):
+def _pick_collection(tmp_path, library, title):
     from backend.api.posters.matching import apply_match
 
     with _db(tmp_path) as db:
         row = db.collection.execute_query(
-            "SELECT id FROM collections_cache WHERE library_name=?", (library,),
+            "SELECT id FROM collections_cache WHERE library_name=? AND title=?",
+            (library, title),
             fetch_one=True,
         )
         pick = db.poster.execute_query(
@@ -264,7 +265,7 @@ def test_a_collection_pick_stays_in_the_other_library(tmp_path, monkeypatch):
          ("801", "Movies 4K", "movie", "Dune Collection")],
     )
     m.run()
-    _pick_collection(tmp_path, "Movies")
+    _pick_collection(tmp_path, "Movies", "Dune Collection")
     picked = _shown(plex)
     (tmp_path / "TOP" / "Dune Collection.jpg").write_bytes(b"better")
 
@@ -286,12 +287,32 @@ def test_a_movie_collection_pick_leaves_a_music_collection_of_its_name_alone(
          ("901", "Music", "artist", "Christmas")],
     )
     m.run()
-    _pick_collection(tmp_path, "Movies")
+    _pick_collection(tmp_path, "Movies", "Christmas")
     (tmp_path / "TOP" / "Christmas.jpg").write_bytes(b"better")
 
     m.run()
 
     assert _shown(plex) == {("Movies", "701"): b"pick", ("Music", "901"): b"better"}
+
+
+def test_a_collection_pick_leaves_an_alike_titled_one_in_its_library_alone(
+    tmp_path, monkeypatch
+):
+    m, plex = _collection_run(
+        tmp_path,
+        monkeypatch,
+        {"CL2K": {"Spider-Man.jpg": b"pick"},
+         "MM2K": {"Spider-Man.jpg": b"auto", "Spiderman.jpg": b"auto"}, "TOP": {}},
+        [("701", "Movies", "movie", "Spider-Man"),
+         ("702", "Movies", "movie", "Spiderman")],
+    )
+    m.run()
+    _pick_collection(tmp_path, "Movies", "Spider-Man")
+    (tmp_path / "TOP" / "Spiderman.jpg").write_bytes(b"better")
+
+    m.run()
+
+    assert _shown(plex) == {("Movies", "701"): b"pick", ("Movies", "702"): b"better"}
 
 
 def test_a_show_and_a_collection_of_one_name_and_id_each_get_their_own_poster(

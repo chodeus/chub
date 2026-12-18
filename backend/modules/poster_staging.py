@@ -1,4 +1,4 @@
-"""Whether the poster staged for a row still shows that row's match, and what a pick holds."""
+"""Whether a row's staged poster still shows its match, and what a pick holds."""
 
 import os
 from typing import Callable, Optional, Sequence, Set, Tuple
@@ -7,7 +7,6 @@ from backend.util.constants import parse_asset_type
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
 from backend.util.helper import is_id_match_reason, is_match
-from backend.util.normalization import normalize_titles
 from backend.util.plex_index import collection_sections
 
 # Each scanned dir and whether it holds music; its index is its priority (bottom wins).
@@ -144,9 +143,9 @@ def note_source_mtime(row: dict, db: ChubDB) -> None:
 def plex_item(row: dict) -> str:
     """One key for the rows whose uploads reach the same Plex items."""
     if row.get("asset_type") == "collection":
-        # As the uploader finds one: by normalized title, per library kind.
+        # Rows of one exact title and library kind upload to the same collections.
         kinds = collection_sections(row.get("library_type"))
-        return f"collection|{kinds}|{normalize_titles(row.get('title') or '')}"
+        return f"collection|{kinds}|{row.get('title')}"
     return MediaCache.media_identity(row)
 
 
