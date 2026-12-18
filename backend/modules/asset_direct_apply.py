@@ -26,13 +26,7 @@ class DirectApply:
     """AssetRenamerr's Plex upload path; uses its config, full_config, logger, _plex_clients, _media_year and _recorded_libraries."""
 
     def _enabled_plex_instances(self) -> List[Tuple[str, List[str]]]:
-        """(instance_name, library_names) for each Plex entry that opted in.
-
-        Mirrors poster_renamerr: only Plex instances whose per-instance
-        ``add_posters`` flag is set receive direct uploads on the "plex" apply
-        path. (Existing configs that predate this flag must tick it to keep
-        uploading — surfaced in the module's settings UI.)
-        """
+        """(instance_name, library_names) of each plex_scope entry with add_posters set, as poster_renamerr reads them."""
         out: List[Tuple[str, List[str]]] = []
         for scope in self.config.plex_scope or []:
             if scope.add_posters:
@@ -49,9 +43,7 @@ class DirectApply:
     }
 
     def _get_plex_index(self, db: ChubDB, instance_name: str):
-        """Build (once per run, cached) a PlexMediaIndex over this instance's
-        plex_media_cache snapshot. Returns None if the cache has no rows for the
-        instance (callers then fall back to a live search)."""
+        """This run's PlexMediaIndex of the instance's plex_media_cache rows; None without rows (callers search live)."""
         cache = getattr(self, "_plex_index_cache", None)
         if cache is None:
             cache = {}
@@ -96,21 +88,7 @@ class DirectApply:
     def _resolve_apply_targets(
         self, db: ChubDB, media: dict, is_collection: bool
     ) -> List[Tuple[str, List[dict]]]:
-        """(instance, [targets]) the direct apply should upload to, where each
-        target is a dict ``{library_name, title, year, plex_id}`` describing how
-        to locate the item in that library.
-
-        Collections keep their stored instance/library. For movies/shows, prefer
-        the PlexMediaIndex (guid-first) and carry the matched item's Plex
-        ``plex_id`` (ratingKey) + Plex title/year — so the upload targets the
-        EXACT item by ratingKey rather than re-searching by the *arr title,
-        which frequently differs from Plex's (e.g. Radarr 'Aliens vs Predator:
-        Requiem' vs Plex 'AVPR: Aliens vs Predator - Requiem'). Fall back
-        per-instance to a live type-filtered search (by *arr title, no plex_id)
-        when the index has no snapshot or does not hold the item yet. Single
-        source of truth for both the upload loop and the per-library
-        idempotency key-set, so they can't drift.
-        """
+        """(instance, [{library_name, title, year, plex_id}]) to upload to: a collection's own, else index hits by ratingKey, else a live search; uploads and records both read it."""
         media_title = media.get("title")
         media_year = self._media_year(media)
         if is_collection:
@@ -152,9 +130,7 @@ class DirectApply:
                             }
                         )
             else:
-                # Index hit: keep entries whose library is opted-in, carrying the
-                # Plex ratingKey + Plex title/year (falling back to *arr values
-                # only when the cache row omits them).
+                # Plex's ratingKey and title/year: the *arr's can differ (Radarr 'Aliens vs Predator: Requiem', Plex 'AVPR: ...').
                 opted = {lib for lib in opted_libs if lib}
                 targets = [
                     {
@@ -298,11 +274,7 @@ class DirectApply:
         # live type-filtered fallback when the snapshot is missing or lacks the item.
         targets = self._resolve_apply_targets(db, media, is_collection)
 
-        # Upload to EVERY matching library, not just the first — an item that
-        # lives in both a 1080p and a 4K library should get the asset in both.
-        # Each target carries the Plex ratingKey (plex_id) + Plex title/year, so
-        # the upload hits the exact item; fall back to the media's own
-        # title/year when a target omits them (lazy/no-index path).
+        # Every matching library, not just the first: a 1080p and a 4K copy both get it.
         applied_to: List[str] = []
         refused: Set[str] = set()
         for instance_name, lib_targets in targets:
