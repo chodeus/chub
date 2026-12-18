@@ -1470,8 +1470,8 @@ class PosterRenamerr(ChubModule):
             )
         if held_back:
             self.logger.info(
-                f"Did not upload {held_back} poster(s): a row of the same title has"
-                " a picked poster"
+                f"Did not upload {held_back} poster(s): another row for the same"
+                " Plex item has a picked poster"
             )
         return matched_assets
 
@@ -2149,8 +2149,9 @@ class PosterRenamerr(ChubModule):
 
                             if updated_item and held_by_pick(updated_item, held):
                                 log.info(
-                                    f"Not uploading {updated_item.get('title')}: a row"
-                                    " of the same title has a picked poster"
+                                    f"Not uploading {updated_item.get('title')}:"
+                                    " another row for the same Plex item has a"
+                                    " picked poster"
                                 )
                                 continue
                             if updated_item:
