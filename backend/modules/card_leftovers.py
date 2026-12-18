@@ -1,6 +1,7 @@
 """Episode cards left staged for unmatched shows: cleared; Plex reset if proven."""
 
 import hashlib
+import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.modules.poster_staging import is_card
@@ -14,6 +15,8 @@ from backend.util.plex_index import PlexMediaIndex
 Server = Tuple[str, PlexClient, Optional[PlexMediaIndex], List[str]]
 # PosterRenamerr._current_targets: a row's snapshot entries.
 Targets = Callable[[dict, List[PlexMediaIndex]], List[dict]]
+# Whether the upload Plex shows (its key, then its bytes on demand) is the card.
+Proof = Callable[[str, Callable[[], bytes]], bool]
 
 
 def leftover_cards(rows: List[dict]) -> List[dict]:
@@ -45,6 +48,18 @@ def upload_key(path: Optional[str]) -> Optional[str]:
     return f"upload://posters/{digest}"
 
 
+def card_proof(row: dict, card: Optional[str]) -> Proof:
+    """The card's own bytes, or the bytes CHUB uploaded for ``row`` (bordered too)."""
+    key, uploaded = upload_key(card), row.get("file_hash")
+
+    def ours(shown: str, fetch: Callable[[], bytes]) -> bool:
+        if shown == key:
+            return True
+        return bool(uploaded) and hashlib.sha256(fetch()).hexdigest() == uploaded
+
+    return ours
+
+
 class CardLeftovers:
     """One run's pass: per show, Plex first, then the staged card and its record."""
 
@@ -63,6 +78,7 @@ class CardLeftovers:
         self._servers: Optional[List[Server]] = None
         self._down = ""  # the first Plex server that could not be read
         self._stuck: List[str] = []  # shows whose posters a read server failed on
+        self._left: List[str] = []  # card files outside the asset folder CHUB writes
         self.counts = {"cleared": 0, "reset": 0, "check": 0, "waiting": 0, "failed": 0}
         self._to_check: List[str] = []
 
@@ -71,13 +87,14 @@ class CardLeftovers:
         for row in leftover_cards(rows):
             self._settle(row)
         self._report()
-        return {**self.counts, "dry_run": bool(self.config.dry_run)}
+        left = len(self._left)
+        return {**self.counts, "left": left, "dry_run": bool(self.config.dry_run)}
 
     def _settle(self, row: dict) -> None:
         kometa = getattr(self.config, "apply_method", "kometa") != "plex"
         # Plex got these bytes unless bordered or overlaid (asset file or source).
         card = row.get("renamed_file") if kometa else row.get("staged_source")
-        copies = self._reset(row, upload_key(card))
+        copies = self._reset(row, card_proof(row, card))
         if copies is None:
             self.counts["waiting"] += 1
             return
@@ -93,7 +110,7 @@ class CardLeftovers:
             return "an upload still shown"
         return "not found in Plex" if self.plex else "no Plex server set up in CHUB"
 
-    def _reset(self, row: dict, key: Optional[str]) -> Optional[List[str]]:
+    def _reset(self, row: dict, ours: Proof) -> Optional[List[str]]:
         """Each Plex copy's reset_upload outcome; None while Plex can't say."""
         servers = self._connect()
         if servers is None:
@@ -105,7 +122,7 @@ class CardLeftovers:
                 got = client.reset_upload(
                     target["library_name"],
                     target.get("title") or row.get("title"),
-                    key,
+                    ours,
                     year=target.get("year", row.get("year")),
                     season_number=row.get("season_number"),
                     plex_id=target.get("plex_id"),
@@ -153,10 +170,18 @@ class CardLeftovers:
             if not remove_placed(placed, root, self.logger, recorded, home):
                 media.set_renamed_file(row["id"], placed)
                 return False
+            if os.path.lexists(placed) and not recorded(placed):
+                self._left.append(placed)  # outside root: a Kometa-era file, say
         media.clear_staged(row["id"])
         return True
 
     def _report(self) -> None:
+        if self._left:
+            self.logger.warning(
+                f"{plural(len(self._left), 'episode card file')} left where this run"
+                " does not write; delete them if Kometa still reads them: "
+                + "; ".join(self._left)
+            )
         if self._to_check:
             self.logger.warning(
                 f"{plural(len(self._to_check), 'show')} had only an episode card as"

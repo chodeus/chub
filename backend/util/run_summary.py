@@ -112,6 +112,8 @@ def _cards_text(counts: Dict[str, Any]) -> Line:
         parts.append(f"{counts['waiting']} waiting for Plex")
     if counts["failed"]:
         parts.append(f"{counts['failed']} not removed, see the log")
+    if counts["left"]:
+        parts.append(plural(counts["left"], "file") + " left in place, see the log")
     failed = bool(counts["waiting"] or counts["failed"])
     return _dry((", ".join(parts), failed), counts.get("dry_run"))
 

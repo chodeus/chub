@@ -33,7 +33,12 @@ class _Show:
     ratingKey = 101
 
     def __init__(self, *keys):
-        self.shown = [SimpleNamespace(ratingKey=k, selected=False) for k in keys]
+        self.shown = [
+            SimpleNamespace(
+                ratingKey=k, selected=False, key=f"/library/101/file?url={k}"
+            )
+            for k in keys
+        ]
         self.shown[-1].selected = True
         self.locked = True
 
@@ -51,13 +56,31 @@ class _Show:
         return next(p.ratingKey for p in self.shown if p.selected)
 
 
-def _plex(monkeypatch, cfg, show, down=False):
-    """Plex server plex1: ``show`` in TV; a same-named film with an upload in Movies."""
+def _plex(monkeypatch, cfg, show, down=False, served=()):
+    """Plex server plex1: ``show`` in TV; a same-named film with an upload in Movies.
+
+    It serves the bytes of each upload in ``served``, by poster key; else a 404.
+    """
     searched = []
     film = _Show(OWN, _key(b"film poster"))
+    files = {f"/library/101/file?url={_key(data)}": data for data in served}
+
+    def get(url, headers, timeout):
+        found = files.get(url)
+
+        def raise_for_status():
+            if found is None:
+                raise OSError(f"404 Not Found: {url}")
+
+        body = b"Not Found" if found is None else found
+        return SimpleNamespace(content=body, raise_for_status=raise_for_status)
 
     class Server:
         version = "1.0"
+        _session = SimpleNamespace(get=get)
+        _timeout = 30
+        url = staticmethod(lambda key: key)
+        _headers = staticmethod(lambda: {"X-Plex-Token": "x"})
 
         def __init__(self, url, token):
             if down:
@@ -130,9 +153,17 @@ def _cards_line(m):
     return next(line for line in _run_summary(m) if line.startswith("Episode cards"))
 
 
-def _card_staged(tmp_path, monkeypatch, action="copy"):
+def _card_staged(tmp_path, monkeypatch, action="copy", instances=1):
     m, staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: b"card"}})
     cfg.poster_renamerr.action_type = action
+    if instances == 2:
+        with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+            show = dict(
+                db.media.execute_query("SELECT * FROM media_cache", fetch_one=True)
+            )
+            del show["id"]
+            db.media.upsert(show, "show", "sonarr", "sonarr2")
+        cfg.poster_renamerr.instances = ["sonarr1", "sonarr2"]
     _old_run(m)
     assert staged.read_bytes() == b"card"
     return m, staged, cfg
@@ -154,6 +185,16 @@ def test_the_card_leaves_the_asset_folder_and_plex_shows_its_own(tmp_path, monke
         "original_file": None,
     }
     assert _cards_line(m) == "Episode cards    : 1 cleared, 1 Plex poster reset"
+
+
+def test_a_card_two_instances_share_goes_with_the_last_of_them(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch, instances=2)
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+
+    m.run()
+
+    assert not staged.exists()
+    assert _cards_line(m) == "Episode cards    : 2 cleared, 1 Plex poster reset"
 
 
 def test_a_second_run_finds_nothing_left(tmp_path, monkeypatch):
@@ -407,6 +448,64 @@ def test_the_plex_snapshot_finds_the_show_by_its_key(tmp_path, monkeypatch):
     m.run()
 
     assert (show.selected(), searched) == (OWN, [])
+
+
+def test_on_the_plex_path_a_bordered_upload_is_proven_by_its_bytes(
+    tmp_path, monkeypatch
+):
+    card = _solid_jpeg((0, 255, 0))
+    m, _staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: card}})
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.border_replacerr.border_workers = 1
+    cfg.border_replacerr.border_colors = ["#0000FF"]
+    uploads = _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
+    _old_run(m)
+    bordered = uploads[0][1]
+    assert bordered != card
+    show = _Show(OWN, _key(bordered))
+    _plex(monkeypatch, cfg, show, served=[bordered])
+
+    m.run()
+
+    assert show.selected() == OWN
+    assert _cards_line(m) == "Episode cards    : 1 cleared, 1 Plex poster reset"
+
+
+def test_a_poster_plex_will_not_serve_keeps_the_card(tmp_path, monkeypatch):
+    card = _solid_jpeg((0, 255, 0))
+    m, _staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: card}})
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.border_replacerr.border_workers = 1
+    cfg.border_replacerr.border_colors = ["#0000FF"]
+    uploads = _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
+    _old_run(m)
+    show = _Show(OWN, _key(uploads[0][1]))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert show.selected() == _key(uploads[0][1])
+    assert "1 waiting for Plex" in _cards_line(m)
+    assert _row(tmp_path)["staged_source"] == str(tmp_path / "Artwork" / CARD)
+
+
+def test_a_card_left_in_the_kometa_folder_after_a_switch_is_named(
+    tmp_path, monkeypatch
+):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (show.selected(), staged.read_bytes()) == (OWN, b"card")
+    assert _cards_line(m) == (
+        "Episode cards    : 1 cleared, 1 Plex poster reset,"
+        " 1 file left in place, see the log"
+    )
+    [warning] = [w for w in m.logger.messages["warning"] if "does not write" in w]
+    assert warning.endswith(f"delete them if Kometa still reads them: {staged}")
 
 
 def test_on_the_plex_path_the_card_source_proves_the_upload(tmp_path, monkeypatch):
