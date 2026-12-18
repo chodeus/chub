@@ -12,8 +12,10 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.card_leftovers import CardLeftovers
 from backend.modules.poster_staging import (
+    held_by_pick,
     kept_gone,
     note_source_mtime,
+    picked_items,
     source_mtime,
     source_updated,
     staged_from_elsewhere,
@@ -343,19 +345,7 @@ class PosterRenamerr(ChubModule):
 
     @contextlib.contextmanager
     def apply_staging(self):
-        """Redirect file output for the "plex" apply path.
-
-        On apply_method == "plex" posters are uploaded straight to Plex and
-        never kept on disk, but the rename → border pipeline still needs files
-        to operate on. This stages them in a temp dir (flat layout, COPY only —
-        never move/hardlink/symlink the user's source), yields the staging path,
-        then restores the overridden config and removes the dir on exit. A
-        no-op (yields None) on the "kometa" path, which writes to the
-        configured destination_dir as usual.
-
-        Used by both the scheduled run() and the webhook/adhoc orchestration so
-        the staging lifecycle is identical and always cleaned up.
-        """
+        """Plex apply: stage copies per row in a temp dir; else yield None."""
         if getattr(self.config, "apply_method", "kometa") != "plex":
             yield None
             return
@@ -368,9 +358,11 @@ class PosterRenamerr(ChubModule):
         self.config.destination_dir = staging_dir
         self.config.action_type = "copy"
         self.config.asset_folders = False
+        self._staging_dir = staging_dir
         try:
             yield staging_dir
         finally:
+            self._staging_dir = None
             (
                 self.config.destination_dir,
                 self.config.action_type,
@@ -966,11 +958,13 @@ class PosterRenamerr(ChubModule):
         file_extension = os.path.splitext(file)[1]
         season_number = item.get("season_number")
         config = self.config
-        dest_dir = (
-            os.path.join(config.destination_dir, folder)
-            if config.asset_folders
-            else config.destination_dir
-        )
+        dest_dir = config.destination_dir
+        if self._staging_dir:
+            # Plex apply: a folder per row, so rows sharing a name never share a file.
+            kind = "collection" if asset_type == "collection" else "media"
+            dest_dir = os.path.join(self._staging_dir, f"{kind}-{int(item['id'])}")
+        elif config.asset_folders:
+            dest_dir = os.path.join(dest_dir, folder)
         if asset_type == "show" and season_number is not None:
             season_str = str(season_number).zfill(2)
             new_file_name = (
@@ -1245,6 +1239,25 @@ class PosterRenamerr(ChubModule):
         )
         return True
 
+    def _made_dir(self, dest_dir: str) -> bool:
+        """False, counted as a failed rename, when ``dest_dir`` cannot be created."""
+        config = self.config
+        # Border Replacerr writes the poster, and makes its folder.
+        if os.path.exists(dest_dir) or config.dry_run or config.run_border_replacerr:
+            return True
+        try:
+            os.makedirs(dest_dir)
+        except OSError as e:
+            self._rename_failed(
+                self.logger.error, f"Failed to create directory {dest_dir}: {e}"
+            )
+            return False
+        return True
+
+    def _held_items(self, db: ChubDB) -> Set[str]:
+        """Plex apply: the Plex items a pick holds against the other rows sent there."""
+        return picked_items(db) if self._staging_dir else set()
+
     def _dry_run_leaves(self, *paths: Optional[str]) -> bool:
         """True in a dry run while a file sits at any of ``paths``: it records none."""
         return self.config.dry_run and any(p and os.path.lexists(p) for p in paths)
@@ -1364,18 +1377,8 @@ class PosterRenamerr(ChubModule):
                     f"Path traversal detected for folder '{folder}', skipping",
                 )
                 return None
-            if (
-                not os.path.exists(dest_dir)
-                and not config.dry_run
-                and not config.run_border_replacerr
-            ):
-                try:
-                    os.makedirs(dest_dir)
-                except OSError as e:
-                    self._rename_failed(
-                        self.logger.error, f"Failed to create directory {dest_dir}: {e}"
-                    )
-                    return None
+        if (config.asset_folders or self._staging_dir) and not self._made_dir(dest_dir):
+            return None
 
         held = self._lands_on_pick(item, new_file_path, db)
         if held and previous_renamed:
@@ -1448,7 +1451,12 @@ class PosterRenamerr(ChubModule):
                 db, upload_enabled_instances(self.config.plex_scope)
             )
 
+        held = self._held_items(db)
+        held_back = 0
         for row in self._to_stage(db):
+            if held_by_pick(row, held):
+                held_back += 1
+                continue
             if self._is_unchanged_upload(row, lib_indexes, holders):
                 skipped_unchanged += 1
                 if not self.config.dry_run:
@@ -1459,6 +1467,11 @@ class PosterRenamerr(ChubModule):
             self.logger.info(
                 f"Skipped {skipped_unchanged} unchanged poster(s) already applied "
                 "to Plex (source unchanged since last upload)"
+            )
+        if held_back:
+            self.logger.info(
+                f"Did not upload {held_back} poster(s): another row for the same"
+                " Plex item has a picked poster"
             )
         return matched_assets
 
@@ -1556,6 +1569,8 @@ class PosterRenamerr(ChubModule):
     _rename_failures = 0
     # Per source, the destinations it has yet to reach; None outside _sources_in_use.
     _pending_dests: Optional[Dict[str, Set[str]]] = None
+    # The Plex apply path's temp dir while apply_staging runs, else None.
+    _staging_dir: Optional[str] = None
 
     def rename_files(self, db: ChubDB, progress_ceiling: int = 100) -> tuple:
         output: Dict[str, List[Dict[str, Any]]] = {
@@ -2115,6 +2130,7 @@ class PosterRenamerr(ChubModule):
                     }
                     manifest = {"media_cache": [], "collections_cache": []}
 
+                    held = self._held_items(db)
                     matched_count = 0
                     for media_item in media_items:
                         # Match poster to media
@@ -2131,6 +2147,13 @@ class PosterRenamerr(ChubModule):
                             else:
                                 updated_item = db.media.get_by_id(media_item.get("id"))
 
+                            if updated_item and held_by_pick(updated_item, held):
+                                log.info(
+                                    f"Not uploading {updated_item.get('title')}:"
+                                    " another row for the same Plex item has a"
+                                    " picked poster"
+                                )
+                                continue
                             if updated_item:
                                 # Rename the file
                                 rename_result = self.rename_file(
