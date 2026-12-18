@@ -1,14 +1,4 @@
-"""Tests for backend/modules/poster_renamerr.py — asset classifier + walk behavior.
-
-Targets the behavior introduced in commit 57cd537 ("Improve poster asset
-matching and cache handling"), specifically:
-
-* ``_classify_asset_record`` — pure decision: movie / show / collection
-* ``_get_assets_files`` — strips season tokens from titles, sorts walk
-  output deterministically, and post-classifies records using sibling
-  show posters so e.g. a "Show (2020)" main poster sitting next to "Show
-  (2020) - Season 01.jpg" gets classified as ``show``, not ``movie``.
-"""
+"""Tests for backend/modules/poster_renamerr.py — asset classifier + walk behavior."""
 
 import errno
 import json
