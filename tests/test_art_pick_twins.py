@@ -9,6 +9,7 @@ import pytest
 from backend.util.database import ChubDB
 from tests.conftest import StubLogger
 from tests.test_asset_renamerr import _standalone_run
+from tests.test_unmatched_artwork_stats import _module as _view
 
 DUNE = {"guids": {"tmdb": "438631"}, "title": "Dune", "normalized_title": "dune", "year": 2021}
 COPIES = [("Films", "100"), ("Films 4K", "200")]
@@ -187,3 +188,46 @@ def test_on_the_kometa_path_a_twin_with_its_own_folder_gets_its_own_art(db, monk
         "Dune (2021)_logo.png": b"pick",
         "Dune 4K (2021)_logo.png": b"png",
     }
+
+
+def _review(db):
+    """The artwork view's logo counts, as the Unmatched page shows them."""
+    view = _view(["logo"])
+    view.config.instances = ["radarr1", "radarr4k"]
+    stats = view.get_artwork_stats(db)["types"]["logo"]
+    return stats["applied"], stats["needs_review"]
+
+
+def test_a_held_twin_leaves_needs_review_once_the_pick_covers_it(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    plex.refuse = True
+    m.run()
+    assert _review(db) == (0, 2)
+    plex.refuse = False
+    pick = tmp_path / "mine.png"
+    pick.write_bytes(b"pick")
+    m.apply_chosen_asset(db, "media", db.media.get_by_id(1), "logo", str(pick))
+    m.run()
+    assert _shows(plex) == {b"pick"}
+    assert _review(db) == (2, 0)
+
+
+def test_after_an_unlock_the_twin_uploads_its_own_art_again(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path, instances=("radarr4k",))
+    m.run()
+    pick = tmp_path / "mine.png"
+    pick.write_bytes(b"pick")
+    m.apply_chosen_asset(db, "media", db.media.get_by_id(1), "logo", str(pick))
+    m.run()
+    assert _shows(plex) == {b"pick"}
+    db.media_asset_matches.set_user_confirmed("media", 1, "logo", False)
+    m.run()
+    assert _shows(plex) == {b"png"}
+
+
+def test_a_dry_run_records_no_held_twin(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    _pick(db, tmp_path, 1)
+    m.config.dry_run = True
+    m.run()
+    assert db.media_asset_matches.get_one("media", 2, "logo") is None

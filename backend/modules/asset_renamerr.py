@@ -857,6 +857,22 @@ class AssetRenamerr(ChubModule):
             self._drop_superseded(db, prev, detail)
         return applied, detail
 
+    def _record_held(
+        self, db: ChubDB, target_kind: str, target_id: int, image_type: str
+    ) -> None:
+        """Record art held for another row's pick as covered, with no upload of its own to skip once the pick goes."""
+        if self.config.dry_run:
+            return
+        db.media_asset_matches.upsert(
+            target_kind=target_kind,
+            target_id=target_id,
+            image_type=image_type,
+            applied_method="plex",
+            match_status="applied",
+            detail="Held for another row's pick of the same Plex item",
+            unless_locked=True,
+        )
+
     def _placed_file(self, row: Optional[dict]) -> Optional[str]:
         """The file a match row placed for Kometa, while it is still there (its source may be gone, as after a move)."""
         placed = (row or {}).get("applied_path")
@@ -1086,6 +1102,7 @@ class AssetRenamerr(ChubModule):
                 )
                 if art_held_by_pick(media, image_type, locked, held):
                     held_back += 1
+                    self._record_held(db, target_kind, target_id, image_type)
                     continue
                 # applied_map predates the loop: re-check for a pick made or changed since before applying or writing over it.
                 unlocked_at_start = not (locked and locked.get("user_confirmed"))
