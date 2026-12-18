@@ -2095,7 +2095,6 @@ def test_adhoc_match_runs_under_rebuild_lock(monkeypatch):
     m = object.__new__(PosterRenamerr)
     m.logger = _StubLogger()
     m.full_config = None
-    m.config = SimpleNamespace(apply_method="kometa")
     m.ensure_destination_dir = lambda: None
     m._scan_source_dirs = lambda: []
     m.merge_assets = lambda **kw: None

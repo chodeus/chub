@@ -1256,9 +1256,7 @@ class PosterRenamerr(ChubModule):
 
     def _held_items(self, db: ChubDB) -> Set[str]:
         """Plex apply: the Plex items a pick holds against the other rows sent there."""
-        if getattr(self.config, "apply_method", "kometa") != "plex":
-            return set()
-        return picked_items(db)
+        return picked_items(db) if self._staging_dir else set()
 
     def _dry_run_leaves(self, *paths: Optional[str]) -> bool:
         """True in a dry run while a file sits at any of ``paths``: it records none."""
