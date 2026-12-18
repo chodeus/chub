@@ -1221,13 +1221,14 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             if all(per_row_ids) and len(set(per_row_ids)) == len(per_row_ids):
                 continue
 
-            identities = set()
-            for i, m in enumerate(members):
-                identities.add(per_row_ids[i] or f"row:{m.get('id')}")
+            # One per member, in member order: the page pairs it with titles and folders by position.
+            identities = [
+                per_row_ids[i] or f"row:{m.get('id')}" for i, m in enumerate(members)
+            ]
 
             # All members share the same external ID → it's a genuine
             # duplicate, handled by find_duplicates(). Skip here.
-            if len(identities) < 2:
+            if len(set(identities)) < 2:
                 continue
 
             collisions.append(
@@ -1245,7 +1246,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
                     "ids": ",".join(str(m.get("id", "")) for m in members),
                     "instances": ",".join(m.get("instance_name", "") for m in members),
                     "folders": json.dumps([m.get("folder") or "" for m in members]),
-                    "identities": ",".join(sorted(identities)),
+                    "identities": ",".join(identities),
                     "titles": json.dumps([m.get("title") or "" for m in members]),
                 }
             )

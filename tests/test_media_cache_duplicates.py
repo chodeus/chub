@@ -8,6 +8,7 @@ These cover the two-tier model:
     ``Destination X (US)`` vs ``(UK)``) are suppressed.
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -343,3 +344,34 @@ def test_artists_with_one_missing_mbid_still_collide(db):
     collisions = db.media.find_folder_collisions()
     assert len(collisions) == 1
     assert collisions[0]["normalized_title"] == "icarus"
+
+
+def test_folder_collision_identities_follow_member_order(db):
+    """The page pairs identities with titles by position, so each copy must carry its own."""
+    _insert(
+        db,
+        identity_key="sonarr|show|tvdb:449931",
+        title="Destination X (US)",
+        normalized_title="destinationx",
+        year=2025,
+        tvdb_id=449931,
+        instance_name="sonarr",
+    )
+    _insert(
+        db,
+        identity_key="sonarr|show|title:destinationx",
+        title="Destination X",
+        normalized_title="destinationx",
+        year=2025,
+        instance_name="sonarr",
+    )
+    plain = db.media.execute_query(
+        "SELECT id FROM media_cache WHERE title = ?", ("Destination X",), fetch_one=True
+    )["id"]
+
+    (collision,) = db.media.find_folder_collisions()
+
+    assert dict(zip(json.loads(collision["titles"]), collision["identities"].split(","))) == {
+        "Destination X (US)": "tvdb:449931",
+        "Destination X": f"row:{plain}",
+    }

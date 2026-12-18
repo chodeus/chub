@@ -10,10 +10,14 @@ import { Button, LoadingButton, ScanWarnings } from '../../components/ui/index.j
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { LibraryMaintenance } from '../../components/maintenance/LibraryMaintenance.jsx';
-import { formatDateTime, formatDate } from '../../utils/datetime.js';
+import { formatDateTime } from '../../utils/datetime.js';
 import { downloadBlob } from '../../utils/download.js';
 import { POLL_UNREACHABLE, pollJobUntilDone } from '../../utils/jobPoll.js';
 import { showDeleteOutcome } from '../../utils/deleteOutcome.js';
+import { dupIds, dupKey } from './duplicateGroups.js';
+import { FolderCollisions } from './FolderCollisions.jsx';
+import { ManageSectionHeader } from './ManageSectionHeader.jsx';
+import { ResolveDuplicatesModal } from './ResolveDuplicatesModal.jsx';
 
 const fmtBytes = n => {
     if (!n) return '0 B';
@@ -27,31 +31,9 @@ const fmtBytes = n => {
     return `${s.toFixed(1)} ${u[i]}`;
 };
 
-const dupKey = dup => String(dup.id ?? dup.ids ?? dup.normalized_title);
-const dupIds = dup => (dup.ids || '').split(',').map(Number).filter(Boolean);
-
 /** One duplicate group: a header that expands to the mock's per-copy grid
  *  (checkbox + quality + size + path + suggested KEEP/DUPLICATE). Copy details
  *  are loaded lazily on first expand (they need a live *arr probe per copy). */
-/** Mock-styled section header: a coloured glyph, a Space-Grotesk h2, an
- *  optional mono count pill, and a right-aligned slot for filters/actions. */
-const ManageSectionHeader = ({ icon, iconClass, title, count, countClass, children }) => (
-    <div className="flex items-center flex-wrap gap-2.5 mb-3">
-        <span className={`material-symbols-outlined text-[18px] ${iconClass}`} aria-hidden="true">
-            {icon}
-        </span>
-        <h2 className="font-display text-heading font-semibold text-fg">{title}</h2>
-        {count != null && (
-            <span
-                className={`font-mono text-meta font-semibold px-2.5 py-0.5 rounded-full ${countClass}`}
-            >
-                {count}
-            </span>
-        )}
-        {children}
-    </div>
-);
-
 const DuplicateGroup = ({
     dup,
     expanded,
@@ -354,11 +336,11 @@ const DuplicatesSection = ({ duplicates, onResolve, onRefresh }) => {
             )}
 
             <div className="flex flex-col gap-3.5">
-                {shown.slice(0, 10).map((dup, i) => {
+                {shown.slice(0, 10).map(dup => {
                     const k = dupKey(dup);
                     return (
                         <DuplicateGroup
-                            key={dup.id || i}
+                            key={k}
                             dup={dup}
                             expanded={!!expanded[k]}
                             members={membersByKey[k]}
@@ -419,13 +401,7 @@ const DuplicatesSection = ({ duplicates, onResolve, onRefresh }) => {
 
 const MediaManagePage = () => {
     const toast = useToast();
-    const [deleteTarget, setDeleteTarget] = useState(null);
-    const [deleteFiles, setDeleteFiles] = useState(false);
     const [resolveTarget, setResolveTarget] = useState(null);
-    const [resolveKeepId, setResolveKeepId] = useState(null);
-    const [resolveDeleteFiles, setResolveDeleteFiles] = useState(false);
-    const [resolveMembers, setResolveMembers] = useState(null);
-    const [resolveMembersLoading, setResolveMembersLoading] = useState(false);
     const [nestedIssues, setNestedIssues] = useState([]);
     const [lastScanTime, setLastScanTime] = useState(null);
     const [unmatchedEnabled, setUnmatchedEnabled] = useState(true);
@@ -447,27 +423,6 @@ const MediaManagePage = () => {
         apiFunction: mediaAPI.fetchCollections,
         options: { showErrorToast: false },
     });
-
-    const { execute: deleteItem, isLoading: isDeleting } = useApiMutation(
-        () => mediaAPI.deleteMediaItem(deleteTarget?.id, { deleteFiles }),
-        { successMessage: 'Media item deleted' }
-    );
-
-    const { execute: resolveGroup, isLoading: isResolving } = useApiMutation(
-        () => {
-            const ids = (resolveTarget?.ids || '').split(',').map(Number).filter(Boolean);
-            const removeIds = ids.filter(id => id !== resolveKeepId);
-            return mediaAPI.resolveDuplicates(resolveTarget?.normalized_title || '0', {
-                keepId: resolveKeepId,
-                removeIds,
-                deleteFiles: resolveDeleteFiles,
-            });
-        },
-        {
-            showSuccessToast: false,
-            onSuccess: result => showDeleteOutcome(toast, result?.data, 'Duplicate group resolved'),
-        }
-    );
 
     const { execute: runNestedScan, isLoading: isNestScanning } = useApiMutation(
         async () => {
@@ -504,35 +459,6 @@ const MediaManagePage = () => {
             })
             .catch(() => {});
     }, []);
-
-    // Fetch live per-member detail (size, quality, path, ...) when the
-    // Resolve Duplicates modal opens. Without this the rows would only have
-    // the cache snapshot — missing size / quality / file count.
-    useEffect(() => {
-        if (!resolveTarget) return;
-        const ids = (resolveTarget.ids || '')
-            .split(',')
-            .map(s => parseInt(s.trim(), 10))
-            .filter(n => !Number.isNaN(n));
-        if (ids.length === 0) return;
-        let cancelled = false;
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- valid loading-state pattern for async fetch
-        setResolveMembersLoading(true);
-        mediaAPI
-            .fetchDuplicateMembers(ids)
-            .then(result => {
-                if (!cancelled) setResolveMembers(result?.data?.members || []);
-            })
-            .catch(() => {
-                if (!cancelled) setResolveMembers([]);
-            })
-            .finally(() => {
-                if (!cancelled) setResolveMembersLoading(false);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [resolveTarget]);
 
     const { execute: runNestedFix, isLoading: isNestFixing } = useApiMutation(
         params => nestarrAPI.fix(params),
@@ -642,31 +568,6 @@ const MediaManagePage = () => {
         }
     };
 
-    const handleDelete = async () => {
-        if (!deleteTarget) return;
-        try {
-            await deleteItem();
-            setDeleteTarget(null);
-            setDeleteFiles(false);
-        } catch {
-            toast.error('Failed to delete media item');
-        }
-    };
-
-    const handleResolve = async () => {
-        if (!resolveTarget || !resolveKeepId) return;
-        try {
-            await resolveGroup();
-            setResolveTarget(null);
-            setResolveKeepId(null);
-            setResolveDeleteFiles(false);
-            setResolveMembers(null);
-            refreshDups();
-        } catch {
-            toast.error('Failed to resolve duplicates');
-        }
-    };
-
     return (
         <div className="flex flex-col gap-5">
             <PageHeader
@@ -705,120 +606,10 @@ const MediaManagePage = () => {
                 onRefresh={refreshDups}
             />
 
-            {folderCollisions.length > 0 && (
-                <section className="mt-9">
-                    <ManageSectionHeader
-                        icon="folder_copy"
-                        iconClass="text-error"
-                        title="Folder collisions"
-                        count={`${folderCollisions.length} group${folderCollisions.length === 1 ? '' : 's'}`}
-                        countClass="bg-error/15 text-error"
-                    />
-                    <p className="text-xs text-fg-subtle -mt-1.5 mb-3">
-                        Same normalized title with missing or ambiguous external IDs — can&apos;t be
-                        told apart from metadata alone. Review before resolving.
-                    </p>
-                    <div className="grid gap-2">
-                        {folderCollisions.slice(0, 10).map((dup, i) => {
-                            const uniqueInstances = dup.instances
-                                ? [...new Set(dup.instances.split(','))]
-                                      .map(s => s.trim())
-                                      .filter(Boolean)
-                                : [];
-                            let folderPaths;
-                            try {
-                                folderPaths = JSON.parse(dup.folders || '[]').filter(Boolean);
-                            } catch {
-                                folderPaths = [];
-                            }
-                            let memberTitles;
-                            try {
-                                memberTitles = JSON.parse(dup.titles || '[]').filter(Boolean);
-                            } catch {
-                                memberTitles = [];
-                            }
-                            const identities = (dup.identities || '')
-                                .split(',')
-                                .map(s => s.trim())
-                                .filter(Boolean);
-                            return (
-                                <div
-                                    key={dup.id || i}
-                                    className="p-3 rounded-lg bg-surface border border-border flex flex-col gap-2"
-                                >
-                                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <span className="font-medium text-fg truncate">
-                                                {dup.normalized_title}
-                                            </span>
-                                            {dup.year && (
-                                                <span className="text-fg-muted flex-shrink-0">
-                                                    ({dup.year})
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div className="flex items-center flex-wrap gap-2 sm:gap-3">
-                                            <span className="text-sm font-medium text-fg-muted">
-                                                {dup.count} similar
-                                            </span>
-                                            <div className="flex items-center flex-wrap gap-1">
-                                                {uniqueInstances.map(inst => (
-                                                    <span
-                                                        key={inst}
-                                                        className="text-xs px-2 py-0.5 rounded-full bg-surface-alt text-fg-muted"
-                                                    >
-                                                        {inst}
-                                                    </span>
-                                                ))}
-                                            </div>
-                                            <Button
-                                                variant="ghost"
-                                                icon="auto_fix_high"
-                                                disabled={isRefreshing}
-                                                title={
-                                                    isRefreshing
-                                                        ? 'Wait for the cache refresh to finish'
-                                                        : undefined
-                                                }
-                                                onClick={() => setResolveTarget(dup)}
-                                            >
-                                                Resolve
-                                            </Button>
-                                        </div>
-                                    </div>
-                                    {memberTitles.length > 0 && (
-                                        <div className="flex flex-col gap-0.5 text-xs text-fg-muted">
-                                            {memberTitles.map((t, idx) => (
-                                                <span key={`${t}-${idx}`} className="truncate">
-                                                    {t}
-                                                    {identities[idx] && (
-                                                        <span className="text-fg-subtle ml-2">
-                                                            [{identities[idx]}]
-                                                        </span>
-                                                    )}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
-                                    {folderPaths.length > 0 && (
-                                        <div className="flex flex-col gap-0.5 text-xs font-mono text-fg-subtle">
-                                            {folderPaths.map((p, idx) => (
-                                                <span
-                                                    key={`${p}-${idx}`}
-                                                    className="truncate"
-                                                    title={p}
-                                                >
-                                                    {p}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                </section>
-            )}
+            <FolderCollisions
+                collisions={folderCollisions}
+                onResolve={isRefreshing ? null : setResolveTarget}
+            />
 
             {/* Nestarr — Unmatched & Nested Media */}
             <section className="mt-9">
@@ -1052,9 +843,9 @@ const MediaManagePage = () => {
                         Plex.
                     </p>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {collections.map((col, i) => (
+                        {collections.map(col => (
                             <div
-                                key={col.id || i}
+                                key={col.id}
                                 className="p-3 rounded-lg bg-surface border border-border flex items-center gap-2"
                             >
                                 <div className="flex items-center gap-2 min-w-0">
@@ -1075,207 +866,17 @@ const MediaManagePage = () => {
 
             <LibraryMaintenance />
 
-            <Modal
-                isOpen={!!deleteTarget}
-                onClose={() => {
-                    setDeleteTarget(null);
-                    setDeleteFiles(false);
-                }}
-                size="small"
-            >
-                <Modal.Header>Delete Media Item</Modal.Header>
-                <Modal.Body>
-                    <p className="text-fg-muted">
-                        Are you sure you want to delete{' '}
-                        <span className="font-semibold text-fg">{deleteTarget?.title}</span>? This
-                        action cannot be undone.
-                    </p>
-                    <label className="touch-expand flex items-center gap-2 mt-3 cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={deleteFiles}
-                            onChange={e => setDeleteFiles(e.target.checked)}
-                            className="rounded border-border"
-                        />
-                        <span className="text-sm text-fg-muted">Also delete files from disk</span>
-                    </label>
-                    {deleteFiles && (
-                        <p className="text-xs text-warning mt-1">
-                            Warning: This will permanently remove the media files from your ARR
-                            instance.
-                        </p>
-                    )}
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="danger"
-                        icon="delete"
-                        onClick={handleDelete}
-                        disabled={isDeleting}
-                    >
-                        {isDeleting ? 'Deleting...' : 'Delete'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            <Modal
-                isOpen={!!resolveTarget}
-                onClose={() => {
-                    setResolveTarget(null);
-                    setResolveKeepId(null);
-                    setResolveDeleteFiles(false);
-                    setResolveMembers(null);
-                }}
-                size="medium"
-            >
-                <Modal.Header>Resolve Duplicates</Modal.Header>
-                <Modal.Body>
-                    <p className="text-fg-muted mb-3">
-                        Select which copy of{' '}
-                        <span className="font-semibold text-fg">
-                            {resolveTarget?.title || resolveTarget?.normalized_title}
-                        </span>{' '}
-                        to keep. The others will be removed.
-                    </p>
-                    {resolveMembersLoading && (
-                        <Spinner size="medium" text="Fetching live details..." center />
-                    )}
-                    {!resolveMembersLoading && resolveMembers && (
-                        <div className="grid gap-2">
-                            {resolveMembers.map(m => {
-                                const id = m.id;
-                                const live = m.live || {};
-                                const displayTitle = live.title || m.title || `ID: ${id}`;
-                                const path = live.path || m.folder;
-                                return (
-                                    <label
-                                        key={id}
-                                        className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
-                                            resolveKeepId === id
-                                                ? 'border-primary bg-primary/5'
-                                                : 'border-border bg-surface hover:border-secondary'
-                                        }`}
-                                    >
-                                        <input
-                                            type="radio"
-                                            name="keep-duplicate"
-                                            checked={resolveKeepId === id}
-                                            onChange={() => setResolveKeepId(id)}
-                                            className="accent-primary mt-1"
-                                        />
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-center flex-wrap gap-2">
-                                                <span className="font-medium text-fg truncate">
-                                                    {displayTitle}
-                                                </span>
-                                                {live.monitored === false && (
-                                                    <span className="text-xs px-1.5 py-0.5 rounded bg-warning/10 text-warning">
-                                                        unmonitored
-                                                    </span>
-                                                )}
-                                                {m.error && (
-                                                    <span className="text-xs px-1.5 py-0.5 rounded bg-error/10 text-error">
-                                                        {m.error}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="flex items-center flex-wrap gap-2 text-xs text-fg-muted mt-1">
-                                                <span className="px-1.5 py-0.5 rounded bg-surface-alt">
-                                                    {m.instance_name || 'unknown'}
-                                                </span>
-                                                <span className="capitalize">{m.asset_type}</span>
-                                                {m.year && <span>{m.year}</span>}
-                                                <span className="font-mono text-fg-subtle">
-                                                    arr_id {m.arr_id ?? '—'}
-                                                </span>
-                                                {live.size_human && (
-                                                    <span className="font-medium text-fg">
-                                                        {live.size_human}
-                                                    </span>
-                                                )}
-                                                {live.quality && (
-                                                    <span className="px-1.5 py-0.5 rounded bg-surface-alt">
-                                                        {live.quality}
-                                                    </span>
-                                                )}
-                                                {live.file_count != null && (
-                                                    <span>
-                                                        {live.file_count}
-                                                        {live.total_count != null &&
-                                                            ` / ${live.total_count}`}{' '}
-                                                        file{live.file_count === 1 ? '' : 's'}
-                                                    </span>
-                                                )}
-                                                {live.status && (
-                                                    <span className="capitalize">
-                                                        {live.status}
-                                                    </span>
-                                                )}
-                                                {live.added && (
-                                                    <span
-                                                        className="text-fg-subtle"
-                                                        title={live.added}
-                                                    >
-                                                        added {formatDate(live.added)}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            {path && (
-                                                <div
-                                                    className="text-xs font-mono text-fg-subtle mt-1 truncate"
-                                                    title={path}
-                                                >
-                                                    {path}
-                                                </div>
-                                            )}
-                                        </div>
-                                        {resolveKeepId === id && (
-                                            <span className="text-xs px-2 py-0.5 rounded-full bg-success/10 text-success font-medium shrink-0 mt-1">
-                                                Keep
-                                            </span>
-                                        )}
-                                    </label>
-                                );
-                            })}
-                        </div>
-                    )}
-                    <label className="touch-expand flex items-center gap-2 mt-3 cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={resolveDeleteFiles}
-                            onChange={e => setResolveDeleteFiles(e.target.checked)}
-                            className="rounded border-border"
-                        />
-                        <span className="text-sm text-fg-muted">
-                            Delete files from disk for removed copies
-                        </span>
-                    </label>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button
-                        variant="ghost"
-                        onClick={() => {
-                            setResolveTarget(null);
-                            setResolveKeepId(null);
-                            setResolveDeleteFiles(false);
-                            setResolveMembers(null);
-                        }}
-                    >
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="primary"
-                        icon="auto_fix_high"
-                        onClick={handleResolve}
-                        disabled={isResolving || !resolveKeepId}
-                    >
-                        {isResolving ? 'Resolving...' : 'Resolve'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
+            {resolveTarget && (
+                <ResolveDuplicatesModal
+                    key={dupKey(resolveTarget)}
+                    target={resolveTarget}
+                    onClose={() => setResolveTarget(null)}
+                    onResolved={() => {
+                        setResolveTarget(null);
+                        refreshDups();
+                    }}
+                />
+            )}
             {/* Fix Nested Media Modal — shows preview before executing */}
             <Modal
                 isOpen={!!fixTarget}

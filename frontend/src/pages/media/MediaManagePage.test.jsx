@@ -10,6 +10,7 @@ const media = {
     refreshLibrary: vi.fn(),
     fetchOrphaned: vi.fn(),
     fetchIncompleteMetadata: vi.fn(),
+    resolveDuplicates: vi.fn(),
 };
 const nestarr = { getResults: vi.fn(() => Promise.resolve({ data: null })) };
 const poll = { pollJobUntilDone: vi.fn(), POLL_UNREACHABLE: 'unreachable' };
@@ -256,6 +257,84 @@ describe('MediaManagePage Collections', () => {
         expect(within(section).getByText('Marvel Cinematic Universe')).toBeTruthy();
         expect(within(section).getByText(/Create, rename or delete them in Plex/)).toBeTruthy();
         expect(within(section).queryAllByRole('button')).toEqual([]);
+    });
+});
+
+describe('MediaManagePage folder collisions', () => {
+    const collision = {
+        normalized_title: 'clash',
+        count: 2,
+        ids: '5,6',
+        instances: 'sonarr,sonarr',
+        titles: JSON.stringify(['Clash (US)', 'Clash (UK)']),
+        identities: 'tvdb:9,row:6',
+        folders: JSON.stringify(['/tv/Clash (US)', '/tv/Clash (UK)']),
+    };
+    const copies = [
+        { id: 5, title: 'Clash (US)', instance_name: 'sonarr', live: { path: '/tv/Clash (US)' } },
+        { id: 6, title: 'Clash (UK)', instance_name: 'sonarr', live: { path: '/tv/Clash (UK)' } },
+    ];
+
+    beforeEach(() => {
+        media.fetchDuplicates.mockResolvedValue({
+            data: { duplicates: [], folder_collisions: [collision] },
+        });
+        media.fetchCollections.mockResolvedValue({ data: { collections: [] } });
+        media.fetchDuplicateMembers.mockResolvedValue({ data: { members: copies } });
+    });
+
+    const openResolve = async () => {
+        render(<MediaManagePage />);
+        fireEvent.click(await screen.findByRole('button', { name: /^Resolve$/ }));
+        return screen.findByRole('dialog');
+    };
+
+    it('shows each copy beside its own id', async () => {
+        render(<MediaManagePage />);
+
+        expect(await screen.findByText('Clash (US)')).toHaveTextContent('Clash (US)[tvdb:9]');
+        expect(screen.getByText('Clash (UK)')).toHaveTextContent('Clash (UK)[row:6]');
+    });
+
+    it('keeps the picked copy, removes the other and reloads the list', async () => {
+        media.resolveDuplicates.mockResolvedValue({ data: { removed: [5], failed: [] } });
+        const dialog = await openResolve();
+        fireEvent.click(await within(dialog).findByRole('radio', { name: /Clash \(UK\)/ }));
+        fireEvent.click(within(dialog).getByRole('button', { name: /^Resolve$/ }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(media.resolveDuplicates).toHaveBeenCalledWith('clash', {
+            keepId: 6,
+            removeIds: [5],
+            deleteFiles: false,
+        });
+        expect(toast.success).toHaveBeenCalledWith('Duplicate group resolved');
+        await waitFor(() => expect(media.fetchDuplicates).toHaveBeenCalledTimes(2));
+    });
+
+    it('stays open with the pick when the resolve fails', async () => {
+        media.resolveDuplicates.mockRejectedValue(new Error('Keep id is not in the group'));
+        const dialog = await openResolve();
+        const keep = await within(dialog).findByRole('radio', { name: /Clash \(UK\)/ });
+        fireEvent.click(keep);
+        fireEvent.click(within(dialog).getByRole('button', { name: /^Resolve$/ }));
+
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith('Keep id is not in the group')
+        );
+        expect(screen.getByRole('dialog')).toBe(dialog);
+        expect(keep).toBeChecked();
+        expect(media.fetchDuplicates).toHaveBeenCalledTimes(1);
+    });
+
+    it('says so when the copies cannot be loaded', async () => {
+        media.fetchDuplicateMembers.mockRejectedValue(new Error('offline'));
+        const dialog = await openResolve();
+
+        expect(
+            await within(dialog).findByText("Couldn't load copy details for this group.")
+        ).toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: /^Resolve$/ })).toBeDisabled();
     });
 });
 
