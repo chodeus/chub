@@ -345,19 +345,7 @@ class PosterRenamerr(ChubModule):
 
     @contextlib.contextmanager
     def apply_staging(self):
-        """Redirect file output for the "plex" apply path.
-
-        On apply_method == "plex" posters are uploaded straight to Plex and
-        never kept on disk, but the rename → border pipeline still needs files
-        to operate on. This stages them in a temp dir (a folder per row, COPY only —
-        never move/hardlink/symlink the user's source), yields the staging path,
-        then restores the overridden config and removes the dir on exit. A
-        no-op (yields None) on the "kometa" path, which writes to the
-        configured destination_dir as usual.
-
-        Used by both the scheduled run() and the webhook/adhoc orchestration so
-        the staging lifecycle is identical and always cleaned up.
-        """
+        """Plex apply: stage copies per row in a temp dir; else yield None."""
         if getattr(self.config, "apply_method", "kometa") != "plex":
             yield None
             return
