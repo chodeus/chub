@@ -287,6 +287,19 @@ def build_asset_record(
     }
 
 
+def classify_asset_records(records: List[dict]) -> None:
+    """Set ``asset_type`` on each of one drive's records; one with a season or tvdb id marks its title and year a show."""
+    show_posters: Dict[Tuple[Any, Any], List[dict]] = {}
+    for record in records:
+        if record.get("season_number") is not None or record.get("tvdb_id"):
+            key = (record.get("normalized_title"), record.get("year"))
+            show_posters.setdefault(key, []).append(record)
+    for record in records:
+        record["asset_type"] = PosterRenamerr._classify_asset_record(
+            record, show_posters
+        )
+
+
 def _show_key(asset: Dict[str, Any]) -> Tuple[Any, Any, Any]:
     """A show's rows in the rename output; its season posters share it."""
     return (asset.get("title"), asset.get("year"), asset.get("folder"))
@@ -1735,7 +1748,8 @@ class PosterRenamerr(ChubModule):
                         self.logger.info(f"\t{msg}")
                     self.logger.info("")
 
-    def _classify_asset_record(self, record: dict, show_keys: set) -> str:
+    @staticmethod
+    def _classify_asset_record(record: dict, show_posters: dict) -> str:
         # Music records are pre-classified by the builder (artist/album) — the
         # show/movie/collection heuristics below don't apply to them.
         if record.get("music_kind"):
@@ -1744,11 +1758,15 @@ class PosterRenamerr(ChubModule):
             return "show"
 
         key = (record.get("normalized_title"), record.get("year"))
-        if record.get("year") is not None and key in show_keys:
+        # An id the show's posters carry only with other values marks another item: classed like a lone poster.
+        if (
+            record.get("year") is not None
+            and key in show_posters
+            and not PosterRenamerr._contradicts_id_hits(record, show_posters[key])
+        ):
             return "show"
 
         # An IMDb id means it's a movie missing its year, not a collection.
-        # Mirrored in asset_renamerr._classify — keep the two in step.
         if record.get("year") is None and not record.get("imdb_id"):
             return "collection"
 
@@ -1806,13 +1824,7 @@ class PosterRenamerr(ChubModule):
                     continue
                 asset_records.append(record)
 
-        show_keys = {
-            (record.get("normalized_title"), record.get("year"))
-            for record in asset_records
-            if record.get("season_number") is not None or record.get("tvdb_id")
-        }
-        for record in asset_records:
-            record["asset_type"] = self._classify_asset_record(record, show_keys)
+        classify_asset_records(asset_records)
         return asset_records
 
     # Asset count between merge-phase progress heartbeats. At ~150 assets/sec

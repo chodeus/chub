@@ -402,7 +402,10 @@ class AssetRenamerr(ChubModule):
         poster_renamerr run remains the authoritative clear-and-rebuild of the
         shared cache.
         """
-        from backend.modules.poster_renamerr import build_asset_record
+        from backend.modules.poster_renamerr import (
+            build_asset_record,
+            classify_asset_records,
+        )
 
         active = set(self._active_asset_types())
         regular = self.config.source_dirs or []
@@ -415,7 +418,7 @@ class AssetRenamerr(ChubModule):
             # Drop stale asset rows for this source_dir before re-inserting.
             deleted = db.poster.delete_asset_rows_by_path_prefix(source_dir)
             self.logger.debug(f"Cleared {deleted} stale asset rows for '{source_dir}'")
-            records = []
+            parsed = []
             for root, dirs, files in os.walk(source_dir):
                 dirs.sort(key=str.lower)
                 for fname in sorted(files, key=str.lower):
@@ -427,25 +430,14 @@ class AssetRenamerr(ChubModule):
                         priority=priority,
                         music_root=source_dir if is_music else None,
                     )
-                    if record.get("image_type") in active:
-                        # classify asset_type per-record; music records are
-                        # pre-classified (artist/album) by the builder.
-                        record["asset_type"] = self._classify(record)
-                        records.append(record)
+                    # Cards stay out, as in merge_assets; posters only help classify.
+                    if record.get("image_type") != "card":
+                        parsed.append(record)
+            classify_asset_records(parsed)
+            records = [r for r in parsed if r.get("image_type") in active]
             # Batch the upserts: one transaction per chunk, not per row.
             count = db.poster.bulk_upsert(records)
             self.logger.info(f"Scanned {count} asset files from '{source_dir}'")
-
-    @staticmethod
-    def _classify(record: dict) -> str:
-        if record.get("music_kind"):
-            return record["music_kind"]
-        if record.get("season_number") is not None or record.get("tvdb_id"):
-            return "show"
-        # Mirrors poster_renamerr._classify_asset_record — keep the two in step.
-        if record.get("year") is None and not record.get("imdb_id"):
-            return "collection"
-        return "movie"
 
     # ----- source resolution ----------------------------------------------
 

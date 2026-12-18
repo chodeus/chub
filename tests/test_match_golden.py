@@ -78,8 +78,26 @@ def media(
     }
 
 
+_BATMAN_SERIES = "Batman (1966) {tmdb-2287} {tvdb-77871} {imdb-tt0059968}"
+BATMAN_1966_DRIVE = [
+    "Batman (1966) {tmdb-2661} {imdb-tt0060153}.jpg",
+    f"{_BATMAN_SERIES}.jpg",
+    f"{_BATMAN_SERIES} - Season 1.jpg",
+]
+
 # (poster filenames, media row, expected_match)
 CASES = [
+    # --- a film and its namesake series in one drive: each finds its own ---
+    (
+        BATMAN_1966_DRIVE,
+        media("movie", "Batman", 1966, tmdb=2661, imdb="tt0060153"),
+        True,
+    ),
+    (
+        BATMAN_1966_DRIVE,
+        media("show", "Batman", 1966, tvdb=77871, tmdb=2287, imdb="tt0059968"),
+        True,
+    ),
     # --- id matches ---
     (
         ["Open Season 2 (2008) {tmdb-13690} {imdb-tt1107365}.jpg"],
