@@ -133,20 +133,46 @@ def remove_superseded(
     """Remove the file placed at ``previous`` now that ``current`` replaces it, then its emptied folder; only inside ``root`` and unless ``recorded(previous)``."""
     if not previous or removing_takes(previous, current):
         return
+    remove_placed(previous, root, logger, recorded)
+
+
+def remove_placed(
+    path: str,
+    root: str,
+    logger: Any,
+    recorded: Callable[[str], bool],
+    home: Optional[str] = None,
+) -> bool:
+    """Remove ``path`` or move it to a free ``home``; False on an OS error."""
     try:
         real_base = os.path.realpath(root)
-        if not resolve_folder(previous).startswith(real_base + os.sep):
-            return  # outside the destination: never ours to remove
-        # Call after the caller's own row records current: any row still holding previous keeps the file.
-        if recorded(previous):
-            return
+        if not resolve_folder(path).startswith(real_base + os.sep):
+            return True  # outside the destination: never ours to remove
+        # Call once the caller's row no longer records path: another row keeps it.
+        if recorded(path):
+            return True
         # A move has already taken it away; its emptied folder still goes.
-        if os.path.lexists(previous):
-            os.remove(previous)
-            logger.debug(f"[CLEANUP] removed superseded asset {previous}")
-        parent = os.path.dirname(previous)
-        if os.path.realpath(parent) != real_base and os.path.isdir(parent) and not os.listdir(parent):
+        if os.path.lexists(path):
+            if home and _free(home):
+                shutil.move(path, home)
+                logger.debug(f"[CLEANUP] moved {path} back to {home}")
+            else:
+                os.remove(path)
+                logger.debug(f"[CLEANUP] removed placed asset {path}")
+        parent = os.path.dirname(path)
+        if (
+            os.path.realpath(parent) != real_base
+            and os.path.isdir(parent)
+            and not os.listdir(parent)
+        ):
             os.rmdir(parent)
             logger.debug(f"[CLEANUP] removed emptied stale folder {parent}")
+        return True
     except OSError as e:
-        logger.warning(f"Could not remove superseded asset {previous}: {e}")
+        logger.warning(f"Could not remove placed asset {path}: {e}")
+        return False
+
+
+def _free(path: str) -> bool:
+    """Nothing at ``path`` and its folder exists."""
+    return not os.path.lexists(path) and os.path.isdir(os.path.dirname(path))

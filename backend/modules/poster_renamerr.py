@@ -10,6 +10,7 @@ import threading
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
+from backend.modules.card_leftovers import CardLeftovers
 from backend.modules.poster_staging import (
     kept_gone,
     note_source_mtime,
@@ -2209,6 +2210,7 @@ class PosterRenamerr(ChubModule):
                     "match-quality",
                     "tmdb collections",
                     "rename",
+                    "episode cards",
                 ]
                 if self.config.report_unmatched_assets:
                     phase_plan.append("unmatched report")
@@ -2289,6 +2291,15 @@ class PosterRenamerr(ChubModule):
                         db, progress_ceiling=rename_ceiling
                     )
                 self._run_summary.renames(self._rename_counts(output), self._rename_failures)
+                with self._phase("episode cards"):
+                    cards = CardLeftovers(
+                        self.config,
+                        self.full_config.instances.plex,
+                        db,
+                        self.logger,
+                        self._current_targets,
+                    ).run(self._rows_in_scope(db))
+                self._run_summary.cards(cards)
 
                 if self.config.report_unmatched_assets:
                     from backend.modules.unmatched_assets import UnmatchedAssets

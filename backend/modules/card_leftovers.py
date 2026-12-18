@@ -1,0 +1,170 @@
+"""Episode cards staged for shows that now match nothing: cleared, Plex reset."""
+
+import hashlib
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from backend.modules.poster_staging import is_card
+from backend.util.constants import plural
+from backend.util.database import ChubDB
+from backend.util.file_ops import remove_placed
+from backend.util.plex import PlexClient
+from backend.util.plex_index import PlexMediaIndex
+
+# A Plex server read this run: name, client, snapshot index or None, show libraries.
+Server = Tuple[str, PlexClient, Optional[PlexMediaIndex], List[str]]
+# PosterRenamerr._current_targets: a row's snapshot entries.
+Targets = Callable[[dict, List[PlexMediaIndex]], List[dict]]
+
+
+def leftover_cards(rows: List[dict]) -> List[dict]:
+    """Unmatched, unpicked show rows whose staged poster is an episode card."""
+    return [
+        row
+        for row in rows
+        if row.get("asset_type") == "show"
+        and not (row.get("matched") or row.get("user_confirmed"))
+        and row.get("staged_source")
+        and is_card(row["staged_source"])
+    ]
+
+
+def _name(row: dict) -> str:
+    season = row.get("season_number")
+    return f"{row.get('title')}" + ("" if season is None else f" Season {season}")
+
+
+def upload_key(path: Optional[str]) -> Optional[str]:
+    """The key Plex names an upload of ``path``'s bytes by; None if unreadable."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            digest = hashlib.sha1(f.read(), usedforsecurity=False).hexdigest()
+    except OSError:
+        return None
+    return f"upload://posters/{digest}"
+
+
+class CardLeftovers:
+    """One run's pass: per show, Plex first, then the staged card and its record."""
+
+    def __init__(
+        self,
+        config: Any,
+        plex: Dict[str, Any],
+        db: ChubDB,
+        logger: Any,
+        targets: Targets,
+    ) -> None:
+        self.config, self.plex, self.db, self.logger = config, plex, db, logger
+        self._targets = targets
+        self._servers: Optional[List[Server]] = None
+        self._down = ""  # the first Plex server that could not be read
+        self.counts = {"cleared": 0, "reset": 0, "check": 0, "waiting": 0, "failed": 0}
+        self._to_check: List[str] = []
+
+    def run(self, rows: List[dict]) -> Dict[str, Any]:
+        """Settle each leftover card; the counts feed the Run Summary."""
+        for row in leftover_cards(rows):
+            self._settle(row)
+        self._report()
+        return {**self.counts, "dry_run": bool(self.config.dry_run)}
+
+    def _settle(self, row: dict) -> None:
+        kometa = getattr(self.config, "apply_method", "kometa") != "plex"
+        # The bytes Plex got: Kometa reads the asset folder, the Plex path the source.
+        card = row.get("renamed_file") if kometa else row.get("staged_source")
+        copies = self._reset(row, upload_key(card))
+        if copies is None:
+            self.counts["waiting"] += 1
+            return
+        self.counts["reset"] += copies.count("reset")
+        if "upload" in copies or not copies:
+            self._to_check.append(f"{_name(row)} ({self._why(copies)})")
+            self.counts["check"] += 1
+        done = self.config.dry_run or self._clear(row)
+        self.counts["cleared" if done else "failed"] += 1
+
+    def _why(self, copies: List[str]) -> str:
+        if copies:
+            return "an upload still shown"
+        return "not found in Plex" if self.plex else "no Plex server set up in CHUB"
+
+    def _reset(self, row: dict, key: Optional[str]) -> Optional[List[str]]:
+        """Each Plex copy's reset_upload outcome; None while Plex can't say."""
+        servers = self._connect()
+        if servers is None:
+            return None
+        copies: List[str] = []
+        for name, client, index, shows in servers:
+            found = self._targets(row, [index]) if index else []
+            for target in found or [{"library_name": lib} for lib in shows]:
+                got = client.reset_upload(
+                    target["library_name"],
+                    target.get("title") or row.get("title"),
+                    key,
+                    year=target.get("year", row.get("year")),
+                    season_number=row.get("season_number"),
+                    plex_id=target.get("plex_id"),
+                    dry_run=bool(self.config.dry_run),
+                )
+                if got is None:
+                    self._down = self._down or name
+                    return None
+                copies += got
+        return copies
+
+    def _connect(self) -> Optional[List[Server]]:
+        """Every configured Plex server, read once a run; None when one cannot be."""
+        if self._servers is None and not self._down:
+            servers = []
+            for name, instance in self.plex.items():
+                server = self._server(name, instance)
+                if server is None:
+                    self._down = name
+                    return None
+                servers.append(server)
+            self._servers = servers
+        return self._servers
+
+    def _server(self, name: str, instance: Any) -> Optional[Server]:
+        client = PlexClient(instance.url, instance.api, self.logger)
+        if not client.is_connected():
+            return None
+        try:
+            libraries = client.get_libraries()
+        except Exception:
+            return None  # get_libraries logged why
+        shows = [lib for lib in libraries if client.section_type(lib) == "show"]
+        snapshot = self.db.plex.get_by_instance(name)
+        return name, client, PlexMediaIndex(snapshot) if snapshot else None, shows
+
+    def _clear(self, row: dict) -> bool:
+        """Forget the staged card and remove its file; under move it goes home."""
+        placed, media = row.get("renamed_file"), self.db.media
+        # The Plex path staged into an earlier run's temp dir: outside the root.
+        if placed:
+            media.set_renamed_file(row["id"], None)  # so only other rows keep the file
+            cfg = self.config
+            home = row["staged_source"] if cfg.action_type == "move" else None
+            recorded = self.db.records_placed_path
+            if not remove_placed(
+                placed, cfg.destination_dir, self.logger, recorded, home
+            ):
+                media.set_renamed_file(row["id"], placed)
+                return False
+        media.clear_staged(row["id"])
+        return True
+
+    def _report(self) -> None:
+        if self._to_check:
+            self.logger.warning(
+                f"{plural(len(self._to_check), 'show')} had only an episode card as"
+                " poster; Plex may still show it. Check each in Plex (Edit > Poster): "
+                + "; ".join(self._to_check)
+            )
+        if self.counts["waiting"]:
+            self.logger.warning(
+                f"{plural(self.counts['waiting'], 'episode card')} kept: Plex server"
+                f" '{self._down}' could not be read. The next run tries again."
+            )

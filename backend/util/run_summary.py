@@ -100,6 +100,22 @@ def _upload_text(result: Dict[str, Any]) -> Line:
     return text, bool(failed or broken or not result.get("success"))
 
 
+def _cards_text(counts: Dict[str, Any]) -> Line:
+    """``counts`` is CardLeftovers.run's; a card kept by a fault fails the line."""
+    parts = [
+        f"{counts['cleared']} cleared",
+        plural(counts["reset"], "Plex poster") + " reset",
+    ]
+    if counts["check"]:
+        parts.append(plural(counts["check"], "show") + " to check in Plex")
+    if counts["waiting"]:
+        parts.append(f"{counts['waiting']} waiting for Plex")
+    if counts["failed"]:
+        parts.append(f"{counts['failed']} not removed, see the log")
+    failed = bool(counts["waiting"] or counts["failed"])
+    return _dry((", ".join(parts), failed), counts.get("dry_run"))
+
+
 def _assets_text(output: Dict[str, List[dict]]) -> Line:
     """``output`` is match_and_apply_assets': one entry per apply tried, ``applied`` False when it failed."""
     if not output:
@@ -134,6 +150,11 @@ class RunSummary:
 
     def renames(self, counts: Dict[str, int], failed: int) -> None:
         self._add("Posters renamed", _renames_text, (counts, failed))
+
+    def cards(self, counts: Dict[str, Any]) -> None:
+        """Only in a run that found episode cards left staged."""
+        if any(v for k, v in counts.items() if k != "dry_run"):
+            self._add("Episode cards", _cards_text, counts)
 
     def orphans(self, result: Dict[str, Any]) -> None:
         self._add("Orphan cleanup", _orphans_text, result)

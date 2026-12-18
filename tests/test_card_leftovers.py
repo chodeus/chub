@@ -1,0 +1,363 @@
+"""A show whose only poster was an episode card: card cleared, Plex on its own."""
+
+import hashlib
+import os
+import re
+from types import SimpleNamespace
+
+import pytest
+from plexapi.exceptions import NotFound
+
+from backend.modules.card_leftovers import leftover_cards
+from backend.util import constants
+from backend.util.config import InstanceDetail
+from backend.util.database import ChubDB
+from tests.conftest import StubLogger
+from tests.test_episode_cards import SHOW, _apply_through, _show_run
+from tests.test_poster_renamerr import _run_summary
+
+CARD = f"cards/{SHOW} - S02E10.jpg"
+OWN = "metadata://posters/tv.plex.agents.series_1"
+
+
+def _key(data):
+    return "upload://posters/" + hashlib.sha1(data).hexdigest()
+
+
+class _Show:
+    """A Plex show as plexapi gives it: its posters, one selected."""
+
+    TYPE = "show"
+    ratingKey = 101
+
+    def __init__(self, *keys):
+        self.shown = [SimpleNamespace(ratingKey=k, selected=False) for k in keys]
+        self.shown[-1].selected = True
+        self.locked = True
+
+    def posters(self):
+        return list(self.shown)
+
+    def setPoster(self, poster):
+        for p in self.shown:
+            p.selected = p is poster
+
+    def unlockPoster(self):
+        self.locked = False
+
+    def selected(self):
+        return next(p.ratingKey for p in self.shown if p.selected)
+
+
+def _plex(monkeypatch, cfg, show, down=False):
+    """Plex server plex1: ``show`` in TV; a same-named film with an upload in Movies."""
+    searched = []
+    film = _Show(OWN, _key(b"film poster"))
+
+    class Server:
+        version = "1.0"
+
+        def __init__(self, url, token):
+            if down:
+                raise ConnectionError("Plex is down")
+            tv = SimpleNamespace(title="TV", type="show", search=self._search)
+            films = SimpleNamespace(
+                title="Movies", type="movie", search=lambda **k: [film]
+            )
+            libraries = {"TV": tv, "Movies": films}
+            self.library = SimpleNamespace(
+                sections=lambda: list(libraries.values()), section=libraries.__getitem__
+            )
+
+        @staticmethod
+        def _search(**kw):
+            searched.append(kw["title"])
+            return [show] if show and kw["title"] == "The Agency" else []
+
+        @staticmethod
+        def fetchItem(key):
+            if show is None or key != show.ratingKey:
+                raise NotFound("gone")
+            return show
+
+    cfg.instances.plex["plex1"] = InstanceDetail(url="http://127.0.0.1:32400", api="x")
+    monkeypatch.setattr("backend.util.plex.PlexServer", Server)
+    return searched
+
+
+def _old_run(m):
+    """A run as the parser before cards were left out: it staged the card."""
+    with pytest.MonkeyPatch.context() as old_parser:
+        old_parser.setattr(constants, "episode_card_regex", re.compile("(?!)"))
+        old_parser.setattr(constants, "KIND_FOLDERS", {})
+        m.run()
+
+
+def _row(tmp_path):
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        return db.media.execute_query(
+            "SELECT renamed_file, staged_source, original_file FROM media_cache",
+            fetch_one=True,
+        )
+
+
+def _cards_line(m):
+    return next(line for line in _run_summary(m) if line.startswith("Episode cards"))
+
+
+def _card_staged(tmp_path, monkeypatch, action="copy"):
+    m, staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: b"card"}})
+    cfg.poster_renamerr.action_type = action
+    _old_run(m)
+    assert staged.read_bytes() == b"card"
+    return m, staged, cfg
+
+
+def test_the_card_leaves_the_asset_folder_and_plex_shows_its_own(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (show.selected(), show.locked) == (OWN, False)
+    assert not staged.exists()
+    assert (tmp_path / "Artwork" / CARD).read_bytes() == b"card"
+    assert dict(_row(tmp_path)) == {
+        "renamed_file": None,
+        "staged_source": None,
+        "original_file": None,
+    }
+    assert _cards_line(m) == "Episode cards    : 1 cleared, 1 Plex poster reset"
+
+
+def test_a_second_run_finds_nothing_left(tmp_path, monkeypatch):
+    m, _staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+    m.run()
+
+    m.run()
+
+    assert not any(line.startswith("Episode cards") for line in _run_summary(m))
+
+
+def test_under_move_the_card_goes_back_where_it_came_from(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch, action="move")
+    home = tmp_path / "Artwork" / CARD
+    assert not home.exists()
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (home.read_bytes(), show.selected()) == (b"card", OWN)
+    assert not staged.exists()
+
+
+def test_under_move_a_card_whose_folder_is_gone_is_removed(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch, action="move")
+    (tmp_path / "Artwork" / "cards").rmdir()
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+
+    m.run()
+
+    assert not staged.exists()
+    assert _cards_line(m) == "Episode cards    : 1 cleared, 1 Plex poster reset"
+
+
+def test_under_copy_a_card_deleted_at_its_source_is_not_brought_back(
+    tmp_path, monkeypatch
+):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    home = tmp_path / "Artwork" / CARD
+    home.unlink()
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+
+    m.run()
+
+    assert not (home.exists() or staged.exists())
+
+
+def test_under_move_a_file_now_at_its_old_place_stays(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch, action="move")
+    home = tmp_path / "Artwork" / CARD
+    home.write_bytes(b"newer card")
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+
+    m.run()
+
+    assert home.read_bytes() == b"newer card"
+    assert not staged.exists()
+
+
+def test_another_upload_stays_and_the_show_is_named(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card with an overlay"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert show.selected() == _key(b"card with an overlay")
+    assert not staged.exists()
+    [warning] = [w for w in m.logger.messages["warning"] if "episode card" in w]
+    assert warning.endswith("Edit > Poster): The Agency (an upload still shown)")
+    assert _cards_line(m) == (
+        "Episode cards    : 1 cleared, 0 Plex posters reset, 1 show to check in Plex"
+    )
+
+
+def test_plex_already_on_its_own_poster_is_left_as_it_is(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(_key(b"card"), OWN)
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (show.selected(), show.locked, staged.exists()) == (OWN, True, False)
+    assert _cards_line(m) == "Episode cards    : 1 cleared, 0 Plex posters reset"
+
+
+def test_plex_with_only_uploads_is_left_to_the_user(tmp_path, monkeypatch):
+    m, _staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(_key(b"other"), _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert show.selected() == _key(b"card")
+    assert "1 show to check in Plex" in _cards_line(m)
+
+
+@pytest.mark.parametrize("plex, why", [(True, "not found in Plex"), (False, "no Plex")])
+def test_a_show_no_plex_server_holds_is_named(tmp_path, monkeypatch, plex, why):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    if plex:
+        _plex(monkeypatch, cfg, None)
+
+    m.run()
+
+    assert not staged.exists()
+    [warning] = [w for w in m.logger.messages["warning"] if "episode card" in w]
+    assert f"The Agency ({why}" in warning
+
+
+def test_plex_down_keeps_the_card_until_a_run_reaches_it(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _plex(monkeypatch, cfg, None, down=True)
+
+    m.run()
+
+    assert staged.read_bytes() == b"card"
+    assert _row(tmp_path)["staged_source"] == str(tmp_path / "Artwork" / CARD)
+    assert _cards_line(m) == (
+        "Episode cards    : ❌ 0 cleared, 0 Plex posters reset, 1 waiting for Plex"
+    )
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (show.selected(), staged.exists()) == (OWN, False)
+
+
+def test_a_poster_list_plex_cannot_give_keeps_the_card(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    show.posters = lambda: (_ for _ in ()).throw(ConnectionError("timed out"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert staged.read_bytes() == b"card"
+    assert "1 waiting for Plex" in _cards_line(m)
+
+
+def test_a_dry_run_changes_nothing_and_says_what_it_would(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+    cfg.poster_renamerr.dry_run = True
+
+    m.run()
+
+    assert (show.selected(), show.locked) == (_key(b"card"), True)
+    assert staged.read_bytes() == b"card"
+    assert _row(tmp_path)["renamed_file"] == str(staged)
+    assert _cards_line(m) == (
+        "Episode cards    : [DRY RUN] 1 cleared, 1 Plex poster reset"
+    )
+
+
+def test_a_picked_card_stays(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query("UPDATE media_cache SET user_confirmed = 1")
+
+    m.run()
+
+    assert (show.selected(), staged.read_bytes()) == (_key(b"card"), b"card")
+
+
+def test_the_plex_snapshot_finds_the_show_by_its_key(tmp_path, monkeypatch):
+    m, _staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    _apply_through(tmp_path, monkeypatch, cfg, "kometa", "kometa")  # snapshot: key 101
+    searched = _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (show.selected(), searched) == (OWN, [])
+
+
+def test_on_the_plex_path_the_card_source_proves_the_upload(tmp_path, monkeypatch):
+    m, _staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: b"card"}})
+    uploads = _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
+    _old_run(m)
+    assert uploads[0] == ("poster", b"card")
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert show.selected() == OWN
+    assert (tmp_path / "Artwork" / CARD).read_bytes() == b"card"
+    assert _row(tmp_path)["staged_source"] is None
+
+
+def test_a_card_that_cannot_be_removed_stays_recorded(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+    os.chmod(staged.parent, 0o555)
+    try:
+        m.run()
+    finally:
+        os.chmod(staged.parent, 0o755)
+
+    assert _row(tmp_path)["renamed_file"] == str(staged)
+    assert _cards_line(m) == (
+        "Episode cards    : ❌ 0 cleared, 1 Plex poster reset,"
+        " 1 not removed, see the log"
+    )
+
+
+@pytest.mark.parametrize(
+    "row, left",
+    [
+        ({"asset_type": "show"}, True),
+        ({"asset_type": "collection"}, False),
+        ({"asset_type": "show", "matched": 1}, False),
+        ({"asset_type": "show", "user_confirmed": 1}, False),
+        (
+            {"asset_type": "show", "staged_source": "/drives/Solen/The Agency.jpg"},
+            False,
+        ),
+    ],
+)
+def test_only_an_unmatched_show_staged_from_a_card_is_left_over(row, left):
+    row = {"staged_source": f"/drives/Artwork/{CARD}", **row}
+
+    found = leftover_cards([row])
+
+    assert found == ([row] if left else [])

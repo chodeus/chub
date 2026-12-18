@@ -857,6 +857,51 @@ class PlexClient:
             )
             return None
 
+    def reset_upload(
+        self,
+        library_name: str,
+        item_title: str,
+        upload_key: Optional[str],
+        *,
+        year: Any = None,
+        season_number: Any = None,
+        plex_id: Any = None,
+        dry_run: bool = False,
+    ) -> Optional[List[str]]:
+        """Per copy: "reset" (off ``upload_key``), "upload" or "own"; None on error."""
+        try:
+            targets = self._locate_targets(
+                library_name,
+                item_title,
+                year=year,
+                season_number=season_number,
+                plex_id=plex_id,
+            )
+            return [self._reset_copy(tgt, upload_key, dry_run) for tgt in targets]
+        except Exception as e:
+            self.logger.debug(
+                f"Could not reset the poster of '{item_title}' in '{library_name}': {e}"
+            )
+            return None
+
+    @staticmethod
+    def _reset_copy(target: Any, upload_key: Optional[str], dry_run: bool) -> str:
+        """Select Plex's own poster (unlocked) when ``upload_key`` is the one shown."""
+        posters = target.posters()
+        selected = next((p for p in posters if p.selected), None)
+        shown = str(getattr(selected, "ratingKey", ""))
+        if not shown.startswith("upload://"):
+            return "own"
+        own = next(
+            (p for p in posters if not str(p.ratingKey).startswith("upload://")), None
+        )
+        if shown != upload_key or own is None:
+            return "upload"
+        if not dry_run:
+            target.setPoster(own)
+            target.unlockPoster()
+        return "reset"
+
     def upload_poster(
         self,
         library_name: str,
