@@ -850,6 +850,51 @@ describe('Poster Cleanarr — variant delete re-check', () => {
     });
 });
 
+describe('Poster Cleanarr — deletes off a local disk', () => {
+    const anchored = { ...GHOST_A, rating_key: 4242, title: 'Real Movie' };
+    const OFF = "Off: Plex's database is not on a local disk (the scan warning says how to fix it)";
+    const WARNING = "Plex's database is on fuse.shfs, not a local disk: variant deletes are off";
+
+    const openTheVariant = async (user, deletesOff) => {
+        scanPayload = {
+            ...payload([anchored]),
+            warnings: deletesOff ? [WARNING] : [],
+            deletes_off: deletesOff,
+        };
+        render(<PosterCleanarrPage />);
+        await user.click(screen.getByText('Real Movie'));
+        await screen.findByAltText('only_a');
+        await user.click(screen.getByRole('button', { name: 'Select variant' }));
+    };
+
+    it('greys out every variant delete, says why, and keeps Make active in Plex', async () => {
+        const user = userEvent.setup();
+        await openTheVariant(user, true);
+
+        expect(screen.getByText(WARNING)).toBeInTheDocument();
+        for (const name of [/Delete selected/i, /Make active & delete rest/i]) {
+            const button = screen.getByRole('button', { name });
+            expect(button).toBeDisabled();
+            expect(button).toHaveAttribute('title', OFF);
+        }
+        await user.click(screen.getByAltText('only_a'));
+        const single = screen.getByRole('button', { name: 'Delete this variant' });
+        expect(single).toBeDisabled();
+        expect(single).toHaveAttribute('title', OFF);
+        expect(screen.getByRole('button', { name: 'Make active in Plex' })).toBeEnabled();
+    });
+
+    it('leaves them on for a database on a local disk', async () => {
+        const user = userEvent.setup();
+        await openTheVariant(user, false);
+
+        expect(screen.getByRole('button', { name: /Delete selected/i })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /Make active & delete rest/i })).toBeEnabled();
+        await user.click(screen.getByAltText('only_a'));
+        expect(screen.getByRole('button', { name: 'Delete this variant' })).toBeEnabled();
+    });
+});
+
 describe('Poster Cleanarr — each mode runs what it says', () => {
     beforeEach(() => {
         mockPostersAPI.runPlexMetadataCleanup.mockResolvedValue({ data: { job_id: 1 } });
@@ -1688,6 +1733,67 @@ describe('Poster Cleanarr — toolbar notes and confirms', () => {
             expect(toast.success).toHaveBeenCalledWith('Active poster updated in Plex')
         );
         expect(mockPostersAPI.setPlexMetadataActive).toHaveBeenCalledWith(4242, `${R}/b2`);
+    });
+
+    const NO_PLEX =
+        'Poster Cleanarr has no Plex instance: pick one in Settings → Modules → Poster Cleanarr → Plex Instances';
+    // What core.js throws for the server's 400
+    const refused = (message, code) =>
+        Object.assign(new Error(message), {
+            status: code ? 400 : 500,
+            data: { success: false, message, error_code: code },
+        });
+    const makeActive = async user => {
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('Real Movie'));
+        await user.click(await screen.findByAltText('b2'));
+        await user.click(await screen.findByRole('button', { name: 'Make active in Plex' }));
+        const confirm = confirmDialog('Make active in Plex?');
+        await user.click(within(confirm).getByRole('button', { name: 'Make active' }));
+    };
+
+    it('says which setting to fix when Make active finds no Plex instance', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.setPlexMetadataActive.mockRejectedValue(
+            refused(NO_PLEX, 'NO_PLEX_INSTANCE')
+        );
+
+        await makeActive(user);
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith(NO_PLEX));
+    });
+
+    it('keeps the plain failure for any other Make active error', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.setPlexMetadataActive.mockRejectedValue(
+            refused('Error setting active poster', 'SET_ACTIVE_ERROR')
+        );
+
+        await makeActive(user);
+
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith('Failed to update active poster')
+        );
+    });
+
+    it('says which setting to fix, and deletes nothing, when the promote finds no Plex', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.setPlexMetadataActive.mockRejectedValue(
+            refused(NO_PLEX, 'NO_PLEX_INSTANCE')
+        );
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('Real Movie'));
+        const tile = (await screen.findByAltText('b1')).closest('.relative');
+        await user.click(within(tile).getByRole('button', { name: 'Select variant' }));
+        await user.click(screen.getByRole('button', { name: /Make active & delete rest/i }));
+
+        const promote = confirmDialog('Promote variant and delete rest?');
+        await user.click(
+            within(promote).getByRole('button', { name: /Make active & delete rest/i })
+        );
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith(NO_PLEX));
+        expect(mockPostersAPI.deletePlexMetadataVariant).not.toHaveBeenCalled();
     });
 });
 

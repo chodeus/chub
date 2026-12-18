@@ -7,7 +7,12 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { ScanWarnings } from '../../components/ui/ScanWarnings.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
 import { attributeStale, detailFor, variantSource } from './bundleTree.js';
-import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
+import {
+    VARIANT_DELETE_ERRORS,
+    deleteVariants,
+    setActiveError,
+    variantDeleteSummary,
+} from './cleanarrRequests.js';
 import BundleTreePane from './BundleTreePane.jsx';
 import BundleDetailPane from './BundleDetailPane.jsx';
 import CleanarrToolbar from './CleanarrToolbar.jsx';
@@ -169,6 +174,7 @@ const PosterCleanarrPage = () => {
     const scanMissing = Boolean(byMedia.data?.data?.scan_required);
     // Folders the scan on show could not list
     const scanWarnings = byMedia.data?.data?.warnings || [];
+    const deletesOff = Boolean(byMedia.data?.data?.deletes_off);
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
     const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;
     const staleListed = plexShown ? unmatchedStale : staleItems;
@@ -244,9 +250,9 @@ const PosterCleanarrPage = () => {
         setConfirmMakeActive(null);
         try {
             await postersAPI.setPlexMetadataActive(detail.bundle.rating_key, keepPath);
-        } catch {
+        } catch (err) {
             setBulkBusy(false);
-            toast.error('Failed to set active poster in Plex');
+            toast.error(setActiveError(err, 'Failed to set active poster in Plex'));
             return;
         }
         // After swapping active, every formerly-active OR formerly-bloat
@@ -277,8 +283,8 @@ const PosterCleanarrPage = () => {
             setConfirmSetActive(null);
             setPreviewTarget(null);
             refreshScan();
-        } catch {
-            toast.error('Failed to update active poster');
+        } catch (err) {
+            toast.error(setActiveError(err, 'Failed to update active poster'));
         }
     };
 
@@ -386,6 +392,7 @@ const PosterCleanarrPage = () => {
                             bulkBusy={bulkBusy}
                             setConfirmBulkDelete={setConfirmBulkDelete}
                             setConfirmMakeActive={setConfirmMakeActive}
+                            deletesOff={deletesOff}
                         />
                     }
                 />
@@ -406,6 +413,7 @@ const PosterCleanarrPage = () => {
                 onClose={() => setPreviewTarget(null)}
                 onDelete={handleDeleteVariant}
                 onSetActive={handleSetActiveRequest}
+                deletesOff={deletesOff}
             />
             <SetActiveConfirm
                 confirmSetActive={confirmSetActive}

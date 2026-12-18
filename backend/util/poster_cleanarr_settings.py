@@ -5,7 +5,7 @@ Reads the `poster_cleanarr` config section on behalf of the UI/API layer and
 turns a cleanup request body into the overrides a `module_run` job expects.
 """
 
-from typing import Any, List, Optional
+from typing import Any, List, Mapping, Optional
 
 from backend.util.config import ChubConfig, ConfigError
 from backend.util.path_safety import resolve_confined
@@ -32,6 +32,32 @@ def get_plex_path() -> Optional[str]:
         if pp:
             return str(pp)
     return None
+
+
+def selected_plex_instance(
+    selected: List[str], plex: Mapping[str, Any]
+) -> Optional[str]:
+    """Poster Cleanarr's Plex instance: the first of ``selected`` in ``plex``."""
+    return next((name for name in selected if name in plex), None)
+
+
+def page_plex_instance(cfg: ChubConfig) -> Optional[str]:
+    """The Plex instance the page acts on: Poster Cleanarr's, else the only one."""
+    plex = cfg.instances.plex
+    name = selected_plex_instance(cfg.poster_cleanarr.instances, plex)
+    if name is None and len(plex) == 1:  # one server: nothing to pick
+        name = next(iter(plex))
+    return name
+
+
+def no_page_plex_instance(cfg: ChubConfig) -> str:
+    """Why page_plex_instance found none, and where to fix it."""
+    if not cfg.instances.plex:
+        return "No Plex instance is set up: add one in Settings → Instances"
+    return (
+        "Poster Cleanarr has no Plex instance: pick one in Settings → Modules → "
+        "Poster Cleanarr → Plex Instances"
+    )
 
 
 def get_excluded_libraries() -> List[str]:

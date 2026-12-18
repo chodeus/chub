@@ -75,6 +75,11 @@ LOCAL_FILESYSTEMS = frozenset(
     }
 )
 _MOUNT_ESCAPE = re.compile(r"\\([0-7]{3})")
+# Both containers: with Plex on /mnt/user, CHUB on the pool still misses its locks
+SAME_DISK_PATH = (
+    "Give CHUB and Plex the same local-disk path to Plex's folder (on Unraid, a pool "
+    "path such as /mnt/cache/appdata/plex for both, not /mnt/user)"
+)
 
 # metadata_items columns that reference an *in-use* (currently-applied) image.
 # Canonical list shared by every "what artwork is Plex actively using" scan so
@@ -158,6 +163,19 @@ def unlisted_warning(unlisted: List[OSError]) -> str:
     )
 
 
+def scan_warnings(unlisted: List[OSError], off_disk: Optional[str]) -> List[str]:
+    """A page scan's warnings: unlisted folders, a database off a local disk."""
+    warnings = [unlisted_warning(unlisted)] if unlisted else []
+    if off_disk:
+        warnings.append(
+            f"Plex's database is {off_disk}: this scan can miss Plex's latest changes, "
+            "and variant deletes here are off because CHUB cannot check Plex safely "
+            f"there. {SAME_DISK_PATH} to turn them on, or remove bloat with a Remove "
+            "run."
+        )
+    return warnings
+
+
 def plex_db_file(plex_path: str) -> str:
     """Plex's library database inside its data folder."""
     return os.path.join(plex_path, "Plug-in Support", "Databases", PLEX_DB_NAME)
@@ -187,6 +205,14 @@ def filesystem_of(path: str) -> Optional[str]:
 def _holds(point: str, path: str) -> bool:
     """Whether the mount point ``point`` holds ``path``."""
     return point == "/" or path == point or path.startswith(f"{point}/")
+
+
+def off_local_disk(path: str) -> Optional[str]:
+    """Why ``path`` is not read live, e.g. 'on nfs4, not a local disk'; None on one."""
+    disk = filesystem_of(path)
+    if disk in LOCAL_FILESYSTEMS:
+        return None
+    return f"on {disk or 'an unknown filesystem'}, not a local disk"
 
 
 def _live_uri(db: str) -> str:
@@ -227,7 +253,7 @@ def copy_plex_db(plex_path: str, dest: str) -> Optional[str]:
     if not os.path.isfile(src):
         return None
     try:
-        if filesystem_of(src) in LOCAL_FILESYSTEMS:
+        if off_local_disk(src) is None:
             snapshot_db(src, dest)
         else:  # no shared locks off a local disk: a plain copy, which can miss Plex's last writes
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -593,6 +619,7 @@ def scan_bundles(plex_path: str, *, force: bool = False) -> Dict[str, Any]:
         working_dir = tempfile.mkdtemp(prefix="chub-plex-cache-")
     db_copy = os.path.join(working_dir, "plex_scan.db")
     db_path = copy_plex_db(plex_path, db_copy) or None
+    off_disk = off_local_disk(plex_db_file(plex_path))
 
     in_use: Set[str] = get_in_use_hashes(db_path) if db_path else set()
     anchor_index = _load_metadata_item_index(db_path) if db_path else {}
@@ -822,7 +849,8 @@ def scan_bundles(plex_path: str, *, force: bool = False) -> Dict[str, Any]:
         "libraries": libraries,
         "media_types": present_media_types,
         "variant_kinds": present_variant_kinds,
-        "warnings": [unlisted_warning(unlisted)] if unlisted else [],
+        "warnings": scan_warnings(unlisted, off_disk),
+        "deletes_off": off_disk is not None,
         "stats": {
             "bundle_count": len(bundles),
             "variant_count": variant_count,
@@ -831,14 +859,8 @@ def scan_bundles(plex_path: str, *, force: bool = False) -> Dict[str, Any]:
             "scanned_at": time.time(),
         },
     }
-    # A failed Plex DB read leaves in_use empty, so every poster on disk looks like
-    # deletable bloat with a blank title. Return unavailable and DON'T cache it: a
-    # transient blip must not be negative-cached (the per-variant delete has no
-    # in-use guard, so a poisoned cache could delete active artwork). An empty tree
-    # can't misclassify anything, so it still caches normally.
-    # An empty in_use with bundles present means the same thing as a failed copy:
-    # get_in_use_hashes fails closed, and a real library always references SOME
-    # artwork. Treat both as unavailable rather than "everything is bloat".
+    # No DB or empty in_use would mark every poster bloat: return unavailable,
+    # uncached, so a blip never sticks. An empty tree caches normally.
     if bundles and (db_path is None or not in_use):
         return {
             "bundles": [],
@@ -972,7 +994,7 @@ def variant_in_use(plex_path: str, filename: str) -> Optional[bool]:
         return None
     escaped = filename.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     try:
-        # Read in place: copying an ~800 MB DB per delete is too slow
+        # In place: an ~800 MB copy per delete is too slow. Callers check off_local_disk
         conn = sqlite3.connect(_live_uri(db), uri=True, timeout=5)
         try:
             cur = conn.cursor()
@@ -1004,16 +1026,28 @@ def variant_in_use(plex_path: str, filename: str) -> Optional[bool]:
         return None
 
 
-def delete_variant(
-    file_path: str, *, plex_path: str
-) -> Literal["deleted", "in_use", "unverified", "refused"]:
-    """Delete a variant unless it is outside Metadata, Plex-managed, or in use now."""
-    real = resolve_in_metadata_dir(file_path, plex_path)
-    if real is None:
-        return "refused"
+def _refusal_before_asking(
+    real: str, plex_path: str
+) -> Optional[Literal["not_local", "refused"]]:
+    """Why ``real`` stays, whatever Plex's DB says; None when Plex decides."""
     # Plex-sourced variants sit under `<bundle>/Contents/…`; themes are audio. Refuse.
     if f"{os.sep}Contents{os.sep}" in real or is_uploaded_theme(real):
         return "refused"
+    if off_local_disk(plex_db_file(plex_path)):
+        return "not_local"
+    return None
+
+
+def delete_variant(
+    file_path: str, *, plex_path: str
+) -> Literal["deleted", "in_use", "unverified", "not_local", "refused"]:
+    """Delete an uploaded variant only once a safe read of Plex's DB shows it unused."""
+    real = resolve_in_metadata_dir(file_path, plex_path)
+    if real is None:
+        return "refused"
+    refusal = _refusal_before_asking(real, plex_path)
+    if refusal:
+        return refusal
     in_use = variant_in_use(plex_path, os.path.basename(real))
     if in_use is None:
         return "unverified"

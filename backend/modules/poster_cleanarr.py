@@ -16,7 +16,7 @@ from backend.util.confined_fs import ConfinedFS
 from backend.util.helper import create_table, format_bytes
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
-from backend.util.poster_cleanarr_settings import VALID_MODES
+from backend.util.poster_cleanarr_settings import VALID_MODES, selected_plex_instance
 from backend.util.public_error import PublicError
 from backend.util.paths import get_config_dir
 
@@ -428,11 +428,7 @@ class PosterCleanarr(ChubModule):
 
     def _plex_db_path(self) -> Optional[str]:
         """The Plex database to scan, None once cancelled; PlexUnreadable once the reason is logged."""
-        from backend.util.plex_metadata import (
-            LOCAL_FILESYSTEMS,
-            filesystem_of,
-            plex_db_file,
-        )
+        from backend.util.plex_metadata import off_local_disk, plex_db_file
 
         working_db = os.path.join(self.working_dir, PLEX_DB_NAME)
         if self.config.use_existing_db:
@@ -441,11 +437,9 @@ class PosterCleanarr(ChubModule):
                 self.logger.info(f"Reusing existing database ({age_str} old)")
                 return working_db
         source = plex_db_file(self.plex_path)
-        disk = filesystem_of(source)
-        if disk not in LOCAL_FILESYSTEMS:
-            where = (
-                f"at {source} is on {disk or 'an unknown filesystem'}, not a local disk"
-            )
+        off_disk = off_local_disk(source)
+        if off_disk:
+            where = f"at {source} is {off_disk}"
         elif self._copy_plex_db(source, working_db):
             return working_db
         else:
@@ -485,8 +479,7 @@ class PosterCleanarr(ChubModule):
             )
             return None
 
-        # Pick the first configured instance that is a Plex one.
-        instance_name = next((n for n in instances if n in plex_instances), None)
+        instance_name = selected_plex_instance(instances, plex_instances)
         if instance_name is None:
             self.logger.error(
                 "No Plex instance found among the selected instances "
@@ -535,6 +528,8 @@ class PosterCleanarr(ChubModule):
 
     def _wait_until_idle(self, plex_server) -> bool:
         """True once Plex is idle, False on cancel; PlexBusy after PLEX_IDLE_WAIT, PlexUnreadable if Plex can't say."""
+        from backend.util.plex_metadata import SAME_DISK_PATH
+
         deadline = time.monotonic() + PLEX_IDLE_WAIT
         told: List[str] = []
         while True:
@@ -563,9 +558,7 @@ class PosterCleanarr(ChubModule):
         self.logger.error(
             f"Plex was still busy after {PLEX_IDLE_WAIT // 60} minutes ({', '.join(tasks)}), "
             "so its database was not downloaded: asking a busy Plex for it can stall Plex. "
-            "Give CHUB and Plex the same local-disk path to Plex's folder (on Unraid, "
-            "a pool path such as /mnt/cache/appdata/plex for both, not /mnt/user) and "
-            "CHUB copies it without asking Plex."
+            f"{SAME_DISK_PATH} and CHUB copies it without asking Plex."
         )
         raise PlexBusy()
 

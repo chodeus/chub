@@ -21,6 +21,8 @@ from backend.util.poster_cleanarr_settings import (
     build_cleanup_overrides,
     get_excluded_libraries,
     get_plex_path,
+    no_page_plex_instance,
+    page_plex_instance,
 )
 from backend.api.posters._shared import get_cleanarr_logger, router
 
@@ -145,6 +147,7 @@ def list_plex_metadata_by_media(
                 "media_types": scan.get("media_types", []),
                 "variant_kinds": scan.get("variant_kinds", []),
                 "warnings": scan.get("warnings", []),
+                "deletes_off": scan.get("deletes_off", False),
                 "total": total,
                 "limit": limit,
                 "offset": offset,
@@ -294,6 +297,22 @@ async def run_plex_metadata_cleanup(
         )
 
 
+# delete_variant's outcomes that leave Plex's use unknown: (log reason, message, code)
+_UNCHECKED = {
+    "unverified": (
+        "Plex's DB could not be read",
+        "Could not check whether Plex uses this variant; nothing was deleted",
+        "VARIANT_CHECK_FAILED",
+    ),
+    "not_local": (
+        "Plex's DB is not on a local disk",
+        "Plex's database is not on a local disk, so CHUB cannot check whether Plex "
+        "uses this variant; nothing was deleted",
+        "VARIANT_DB_NOT_LOCAL",
+    ),
+}
+
+
 @router.delete("/plex-metadata/variant")
 async def delete_plex_metadata_variant(
     request: Request,
@@ -322,13 +341,10 @@ async def delete_plex_metadata_variant(
                 code="VARIANT_IN_USE",
                 status_code=409,
             )
-        if outcome == "unverified":
-            logger.warning(f"UI delete refused, Plex's DB could not be read: {path}")
-            return error(
-                "Could not check whether Plex uses this variant; nothing was deleted",
-                code="VARIANT_CHECK_FAILED",
-                status_code=503,
-            )
+        if outcome in _UNCHECKED:
+            why, message, code = _UNCHECKED[outcome]
+            logger.warning(f"UI delete refused, {why}: {path}")
+            return error(message, code=code, status_code=503)
         if outcome != "deleted":
             logger.warning(
                 f"UI delete rejected (outside metadata or I/O error): {path}"
@@ -466,17 +482,12 @@ async def set_plex_metadata_active(
         from backend.util.config import load_config
 
         cfg = load_config()
-        # Pick the first configured Plex instance — CHUB typically has one.
-        plex_instances = getattr(getattr(cfg, "instances", None), "plex", None) or {}
-        instance_cfg = (
-            next(iter(plex_instances.values()), None) if plex_instances else None
-        )
-        if instance_cfg is None:
+        name = page_plex_instance(cfg)
+        if name is None:
             return error(
-                "No Plex instance configured",
-                code="NO_PLEX_INSTANCE",
-                status_code=400,
+                no_page_plex_instance(cfg), code="NO_PLEX_INSTANCE", status_code=400
             )
+        instance_cfg = cfg.instances.plex[name]
 
         from plexapi.server import PlexServer
         from plexapi.exceptions import NotFound

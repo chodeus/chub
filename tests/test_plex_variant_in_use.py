@@ -88,7 +88,7 @@ def _variant(tmp_path, name):
     return path
 
 
-def test_unverified_when_no_artwork_column_can_be_read(tmp_path):
+def test_unverified_when_no_artwork_column_can_be_read(tmp_path, local_disk):
     db_dir = tmp_path / "Plug-in Support" / "Databases"
     db_dir.mkdir(parents=True)
     con = sqlite3.connect(db_dir / PLEX_DB_NAME)
@@ -105,7 +105,9 @@ def test_unverified_when_no_artwork_column_can_be_read(tmp_path):
     assert variant.exists()
 
 
-def test_delete_keeps_a_variant_plex_uses_now_and_removes_one_it_does_not(tmp_path):
+def test_delete_keeps_a_variant_plex_uses_now_and_removes_one_it_does_not(
+    tmp_path, local_disk
+):
     plex_path, _ = _plex(tmp_path)
     used = _variant(tmp_path, "aaa111")
     unused = _variant(tmp_path, "zzz999")
@@ -118,12 +120,36 @@ def test_delete_keeps_a_variant_plex_uses_now_and_removes_one_it_does_not(tmp_pa
     assert not unused.exists()
 
 
-def test_delete_keeps_the_file_when_plex_cannot_be_checked(tmp_path):
+def test_delete_keeps_the_file_when_plex_cannot_be_checked(tmp_path, local_disk):
     unused = _variant(tmp_path, "zzz999")
 
     outcome = delete_variant(str(unused), plex_path=str(tmp_path))
 
     assert outcome == "unverified"
+    assert unused.exists()
+
+
+@pytest.mark.parametrize(
+    "mounts",
+    ["1 0 0:1 / {root} rw - fuse.shfs shfs rw\n", ""],
+    ids=["unraid-user-share", "unknown-filesystem"],
+)
+def test_off_a_local_disk_a_delete_never_reads_plex_and_keeps_the_file(
+    tmp_path, monkeypatch, mounts
+):
+    plex_path, _ = _plex(tmp_path)
+    unused = _variant(tmp_path, "zzz999")
+    table = tmp_path / "mountinfo"
+    table.write_text(mounts.format(root=tmp_path))
+    monkeypatch.setattr("backend.util.plex_metadata.MOUNTINFO", str(table))
+    opened = []
+    monkeypatch.setattr(
+        "backend.util.plex_metadata.sqlite3.connect", lambda *a, **k: opened.append(a)
+    )
+
+    outcome = delete_variant(str(unused), plex_path=plex_path)
+
+    assert (outcome, opened) == ("not_local", [])
     assert unused.exists()
 
 
@@ -154,6 +180,7 @@ def _client(monkeypatch, outcome, tmp_path):
     [
         ("in_use", 409, "VARIANT_IN_USE"),
         ("unverified", 503, "VARIANT_CHECK_FAILED"),
+        ("not_local", 503, "VARIANT_DB_NOT_LOCAL"),
         ("refused", 400, "VARIANT_DELETE_FAILED"),
         ("deleted", 200, None),
     ],
@@ -175,7 +202,9 @@ def test_route_answers_each_outcome(monkeypatch, tmp_path, outcome, status, code
     ["user_thumb_url TEXT", "user_art_url TEXT", None],
     ids=["no art column", "no thumb column", "no metadata_items table"],
 )
-def test_in_use_reads_fail_closed_without_the_core_artwork_columns(tmp_path, item_columns):
+def test_in_use_reads_fail_closed_without_the_core_artwork_columns(
+    tmp_path, local_disk, item_columns
+):
     """Tag artwork alone must not pass as the in-use set: fail closed, delete nothing."""
     db_dir = tmp_path / "Plug-in Support" / "Databases"
     db_dir.mkdir(parents=True)

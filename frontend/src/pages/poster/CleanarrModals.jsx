@@ -6,6 +6,7 @@ import { formatBytes } from '../../utils/tools.js';
 import { Modal } from '../../components/modals/Modal';
 import { Button } from '../../components/ui/index.js';
 import { variantSource } from './bundleTree.js';
+import { VARIANT_DELETES_OFF } from './cleanarrRequests.js';
 
 export const LiveLogModal = ({ jobId, onClose }) => {
     const [text, setText] = useState('');
@@ -82,7 +83,7 @@ export const LiveLogModal = ({ jobId, onClose }) => {
     );
 };
 
-export const VariantPreviewModal = ({ target, onClose, onDelete, onSetActive }) => {
+export const VariantPreviewModal = ({ target, onClose, onDelete, onSetActive, deletesOff }) => {
     if (!target) return null;
     const { variant, bundle } = target;
     const isPlex = variantSource(variant) === 'plex';
@@ -119,7 +120,12 @@ export const VariantPreviewModal = ({ target, onClose, onDelete, onSetActive }) 
                     </Button>
                 )}
                 {!isActive && !isPlex && (
-                    <Button variant="danger" onClick={() => onDelete(variant)}>
+                    <Button
+                        variant="danger"
+                        onClick={() => onDelete(variant)}
+                        disabled={deletesOff}
+                        title={deletesOff ? VARIANT_DELETES_OFF : undefined}
+                    >
                         Delete this variant
                     </Button>
                 )}

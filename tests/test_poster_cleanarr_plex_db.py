@@ -162,6 +162,10 @@ def test_off_a_local_disk_an_idle_plex_is_asked_at_once(tmp_path, plex_api):
 
     assert plex_api.downloads == [("http://plex:32400/diagnostics/databases", 1)]
     assert _reported(m) == ["bloat", "new"]
+    assert (
+        f"Plex's database at {plex_db_file(str(plex))} is on an unknown filesystem, "
+        "not a local disk, so it is downloaded from Plex once Plex is idle."
+    ) in m.logger.messages["info"]
 
 
 def test_off_a_local_disk_plex_is_asked_only_once_its_tasks_end(tmp_path, plex_api):
