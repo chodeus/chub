@@ -859,13 +859,8 @@ def scan_bundles(plex_path: str, *, force: bool = False) -> Dict[str, Any]:
             "scanned_at": time.time(),
         },
     }
-    # A failed Plex DB read leaves in_use empty, so every poster on disk looks like
-    # deletable bloat with a blank title. Return unavailable and DON'T cache it: a
-    # transient blip must not be negative-cached. An empty tree can't misclassify
-    # anything, so it still caches normally.
-    # An empty in_use with bundles present means the same thing as a failed copy:
-    # get_in_use_hashes fails closed, and a real library always references SOME
-    # artwork. Treat both as unavailable rather than "everything is bloat".
+    # No DB or empty in_use would mark every poster bloat: return unavailable,
+    # uncached, so a blip never sticks. An empty tree caches normally.
     if bundles and (db_path is None or not in_use):
         return {
             "bundles": [],
