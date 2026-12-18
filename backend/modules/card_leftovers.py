@@ -15,8 +15,8 @@ from backend.util.plex_index import PlexMediaIndex
 Server = Tuple[str, PlexClient, Optional[PlexMediaIndex], List[str]]
 # PosterRenamerr._current_targets: a row's snapshot entries.
 Targets = Callable[[dict, List[PlexMediaIndex]], List[dict]]
-# Whether the upload Plex shows (its key, then its bytes on demand) is the card.
-Proof = Callable[[str, Callable[[], bytes]], bool]
+# Whether the upload Plex shows (its key, then its bytes on demand) came from the card.
+Proof = Callable[[str, Callable[[], Optional[bytes]]], bool]
 
 
 def leftover_cards(rows: List[dict]) -> List[dict]:
@@ -36,26 +36,31 @@ def _name(row: dict) -> str:
     return f"{row.get('title')}" + ("" if season is None else f" Season {season}")
 
 
-def upload_key(path: Optional[str]) -> Optional[str]:
-    """The key Plex names an upload of ``path``'s bytes by; None if unreadable."""
+def _read(path: Optional[str]) -> Optional[bytes]:
     if not path:
         return None
     try:
         with open(path, "rb") as f:
-            digest = hashlib.sha1(f.read(), usedforsecurity=False).hexdigest()
+            return f.read()
     except OSError:
         return None
-    return f"upload://posters/{digest}"
 
 
 def card_proof(row: dict, card: Optional[str]) -> Proof:
-    """The card's own bytes, or the bytes CHUB uploaded for ``row`` (bordered too)."""
-    key, uploaded = upload_key(card), row.get("file_hash")
+    """The card's bytes as Plex names them, or CHUB's last upload if it was the card."""
+    data = _read(card)
+    if data is None:
+        return lambda shown, fetch: False
+    key = "upload://posters/" + hashlib.sha1(data, usedforsecurity=False).hexdigest()
+    # file_hash: the (bordered) file CHUB last uploaded; source_file_hash: its source.
+    was_card = row.get("source_file_hash") == hashlib.sha256(data).hexdigest()
+    uploaded = row.get("file_hash") if was_card else None
 
-    def ours(shown: str, fetch: Callable[[], bytes]) -> bool:
+    def ours(shown: str, fetch: Callable[[], Optional[bytes]]) -> bool:
         if shown == key:
             return True
-        return bool(uploaded) and hashlib.sha256(fetch()).hexdigest() == uploaded
+        served = fetch() if uploaded else None
+        return served is not None and hashlib.sha256(served).hexdigest() == uploaded
 
     return ours
 
@@ -171,7 +176,8 @@ class CardLeftovers:
                 media.set_renamed_file(row["id"], placed)
                 return False
             if os.path.lexists(placed) and not recorded(placed):
-                self._left.append(placed)  # outside root: a Kometa-era file, say
+                # Outside root (a Kometa-era file); after a move, maybe the only copy.
+                self._left.append(f"{placed} (came from {row['staged_source']})")
         media.clear_staged(row["id"])
         return True
 
@@ -179,7 +185,7 @@ class CardLeftovers:
         if self._left:
             self.logger.warning(
                 f"{plural(len(self._left), 'episode card file')} left where this run"
-                " does not write; delete them if Kometa still reads them: "
+                " does not write; Kometa still applies them if it reads that folder: "
                 + "; ".join(self._left)
             )
         if self._to_check:

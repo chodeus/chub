@@ -8,6 +8,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
+import requests
 from plexapi.exceptions import NotFound
 
 from backend.modules.card_leftovers import leftover_cards
@@ -70,7 +71,7 @@ def _plex(monkeypatch, cfg, show, down=False, served=()):
 
         def raise_for_status():
             if found is None:
-                raise OSError(f"404 Not Found: {url}")
+                raise requests.HTTPError(f"404 Not Found: {url}")
 
         body = b"Not Found" if found is None else found
         return SimpleNamespace(content=body, raise_for_status=raise_for_status)
@@ -454,13 +455,7 @@ def test_on_the_plex_path_a_bordered_upload_is_proven_by_its_bytes(
     tmp_path, monkeypatch
 ):
     card = _solid_jpeg((0, 255, 0))
-    m, _staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: card}})
-    cfg.poster_renamerr.run_border_replacerr = True
-    cfg.border_replacerr.border_workers = 1
-    cfg.border_replacerr.border_colors = ["#0000FF"]
-    uploads = _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
-    _old_run(m)
-    bordered = uploads[0][1]
+    m, cfg, bordered = _bordered(tmp_path, monkeypatch)
     assert bordered != card
     show = _Show(OWN, _key(bordered))
     _plex(monkeypatch, cfg, show, served=[bordered])
@@ -471,7 +466,8 @@ def test_on_the_plex_path_a_bordered_upload_is_proven_by_its_bytes(
     assert _cards_line(m) == "Episode cards    : 1 cleared, 1 Plex poster reset"
 
 
-def test_a_poster_plex_will_not_serve_keeps_the_card(tmp_path, monkeypatch):
+def _bordered(tmp_path, monkeypatch):
+    """A card staged before v2.59.0 and uploaded bordered on the Plex path."""
     card = _solid_jpeg((0, 255, 0))
     m, _staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: card}})
     cfg.poster_renamerr.run_border_replacerr = True
@@ -479,14 +475,37 @@ def test_a_poster_plex_will_not_serve_keeps_the_card(tmp_path, monkeypatch):
     cfg.border_replacerr.border_colors = ["#0000FF"]
     uploads = _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
     _old_run(m)
-    show = _Show(OWN, _key(uploads[0][1]))
+    return m, cfg, uploads[0][1]
+
+
+def test_a_poster_plex_will_not_serve_is_left_to_check(tmp_path, monkeypatch):
+    m, cfg, bordered = _bordered(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(bordered))
     _plex(monkeypatch, cfg, show)
 
     m.run()
 
-    assert show.selected() == _key(uploads[0][1])
-    assert "1 waiting for Plex" in _cards_line(m)
-    assert _row(tmp_path)["staged_source"] == str(tmp_path / "Artwork" / CARD)
+    assert show.selected() == _key(bordered)
+    assert _cards_line(m) == (
+        "Episode cards    : 1 cleared, 0 Plex posters reset, 1 show to check in Plex"
+    )
+
+
+def test_a_real_poster_chub_uploaded_before_the_card_stays(tmp_path, monkeypatch):
+    m, cfg, _bordered_card = _bordered(tmp_path, monkeypatch)
+    real = _solid_jpeg((255, 0, 0))
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query(
+            "UPDATE media_cache SET file_hash = ?, source_file_hash = ?",
+            (hashlib.sha256(real).hexdigest(), hashlib.sha256(b"real src").hexdigest()),
+        )
+    show = _Show(OWN, _key(real))
+    _plex(monkeypatch, cfg, show, served=[real])
+
+    m.run()
+
+    assert show.selected() == _key(real)
+    assert "1 show to check in Plex" in _cards_line(m)
 
 
 def test_a_card_left_in_the_kometa_folder_after_a_switch_is_named(
@@ -505,7 +524,8 @@ def test_a_card_left_in_the_kometa_folder_after_a_switch_is_named(
         " 1 file left in place, see the log"
     )
     [warning] = [w for w in m.logger.messages["warning"] if "does not write" in w]
-    assert warning.endswith(f"delete them if Kometa still reads them: {staged}")
+    source = tmp_path / "Artwork" / CARD
+    assert warning.endswith(f"reads that folder: {staged} (came from {source})")
 
 
 def test_on_the_plex_path_the_card_source_proves_the_upload(tmp_path, monkeypatch):

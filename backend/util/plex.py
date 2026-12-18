@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import plexapi
 import plexapi.utils as plexutils
+import requests
 from plexapi.exceptions import NotFound
 from pathvalidate import sanitize_filename
 from plexapi.server import PlexServer
@@ -861,7 +862,7 @@ class PlexClient:
         self,
         library_name: str,
         item_title: str,
-        ours: Callable[[str, Callable[[], bytes]], bool],
+        ours: Callable[[str, Callable[[], Optional[bytes]]], bool],
         *,
         year: Any = None,
         season_number: Any = None,
@@ -887,7 +888,7 @@ class PlexClient:
     def _reset_copy(
         self,
         target: Any,
-        ours: Callable[[str, Callable[[], bytes]], bool],
+        ours: Callable[[str, Callable[[], Optional[bytes]]], bool],
         dry_run: bool,
     ) -> str:
         """Select Plex's own poster (unlocked) when ``ours`` owns the one shown."""
@@ -906,13 +907,17 @@ class PlexClient:
             target.unlockPoster()
         return "reset"
 
-    def _poster_bytes(self, poster: Any) -> bytes:
-        """The bytes Plex serves for ``poster``, asked with plexapi's token header."""
+    def _poster_bytes(self, poster: Any) -> Optional[bytes]:
+        """The bytes Plex serves for ``poster``, sent plexapi's token header; else None."""
         plex = self.plex
-        response = plex._session.get(
-            plex.url(poster.key), headers=plex._headers(), timeout=plex._timeout
-        )
-        response.raise_for_status()
+        try:
+            response = plex._session.get(
+                plex.url(poster.key), headers=plex._headers(), timeout=plex._timeout
+            )
+            response.raise_for_status()
+        except requests.RequestException as e:
+            self.logger.debug(f"Plex did not serve poster {poster.ratingKey}: {e}")
+            return None
         return response.content
 
     def upload_poster(
