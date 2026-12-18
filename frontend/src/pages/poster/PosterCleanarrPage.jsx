@@ -169,6 +169,7 @@ const PosterCleanarrPage = () => {
     const scanMissing = Boolean(byMedia.data?.data?.scan_required);
     // Folders the scan on show could not list
     const scanWarnings = byMedia.data?.data?.warnings || [];
+    const deletesOff = Boolean(byMedia.data?.data?.deletes_off);
     // A Plex scan in hand: the stale items it matches show on their bundles instead.
     const plexShown = hasScanned && !byMedia.error && !plexBusyEmpty && !scanMissing;
     const staleListed = plexShown ? unmatchedStale : staleItems;
@@ -386,6 +387,7 @@ const PosterCleanarrPage = () => {
                             bulkBusy={bulkBusy}
                             setConfirmBulkDelete={setConfirmBulkDelete}
                             setConfirmMakeActive={setConfirmMakeActive}
+                            deletesOff={deletesOff}
                         />
                     }
                 />
@@ -406,6 +408,7 @@ const PosterCleanarrPage = () => {
                 onClose={() => setPreviewTarget(null)}
                 onDelete={handleDeleteVariant}
                 onSetActive={handleSetActiveRequest}
+                deletesOff={deletesOff}
             />
             <SetActiveConfirm
                 confirmSetActive={confirmSetActive}

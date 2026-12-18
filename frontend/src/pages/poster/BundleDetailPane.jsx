@@ -3,6 +3,7 @@ import { Button, LoadingButton } from '../../components/ui/index.js';
 import { formatBytes } from '../../utils/tools.js';
 import { detailCounts, isBloat } from './bundleTree.js';
 import VariantTile from './VariantTile.jsx';
+import { VARIANT_DELETES_OFF } from './cleanarrRequests.js';
 
 const DetailHeader = ({ detail, selected, isMobile, selectNode, counts }) => {
     const {
@@ -77,6 +78,15 @@ const DetailHeader = ({ detail, selected, isMobile, selectNode, counts }) => {
     );
 };
 
+// Why Make active & delete rest is off; undefined while it is on
+const makeActiveBlocker = (detail, deletesOff) => {
+    if (deletesOff) return VARIANT_DELETES_OFF;
+    // No rating_key = no Plex item to promote against; mirrors the preview modal gate.
+    if (!detail.bundle.rating_key)
+        return 'Not in Plex — this bundle has no item to promote against';
+    return undefined;
+};
+
 const DetailActionBar = ({
     detail,
     selectedPaths,
@@ -85,7 +95,9 @@ const DetailActionBar = ({
     bulkBusy,
     setConfirmBulkDelete,
     setConfirmMakeActive,
+    deletesOff,
 }) => {
+    const makeActiveOff = makeActiveBlocker(detail, deletesOff);
     const selectAllBloat = () => {
         const next = new Set(selectedPaths);
         for (const v of detail.variants) {
@@ -109,7 +121,8 @@ const DetailActionBar = ({
                 loadingText="Deleting…"
                 variant="danger"
                 onClick={() => setConfirmBulkDelete(true)}
-                disabled={selectedPaths.size === 0}
+                disabled={deletesOff || selectedPaths.size === 0}
+                title={deletesOff ? VARIANT_DELETES_OFF : undefined}
             >
                 Delete selected
             </LoadingButton>
@@ -121,14 +134,8 @@ const DetailActionBar = ({
                     const [keepPath] = [...selectedPaths];
                     setConfirmMakeActive({ keepPath });
                 }}
-                // No rating_key = no Plex item to promote
-                // against; mirrors the preview modal gate.
-                disabled={selectedPaths.size !== 1 || !detail.bundle.rating_key}
-                title={
-                    detail.bundle.rating_key
-                        ? undefined
-                        : 'Not in Plex — this bundle has no item to promote against'
-                }
+                disabled={selectedPaths.size !== 1 || Boolean(makeActiveOff)}
+                title={makeActiveOff}
             >
                 Make active &amp; delete rest
             </LoadingButton>
@@ -151,6 +158,7 @@ const BundleDetailPane = ({
     bulkBusy,
     setConfirmBulkDelete,
     setConfirmMakeActive,
+    deletesOff,
 }) => {
     const counts = detailCounts(detail, selected, bundleTrees, staleByBundle);
     return (
@@ -202,6 +210,7 @@ const BundleDetailPane = ({
                             bulkBusy={bulkBusy}
                             setConfirmBulkDelete={setConfirmBulkDelete}
                             setConfirmMakeActive={setConfirmMakeActive}
+                            deletesOff={deletesOff}
                         />
                     )}
                 </>

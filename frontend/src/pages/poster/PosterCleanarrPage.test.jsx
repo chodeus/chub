@@ -850,6 +850,51 @@ describe('Poster Cleanarr — variant delete re-check', () => {
     });
 });
 
+describe('Poster Cleanarr — deletes off a local disk', () => {
+    const anchored = { ...GHOST_A, rating_key: 4242, title: 'Real Movie' };
+    const OFF = "Off: Plex's database is not on a local disk (the scan warning says how to fix it)";
+    const WARNING = "Plex's database is on fuse.shfs, not a local disk: the Delete buttons are off";
+
+    const openTheVariant = async (user, deletesOff) => {
+        scanPayload = {
+            ...payload([anchored]),
+            warnings: deletesOff ? [WARNING] : [],
+            deletes_off: deletesOff,
+        };
+        render(<PosterCleanarrPage />);
+        await user.click(screen.getByText('Real Movie'));
+        await screen.findByAltText('only_a');
+        await user.click(screen.getByRole('button', { name: 'Select variant' }));
+    };
+
+    it('greys out every delete, says why, and keeps Make active in Plex', async () => {
+        const user = userEvent.setup();
+        await openTheVariant(user, true);
+
+        expect(screen.getByText(WARNING)).toBeInTheDocument();
+        for (const name of [/Delete selected/i, /Make active & delete rest/i]) {
+            const button = screen.getByRole('button', { name });
+            expect(button).toBeDisabled();
+            expect(button).toHaveAttribute('title', OFF);
+        }
+        await user.click(screen.getByAltText('only_a'));
+        const single = screen.getByRole('button', { name: 'Delete this variant' });
+        expect(single).toBeDisabled();
+        expect(single).toHaveAttribute('title', OFF);
+        expect(screen.getByRole('button', { name: 'Make active in Plex' })).toBeEnabled();
+    });
+
+    it('leaves them on for a database on a local disk', async () => {
+        const user = userEvent.setup();
+        await openTheVariant(user, false);
+
+        expect(screen.getByRole('button', { name: /Delete selected/i })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /Make active & delete rest/i })).toBeEnabled();
+        await user.click(screen.getByAltText('only_a'));
+        expect(screen.getByRole('button', { name: 'Delete this variant' })).toBeEnabled();
+    });
+});
+
 describe('Poster Cleanarr — each mode runs what it says', () => {
     beforeEach(() => {
         mockPostersAPI.runPlexMetadataCleanup.mockResolvedValue({ data: { job_id: 1 } });

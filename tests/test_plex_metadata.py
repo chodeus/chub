@@ -591,7 +591,7 @@ def _skipped(folder):
     )
 
 
-def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch):
+def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch, local_disk):
     import json
 
     from backend.api.posters import plex_metadata as api
@@ -628,6 +628,60 @@ def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch):
     shown = json.loads(page.body)["data"]
     titles = [b["title"] for b in shown["bundles"]]
     assert (titles, shown["warnings"]) == (["The Matrix"], [_skipped(movies / "b")])
+
+
+OFF_DISK = (
+    "Plex's database is on fuse.shfs, not a local disk: this scan can miss Plex's "
+    "latest changes, and the Delete buttons are off because CHUB cannot check Plex "
+    "safely there. Map Plex's folder from its disk path (e.g. "
+    "/mnt/cache/appdata/plex), or remove bloat with a Remove run."
+)
+
+
+@pytest.mark.parametrize(
+    "disk, warnings, deletes_off",
+    [("zfs cache/appdata", [], False), ("fuse.shfs shfs", [OFF_DISK], True)],
+    ids=["local-disk", "unraid-user-share"],
+)
+def test_the_page_turns_deletes_off_when_plex_s_database_is_off_a_local_disk(
+    tmp_path, monkeypatch, disk, warnings, deletes_off
+):
+    import json
+
+    from backend.api.posters import plex_metadata as api
+    from tests.conftest import StubLogger
+
+    plex = tmp_path / "plex"
+    _make_indexed_db(
+        plex / "Plug-in Support" / "Databases" / PLEX_DB_NAME,
+        rows=[(1, "The Matrix", 1999, 1, 1, "upload://posters/matrix_thumb")],
+        sections=[(1, "Films", 1)],
+    )
+    posters = plex.joinpath("Metadata", "Movies", "m.bundle", "Uploads", "posters")
+    _touch(posters / "matrix_thumb")
+    table = tmp_path / "mountinfo"
+    table.write_text(f"1 0 0:1 / {tmp_path} rw - {disk} rw\n")
+    monkeypatch.setattr("backend.util.plex_metadata.MOUNTINFO", str(table))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(api, "get_plex_path", lambda: str(plex))
+    monkeypatch.setattr(api, "get_excluded_libraries", lambda: [])
+    invalidate_cache()
+
+    scan_bundles(str(plex), force=True)
+    page = api.list_plex_metadata_by_media(
+        request=None,
+        limit=50,
+        offset=0,
+        only_bloat=False,
+        media_type="all",
+        library_id=0,
+        variant_kind="all",
+        logger=StubLogger(),
+    )
+
+    shown = json.loads(page.body)["data"]
+    assert [b["title"] for b in shown["bundles"]] == ["The Matrix"]
+    assert (shown["warnings"], shown["deletes_off"]) == (warnings, deletes_off)
 
 
 @pytest.mark.parametrize(

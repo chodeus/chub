@@ -6,6 +6,10 @@ export const ORPHAN_DELETE_ERRORS = {
     503: 'Orphan check unavailable — nothing was deleted',
 };
 
+// While the scan says deletes_off, the server refuses variant deletes
+export const VARIANT_DELETES_OFF =
+    "Off: Plex's database is not on a local disk (the scan warning says how to fix it)";
+
 export const VARIANT_DELETE_ERRORS = {
     409: 'Plex is using this variant now — it was not deleted',
     503: 'Could not check Plex — nothing was deleted',
