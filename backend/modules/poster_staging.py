@@ -162,6 +162,9 @@ def held_by_pick(row: dict, picked: Set[str]) -> bool:
 
 def art_key(media: dict, image_type: str) -> Tuple[str, str]:
     """One key for the art of every row whose uploads reach the same Plex items."""
+    if media.get("asset_type") == "collection":
+        # A collection's art goes to its own library only: its row is its item.
+        return f"collection|{media.get('id')}", image_type
     return MediaCache.media_identity(media), image_type
 
 

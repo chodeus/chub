@@ -9,6 +9,7 @@ import pytest
 from backend.util.database import ChubDB
 from tests.conftest import StubLogger
 from tests.test_asset_renamerr import _standalone_run
+from tests.test_collection_identity import _sync
 from tests.test_unmatched_artwork_stats import _module as _view
 
 DUNE = {"guids": {"tmdb": "438631"}, "title": "Dune", "normalized_title": "dune", "year": 2021}
@@ -261,3 +262,31 @@ def test_a_dry_run_records_no_held_twin(db, monkeypatch, tmp_path):
     m.config.dry_run = True
     m.run()
     assert db.media_asset_matches.get_one("media", 2, "logo") is None
+
+
+def test_a_collection_pick_never_holds_a_same_titled_collection_elsewhere(db, monkeypatch, tmp_path):
+    m = _standalone_run(db, monkeypatch, tmp_path, tmp_path / "unused", apply_method="plex")
+    m.config.instances = []
+    m.config.plex_scope = [
+        SimpleNamespace(
+            instance="plex1",
+            library_names=["Movies", "Movies 4K"],
+            add_posters=True,
+            match_collections=True,
+        )
+    ]
+    _sync(db, ("Star Wars Collection", "50", "collection://a"), library="Movies")
+    _sync(db, ("Star Wars Collection", "60", "collection://b"), library="Movies 4K")
+    (tmp_path / "src" / "Star Wars Collection - Logo.png").write_bytes(b"png")
+    plex = FakePlex()
+    m._plex_clients = {"plex1": plex}
+    monkeypatch.setattr(
+        "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *a, **k: False
+    )
+    picked = db.collection.get_by_instance_and_library("plex1", "Movies")[0]["id"]
+    _pick(db, tmp_path, picked, kind="collection")
+    m.run()
+    assert plex.shown == {
+        ("Movies", "50", "logo"): b"pick",
+        ("Movies 4K", "60", "logo"): b"png",
+    }
