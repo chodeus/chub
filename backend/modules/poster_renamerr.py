@@ -1758,11 +1758,10 @@ class PosterRenamerr(ChubModule):
             return "show"
 
         key = (record.get("normalized_title"), record.get("year"))
-        # An id the show's posters carry only with other values marks another item: classed like a lone poster.
         if (
             record.get("year") is not None
             and key in show_posters
-            and not PosterRenamerr._contradicts_id_hits(record, show_posters[key])
+            and PosterRenamerr._ids_fit_show(record, show_posters[key])
         ):
             return "show"
 
@@ -1771,6 +1770,16 @@ class PosterRenamerr(ChubModule):
             return "collection"
 
         return "movie"
+
+    @staticmethod
+    def _ids_fit_show(record: dict, show_posters: list) -> bool:
+        """True for an id-less record, or one sharing an id with ``show_posters`` and contradicting none."""
+        ids = PosterRenamerr._distinct_ids
+        own = [f for f in _IDENTITY_ID_FIELDS if ids([record], f)]
+        if not own:
+            return True
+        shared = any(ids([record], f) & ids(show_posters, f) for f in own)
+        return shared and not PosterRenamerr._contradicts_id_hits(record, show_posters)
 
     def _build_gdrive_style_map(self) -> dict:
         """
