@@ -138,8 +138,9 @@ export const NestedIssues = () => {
     );
 
     useEffect(() => {
+        const request = new AbortController();
         nestarrAPI
-            .getResults()
+            .getResults(request.signal)
             .then(result => {
                 const data = result?.data;
                 if (data?.issues?.length > 0) {
@@ -152,6 +153,7 @@ export const NestedIssues = () => {
                 }
             })
             .catch(() => {});
+        return () => request.abort();
     }, []);
 
     const handleFixed = issueId => {

@@ -139,6 +139,25 @@ describe('NestedIssues through the real API client', () => {
         expect(screen.queryByText(/Failed to load preview/)).not.toBeInTheDocument();
     });
 
+    it('aborts the results read when the section unmounts before it answers', async () => {
+        reply('GET /api/nestarr/results');
+        const { unmount } = render(
+            <UIStateProvider>
+                <ToastProvider>
+                    <NestedIssues />
+                </ToastProvider>
+            </UIStateProvider>
+        );
+        await waitFor(() =>
+            expect(calls.some(c => c.key === 'GET /api/nestarr/results')).toBe(true)
+        );
+        unmount();
+
+        expect(calls.find(c => c.key === 'GET /api/nestarr/results').init.signal.aborted).toBe(
+            true
+        );
+    });
+
     it('names what the server refused when the preview fails', async () => {
         reply(
             'POST /api/nestarr/preview',

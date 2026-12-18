@@ -5,7 +5,7 @@ import { apiCore } from './core.js';
 
 export const nestarrAPI = {
     /** Last run's cached results; persists across page navigations. */
-    getResults: () => apiCore.get('/nestarr/results', { useCache: false }),
+    getResults: signal => apiCore.get('/nestarr/results', { useCache: false, signal }),
 
     /** Scan every instance; the unmatched check re-walks the mapped Plex libraries first. */
     scan: () => apiCore.post('/nestarr/scan', {}, { timeout: 300000 }),
