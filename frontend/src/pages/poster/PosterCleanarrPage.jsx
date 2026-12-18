@@ -7,7 +7,12 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { ScanWarnings } from '../../components/ui/ScanWarnings.jsx';
 import CleanarrModeBar, { MODE_META } from './CleanarrModeBar.jsx';
 import { attributeStale, detailFor, variantSource } from './bundleTree.js';
-import { VARIANT_DELETE_ERRORS, deleteVariants, variantDeleteSummary } from './cleanarrRequests.js';
+import {
+    VARIANT_DELETE_ERRORS,
+    deleteVariants,
+    setActiveError,
+    variantDeleteSummary,
+} from './cleanarrRequests.js';
 import BundleTreePane from './BundleTreePane.jsx';
 import BundleDetailPane from './BundleDetailPane.jsx';
 import CleanarrToolbar from './CleanarrToolbar.jsx';
@@ -245,9 +250,9 @@ const PosterCleanarrPage = () => {
         setConfirmMakeActive(null);
         try {
             await postersAPI.setPlexMetadataActive(detail.bundle.rating_key, keepPath);
-        } catch {
+        } catch (err) {
             setBulkBusy(false);
-            toast.error('Failed to set active poster in Plex');
+            toast.error(setActiveError(err, 'Failed to set active poster in Plex'));
             return;
         }
         // After swapping active, every formerly-active OR formerly-bloat
@@ -278,8 +283,8 @@ const PosterCleanarrPage = () => {
             setConfirmSetActive(null);
             setPreviewTarget(null);
             refreshScan();
-        } catch {
-            toast.error('Failed to update active poster');
+        } catch (err) {
+            toast.error(setActiveError(err, 'Failed to update active poster'));
         }
     };
 

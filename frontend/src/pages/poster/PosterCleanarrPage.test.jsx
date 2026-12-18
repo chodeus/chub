@@ -1734,6 +1734,67 @@ describe('Poster Cleanarr — toolbar notes and confirms', () => {
         );
         expect(mockPostersAPI.setPlexMetadataActive).toHaveBeenCalledWith(4242, `${R}/b2`);
     });
+
+    const NO_PLEX =
+        'Poster Cleanarr has no Plex instance: pick one in Settings → Modules → Poster Cleanarr → Plex Instances';
+    // What core.js throws for the server's 400
+    const refused = (message, code) =>
+        Object.assign(new Error(message), {
+            status: code ? 400 : 500,
+            data: { success: false, message, error_code: code },
+        });
+    const makeActive = async user => {
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('Real Movie'));
+        await user.click(await screen.findByAltText('b2'));
+        await user.click(await screen.findByRole('button', { name: 'Make active in Plex' }));
+        const confirm = confirmDialog('Make active in Plex?');
+        await user.click(within(confirm).getByRole('button', { name: 'Make active' }));
+    };
+
+    it('says which setting to fix when Make active finds no Plex instance', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.setPlexMetadataActive.mockRejectedValue(
+            refused(NO_PLEX, 'NO_PLEX_INSTANCE')
+        );
+
+        await makeActive(user);
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith(NO_PLEX));
+    });
+
+    it('keeps the plain failure for any other Make active error', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.setPlexMetadataActive.mockRejectedValue(
+            refused('Error setting active poster', 'SET_ACTIVE_ERROR')
+        );
+
+        await makeActive(user);
+
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith('Failed to update active poster')
+        );
+    });
+
+    it('says which setting to fix, and deletes nothing, when the promote finds no Plex', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.setPlexMetadataActive.mockRejectedValue(
+            refused(NO_PLEX, 'NO_PLEX_INSTANCE')
+        );
+        render(<PosterCleanarrPage />);
+        await user.click(await screen.findByText('Real Movie'));
+        const tile = (await screen.findByAltText('b1')).closest('.relative');
+        await user.click(within(tile).getByRole('button', { name: 'Select variant' }));
+        await user.click(screen.getByRole('button', { name: /Make active & delete rest/i }));
+
+        const promote = confirmDialog('Promote variant and delete rest?');
+        await user.click(
+            within(promote).getByRole('button', { name: /Make active & delete rest/i })
+        );
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith(NO_PLEX));
+        expect(mockPostersAPI.deletePlexMetadataVariant).not.toHaveBeenCalled();
+    });
 });
 
 describe('Poster Cleanarr — folders a scan could not list', () => {

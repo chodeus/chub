@@ -1,4 +1,4 @@
-"""Make active uploads to the Plex server Poster Cleanarr reads, not the first one."""
+"""Make active uploads to Poster Cleanarr's Plex instance, not the first configured."""
 
 from types import SimpleNamespace
 

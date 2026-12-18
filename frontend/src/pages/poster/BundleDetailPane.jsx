@@ -78,7 +78,7 @@ const DetailHeader = ({ detail, selected, isMobile, selectNode, counts }) => {
     );
 };
 
-// Why Make active & delete rest is off; undefined while it is on
+// Why Make active & delete rest is off beyond the selection count; undefined if not
 const makeActiveBlocker = (detail, deletesOff) => {
     if (deletesOff) return VARIANT_DELETES_OFF;
     // No rating_key = no Plex item to promote against; mirrors the preview modal gate.

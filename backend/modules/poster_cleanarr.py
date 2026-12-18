@@ -528,6 +528,8 @@ class PosterCleanarr(ChubModule):
 
     def _wait_until_idle(self, plex_server) -> bool:
         """True once Plex is idle, False on cancel; PlexBusy after PLEX_IDLE_WAIT, PlexUnreadable if Plex can't say."""
+        from backend.util.plex_metadata import SAME_DISK_PATH
+
         deadline = time.monotonic() + PLEX_IDLE_WAIT
         told: List[str] = []
         while True:
@@ -556,9 +558,7 @@ class PosterCleanarr(ChubModule):
         self.logger.error(
             f"Plex was still busy after {PLEX_IDLE_WAIT // 60} minutes ({', '.join(tasks)}), "
             "so its database was not downloaded: asking a busy Plex for it can stall Plex. "
-            "Give CHUB and Plex the same local-disk path to Plex's folder (on Unraid, "
-            "a pool path such as /mnt/cache/appdata/plex for both, not /mnt/user) and "
-            "CHUB copies it without asking Plex."
+            f"{SAME_DISK_PATH} and CHUB copies it without asking Plex."
         )
         raise PlexBusy()
 

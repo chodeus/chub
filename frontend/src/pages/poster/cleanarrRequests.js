@@ -10,6 +10,10 @@ export const ORPHAN_DELETE_ERRORS = {
 export const VARIANT_DELETES_OFF =
     "Off: Plex's database is not on a local disk (the scan warning says how to fix it)";
 
+// A Make active failure: the server's own text when it names the setting to fix
+export const setActiveError = (err, fallback) =>
+    err?.data?.error_code === 'NO_PLEX_INSTANCE' ? err.message : fallback;
+
 export const VARIANT_DELETE_ERRORS = {
     409: 'Plex is using this variant now — it was not deleted',
     503: 'Could not check Plex — nothing was deleted',

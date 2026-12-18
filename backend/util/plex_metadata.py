@@ -75,6 +75,11 @@ LOCAL_FILESYSTEMS = frozenset(
     }
 )
 _MOUNT_ESCAPE = re.compile(r"\\([0-7]{3})")
+# Both containers: with Plex on /mnt/user, CHUB on the pool still misses its locks
+SAME_DISK_PATH = (
+    "Give CHUB and Plex the same local-disk path to Plex's folder (on Unraid, a pool "
+    "path such as /mnt/cache/appdata/plex for both, not /mnt/user)"
+)
 
 # metadata_items columns that reference an *in-use* (currently-applied) image.
 # Canonical list shared by every "what artwork is Plex actively using" scan so
@@ -165,8 +170,8 @@ def scan_warnings(unlisted: List[OSError], off_disk: Optional[str]) -> List[str]
         warnings.append(
             f"Plex's database is {off_disk}: this scan can miss Plex's latest changes, "
             "and the Delete buttons are off because CHUB cannot check Plex safely "
-            "there. Map Plex's folder from its disk path (e.g. "
-            "/mnt/cache/appdata/plex), or remove bloat with a Remove run."
+            f"there. {SAME_DISK_PATH} to turn them on, or remove bloat with a Remove "
+            "run."
         )
     return warnings
 
