@@ -136,6 +136,11 @@ def remove_superseded(
     remove_placed(previous, root, logger, recorded)
 
 
+def inside(path: str, root: str) -> bool:
+    """Whether ``path``'s folder resolves inside ``root``."""
+    return resolve_folder(path).startswith(os.path.realpath(root) + os.sep)
+
+
 def remove_placed(
     path: str,
     root: str,
@@ -146,7 +151,7 @@ def remove_placed(
     """Remove ``path`` or move it to a free ``home``; False on an OS error."""
     try:
         real_base = os.path.realpath(root)
-        if not resolve_folder(path).startswith(real_base + os.sep):
+        if not inside(path, root):
             return True  # outside the destination: never ours to remove
         # Call once the caller's row no longer records path: another row keeps it.
         if recorded(path):

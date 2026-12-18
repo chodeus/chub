@@ -57,7 +57,7 @@ class _Show:
         return next(p.ratingKey for p in self.shown if p.selected)
 
 
-def _plex(monkeypatch, cfg, show, down=False, served=(), fault=None):
+def _plex(monkeypatch, cfg, show, down=False, served=(), fault=None, kids=False):
     """Plex server plex1: ``show`` in TV; a same-named film with an upload in Movies."""
     searched = []
     film = _Show(OWN, _key(b"film poster"))
@@ -94,8 +94,16 @@ def _plex(monkeypatch, cfg, show, down=False, served=(), fault=None):
                 title="Movies", type="movie", search=lambda **k: [film]
             )
             libraries = {"TV": tv, "Movies": films}
+            if kids:  # a library Plex lists but cannot open
+                libraries["Kids"] = SimpleNamespace(title="Kids", type="show")
+
+            def section(title):
+                if title == "Kids":
+                    raise ConnectionError("Plex dropped the request")
+                return libraries[title]
+
             self.library = SimpleNamespace(
-                sections=lambda: list(libraries.values()), section=libraries.__getitem__
+                sections=lambda: list(libraries.values()), section=section
             )
 
         @staticmethod
@@ -489,6 +497,37 @@ def test_a_poster_list_plex_cannot_give_keeps_the_card(tmp_path, monkeypatch):
     )
 
 
+def test_a_dry_run_names_a_card_file_it_would_leave(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _apply_through(tmp_path, monkeypatch, cfg, "plex", "kometa")
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+    cfg.poster_renamerr.dry_run = True
+
+    m.run()
+
+    assert _row(tmp_path)["renamed_file"] == str(staged)
+    assert _cards_line(m) == (
+        "Episode cards    : [DRY RUN] 0 cleared, 1 Plex poster reset,"
+        " 1 file left in place, see the log"
+    )
+
+
+@pytest.mark.parametrize("opted_in", [True, False], ids=["opted-in", "opted-out"])
+def test_a_library_plex_cannot_open_holds_the_card_if_opted_in(
+    tmp_path, monkeypatch, opted_in
+):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")), kids=True)
+    libraries = ["TV", "Movies"] + (["Kids"] if opted_in else [])
+    cfg.instances.plex["plex1"].enabled_libraries = libraries
+
+    m.run()
+
+    assert staged.exists() == opted_in
+    expected = "1 waiting for Plex" if opted_in else "1 Plex poster reset"
+    assert expected in _cards_line(m)
+
+
 def test_a_dry_run_changes_nothing_and_says_what_it_would(tmp_path, monkeypatch):
     m, staged, cfg = _card_staged(tmp_path, monkeypatch)
     show = _Show(OWN, _key(b"card"))
@@ -596,8 +635,9 @@ def test_a_card_left_in_the_kometa_folder_after_a_switch_is_named(
     m.run()
 
     assert (show.selected(), staged.read_bytes()) == (OWN, b"card")
+    assert _row(tmp_path)["staged_source"] is None
     assert _cards_line(m) == (
-        "Episode cards    : 1 cleared, 1 Plex poster reset,"
+        "Episode cards    : 0 cleared, 1 Plex poster reset,"
         " 1 file left in place, see the log"
     )
     [warning] = [w for w in m.logger.messages["warning"] if "does not write" in w]

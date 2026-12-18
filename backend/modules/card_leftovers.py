@@ -8,7 +8,7 @@ from backend.modules.poster_staging import is_card
 from backend.util.connector import Connector
 from backend.util.constants import plural
 from backend.util.database import ChubDB
-from backend.util.file_ops import remove_placed
+from backend.util.file_ops import inside, remove_placed
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
 
@@ -90,7 +90,7 @@ class CardLeftovers:
         self._servers: Optional[List[Server]] = None
         self._down = ""  # the first Plex server that could not be read
         self._stuck: List[str] = []  # shows whose posters a read server failed on
-        self._left: List[str] = []  # card files outside the asset folder CHUB writes
+        self._left: Dict[str, str] = {}  # card file outside the asset folder: source
         self.counts = {"cleared": 0, "reset": 0, "check": 0, "waiting": 0, "failed": 0}
         self._to_check: List[str] = []
 
@@ -114,8 +114,9 @@ class CardLeftovers:
         if "upload" in copies or not copies:
             self._to_check.append(f"{_name(row)} ({self._why(copies)})")
             self.counts["check"] += 1
-        done = self.config.dry_run or self._clear(row)
-        self.counts["cleared" if done else "failed"] += 1
+        outcome = self._clear(row)
+        if outcome != "left":  # counted by file, in run()
+            self.counts[outcome] += 1
 
     def _why(self, copies: List[str]) -> str:
         if copies:
@@ -170,38 +171,44 @@ class CardLeftovers:
         norm = Connector._normalize_library_name
         opted = instance.enabled_libraries
         allowed = None if opted is None else {norm(lib) for lib in opted}
-        shows = [
-            lib
+        kinds = {
+            lib: client.section_type(lib)
             for lib in libraries
-            if client.section_type(lib) == "show"
-            and (allowed is None or norm(lib) in allowed)
-        ]
+            if allowed is None or norm(lib) in allowed
+        }
+        if None in kinds.values():
+            return None  # section_type logged why
+        shows = [lib for lib, kind in kinds.items() if kind == "show"]
         snapshot = self.db.plex.get_by_instance(name)
         return name, client, PlexMediaIndex(snapshot) if snapshot else None, shows
 
-    def _clear(self, row: dict) -> bool:
-        """Forget the staged card and remove its file; under move it goes home."""
+    def _clear(self, row: dict) -> str:
+        """Forget the staged card: "cleared", "left" (file outside root) or "failed"."""
         placed, media = row.get("renamed_file"), self.db.media
-        # The Plex path staged into an earlier run's temp dir: outside the root.
-        if placed:
+        root = self.config.destination_dir
+        # Outside root, e.g. a Kometa-era file: after a move, maybe the only copy.
+        left = bool(placed) and os.path.lexists(placed) and not inside(placed, root)
+        if left:
+            self._left[placed] = row["staged_source"]
+        if self.config.dry_run:
+            return "left" if left else "cleared"
+        if placed and not left:
             media.set_renamed_file(row["id"], None)  # so only other rows keep the file
+            # Removed, or put back where a move took it from when that spot is free.
             home = row["staged_source"] if self._moves else None
-            root, recorded = self.config.destination_dir, self.db.records_placed_path
+            recorded = self.db.records_placed_path
             if not remove_placed(placed, root, self.logger, recorded, home):
                 media.set_renamed_file(row["id"], placed)
-                return False
-            if os.path.lexists(placed) and not recorded(placed):
-                # Outside root (a Kometa-era file); after a move, maybe the only copy.
-                self._left.append(f"{placed} (came from {row['staged_source']})")
+                return "failed"
         media.clear_staged(row["id"])
-        return True
+        return "left" if left else "cleared"
 
     def _report(self) -> None:
         if self._left:
             self.logger.warning(
                 f"{plural(len(self._left), 'episode card file')} left where this run"
                 " does not write; Kometa still applies them if it reads that folder: "
-                + "; ".join(self._left)
+                + "; ".join(f"{p} (came from {s})" for p, s in self._left.items())
             )
         if self._to_check:
             self.logger.warning(
