@@ -142,7 +142,8 @@ export const mediaAPI = {
         return apiCore.post('/media/export', options);
     },
 
-    fetchDuplicateMembers: ids => apiCore.post('/media/duplicates/members', { ids }),
+    fetchDuplicateMembers: (ids, signal) =>
+        apiCore.post('/media/duplicates/members', { ids }, { signal }),
 
     fetchOrphaned: () => apiCore.get('/media/orphaned', { useCache: false }),
 

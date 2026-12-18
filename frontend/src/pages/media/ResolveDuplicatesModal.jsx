@@ -92,20 +92,18 @@ const useGroupMembers = target => {
     const [members, setMembers] = useState(null);
     const [failed, setFailed] = useState(false);
     useEffect(() => {
-        let cancelled = false;
+        const request = new AbortController();
         mediaAPI
-            .fetchDuplicateMembers(dupIds(target))
+            .fetchDuplicateMembers(dupIds(target), request.signal)
             .then(result => {
-                if (!cancelled) setMembers(result?.data?.members || []);
+                if (!request.signal.aborted) setMembers(result?.data?.members || []);
             })
             .catch(() => {
-                if (cancelled) return;
+                if (request.signal.aborted) return;
                 setFailed(true);
                 setMembers([]);
             });
-        return () => {
-            cancelled = true;
-        };
+        return () => request.abort();
     }, [target]);
     return { members, failed };
 };

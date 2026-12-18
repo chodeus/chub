@@ -367,6 +367,15 @@ describe('MediaManagePage folder collisions', () => {
         expect(media.fetchDuplicates).toHaveBeenCalledTimes(1);
     });
 
+    it('aborts the copy request when the dialog closes before it answers', async () => {
+        media.fetchDuplicateMembers.mockReturnValue(new Promise(() => {}));
+        const dialog = await openResolve();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(media.fetchDuplicateMembers.mock.calls[0][1].aborted).toBe(true);
+    });
+
     it('says so when the copies cannot be loaded', async () => {
         media.fetchDuplicateMembers.mockRejectedValue(new Error('offline'));
         const dialog = await openResolve();
