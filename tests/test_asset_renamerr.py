@@ -23,7 +23,11 @@ from backend.modules.asset_renamerr import (
     AssetRenamerr,
     apply_capability,
 )
-from backend.modules.poster_renamerr import PosterRenamerr, build_asset_record
+from backend.modules.poster_renamerr import (
+    PosterRenamerr,
+    build_asset_record,
+    classify_asset_records,
+)
 from backend.util.constants import asset_type_regex
 from backend.util.database import ChubDB
 
@@ -117,7 +121,8 @@ def test_real_gdrive_collection_logo():
     assert rec["tmdb_id"] == 1511685
     assert rec["year"] is None
     # year-less + Collection suffix classifies as a collection
-    assert AssetRenamerr._classify(rec) == "collection"
+    classify_asset_records([rec])
+    assert rec["asset_type"] == "collection"
 
 
 def test_year_less_asset_with_imdb_id_is_movie():
@@ -129,7 +134,46 @@ def test_year_less_asset_with_imdb_id_is_movie():
     )
     assert rec["year"] is None
     assert rec["imdb_id"] == "tt31066554"
-    assert AssetRenamerr._classify(rec) == "movie"
+    classify_asset_records([rec])
+    assert rec["asset_type"] == "movie"
+
+
+def test_standalone_scan_classes_assets_like_the_poster_scan(tmp_path, db):
+    """A run of its own files a film's logo beside its namesake show, and an id-less show's background, as merge_assets does."""
+    src = tmp_path / "Artwork"
+    files = [
+        "logos/Death Note (2006) {tmdb-16007} {imdb-tt0758742} - logo.png",
+        "backgrounds/Death Note (2006) {tmdb-13916} {tvdb-79481} {imdb-tt0877057} - background.jpg",
+        "Deadwax (2018) - Season 1.jpg",
+        "Deadwax (2018) - background.jpg",
+        "Card Show (2019) {tvdb-1} - S01E01.jpg",
+        "Card Show (2019) - background.jpg",
+    ]
+    for rel in files:
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_bytes(b"x")
+    m = make_module(source_dirs=[str(src)])
+
+    m._scan_local_sources(db)
+
+    rows = db.poster.execute_query(
+        "SELECT file, asset_type FROM poster_cache", fetch_all=True
+    )
+    types = {os.path.basename(r["file"]): r["asset_type"] for r in rows}
+    assert types == {
+        "Death Note (2006) {tmdb-16007} {imdb-tt0758742} - logo.png": "movie",
+        "Death Note (2006) {tmdb-13916} {tvdb-79481} {imdb-tt0877057} - background.jpg": "show",
+        "Deadwax (2018) - background.jpg": "show",
+        "Card Show (2019) - background.jpg": "movie",
+    }
+    merged = object.__new__(PosterRenamerr)._get_assets_files(
+        str(src), include_assets=True
+    )
+    assert types == {
+        os.path.basename(r["file"]): r["asset_type"]
+        for r in merged
+        if r["image_type"] != "poster"
+    }
 
 
 @pytest.mark.parametrize(

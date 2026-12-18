@@ -160,7 +160,7 @@ def _apply_through(tmp_path, monkeypatch, cfg, poster_apply, asset_apply):
     cfg.asset_renamerr.apply_method = asset_apply
     cfg.asset_renamerr.plex_scope = scope
     monkeypatch.setattr("backend.util.upload_posters.load_config", lambda: cfg)
-    for module in ("backend.util.upload_posters", "backend.modules.asset_renamerr"):
+    for module in ("backend.util.upload_posters", "backend.modules.asset_direct_apply"):
         monkeypatch.setattr(f"{module}.PlexClient", FakePlex)
     monkeypatch.setattr(
         "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *a, **k: None

@@ -1,14 +1,4 @@
-"""Tests for backend/modules/poster_renamerr.py — asset classifier + walk behavior.
-
-Targets the behavior introduced in commit 57cd537 ("Improve poster asset
-matching and cache handling"), specifically:
-
-* ``_classify_asset_record`` — pure decision: movie / show / collection
-* ``_get_assets_files`` — strips season tokens from titles, sorts walk
-  output deterministically, and post-classifies records using sibling
-  show_keys so e.g. a "Show (2020)" main poster sitting next to "Show
-  (2020) - Season 01.jpg" gets classified as ``show``, not ``movie``.
-"""
+"""Tests for backend/modules/poster_renamerr.py — asset classifier + walk behavior."""
 
 import errno
 import json
@@ -44,7 +34,7 @@ def make_module():
 def test_classify_season_poster_is_show():
     m = make_module()
     record = {"season_number": 1, "year": 2020, "normalized_title": "show"}
-    assert m._classify_asset_record(record, set()) == "show"
+    assert m._classify_asset_record(record, {}) == "show"
 
 
 def test_classify_record_with_tvdb_id_is_show():
@@ -55,7 +45,7 @@ def test_classify_record_with_tvdb_id_is_show():
         "tvdb_id": 1234,
         "normalized_title": "show",
     }
-    assert m._classify_asset_record(record, set()) == "show"
+    assert m._classify_asset_record(record, {}) == "show"
 
 
 def test_classify_main_poster_with_show_sibling_promotes_to_show():
@@ -67,8 +57,8 @@ def test_classify_main_poster_with_show_sibling_promotes_to_show():
         "year": 2020,
         "normalized_title": "show",
     }
-    show_keys = {("show", 2020)}
-    assert m._classify_asset_record(record, show_keys) == "show"
+    show_posters = {("show", 2020): [{"season_number": 1}]}
+    assert m._classify_asset_record(record, show_posters) == "show"
 
 
 def test_classify_main_poster_no_sibling_is_movie():
@@ -78,7 +68,7 @@ def test_classify_main_poster_no_sibling_is_movie():
         "year": 2020,
         "normalized_title": "inception",
     }
-    assert m._classify_asset_record(record, set()) == "movie"
+    assert m._classify_asset_record(record, {}) == "movie"
 
 
 def test_classify_record_without_year_is_collection():
@@ -88,7 +78,7 @@ def test_classify_record_without_year_is_collection():
         "year": None,
         "normalized_title": "marvelcinematic",
     }
-    assert m._classify_asset_record(record, set()) == "collection"
+    assert m._classify_asset_record(record, {}) == "collection"
 
 
 def test_classify_year_less_record_with_imdb_id_is_movie():
@@ -101,7 +91,7 @@ def test_classify_year_less_record_with_imdb_id_is_movie():
         "imdb_id": "tt31066554",
         "normalized_title": "leo2",
     }
-    assert m._classify_asset_record(record, set()) == "movie"
+    assert m._classify_asset_record(record, {}) == "movie"
 
 
 def test_classify_year_less_collection_with_tmdb_id_stays_collection():
@@ -113,7 +103,7 @@ def test_classify_year_less_collection_with_tmdb_id_stays_collection():
         "tmdb_id": 1511685,
         "normalized_title": "dedepyaardecollection",
     }
-    assert m._classify_asset_record(record, set()) == "collection"
+    assert m._classify_asset_record(record, {}) == "collection"
 
 
 def test_classify_year_zero_treated_as_present_year():
@@ -125,19 +115,19 @@ def test_classify_year_zero_treated_as_present_year():
         "normalized_title": "weird",
     }
     # 0 is not None, so falls through to "movie" branch
-    assert m._classify_asset_record(record, set()) == "movie"
+    assert m._classify_asset_record(record, {}) == "movie"
 
 
 def test_classify_show_key_match_requires_year():
-    """If year is None, the show_keys lookup is bypassed (record is collection)."""
+    """If year is None, the show-poster lookup is bypassed (record is collection)."""
     m = make_module()
     record = {
         "season_number": None,
         "year": None,
         "normalized_title": "show",
     }
-    show_keys = {("show", None)}
-    assert m._classify_asset_record(record, show_keys) == "collection"
+    show_posters = {("show", None): [{"season_number": 1}]}
+    assert m._classify_asset_record(record, show_posters) == "collection"
 
 
 # --- _get_assets_files ---
@@ -183,6 +173,60 @@ def test_get_assets_files_classifies_show_with_main_and_season(tmp_path):
     # Main entry — season_number is None
     assert by_season[None]["asset_type"] == "show"
     assert by_season[1]["asset_type"] == "show"
+
+
+def _types_by_file(tmp_path, files):
+    _make_asset_tree(str(tmp_path), files)
+    records = make_module()._get_assets_files(str(tmp_path))
+    return {os.path.basename(r["file"]): r["asset_type"] for r in records}
+
+
+def test_get_assets_files_film_beside_its_namesake_show_is_movie(tmp_path):
+    """A drive holds the 1966 Batman series and the 1966 film: the film's own ids mark it."""
+    film = "Batman (1966) {tmdb-2661} {imdb-tt0060153}.jpg"
+    series = "Batman (1966) {tmdb-2287} {tvdb-77871} {imdb-tt0059968}"
+    types = _types_by_file(
+        tmp_path, [film, f"{series}.jpg", f"{series} - Season 1.jpg", f"{series} - Specials.jpg"]
+    )
+    assert types == {
+        film: "movie",
+        f"{series}.jpg": "show",
+        f"{series} - Season 1.jpg": "show",
+        f"{series} - Specials.jpg": "show",
+    }
+
+
+def test_get_assets_files_film_sharing_the_shows_imdb_id_is_movie(tmp_path):
+    """One IMDb entry, two TMDB ids: the differing tmdb id alone marks the film."""
+    film = "O.J. Made in America (2016) {tmdb-377462} {imdb-tt5275892}.jpg"
+    series = "O.J. Made in America (2016) {tmdb-66738} {imdb-tt5275892}"
+    types = _types_by_file(tmp_path, [film, f"{series}.jpg", f"{series} - Season 1.jpg"])
+    assert types == {
+        film: "movie",
+        f"{series}.jpg": "show",
+        f"{series} - Season 1.jpg": "show",
+    }
+
+
+def test_get_assets_files_series_poster_with_its_seasons_ids_is_show(tmp_path):
+    """No tvdb id anywhere: a main poster carrying its season posters' ids stays the show."""
+    series = "Battlestar Galactica (2003) {tmdb-71365} {imdb-tt0314979}"
+    types = _types_by_file(tmp_path, [f"{series}.jpg", f"{series} - Season 1.jpg"])
+    assert types == {f"{series}.jpg": "show", f"{series} - Season 1.jpg": "show"}
+
+
+@pytest.mark.parametrize(
+    "main, season",
+    [
+        ("Severance (2022) {tmdb-95396}.jpg", "Severance (2022) - Season 1.jpg"),
+        ("Severance (2022) {tmdb-95396}.jpg", "Severance (2022) {tvdb-371980} - Season 1.jpg"),
+        ("Severance (2022) {imdb-tt11280740}.jpg", "Severance (2022) {tmdb-95396} - Season 1.jpg"),
+    ],
+)
+def test_get_assets_files_series_poster_with_ids_its_seasons_lack_is_show(tmp_path, main, season):
+    """A main poster whose ids no season poster carries, and none clash, stays the show."""
+    types = _types_by_file(tmp_path, [main, season])
+    assert types == {main: "show", season: "show"}
 
 
 def test_get_assets_files_classifies_lone_movie(tmp_path):
@@ -1629,8 +1673,8 @@ def test_build_asset_record_movie_unaffected():
 
 def test_classify_asset_record_honors_music_kind():
     m = make_module()
-    assert m._classify_asset_record({"music_kind": "album"}, set()) == "album"
-    assert m._classify_asset_record({"music_kind": "artist"}, set()) == "artist"
+    assert m._classify_asset_record({"music_kind": "album"}, {}) == "album"
+    assert m._classify_asset_record({"music_kind": "artist"}, {}) == "artist"
 
 
 # --- _staged_dest / _needs_staging (media-folder rename drift) ---
