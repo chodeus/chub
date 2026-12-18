@@ -1036,7 +1036,7 @@ class AssetRenamerr(ChubModule):
         refusals: List[WriteRefused] = []
         kept_sources: List[OSError] = []
         attempted = 0
-        # Plex path: every row of an item uploads to all its copies, so a pick holds them against the rest.
+        # Plex path: an item's media rows upload to the same Plex copies, so an art pick holds them against its other rows.
         held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
         held_back = 0
         for idx, media in enumerate(all_media, 1):

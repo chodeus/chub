@@ -120,7 +120,7 @@ def test_a_pick_on_either_twin_stays_in_every_plex_copy(db, monkeypatch, tmp_pat
         "Did not upload 1 artwork image(s): another row for the same Plex item"
         " has a picked image of that type"
     ) == 1
-    # The twin's drive file is updated: its new art still never covers the pick.
+    # The twin's drive file is updated: its newer art still does not cover the pick.
     _update_source(tmp_path)
     m.run()
     assert _shows(plex) == {b"pick"}
@@ -145,8 +145,10 @@ def test_a_pick_holds_only_its_own_image_type(db, monkeypatch, tmp_path):
 def test_a_pick_on_a_row_outside_the_run_still_holds_its_twin(db, monkeypatch, tmp_path):
     m, plex = _plex_run(db, monkeypatch, tmp_path, instances=("radarr4k",))
     _pick(db, tmp_path, 1)
+    # The picker already uploaded the pick to every copy.
+    plex.shown = {(library, plex_id, "logo"): b"pick" for library, plex_id in COPIES}
     m.run()
-    assert _shows(plex) == {None}
+    assert _shows(plex) == {b"pick"}
 
 
 def test_a_collection_pick_never_holds_a_movie_with_its_id(db, monkeypatch, tmp_path):
