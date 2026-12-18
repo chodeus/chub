@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.base_module import ChubModule
 from backend.modules.asset_moves import AssetMoves
+from backend.modules.poster_staging import art_held_by_pick, art_key, picked_art
 from backend.util.connector import Connector
 from backend.util.constants import ASSET_IMAGE_EXTENSIONS, illegal_chars_regex
 from backend.util.database import ChubDB
@@ -856,6 +857,22 @@ class AssetRenamerr(ChubModule):
             self._drop_superseded(db, prev, detail)
         return applied, detail
 
+    def _record_held(
+        self, db: ChubDB, target_kind: str, target_id: int, image_type: str
+    ) -> None:
+        """Record art held for another row's pick as covered, with no upload of its own to skip once the pick goes."""
+        if self.config.dry_run:
+            return
+        db.media_asset_matches.upsert(
+            target_kind=target_kind,
+            target_id=target_id,
+            image_type=image_type,
+            applied_method="plex",
+            match_status="applied",
+            detail="Held for another row's pick of the same Plex item",
+            unless_locked=True,
+        )
+
     def _placed_file(self, row: Optional[dict]) -> Optional[str]:
         """The file a match row placed for Kometa, while it is still there (its source may be gone, as after a move)."""
         placed = (row or {}).get("applied_path")
@@ -1035,6 +1052,9 @@ class AssetRenamerr(ChubModule):
         refusals: List[WriteRefused] = []
         kept_sources: List[OSError] = []
         attempted = 0
+        # Plex path: an item's media rows upload to the same Plex copies, so an art pick Plex has holds them against its other rows.
+        held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
+        held_back = 0
         for idx, media in enumerate(all_media, 1):
             if self.is_cancelled():
                 break
@@ -1076,6 +1096,10 @@ class AssetRenamerr(ChubModule):
                     if target_id is not None
                     else None
                 )
+                if art_held_by_pick(media, image_type, locked, held):
+                    held_back += 1
+                    self._record_held(db, target_kind, target_id, image_type)
+                    continue
                 # applied_map predates the loop: re-check for a pick made or changed since before applying or writing over it.
                 unlocked_at_start = not (locked and locked.get("user_confirmed"))
                 picked = (
@@ -1216,6 +1240,8 @@ class AssetRenamerr(ChubModule):
                         source,
                         src_mtime,
                     )
+                    if applied and not unlocked_at_start:
+                        held.add(art_key(media, image_type))  # a pick row's upload landed
                 else:
                     attempted += 1
                     # Copy, never move, a file another item placed (lent) or still
@@ -1287,6 +1313,11 @@ class AssetRenamerr(ChubModule):
                         f"{media.get('title')} -> {detail}"
                     )
         poster_conn.close()
+        if held_back:
+            self.logger.info(
+                f"Did not upload {held_back} artwork image(s): another row for the"
+                " same Plex item has a picked image of that type"
+            )
         log_kept_sources(self.logger, kept_sources, "asset")
         log_refusals(self.logger, refusals, "asset")
         if refusals and len(refusals) == attempted:

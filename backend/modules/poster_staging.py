@@ -1,7 +1,7 @@
-"""Whether a row's staged poster still shows its match, and what a pick holds."""
+"""Whether a row's staged poster still shows its match, and what a poster or art pick holds."""
 
 import os
-from typing import Callable, Optional, Sequence, Set, Tuple
+from typing import Callable, Iterable, Optional, Sequence, Set, Tuple
 
 from backend.util.constants import parse_asset_type
 from backend.util.database import ChubDB
@@ -158,3 +158,43 @@ def picked_items(db: ChubDB) -> Set[str]:
 def held_by_pick(row: dict, picked: Set[str]) -> bool:
     """True when ``row`` is no pick and a pick uploads to the same Plex items."""
     return not row.get("user_confirmed") and plex_item(row) in picked
+
+
+def art_key(media: dict, image_type: str) -> Tuple[str, str]:
+    """One key for the art of every row whose uploads reach the same Plex items."""
+    if media.get("asset_type") == "collection":
+        # A collection's art goes to its own library only: its row is its item.
+        return f"collection|{media.get('id')}", image_type
+    return MediaCache.media_identity(media), image_type
+
+
+def _pick_in_plex(match: dict) -> bool:
+    """True for a media row's art pick that an upload to Plex applied."""
+    return bool(
+        match.get("user_confirmed")
+        and match.get("target_kind") == "media"
+        and match.get("applied_method") == "plex"
+        and match.get("match_status") == "applied"
+    )
+
+
+def picked_art(db: ChubDB, matches: Iterable[dict]) -> Set[Tuple[str, str]]:
+    """The art key of every pick Plex already got."""
+    picked = set()
+    for match in filter(_pick_in_plex, matches):
+        media = db.media.get_by_id(match["target_id"])
+        if media:  # the pick can outlive its media row
+            picked.add(art_key(media, match.get("image_type")))
+    return picked
+
+
+def art_held_by_pick(
+    media: dict,
+    image_type: str,
+    match: Optional[dict],
+    picked: Set[Tuple[str, str]],
+) -> bool:
+    """True when this art is no pick and Plex has a pick of its type for the same items."""
+    if not picked or (match or {}).get("user_confirmed"):
+        return False
+    return art_key(media, image_type) in picked
