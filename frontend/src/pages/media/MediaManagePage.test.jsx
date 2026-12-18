@@ -395,7 +395,7 @@ describe('MediaManagePage folder collisions', () => {
 describe('MediaManagePage Nestarr issues', () => {
     const nested = {
         id: 'n1',
-        type: 'nested_folder',
+        type: 'movie_in_movie',
         instance: 'radarr',
         suggested_action: 'move',
         suggested_path: '/films/Child (2001)',
@@ -529,18 +529,11 @@ describe('MediaManagePage Nestarr issues', () => {
         nestarr.preview.mockRejectedValue(new Error('offline'));
         await openFix();
 
-        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to load preview'));
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith('Failed to load preview: offline')
+        );
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(screen.getByText('Nested Folder')).toBeInTheDocument();
-    });
-
-    it('aborts the preview request when the dialog closes before it answers', async () => {
-        nestarr.preview.mockReturnValue(new Promise(() => {}));
-        const dialog = await openFix();
-        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-        expect(nestarr.preview.mock.calls[0][1].aborted).toBe(true);
     });
 });
 

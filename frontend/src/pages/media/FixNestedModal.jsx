@@ -33,7 +33,7 @@ const RenamePreview = ({ renames, instance }) => (
 const MoveSummary = ({ issue, preview }) => (
     <p className="text-fg-muted">
         Move <span className="font-semibold text-fg">{preview.title || issue.nested?.title}</span>
-        {preview.year && ` (${preview.year})`} out of{' '}
+        {preview.year ? ` (${preview.year})` : ''} out of{' '}
         <span className="font-semibold text-fg">{issue.parent?.title}</span>
         &apos;s folder?
     </p>
@@ -95,9 +95,10 @@ export const FixNestedModal = ({ issue, onClose, onFixed }) => {
                 setPreview(result?.data || null);
                 setLoading(false);
             })
-            .catch(() => {
+            .catch(err => {
                 if (request.signal.aborted) return;
-                latest.current.toast.error('Failed to load preview');
+                const reason = err?.message ? `: ${err.message}` : '';
+                latest.current.toast.error(`Failed to load preview${reason}`);
                 latest.current.onClose();
             });
         return () => request.abort();

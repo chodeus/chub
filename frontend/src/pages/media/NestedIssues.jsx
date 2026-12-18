@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApiMutation } from '../../hooks/useApiData.js';
 import { nestarrAPI } from '../../utils/api/nestarr.js';
-import { apiCore } from '../../utils/api/core.js';
 import { Button, LoadingButton, ScanWarnings } from '../../components/ui/index.js';
 import { formatDateTime } from '../../utils/datetime.js';
 import { ManageSectionHeader } from './ManageSectionHeader.jsx';
@@ -35,7 +34,7 @@ const describeIssue = issue => {
 const IssueTitle = ({ name, year }) => (
     <div className="flex items-baseline gap-2">
         <span className="font-display text-base font-semibold text-fg">{name}</span>
-        {year && <span className="font-mono text-dense text-fg-subtle">{year}</span>}
+        {year ? <span className="font-mono text-dense text-fg-subtle">{year}</span> : null}
     </div>
 );
 
@@ -104,6 +103,8 @@ const NestedIssueCard = ({ issue, onFix }) => {
                             variant="surface"
                             size="small"
                             icon="drive_file_move"
+                            disabled={!onFix}
+                            title={onFix ? undefined : 'Wait for the scan to finish'}
                             onClick={() => onFix(issue)}
                         >
                             Fix
@@ -116,7 +117,7 @@ const NestedIssueCard = ({ issue, onFix }) => {
     );
 };
 
-/** Nestarr's last scan: unmatched, stray and nested media, with a Scan button and a Fix for nested folders. */
+/** Nestarr's last scan: unmatched, stray and nested media, with a Scan button and a Fix on each nested folder it can move. */
 export const NestedIssues = () => {
     const [nestedIssues, setNestedIssues] = useState([]);
     const [lastScanTime, setLastScanTime] = useState(null);
@@ -133,11 +134,7 @@ export const NestedIssues = () => {
             setScanWarnings(result?.data?.warnings || []);
             return result;
         },
-        {
-            successMessage: 'Nested media scan complete',
-            // Page re-mounts read the new results from the DB, not the cache.
-            onSuccess: () => apiCore.clearCache('/nestarr'),
-        }
+        { successMessage: 'Nested media scan complete' }
     );
 
     useEffect(() => {
@@ -207,7 +204,12 @@ export const NestedIssues = () => {
             {nestedIssues.length > 0 ? (
                 <div className="grid gap-2">
                     {nestedIssues.map(issue => (
-                        <NestedIssueCard key={issue.id} issue={issue} onFix={setFixTarget} />
+                        <NestedIssueCard
+                            key={issue.id}
+                            issue={issue}
+                            // A scan's answer replaces the list: a move made meanwhile would come back
+                            onFix={isNestScanning ? null : setFixTarget}
+                        />
                     ))}
                 </div>
             ) : (
