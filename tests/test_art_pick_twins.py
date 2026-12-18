@@ -212,7 +212,8 @@ def test_on_the_kometa_path_a_twin_with_its_own_folder_gets_its_own_art(db, monk
     m._plex_clients = {"plex1": FakePlex()}
     pick = tmp_path / "mine.png"
     pick.write_bytes(b"pick")
-    assert m.apply_chosen_asset(db, "media", db.media.get_by_id(1), "logo", str(pick))[0]
+    applied, _detail = m.apply_chosen_asset(db, "media", db.media.get_by_id(1), "logo", str(pick))
+    assert applied
     m.config.apply_method = "kometa"
     m.run()
     assert {p.name: p.read_bytes() for p in dest.iterdir()} == {
