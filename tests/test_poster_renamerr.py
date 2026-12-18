@@ -225,7 +225,8 @@ def test_get_assets_files_series_poster_with_its_seasons_ids_is_show(tmp_path):
 )
 def test_get_assets_files_series_poster_with_ids_its_seasons_lack_is_show(tmp_path, main, season):
     """A main poster whose ids no season poster carries, and none clash, stays the show."""
-    assert _types_by_file(tmp_path, [main, season]) == {main: "show", season: "show"}
+    types = _types_by_file(tmp_path, [main, season])
+    assert types == {main: "show", season: "show"}
 
 
 def test_get_assets_files_classifies_lone_movie(tmp_path):

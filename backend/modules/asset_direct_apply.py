@@ -58,7 +58,7 @@ class DirectApply:
     def _index_resolved_targets(
         self, db: ChubDB, instance_name: str, media: dict
     ) -> Optional[List[dict]]:
-        """The guid-matched Plex cache entries on this instance holding ``media``, one per library and ratingKey; [] = not in the snapshot, None = no snapshot (the caller searches live either way)."""
+        """The Plex cache entries this instance's index matches to ``media`` (ids first, then title), one per library and ratingKey; [] = not in the snapshot, None = no snapshot (the caller searches live either way)."""
         index = self._get_plex_index(db, instance_name)
         if index is None:
             return None

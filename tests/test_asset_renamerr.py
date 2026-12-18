@@ -160,10 +160,11 @@ def test_standalone_scan_classes_assets_like_the_poster_scan(tmp_path, db):
         "SELECT file, asset_type FROM poster_cache", fetch_all=True
     )
     types = {os.path.basename(r["file"]): r["asset_type"] for r in rows}
-    assert {k: v for k, v in types.items() if "Card Show" not in k} == {
+    assert types == {
         "Death Note (2006) {tmdb-16007} {imdb-tt0758742} - logo.png": "movie",
         "Death Note (2006) {tmdb-13916} {tvdb-79481} {imdb-tt0877057} - background.jpg": "show",
         "Deadwax (2018) - background.jpg": "show",
+        "Card Show (2019) - background.jpg": "movie",
     }
     merged = object.__new__(PosterRenamerr)._get_assets_files(
         str(src), include_assets=True
