@@ -962,7 +962,7 @@ class PosterRenamerr(ChubModule):
         if self._staging_dir:
             # Plex apply: a folder per row, so rows sharing a name never share a file.
             kind = "collection" if asset_type == "collection" else "media"
-            dest_dir = os.path.join(self._staging_dir, f"{kind}-{item.get('id')}")
+            dest_dir = os.path.join(self._staging_dir, f"{kind}-{int(item['id'])}")
         elif config.asset_folders:
             dest_dir = os.path.join(dest_dir, folder)
         if asset_type == "show" and season_number is not None:
