@@ -41,6 +41,18 @@ def staged_from_elsewhere(
     return not wins
 
 
+def kept_gone(
+    row: dict, action_type: str, drives: Callable[[], Drives], db: ChubDB
+) -> Optional[str]:
+    """``row``'s staged file while it keeps a gone poster over the match's own."""
+    staged, gone = row.get("renamed_file"), row.get("staged_source")
+    if not (staged and gone and os.path.isfile(staged)):
+        return None
+    if gone == row.get("original_file"):
+        return None
+    return None if staged_from_elsewhere(row, action_type, drives, db) else staged
+
+
 def _still_wins(
     gone: str, row: dict, drives: Drives, db: ChubDB
 ) -> Optional[bool]:

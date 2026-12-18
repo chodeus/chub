@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.poster_staging import (
+    kept_gone,
     note_source_mtime,
     source_mtime,
     source_updated,
@@ -1126,6 +1127,14 @@ class PosterRenamerr(ChubModule):
             return None
         return None if self._has_source(row) else staged
 
+    def _kept_source(self, item: dict, db: ChubDB) -> Optional[str]:
+        """The staged file of a gone poster ``item`` keeps: staged from it again."""
+        kept = kept_gone(item, self.config.action_type, self._scan_plan, db)
+        if kept:
+            # So _record_staged keeps the gone poster as staged_source.
+            item["original_file"] = item["staged_source"]
+        return kept
+
     def _carries_moves(self) -> bool:
         """Under move, dry runs too; border_replacerr places its own posters."""
         config = self.config
@@ -1315,7 +1324,7 @@ class PosterRenamerr(ChubModule):
 
     def rename_file(self, item: dict, db: ChubDB) -> Optional[dict]:
         asset_type = item.get("asset_type")
-        moved = self._moved_source(item)
+        moved = self._moved_source(item) or self._kept_source(item, db)
         source = item.get("original_file") or item.get("file")
         file = moved or source
         folder = item.get("folder", item.get("media_folder", "")) or ""
@@ -1400,7 +1409,7 @@ class PosterRenamerr(ChubModule):
                     f"File operation failed for {file} -> {new_file_path}",
                 )
                 # What is there is not this file: un-stage it so the next run retries;
-                # a moved poster keeps its staged path, the only copy left to retry from.
+                # a poster staged from its staged path keeps it, the only copy left.
                 item["renamed_file"] = moved
                 table = db.collection if asset_type == "collection" else db.media
                 table.set_renamed_file(item.get("id"), moved)

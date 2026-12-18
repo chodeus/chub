@@ -40,7 +40,7 @@ def test_a_better_poster_replaces_one_whose_file_is_gone(tmp_path, monkeypatch, 
     )
     cfg.poster_renamerr.action_type = action
     m.run()
-    (tmp_path / "CL2K" / f"{SHOW}.jpg").unlink(missing_ok=True)  # a move took it
+    (tmp_path / "CL2K" / f"{SHOW}.jpg").unlink(missing_ok=True)  # moved, or deleted
     (tmp_path / "MM2K" / f"{SHOW}.jpg").write_bytes(b"better")
 
     m.run()
@@ -413,6 +413,73 @@ def _rename_folder(tmp_path, instance):
             "UPDATE media_cache SET folder='The Agency' WHERE instance_name=?",
             (instance,),
         )
+
+
+@pytest.mark.parametrize("action", ["copy", "hardlink", "move"])
+def test_a_kept_poster_whose_file_is_gone_follows_a_folder_rename_and_stays(
+    tmp_path, monkeypatch, action
+):
+    m, staged, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {"CL2K": {f"{SHOW}.jpg": b"lesser"}, "MM2K": {f"{SHOW}.jpg": b"best"}},
+    )
+    cfg.poster_renamerr.action_type = action
+    m.run()
+    (tmp_path / "MM2K" / f"{SHOW}.jpg").unlink(missing_ok=True)  # moved, or deleted
+    _rename_folder(tmp_path, "sonarr1")
+
+    m.run()
+
+    moved = tmp_path / "assets" / "The Agency" / "poster.jpg"
+    lesser = tmp_path / "CL2K" / f"{SHOW}.jpg"
+    assert (moved.read_bytes(), staged.exists(), lesser.exists()) == (
+        b"best",
+        False,
+        True,
+    )
+    _rewrite(lesser, b"lesser, updated", 60)
+
+    m.run()
+
+    assert moved.read_bytes() == b"best"
+
+
+def test_under_symlink_a_gone_poster_gives_way(tmp_path, monkeypatch):
+    m, staged, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {"CL2K": {f"{SHOW}.jpg": b"lesser"}, "MM2K": {f"{SHOW}.jpg": b"best"}},
+    )
+    cfg.poster_renamerr.action_type = "symlink"
+    m.run()
+    (tmp_path / "MM2K" / f"{SHOW}.jpg").unlink()
+
+    m.run()
+
+    assert staged.read_bytes() == b"lesser"
+
+
+def test_with_borders_a_renamed_folder_gets_the_poster_still_on_disk(
+    tmp_path, monkeypatch
+):
+    m, _staged, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {
+            "CL2K": {f"{SHOW}.jpg": _solid_jpeg((255, 0, 0))},
+            "MM2K": {f"{SHOW}.jpg": _solid_jpeg((0, 0, 255))},
+        },
+    )
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.border_replacerr.border_workers = 1
+    m.run()
+    (tmp_path / "MM2K" / f"{SHOW}.jpg").unlink()
+    _rename_folder(tmp_path, "sonarr1")
+
+    m.run()
+
+    assert _centre(tmp_path / "assets" / "The Agency" / "poster.jpg") == "red"
 
 
 def test_a_pick_leaving_a_shared_folder_frees_the_other_instance(tmp_path, monkeypatch):
