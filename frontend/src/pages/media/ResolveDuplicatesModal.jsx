@@ -87,16 +87,14 @@ const MemberOption = ({ member, keep, onKeep }) => {
     );
 };
 
-/** Live details of each copy in ``target``: null while loading, [] when it has no ids or the request fails. */
+/** Live details of each copy in ``target``: null while loading, [] when the request fails. */
 const useGroupMembers = target => {
     const [members, setMembers] = useState(null);
     const [failed, setFailed] = useState(false);
     useEffect(() => {
-        const ids = dupIds(target);
-        if (ids.length === 0) return;
         let cancelled = false;
         mediaAPI
-            .fetchDuplicateMembers(ids)
+            .fetchDuplicateMembers(dupIds(target))
             .then(result => {
                 if (!cancelled) setMembers(result?.data?.members || []);
             })
@@ -109,7 +107,7 @@ const useGroupMembers = target => {
             cancelled = true;
         };
     }, [target]);
-    return dupIds(target).length ? { members, failed } : { members: [], failed: false };
+    return { members, failed };
 };
 
 /** Pick the copy of a duplicate group or folder collision to keep; mount one per target. */

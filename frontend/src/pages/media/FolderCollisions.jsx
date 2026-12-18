@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button } from '../../components/ui/index.js';
 import { ManageSectionHeader } from './ManageSectionHeader.jsx';
-import { dupKey } from './duplicateGroups.js';
+import { dupKey, instanceNames } from './duplicateGroups.js';
 
 const parseList = json => {
     try {
@@ -28,7 +28,7 @@ const collisionMembers = dup => {
 };
 
 const CollisionCard = ({ dup, onResolve }) => {
-    const uniqueInstances = [...new Set(splitList(dup.instances))].filter(Boolean);
+    const uniqueInstances = instanceNames(dup);
     const members = collisionMembers(dup);
     const titled = members.filter(m => m.title);
     const foldered = members.filter(m => m.folder);

@@ -14,7 +14,7 @@ import { formatDateTime } from '../../utils/datetime.js';
 import { downloadBlob } from '../../utils/download.js';
 import { POLL_UNREACHABLE, pollJobUntilDone } from '../../utils/jobPoll.js';
 import { showDeleteOutcome } from '../../utils/deleteOutcome.js';
-import { dupIds, dupKey } from './duplicateGroups.js';
+import { dupIds, dupKey, instanceNames } from './duplicateGroups.js';
 import { FolderCollisions } from './FolderCollisions.jsx';
 import { ManageSectionHeader } from './ManageSectionHeader.jsx';
 import { ResolveDuplicatesModal } from './ResolveDuplicatesModal.jsx';
@@ -44,9 +44,7 @@ const DuplicateGroup = ({
     onToggleSelect,
     onResolve,
 }) => {
-    const uniqueInstances = dup.instances
-        ? [...new Set(dup.instances.split(','))].map(s => s.trim()).filter(Boolean)
-        : [];
+    const uniqueInstances = instanceNames(dup);
     // The largest file is the suggested keeper; the rest are flagged duplicates.
     const keepId =
         members && members.length

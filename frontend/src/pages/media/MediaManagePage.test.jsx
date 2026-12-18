@@ -296,6 +296,26 @@ describe('MediaManagePage folder collisions', () => {
         expect(screen.getByText('Clash (UK)')).toHaveTextContent('Clash (UK)[row:6]');
     });
 
+    it('pairs a titled copy with its own id when an untitled copy comes first', async () => {
+        media.fetchDuplicates.mockResolvedValue({
+            data: {
+                duplicates: [],
+                folder_collisions: [
+                    {
+                        ...collision,
+                        titles: JSON.stringify(['', 'Clash (UK)']),
+                        identities: 'row:5,tvdb:9',
+                        folders: JSON.stringify(['', '/tv/Clash (UK)']),
+                    },
+                ],
+            },
+        });
+        render(<MediaManagePage />);
+
+        expect(await screen.findByText('Clash (UK)')).toHaveTextContent('Clash (UK)[tvdb:9]');
+        expect(screen.queryByText('[row:5]')).not.toBeInTheDocument();
+    });
+
     it('keeps the picked copy, removes the other and reloads the list', async () => {
         media.resolveDuplicates.mockResolvedValue({ data: { removed: [5], failed: [] } });
         const dialog = await openResolve();
