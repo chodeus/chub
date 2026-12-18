@@ -1235,6 +1235,10 @@ class PosterRenamerr(ChubModule):
         )
         return True
 
+    def _dry_run_leaves(self, *paths: Optional[str]) -> bool:
+        """True in a dry run while a file sits at any of ``paths``: it records none."""
+        return self.config.dry_run and any(p and os.path.lexists(p) for p in paths)
+
     def _release_held(
         self, item: dict, previous: Optional[str], new: str, db: ChubDB
     ) -> None:
@@ -1368,8 +1372,7 @@ class PosterRenamerr(ChubModule):
             return None  # keeps its own staged file and record while the pick holds
         item["renamed_file"] = new_file_path
 
-        # A dry run never replaces a staged path that still holds a file: the next real run moves or cleans up from it.
-        if not (config.dry_run and previous_renamed and os.path.lexists(previous_renamed)):
+        if not self._dry_run_leaves(previous_renamed, new_file_path):
             self._record_staged(item, db, new_file_path)
 
         messages = []

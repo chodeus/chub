@@ -391,13 +391,15 @@ def _two_instances(tmp_path, monkeypatch, action="copy"):
     return m, shared
 
 
-def _pick(tmp_path):
-    """sonarr1's row picks the CL2K poster, through the picker's own endpoint."""
+def _pick(tmp_path, instance="sonarr1"):
+    """``instance``'s row picks the CL2K poster, through the picker's own endpoint."""
     from backend.api.posters.matching import apply_match
 
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         row = db.media.execute_query(
-            "SELECT id FROM media_cache WHERE instance_name='sonarr1'", fetch_one=True
+            "SELECT id FROM media_cache WHERE instance_name=?",
+            (instance,),
+            fetch_one=True,
         )
         pick = db.poster.execute_query(
             "SELECT id FROM poster_cache WHERE file LIKE '%CL2K%'", fetch_one=True
@@ -446,3 +448,27 @@ def test_a_pick_updated_in_place_leaves_the_rows_it_holds(tmp_path, monkeypatch)
     m.run()
 
     assert (shared.read_bytes(), _history(tmp_path, "sonarr2")) == (b"pick v2", 1)
+
+
+def test_a_dry_run_pick_of_a_new_row_on_a_shared_folder_lands_once_it_ends(
+    tmp_path, monkeypatch
+):
+    m, shared, cfg = _show_run(
+        tmp_path,
+        monkeypatch,
+        {"CL2K": {PICK: b"pick"}, "MM2K": {f"{SHOW}.jpg": b"auto"}},
+    )
+    m.run()
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        show = dict(db.media.execute_query("SELECT * FROM media_cache", fetch_one=True))
+        for column in ("id", "renamed_file", "staged_source", "staged_source_mtime"):
+            del show[column]
+        db.media.upsert(show, "show", "sonarr", "sonarr2")  # a second instance, new
+    cfg.poster_renamerr.instances = ["sonarr1", "sonarr2"]
+    cfg.poster_renamerr.dry_run = True
+    _pick(tmp_path, "sonarr2")
+    cfg.poster_renamerr.dry_run = False
+
+    m.run()
+
+    assert shared.read_bytes() == b"pick"
