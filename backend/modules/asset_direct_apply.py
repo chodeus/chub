@@ -23,7 +23,7 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
 
 
 class DirectApply:
-    """AssetRenamerr's Plex upload path; uses its config, full_config, logger, _plex_clients and _media_year."""
+    """AssetRenamerr's Plex upload path; uses its config, full_config, logger, _plex_clients, _media_year and _recorded_libraries."""
 
     def _enabled_plex_instances(self) -> List[Tuple[str, List[str]]]:
         """(instance_name, library_names) for each Plex entry that opted in.

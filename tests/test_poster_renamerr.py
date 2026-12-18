@@ -215,6 +215,19 @@ def test_get_assets_files_series_poster_with_its_seasons_ids_is_show(tmp_path):
     assert types == {f"{series}.jpg": "show", f"{series} - Season 1.jpg": "show"}
 
 
+@pytest.mark.parametrize(
+    "main, season",
+    [
+        ("Severance (2022) {tmdb-95396}.jpg", "Severance (2022) - Season 1.jpg"),
+        ("Severance (2022) {tmdb-95396}.jpg", "Severance (2022) {tvdb-371980} - Season 1.jpg"),
+        ("Severance (2022) {imdb-tt11280740}.jpg", "Severance (2022) {tmdb-95396} - Season 1.jpg"),
+    ],
+)
+def test_get_assets_files_series_poster_with_ids_its_seasons_lack_is_show(tmp_path, main, season):
+    """A main poster whose ids no season poster carries, and none clash, stays the show."""
+    assert _types_by_file(tmp_path, [main, season]) == {main: "show", season: "show"}
+
+
 def test_get_assets_files_classifies_lone_movie(tmp_path):
     m = make_module()
     _make_asset_tree(str(tmp_path), ["Inception (2010).jpg"])

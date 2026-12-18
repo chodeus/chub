@@ -98,6 +98,12 @@ CASES = [
         media("show", "Batman", 1966, tvdb=77871, tmdb=2287, imdb="tt0059968"),
         True,
     ),
+    # --- a series' main poster tagged with an id its season posters lack ---
+    (
+        ["Severance (2022) {tmdb-95396}.jpg", "Severance (2022) - Season 1.jpg"],
+        media("show", "Severance", 2022, tvdb=371980, tmdb=95396, imdb="tt11280740"),
+        True,
+    ),
     # --- id matches ---
     (
         ["Open Season 2 (2008) {tmdb-13690} {imdb-tt1107365}.jpg"],

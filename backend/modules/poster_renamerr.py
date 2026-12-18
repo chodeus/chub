@@ -287,11 +287,16 @@ def build_asset_record(
     }
 
 
+def marks_show(record: dict) -> bool:
+    """True for a record only a show has: one with a season number or a tvdb id."""
+    return record.get("season_number") is not None or bool(record.get("tvdb_id"))
+
+
 def classify_asset_records(records: List[dict]) -> None:
-    """Set ``asset_type`` on each of one drive's records; one with a season or tvdb id marks its title and year a show."""
+    """Set ``asset_type`` on each of one drive's records; a marks_show record marks its title and year (see _classify_asset_record)."""
     show_posters: Dict[Tuple[Any, Any], List[dict]] = {}
     for record in records:
-        if record.get("season_number") is not None or record.get("tvdb_id"):
+        if marks_show(record):
             key = (record.get("normalized_title"), record.get("year"))
             show_posters.setdefault(key, []).append(record)
     for record in records:
@@ -1754,14 +1759,14 @@ class PosterRenamerr(ChubModule):
         # show/movie/collection heuristics below don't apply to them.
         if record.get("music_kind"):
             return record["music_kind"]
-        if record.get("season_number") is not None or record.get("tvdb_id"):
+        if marks_show(record):
             return "show"
 
         key = (record.get("normalized_title"), record.get("year"))
         if (
             record.get("year") is not None
             and key in show_posters
-            and PosterRenamerr._ids_fit_show(record, show_posters[key])
+            and not PosterRenamerr._contradicts_id_hits(record, show_posters[key])
         ):
             return "show"
 
@@ -1770,16 +1775,6 @@ class PosterRenamerr(ChubModule):
             return "collection"
 
         return "movie"
-
-    @staticmethod
-    def _ids_fit_show(record: dict, show_posters: list) -> bool:
-        """True for an id-less record, or one sharing an id with ``show_posters`` and contradicting none."""
-        ids = PosterRenamerr._distinct_ids
-        own = [f for f in _IDENTITY_ID_FIELDS if ids([record], f)]
-        if not own:
-            return True
-        shared = any(ids([record], f) & ids(show_posters, f) for f in own)
-        return shared and not PosterRenamerr._contradicts_id_hits(record, show_posters)
 
     def _build_gdrive_style_map(self) -> dict:
         """

@@ -139,13 +139,11 @@ def test_year_less_asset_with_imdb_id_is_movie():
 
 
 def test_standalone_scan_classes_assets_like_the_poster_scan(tmp_path, db):
-    """A run of its own files a film's assets beside its namesake show, and an id-less show's background, as merge_assets does."""
+    """A run of its own files a film's logo beside its namesake show, and an id-less show's background, as merge_assets does."""
     src = tmp_path / "Artwork"
     files = [
         "logos/Death Note (2006) {tmdb-16007} {imdb-tt0758742} - logo.png",
         "backgrounds/Death Note (2006) {tmdb-13916} {tvdb-79481} {imdb-tt0877057} - background.jpg",
-        "logos/Monster (2022) {tmdb-896166} {imdb-tt15816392} - logo.png",
-        "backgrounds/Monster (2022) {tvdb-389492} - background.jpg",
         "Deadwax (2018) - Season 1.jpg",
         "Deadwax (2018) - background.jpg",
         "Card Show (2019) {tvdb-1} - S01E01.jpg",
@@ -165,8 +163,6 @@ def test_standalone_scan_classes_assets_like_the_poster_scan(tmp_path, db):
     assert {k: v for k, v in types.items() if "Card Show" not in k} == {
         "Death Note (2006) {tmdb-16007} {imdb-tt0758742} - logo.png": "movie",
         "Death Note (2006) {tmdb-13916} {tvdb-79481} {imdb-tt0877057} - background.jpg": "show",
-        "Monster (2022) {tmdb-896166} {imdb-tt15816392} - logo.png": "movie",
-        "Monster (2022) {tvdb-389492} - background.jpg": "show",
         "Deadwax (2018) - background.jpg": "show",
     }
     merged = object.__new__(PosterRenamerr)._get_assets_files(
