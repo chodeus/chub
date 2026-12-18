@@ -169,7 +169,7 @@ def scan_warnings(unlisted: List[OSError], off_disk: Optional[str]) -> List[str]
     if off_disk:
         warnings.append(
             f"Plex's database is {off_disk}: this scan can miss Plex's latest changes, "
-            "and the Delete buttons are off because CHUB cannot check Plex safely "
+            "and variant deletes here are off because CHUB cannot check Plex safely "
             f"there. {SAME_DISK_PATH} to turn them on, or remove bloat with a Remove "
             "run."
         )
@@ -208,7 +208,7 @@ def _holds(point: str, path: str) -> bool:
 
 
 def off_local_disk(path: str) -> Optional[str]:
-    """Why ``path`` cannot be read live: 'on nfs4, not a local disk'; None if it can."""
+    """Why ``path`` is not read live, e.g. 'on nfs4, not a local disk'; None on one."""
     disk = filesystem_of(path)
     if disk in LOCAL_FILESYSTEMS:
         return None

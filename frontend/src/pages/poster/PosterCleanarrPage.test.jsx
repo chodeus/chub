@@ -853,7 +853,7 @@ describe('Poster Cleanarr — variant delete re-check', () => {
 describe('Poster Cleanarr — deletes off a local disk', () => {
     const anchored = { ...GHOST_A, rating_key: 4242, title: 'Real Movie' };
     const OFF = "Off: Plex's database is not on a local disk (the scan warning says how to fix it)";
-    const WARNING = "Plex's database is on fuse.shfs, not a local disk: the Delete buttons are off";
+    const WARNING = "Plex's database is on fuse.shfs, not a local disk: variant deletes are off";
 
     const openTheVariant = async (user, deletesOff) => {
         scanPayload = {
@@ -867,7 +867,7 @@ describe('Poster Cleanarr — deletes off a local disk', () => {
         await user.click(screen.getByRole('button', { name: 'Select variant' }));
     };
 
-    it('greys out every delete, says why, and keeps Make active in Plex', async () => {
+    it('greys out every variant delete, says why, and keeps Make active in Plex', async () => {
         const user = userEvent.setup();
         await openTheVariant(user, true);
 

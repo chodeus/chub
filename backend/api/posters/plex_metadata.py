@@ -296,7 +296,7 @@ async def run_plex_metadata_cleanup(
         )
 
 
-# delete_variant's outcomes that left Plex unasked: (log reason, message, code)
+# delete_variant's outcomes that leave Plex's use unknown: (log reason, message, code)
 _UNCHECKED = {
     "unverified": (
         "Plex's DB could not be read",

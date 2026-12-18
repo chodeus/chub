@@ -632,7 +632,7 @@ def test_a_scan_warns_of_folders_it_could_not_list(tmp_path, monkeypatch, local_
 
 OFF_DISK = (
     "Plex's database is on fuse.shfs, not a local disk: this scan can miss Plex's "
-    "latest changes, and the Delete buttons are off because CHUB cannot check Plex "
+    "latest changes, and variant deletes here are off because CHUB cannot check Plex "
     "safely there. Give CHUB and Plex the same local-disk path to Plex's folder (on "
     "Unraid, a pool path such as /mnt/cache/appdata/plex for both, not /mnt/user) "
     "to turn them on, or remove bloat with a Remove run."
