@@ -1,11 +1,14 @@
-"""Whether the poster staged for a row still shows that row's match."""
+"""Whether the poster staged for a row still shows that row's match, and what a pick holds."""
 
 import os
-from typing import Callable, Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Set, Tuple
 
 from backend.util.constants import parse_asset_type
 from backend.util.database import ChubDB
+from backend.util.database.media_cache import MediaCache
 from backend.util.helper import is_id_match_reason, is_match
+from backend.util.normalization import normalize_titles
+from backend.util.plex_index import collection_sections
 
 # Each scanned dir and whether it holds music; its index is its priority (bottom wins).
 Drives = Sequence[Tuple[str, bool]]
@@ -136,3 +139,23 @@ def note_source_mtime(row: dict, db: ChubDB) -> None:
     if mtime is not None:
         table = db.collection if row.get("asset_type") == "collection" else db.media
         table.set_staged_source_mtime(row["id"], mtime)
+
+
+def plex_item(row: dict) -> str:
+    """One key for the rows whose uploads reach the same Plex items."""
+    if row.get("asset_type") == "collection":
+        # As the uploader finds one: by normalized title, per library kind.
+        kinds = collection_sections(row.get("library_type"))
+        return f"collection|{kinds}|{normalize_titles(row.get('title') or '')}"
+    return MediaCache.media_identity(row)
+
+
+def picked_items(db: ChubDB) -> Set[str]:
+    """The Plex item of every poster pick."""
+    picks = [*db.media.get_user_confirmed(), *db.collection.get_user_confirmed()]
+    return {plex_item(row) for row in picks}
+
+
+def held_by_pick(row: dict, picked: Set[str]) -> bool:
+    """True when ``row`` is no pick and a pick uploads to the same Plex items."""
+    return not row.get("user_confirmed") and plex_item(row) in picked
