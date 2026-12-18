@@ -111,7 +111,7 @@ class CardLeftovers:
             self.counts["waiting"] += 1
             return
         self.counts["reset"] += copies.count("reset")
-        if "upload" in copies or not copies:
+        if not copies or {"upload", "none"} & set(copies):
             self._to_check.append(f"{_name(row)} ({self._why(copies)})")
             self.counts["check"] += 1
         outcome = self._clear(row)
@@ -119,8 +119,10 @@ class CardLeftovers:
             self.counts[outcome] += 1
 
     def _why(self, copies: List[str]) -> str:
-        if copies:
+        if "upload" in copies:
             return "an upload still shown"
+        if copies:
+            return "no poster selected in Plex"
         return "not found in Plex" if self.plex else "no Plex server on in CHUB"
 
     def _reset(self, row: dict, ours: Proof) -> Optional[List[str]]:

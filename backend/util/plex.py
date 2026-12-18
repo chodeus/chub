@@ -868,7 +868,7 @@ class PlexClient:
         plex_id: Any = None,
         dry_run: bool = False,
     ) -> Optional[List[str]]:
-        """Per copy "reset", "upload" or "own" (see _reset_copy); None on error."""
+        """Per copy "reset", "upload", "none" or "own" (_reset_copy); None on error."""
         try:
             targets = self._locate_targets(
                 library_name,
@@ -893,7 +893,9 @@ class PlexClient:
         """Select Plex's own poster (unlocked) when ``ours`` owns the one shown."""
         posters = target.posters()
         selected = next((p for p in posters if p.selected), None)
-        shown = str(getattr(selected, "ratingKey", ""))
+        if selected is None:
+            return "none"  # not proof Plex shows its own
+        shown = str(selected.ratingKey)
         if not shown.startswith("upload://"):
             return "own"
         own = next(

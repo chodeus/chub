@@ -459,6 +459,21 @@ def test_a_fault_in_the_card_pass_skips_only_that_line(tmp_path, monkeypatch):
     assert staged.read_bytes() == b"card"
 
 
+def test_a_show_with_no_poster_selected_is_named(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    show.shown[-1].selected = False
+    _plex(monkeypatch, cfg, show)
+
+    m.run()
+
+    assert (any(p.selected for p in show.shown), show.locked) == (False, True)
+    assert not staged.exists()
+    [warning] = [w for w in m.logger.messages["warning"] if "episode card" in w]
+    assert warning.endswith("The Agency (no poster selected in Plex)")
+    assert "1 show to check in Plex" in _cards_line(m)
+
+
 def test_plex_down_keeps_the_card_until_a_run_reaches_it(tmp_path, monkeypatch):
     m, staged, cfg = _card_staged(tmp_path, monkeypatch)
     _plex(monkeypatch, cfg, None, down=True)
