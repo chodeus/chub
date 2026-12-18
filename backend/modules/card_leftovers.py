@@ -55,11 +55,14 @@ class CardLeftovers:
         db: ChubDB,
         logger: Any,
         targets: Targets,
+        moves: bool,
     ) -> None:
         self.config, self.plex, self.db, self.logger = config, plex, db, logger
         self._targets = targets
+        self._moves = moves  # PosterRenamerr._carries_moves: the card left its source
         self._servers: Optional[List[Server]] = None
         self._down = ""  # the first Plex server that could not be read
+        self._stuck: List[str] = []  # shows whose posters a read server failed on
         self.counts = {"cleared": 0, "reset": 0, "check": 0, "waiting": 0, "failed": 0}
         self._to_check: List[str] = []
 
@@ -109,7 +112,7 @@ class CardLeftovers:
                     dry_run=bool(self.config.dry_run),
                 )
                 if got is None:
-                    self._down = self._down or name
+                    self._stuck.append(f"{_name(row)} on '{name}'")
                     return None
                 copies += got
         return copies
@@ -145,12 +148,9 @@ class CardLeftovers:
         # The Plex path staged into an earlier run's temp dir: outside the root.
         if placed:
             media.set_renamed_file(row["id"], None)  # so only other rows keep the file
-            cfg = self.config
-            home = row["staged_source"] if cfg.action_type == "move" else None
-            recorded = self.db.records_placed_path
-            if not remove_placed(
-                placed, cfg.destination_dir, self.logger, recorded, home
-            ):
+            home = row["staged_source"] if self._moves else None
+            root, recorded = self.config.destination_dir, self.db.records_placed_path
+            if not remove_placed(placed, root, self.logger, recorded, home):
                 media.set_renamed_file(row["id"], placed)
                 return False
         media.clear_staged(row["id"])
@@ -164,7 +164,13 @@ class CardLeftovers:
                 + "; ".join(self._to_check)
             )
         if self.counts["waiting"]:
+            down = self._down
+            why = [f"Plex server '{down}' could not be read"] if down else []
+            if self._stuck:
+                why.append(
+                    "Plex could not read the posters of " + ", ".join(self._stuck)
+                )
             self.logger.warning(
-                f"{plural(self.counts['waiting'], 'episode card')} kept: Plex server"
-                f" '{self._down}' could not be read. The next run tries again."
+                f"{plural(self.counts['waiting'], 'episode card')} kept for the next"
+                " run: " + "; ".join(why)
             )

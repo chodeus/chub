@@ -154,8 +154,11 @@ def remove_placed(
         # A move has already taken it away; its emptied folder still goes.
         if os.path.lexists(path):
             if home and _free(home):
-                shutil.move(path, home)
+                # Whole at home or not there at all: a failed copy leaves no part file.
+                kept = move_into_place(path, home)
                 logger.debug(f"[CLEANUP] moved {path} back to {home}")
+                if kept:
+                    raise kept
             else:
                 os.remove(path)
                 logger.debug(f"[CLEANUP] removed placed asset {path}")

@@ -1,8 +1,10 @@
 """A show whose only poster was an episode card: card cleared, Plex on its own."""
 
+import errno
 import hashlib
 import os
 import re
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +16,7 @@ from backend.util.config import InstanceDetail
 from backend.util.database import ChubDB
 from tests.conftest import StubLogger
 from tests.test_episode_cards import SHOW, _apply_through, _show_run
-from tests.test_poster_renamerr import _run_summary
+from tests.test_poster_renamerr import _run_summary, _solid_jpeg
 
 CARD = f"cards/{SHOW} - S02E10.jpg"
 OWN = "metadata://posters/tv.plex.agents.series_1"
@@ -101,6 +103,11 @@ def _row(tmp_path):
         )
 
 
+def _kept(m):
+    [warning] = [w for w in m.logger.messages["warning"] if "next run" in w]
+    return warning
+
+
 def _cards_line(m):
     return next(line for line in _run_summary(m) if line.startswith("Episode cards"))
 
@@ -163,6 +170,74 @@ def test_under_move_a_card_whose_folder_is_gone_is_removed(tmp_path, monkeypatch
 
     assert not staged.exists()
     assert _cards_line(m) == "Episode cards    : 1 cleared, 1 Plex poster reset"
+
+
+def test_a_move_home_cut_short_leaves_no_part_file_and_runs_again(
+    tmp_path, monkeypatch
+):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch, action="move")
+    home = tmp_path / "Artwork" / CARD
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+    replace, copy = os.replace, shutil.copyfileobj
+
+    def across_volumes(src, dst):
+        if src == str(staged):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        replace(src, dst)
+
+    def disk_full(fsrc, fdst):
+        if os.path.dirname(fdst.name) == str(home.parent):
+            fdst.write(fsrc.read(2))
+            raise OSError(errno.ENOSPC, "No space left on device")
+        copy(fsrc, fdst)
+
+    with monkeypatch.context() as disk:
+        disk.setattr(os, "replace", across_volumes)
+        disk.setattr(shutil, "copyfileobj", disk_full)
+        m.run()
+
+    assert (home.exists(), staged.read_bytes()) == (False, b"card")
+    assert "1 not removed, see the log" in _cards_line(m)
+
+    m.run()
+
+    assert (home.read_bytes(), staged.exists()) == (b"card", False)
+
+
+def test_a_card_home_whose_asset_copy_stays_is_removed_next_run(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch, action="move")
+    home = tmp_path / "Artwork" / CARD
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+    os.chmod(staged.parent, 0o555)
+    try:
+        m.run()
+    finally:
+        os.chmod(staged.parent, 0o755)
+
+    assert (home.read_bytes(), staged.read_bytes()) == (b"card", b"card")
+    assert _row(tmp_path)["renamed_file"] == str(staged)
+
+    m.run()
+
+    assert (home.read_bytes(), staged.exists()) == (b"card", False)
+
+
+def test_with_borders_under_move_a_card_deleted_at_its_source_stays_gone(
+    tmp_path, monkeypatch
+):
+    card = _solid_jpeg((0, 255, 0))
+    m, staged, cfg = _show_run(tmp_path, monkeypatch, {"Artwork": {CARD: card}})
+    cfg.poster_renamerr.action_type = "move"
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.border_replacerr.border_workers = 1
+    _old_run(m)
+    home = tmp_path / "Artwork" / CARD
+    home.unlink()
+    _plex(monkeypatch, cfg, _Show(OWN, _key(staged.read_bytes())))
+
+    m.run()
+
+    assert not (home.exists() or staged.exists())
 
 
 def test_under_copy_a_card_deleted_at_its_source_is_not_brought_back(
@@ -252,6 +327,9 @@ def test_plex_down_keeps_the_card_until_a_run_reaches_it(tmp_path, monkeypatch):
     assert _cards_line(m) == (
         "Episode cards    : ❌ 0 cleared, 0 Plex posters reset, 1 waiting for Plex"
     )
+    assert _kept(m) == (
+        "1 episode card kept for the next run: Plex server 'plex1' could not be read"
+    )
     show = _Show(OWN, _key(b"card"))
     _plex(monkeypatch, cfg, show)
 
@@ -270,6 +348,10 @@ def test_a_poster_list_plex_cannot_give_keeps_the_card(tmp_path, monkeypatch):
 
     assert staged.read_bytes() == b"card"
     assert "1 waiting for Plex" in _cards_line(m)
+    assert _kept(m) == (
+        "1 episode card kept for the next run:"
+        " Plex could not read the posters of The Agency on 'plex1'"
+    )
 
 
 def test_a_dry_run_changes_nothing_and_says_what_it_would(tmp_path, monkeypatch):

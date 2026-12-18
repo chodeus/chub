@@ -2298,6 +2298,7 @@ class PosterRenamerr(ChubModule):
                         db,
                         self.logger,
                         self._current_targets,
+                        self._carries_moves(),
                     ).run(self._rows_in_scope(db))
                 self._run_summary.cards(cards)
 
