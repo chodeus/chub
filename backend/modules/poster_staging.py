@@ -160,14 +160,22 @@ def held_by_pick(row: dict, picked: Set[str]) -> bool:
     return not row.get("user_confirmed") and plex_item(row) in picked
 
 
-def picked_art(db: ChubDB, matches: Iterable[dict]) -> Set[Tuple[str, str]]:
-    """(Plex item, image type) of every art pick on a media row."""
+def picked_art(
+    db: ChubDB, matches: Iterable[dict], instances: Iterable[str]
+) -> Set[Tuple[str, str]]:
+    """(Plex item, image type) of every art pick on a media row that the run takes or Plex already got."""
     picked = set()
     for match in matches:
         if not (match.get("user_confirmed") and match.get("target_kind") == "media"):
             continue
         media = db.media.get_by_id(match["target_id"])
-        if media:  # the pick can outlive its media row
+        if not media:  # the pick can outlive its media row
+            continue
+        uploaded = (
+            match.get("applied_method") == "plex"
+            and match.get("match_status") == "applied"
+        )
+        if uploaded or media.get("instance_name") in instances:
             picked.add((MediaCache.media_identity(media), match.get("image_type")))
     return picked
 

@@ -1037,7 +1037,11 @@ class AssetRenamerr(ChubModule):
         kept_sources: List[OSError] = []
         attempted = 0
         # Plex path: an item's media rows upload to the same Plex copies, so an art pick holds them against its other rows.
-        held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
+        held = (
+            picked_art(db, applied_map.values(), self.config.instances)
+            if apply_method == "plex"
+            else set()
+        )
         held_back = 0
         for idx, media in enumerate(all_media, 1):
             if self.is_cancelled():

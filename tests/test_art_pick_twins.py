@@ -26,11 +26,14 @@ class FakePlex:
 
     def __init__(self):
         self.shown = {}
+        self.refuse = False
 
     def section_type(self, library_name):
         return "movie"
 
     def _upload(self, method, library_name, filepath, plex_id):
+        if self.refuse:
+            return False
         with open(filepath, "rb") as f:
             self.shown[(library_name, plex_id, method)] = f.read()
         return True
@@ -142,13 +145,20 @@ def test_a_pick_holds_only_its_own_image_type(db, monkeypatch, tmp_path):
     assert _shows(plex, "background") == {b"art"}
 
 
-def test_a_pick_on_a_row_outside_the_run_still_holds_its_twin(db, monkeypatch, tmp_path):
+@pytest.mark.parametrize("plex_took_it", [True, False])
+def test_a_pick_on_a_row_outside_the_run_holds_its_twin_once_plex_has_it(
+    db, monkeypatch, tmp_path, plex_took_it
+):
     m, plex = _plex_run(db, monkeypatch, tmp_path, instances=("radarr4k",))
-    _pick(db, tmp_path, 1)
-    # The picker already uploaded the pick to every copy.
-    plex.shown = {(library, plex_id, "logo"): b"pick" for library, plex_id in COPIES}
+    pick = tmp_path / "mine.png"
+    pick.write_bytes(b"pick")
+    plex.refuse = not plex_took_it
+    applied, _detail = m.apply_chosen_asset(db, "media", db.media.get_by_id(1), "logo", str(pick))
+    assert applied is plex_took_it
+    plex.refuse = False
     m.run()
-    assert _shows(plex) == {b"pick"}
+    # A pick Plex never got holds nothing: the twin's art is better than none.
+    assert _shows(plex) == ({b"pick"} if plex_took_it else {b"png"})
 
 
 def test_a_collection_pick_never_holds_a_movie_with_its_id(db, monkeypatch, tmp_path):
