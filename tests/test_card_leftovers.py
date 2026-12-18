@@ -57,24 +57,27 @@ class _Show:
         return next(p.ratingKey for p in self.shown if p.selected)
 
 
-def _plex(monkeypatch, cfg, show, down=False, served=()):
-    """Plex server plex1: ``show`` in TV; a same-named film with an upload in Movies.
-
-    It serves the bytes of each upload in ``served``, by poster key; else a 404.
-    """
+def _plex(monkeypatch, cfg, show, down=False, served=(), fault=None):
+    """Plex server plex1: ``show`` in TV; a same-named film with an upload in Movies."""
     searched = []
     film = _Show(OWN, _key(b"film poster"))
+    # The poster files Plex serves, any other a 404; ``fault``: raised, or a status.
     files = {f"/library/101/file?url={_key(data)}": data for data in served}
 
     def get(url, headers, timeout):
+        if isinstance(fault, Exception):
+            raise fault
         found = files.get(url)
+        status = fault or (404 if found is None else 200)
 
         def raise_for_status():
-            if found is None:
-                raise requests.HTTPError(f"404 Not Found: {url}")
+            if status != 200:
+                raise requests.HTTPError(f"{status} Error: {url}")
 
-        body = b"Not Found" if found is None else found
-        return SimpleNamespace(content=body, raise_for_status=raise_for_status)
+        body = b"Error" if status != 200 else found
+        return SimpleNamespace(
+            content=body, status_code=status, raise_for_status=raise_for_status
+        )
 
     class Server:
         version = "1.0"
@@ -361,7 +364,9 @@ def test_plex_with_only_uploads_is_left_to_the_user(tmp_path, monkeypatch):
     assert "1 show to check in Plex" in _cards_line(m)
 
 
-@pytest.mark.parametrize("plex, why", [(True, "not found in Plex"), (False, "no Plex")])
+@pytest.mark.parametrize(
+    "plex, why", [(True, "not found in Plex"), (False, "no Plex server on in CHUB")]
+)
 def test_a_show_no_plex_server_holds_is_named(tmp_path, monkeypatch, plex, why):
     m, staged, cfg = _card_staged(tmp_path, monkeypatch)
     if plex:
@@ -372,6 +377,78 @@ def test_a_show_no_plex_server_holds_is_named(tmp_path, monkeypatch, plex, why):
     assert not staged.exists()
     [warning] = [w for w in m.logger.messages["warning"] if "episode card" in w]
     assert f"The Agency ({why}" in warning
+
+
+@pytest.mark.parametrize(
+    "off", [{"enabled": False}, {"enabled_libraries": []}], ids=["off", "opted-out"]
+)
+@pytest.mark.parametrize("down", [False, True], ids=["up", "down"])
+def test_a_server_turned_off_in_chub_is_left_alone(tmp_path, monkeypatch, off, down):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    _plex(monkeypatch, cfg, show, down=down)
+    for field, value in off.items():
+        setattr(cfg.instances.plex["plex1"], field, value)
+
+    m.run()
+
+    assert (show.selected(), staged.exists()) == (_key(b"card"), False)
+    [warning] = [w for w in m.logger.messages["warning"] if "episode card" in w]
+    assert "The Agency (no Plex server on in CHUB)" in warning
+
+
+@pytest.mark.parametrize(
+    "libraries, reset", [(["Movies", " tv"], True), (["Movies"], False)]
+)
+def test_the_live_search_keeps_to_the_libraries_opted_in(
+    tmp_path, monkeypatch, libraries, reset
+):
+    m, _staged, cfg = _card_staged(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(b"card"))
+    searched = _plex(monkeypatch, cfg, show)
+    cfg.instances.plex["plex1"].enabled_libraries = libraries
+
+    m.run()
+
+    assert (show.selected() == OWN, searched == ["The Agency"]) == (reset, reset)
+
+
+@pytest.mark.parametrize(
+    "fault", [requests.Timeout("read timed out"), 500], ids=["timeout", "500"]
+)
+def test_a_poster_plex_fails_to_serve_waits_a_run(tmp_path, monkeypatch, fault):
+    m, cfg, bordered = _bordered(tmp_path, monkeypatch)
+    show = _Show(OWN, _key(bordered))
+    _plex(monkeypatch, cfg, show, served=[bordered], fault=fault)
+
+    m.run()
+
+    assert show.selected() == _key(bordered)
+    assert _row(tmp_path)["staged_source"] == str(tmp_path / "Artwork" / CARD)
+    assert "1 waiting for Plex" in _cards_line(m)
+    assert _kept(m) == (
+        "1 episode card kept for the next run:"
+        " Plex could not read the posters of The Agency on 'plex1'"
+    )
+
+
+def test_a_fault_in_the_card_pass_skips_only_that_line(tmp_path, monkeypatch):
+    m, staged, cfg = _card_staged(tmp_path, monkeypatch)
+    _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
+
+    def fault(self, rows):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr("backend.modules.card_leftovers.CardLeftovers.run", fault)
+
+    m.run()
+
+    assert _run_summary(m)[-3:] == [
+        "Episode cards    : ❌ skipped (database is locked), see the log",
+        "Asset renamerr   : 0 logos applied",
+        "Result           : ⚠ finished, with failures above",
+    ]
+    assert staged.read_bytes() == b"card"
 
 
 def test_plex_down_keeps_the_card_until_a_run_reaches_it(tmp_path, monkeypatch):

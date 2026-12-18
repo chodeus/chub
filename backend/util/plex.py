@@ -8,7 +8,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import plexapi
 import plexapi.utils as plexutils
-import requests
 from plexapi.exceptions import NotFound
 from pathvalidate import sanitize_filename
 from plexapi.server import PlexServer
@@ -908,16 +907,15 @@ class PlexClient:
         return "reset"
 
     def _poster_bytes(self, poster: Any) -> Optional[bytes]:
-        """The bytes Plex serves for ``poster``, sent plexapi's token header; else None."""
+        """The bytes Plex serves for ``poster`` (plexapi's token header); 404 = None."""
         plex = self.plex
-        try:
-            response = plex._session.get(
-                plex.url(poster.key), headers=plex._headers(), timeout=plex._timeout
-            )
-            response.raise_for_status()
-        except requests.RequestException as e:
-            self.logger.debug(f"Plex did not serve poster {poster.ratingKey}: {e}")
+        response = plex._session.get(
+            plex.url(poster.key), headers=plex._headers(), timeout=plex._timeout
+        )
+        if response.status_code == 404:
+            self.logger.debug(f"Plex has no file for poster {poster.ratingKey}")
             return None
+        response.raise_for_status()  # anything else: reset_upload waits a run
         return response.content
 
     def upload_poster(

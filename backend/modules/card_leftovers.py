@@ -5,6 +5,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.modules.poster_staging import is_card
+from backend.util.connector import Connector
 from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.file_ops import remove_placed
@@ -77,7 +78,13 @@ class CardLeftovers:
         targets: Targets,
         moves: bool,
     ) -> None:
-        self.config, self.plex, self.db, self.logger = config, plex, db, logger
+        self.config, self.db, self.logger = config, db, logger
+        # Skip a server off, or opted out of all libraries (as border_rules does).
+        self.plex = {
+            name: server
+            for name, server in plex.items()
+            if server.enabled and server.enabled_libraries != []
+        }
         self._targets = targets
         self._moves = moves  # PosterRenamerr._carries_moves: the card left its source
         self._servers: Optional[List[Server]] = None
@@ -113,7 +120,7 @@ class CardLeftovers:
     def _why(self, copies: List[str]) -> str:
         if copies:
             return "an upload still shown"
-        return "not found in Plex" if self.plex else "no Plex server set up in CHUB"
+        return "not found in Plex" if self.plex else "no Plex server on in CHUB"
 
     def _reset(self, row: dict, ours: Proof) -> Optional[List[str]]:
         """Each Plex copy's reset_upload outcome; None while Plex can't say."""
@@ -160,7 +167,15 @@ class CardLeftovers:
             libraries = client.get_libraries()
         except Exception:
             return None  # get_libraries logged why
-        shows = [lib for lib in libraries if client.section_type(lib) == "show"]
+        norm = Connector._normalize_library_name
+        opted = instance.enabled_libraries
+        allowed = None if opted is None else {norm(lib) for lib in opted}
+        shows = [
+            lib
+            for lib in libraries
+            if client.section_type(lib) == "show"
+            and (allowed is None or norm(lib) in allowed)
+        ]
         snapshot = self.db.plex.get_by_instance(name)
         return name, client, PlexMediaIndex(snapshot) if snapshot else None, shows
 

@@ -158,6 +158,9 @@ class RunSummary:
         if any(v for k, v in counts.items() if k != "dry_run"):
             self._add("Episode cards", _cards_text, counts)
 
+    def cards_skipped(self, error: Exception) -> None:
+        self._add("Episode cards", _as_is, (f"skipped ({error}), see the log", True))
+
     def orphans(self, result: Dict[str, Any]) -> None:
         self._add("Orphan cleanup", _orphans_text, result)
 
