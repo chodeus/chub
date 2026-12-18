@@ -253,6 +253,46 @@ def test_a_poster_staged_before_mtimes_were_kept(tmp_path, monkeypatch, rewritte
     assert (shown, _renames(tmp_path)) == ((b"v2", 2) if rewritten else (b"v1", 1))
 
 
+def test_a_poster_staged_before_mtimes_were_kept_compares_exactly_after_a_run(
+    tmp_path, monkeypatch
+):
+    m, staged, _cfg = _show_run(
+        tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": b"v1"}}
+    )
+    m.run()
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query("UPDATE media_cache SET staged_source_mtime = NULL")
+    m.run()
+    _rewrite(tmp_path / "CL2K" / f"{SHOW}.jpg", b"v2", -3600)  # synced, dated earlier
+
+    m.run()
+
+    assert staged.read_bytes() == b"v2"
+
+
+def test_a_poster_updated_while_its_row_was_unmatched_is_staged_again(
+    tmp_path, monkeypatch
+):
+    m, staged, _cfg = _show_run(
+        tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": b"v1"}}
+    )
+    m.run()
+    ids = "tmdb_id=219971, tvdb_id=430769, imdb_id='tt26656917'"
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query("UPDATE media_cache SET staged_source_mtime = NULL")
+        db.media.execute_query(
+            "UPDATE media_cache SET tmdb_id=1, tvdb_id=2, imdb_id='tt3'"
+        )
+    _rewrite(tmp_path / "CL2K" / f"{SHOW}.jpg", b"v2", 60)
+    m.run()  # unmatched: nobody judged its staged file current
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query(f"UPDATE media_cache SET {ids}")
+
+    m.run()
+
+    assert staged.read_bytes() == b"v2"
+
+
 def test_with_borders_a_rewritten_source_is_bordered_not_listed(tmp_path, monkeypatch):
     m, staged, cfg = _show_run(
         tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": _solid_jpeg((255, 0, 0))}}
@@ -301,8 +341,9 @@ def test_a_collection_poster_updated_under_the_same_name_is_staged_again(tmp_pat
         row = dict(db.collection.get_by_id(cid), asset_type="collection")
     unchanged = m._needs_staging(row, db)
     _rewrite(poster, b"v2", -3600)
+    updated = m._needs_staging(row, db)
 
-    assert (unchanged, m._needs_staging(row, db)) == (False, True)
+    assert (unchanged, updated) == (False, True)
 
 
 def _history(tmp_path, instance):

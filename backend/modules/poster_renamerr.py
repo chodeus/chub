@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.poster_staging import (
+    note_source_mtime,
     source_mtime,
     source_updated,
     staged_from_elsewhere,
@@ -1470,13 +1471,20 @@ class PosterRenamerr(ChubModule):
         )
 
     def _to_stage(self, db: ChubDB) -> Iterator[dict]:
-        """Rows to stage this run; an adoption already at its destination is recorded instead, on a real run."""
+        """Rows to stage this run; on a real run the others settle (_settle)."""
         for row, carry, adopted in self._with_carried_files(self._rows_in_scope(db)):
             # A moved poster's row goes unmatched once its source is gone, but its file still follows the destination.
             if (row.get("matched") or carry) and self._needs_staging(row, db):
                 yield row
-            elif adopted and not self.config.dry_run:
-                self._record_staged(row, db, row["renamed_file"])
+            elif not self.config.dry_run:
+                self._settle(row, adopted, db)
+
+    def _settle(self, row: dict, adopted: bool, db: ChubDB) -> None:
+        """Record an adoption already at its destination, else the source mtime."""
+        if adopted:
+            self._record_staged(row, db, row["renamed_file"])
+        else:
+            note_source_mtime(row, db)
 
     def _run_match_quality_pass(self, db: ChubDB) -> None:
         """Automatic refinement after matching: fuzzy near-miss flagging

@@ -33,7 +33,7 @@ def staged_from_elsewhere(
     # A pick is never ranked; a source still there was matched over; a card never stays.
     if picked or os.path.lexists(staged_from) or is_card(staged_from):
         return True
-    # Gone (moved, deleted or renamed): it stays only while it would still win.
+    # Gone (moved, deleted, renamed): kept while it matches and outranks the winner.
     wins = _still_wins(staged_from, row, drives(), db)
     if wins is None:
         # Outside every scanned dir: under move it may be the only copy left.
@@ -44,7 +44,7 @@ def staged_from_elsewhere(
 def _still_wins(
     gone: str, row: dict, drives: Drives, db: ChubDB
 ) -> Optional[bool]:
-    """Whether ``gone`` would win the match step again; None outside every scan."""
+    """Whether ``gone`` matches and beats the match step's pick; None if unscanned."""
     from backend.modules.poster_renamerr import PosterRenamerr  # it imports this module
 
     old = _record(gone, drives)
@@ -105,7 +105,7 @@ def source_mtime(path: Optional[str]) -> Optional[float]:
 def source_updated(
     source: Optional[str], staged: str, recorded: Optional[float]
 ) -> bool:
-    """True when ``source`` changed since it was staged to ``staged``."""
+    """Whether ``source`` changed: its mtime unlike the recorded one, if any."""
     mtime = source_mtime(source)
     if mtime is None:
         return False  # no source to stage from
@@ -114,3 +114,13 @@ def source_updated(
     # Staged before mtimes were recorded: a source written after its staged file.
     staged_mtime = source_mtime(staged)
     return staged_mtime is not None and mtime > staged_mtime
+
+
+def note_source_mtime(row: dict, db: ChubDB) -> None:
+    """Record a matched row's missing source mtime once it is judged current."""
+    if row.get("staged_source_mtime") is not None or not row.get("matched"):
+        return
+    mtime = source_mtime(row.get("staged_source"))
+    if mtime is not None:
+        table = db.collection if row.get("asset_type") == "collection" else db.media
+        table.set_staged_source_mtime(row["id"], mtime)

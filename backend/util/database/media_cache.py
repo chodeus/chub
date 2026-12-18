@@ -522,6 +522,12 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "UPDATE media_cache SET renamed_file=? WHERE id=?", (path, id)
         )
 
+    def set_staged_source_mtime(self, id: int, mtime: float) -> None:
+        """Record the mtime of one media row's staged source while it is current."""
+        self.execute_query(
+            "UPDATE media_cache SET staged_source_mtime=? WHERE id=?", (mtime, id)
+        )
+
     def set_uploaded_items(self, id: int, items: Optional[str]) -> None:
         """Record which Plex items one media row's uploaded poster reached."""
         self.execute_query(

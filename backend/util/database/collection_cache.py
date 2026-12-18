@@ -317,6 +317,13 @@ class CollectionCache(DatabaseBase):
             "UPDATE collections_cache SET renamed_file=? WHERE id=?", (path, id)
         )
 
+    def set_staged_source_mtime(self, id: int, mtime: float) -> None:
+        """Record the mtime of one collection row's staged source while current."""
+        self.execute_query(
+            "UPDATE collections_cache SET staged_source_mtime=? WHERE id=?",
+            (mtime, id),
+        )
+
     def approve_match(self, id: int) -> None:
         """Promote one reviewed collection row to a full-confidence, user-locked match."""
         # Locking here rather than in a second statement — see set_ignored.
