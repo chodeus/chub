@@ -312,6 +312,26 @@ describe('MediaManagePage folder collisions', () => {
         await waitFor(() => expect(media.fetchDuplicates).toHaveBeenCalledTimes(2));
     });
 
+    it('cannot be closed while the resolve runs, so its outcome still shows', async () => {
+        let finish;
+        media.resolveDuplicates.mockReturnValue(new Promise(r => (finish = r)));
+        const dialog = await openResolve();
+        fireEvent.click(await within(dialog).findByRole('radio', { name: /Clash \(UK\)/ }));
+        fireEvent.click(within(dialog).getByRole('button', { name: /^Resolve$/ }));
+        await within(dialog).findByRole('button', { name: 'Resolving...' });
+        const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+        fireEvent.click(cancel);
+        expect(screen.getByRole('dialog')).toBe(dialog);
+        expect(cancel).toBeDisabled();
+
+        finish({ data: { removed: [5], failed: [] } });
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Duplicate group resolved'));
+        await waitFor(() => expect(media.fetchDuplicates).toHaveBeenCalledTimes(2));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
     it('stays open with the pick when the resolve fails', async () => {
         media.resolveDuplicates.mockRejectedValue(new Error('Keep id is not in the group'));
         const dialog = await openResolve();

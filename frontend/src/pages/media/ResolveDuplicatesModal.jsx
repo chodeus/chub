@@ -132,13 +132,13 @@ export const ResolveDuplicatesModal = ({ target, onClose, onResolved }) => {
         }
     );
 
-    // A failed resolve has already shown its error toast; the modal stays open on it.
+    // Closing is blocked while a resolve runs: unmounting would drop its outcome toast and the reload.
     const handleResolve = async () => {
         if (keepId && (await resolveGroup())) onResolved();
     };
 
     return (
-        <Modal isOpen onClose={onClose} size="medium">
+        <Modal isOpen onClose={onClose} size="medium" closable={!isResolving}>
             <Modal.Header>Resolve Duplicates</Modal.Header>
             <Modal.Body>
                 <p className="text-fg-muted mb-3">
@@ -179,7 +179,7 @@ export const ResolveDuplicatesModal = ({ target, onClose, onResolved }) => {
                 </label>
             </Modal.Body>
             <Modal.Footer align="right">
-                <Button variant="ghost" onClick={onClose}>
+                <Button variant="ghost" onClick={onClose} disabled={isResolving}>
                     Cancel
                 </Button>
                 <Button
