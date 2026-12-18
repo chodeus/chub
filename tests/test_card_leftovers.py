@@ -23,7 +23,7 @@ OWN = "metadata://posters/tv.plex.agents.series_1"
 
 
 def _key(data):
-    return "upload://posters/" + hashlib.sha1(data).hexdigest()
+    return "upload://posters/" + hashlib.sha1(data, usedforsecurity=False).hexdigest()
 
 
 class _Show:
@@ -106,6 +106,24 @@ def _row(tmp_path):
 def _kept(m):
     [warning] = [w for w in m.logger.messages["warning"] if "next run" in w]
     return warning
+
+
+def _locked(disk, staged):
+    """The asset folder refuses to give up ``staged``, on a volume of its own."""
+    remove, replace = os.remove, os.replace
+
+    def refused(path, *a, **k):
+        if str(path) == str(staged):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        remove(path, *a, **k)
+
+    def across_volumes(src, dst, *a, **k):
+        if str(src) == str(staged):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        replace(src, dst, *a, **k)
+
+    disk.setattr(os, "remove", refused)
+    disk.setattr(os, "replace", across_volumes)
 
 
 def _cards_line(m):
@@ -208,11 +226,9 @@ def test_a_card_home_whose_asset_copy_stays_is_removed_next_run(tmp_path, monkey
     m, staged, cfg = _card_staged(tmp_path, monkeypatch, action="move")
     home = tmp_path / "Artwork" / CARD
     _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
-    os.chmod(staged.parent, 0o555)
-    try:
+    with monkeypatch.context() as disk:
+        _locked(disk, staged)
         m.run()
-    finally:
-        os.chmod(staged.parent, 0o755)
 
     assert (home.read_bytes(), staged.read_bytes()) == (b"card", b"card")
     assert _row(tmp_path)["renamed_file"] == str(staged)
@@ -411,13 +427,11 @@ def test_on_the_plex_path_the_card_source_proves_the_upload(tmp_path, monkeypatc
 def test_a_card_that_cannot_be_removed_stays_recorded(tmp_path, monkeypatch):
     m, staged, cfg = _card_staged(tmp_path, monkeypatch)
     _plex(monkeypatch, cfg, _Show(OWN, _key(b"card")))
-    os.chmod(staged.parent, 0o555)
-    try:
+    with monkeypatch.context() as disk:
+        _locked(disk, staged)
         m.run()
-    finally:
-        os.chmod(staged.parent, 0o755)
 
-    assert _row(tmp_path)["renamed_file"] == str(staged)
+    assert (_row(tmp_path)["renamed_file"], staged.exists()) == (str(staged), True)
     assert _cards_line(m) == (
         "Episode cards    : ❌ 0 cleared, 1 Plex poster reset,"
         " 1 not removed, see the log"
