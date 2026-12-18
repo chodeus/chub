@@ -78,8 +78,32 @@ def media(
     }
 
 
-# (poster filenames, media row, expected_match)
+_BATMAN_SERIES = "Batman (1966) {tmdb-2287} {tvdb-77871} {imdb-tt0059968}"
+BATMAN_1966_DRIVE = [
+    "Batman (1966) {tmdb-2661} {imdb-tt0060153}.jpg",
+    f"{_BATMAN_SERIES}.jpg",
+    f"{_BATMAN_SERIES} - Season 1.jpg",
+]
+
+# (poster filenames, media row, expected_match: a bool, or the basename it must pick)
 CASES = [
+    # --- a film and its namesake series in one drive: each finds its own ---
+    (
+        BATMAN_1966_DRIVE,
+        media("movie", "Batman", 1966, tmdb=2661, imdb="tt0060153"),
+        BATMAN_1966_DRIVE[0],
+    ),
+    (
+        BATMAN_1966_DRIVE,
+        media("show", "Batman", 1966, tvdb=77871, tmdb=2287, imdb="tt0059968"),
+        BATMAN_1966_DRIVE[1],
+    ),
+    # --- a series' main poster tagged with an id its season posters lack ---
+    (
+        ["Severance (2022) {tmdb-95396}.jpg", "Severance (2022) - Season 1.jpg"],
+        media("show", "Severance", 2022, tvdb=371980, tmdb=95396, imdb="tt11280740"),
+        "Severance (2022) {tmdb-95396}.jpg",
+    ),
     # --- id matches ---
     (
         ["Open Season 2 (2008) {tmdb-13690} {imdb-tt1107365}.jpg"],
@@ -166,10 +190,12 @@ def test_match_golden(tmp_path, files, media_row, expect):
         result = m.match_item(
             dict(media_row), db, is_collection=media_row["asset_type"] == "collection"
         )
-        assert result["matched"] is expect, (
+        assert result["matched"] is bool(expect), (
             f"{files[0]!r} vs {media_row['title']!r} "
             f"({media_row.get('year')}, season={media_row.get('season_number')}) "
             f"expected matched={expect}, got {result['matched']}; reasons={result.get('reasons')}"
         )
+        if isinstance(expect, str):
+            assert os.path.basename(result["match"]["file"]) == expect
     finally:
         db.__exit__(None, None, None)
