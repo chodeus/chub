@@ -28,15 +28,17 @@ class FakePlex:
     def __init__(self):
         self.shown = {}
         self.refuse = False
+        self.rejects = set()  # file bytes Plex refuses
 
     def section_type(self, library_name):
         return "movie"
 
     def _upload(self, method, library_name, filepath, plex_id):
-        if self.refuse:
-            return False
         with open(filepath, "rb") as f:
-            self.shown[(library_name, plex_id, method)] = f.read()
+            data = f.read()
+        if self.refuse or data in self.rejects:
+            return False
+        self.shown[(library_name, plex_id, method)] = data
         return True
 
     def upload_logo(self, library_name, item_title, filepath=None, plex_id=None, **kw):
@@ -105,6 +107,15 @@ def _pick(db, tmp_path, media_id, image_type="logo", kind="media"):
     )
 
 
+def _plex_pick(db, target_id, kind="media"):
+    """A pick as the picker leaves it once Plex took it."""
+    db.media_asset_matches.set_user_confirmed(kind, target_id, "logo", True, matched_file="/picks/logo.png")
+    db.media_asset_matches.upsert(
+        target_kind=kind, target_id=target_id, image_type="logo", source="local",
+        matched_file="/picks/logo.png", applied_method="plex", match_status="applied",
+    )
+
+
 def _shows(plex, method="logo"):
     return {plex.shown.get((library, plex_id, method)) for library, plex_id in COPIES}
 
@@ -120,14 +131,24 @@ def test_a_pick_on_either_twin_stays_in_every_plex_copy(db, monkeypatch, tmp_pat
     _pick(db, tmp_path, db.media.get_by_instance(picked_row)[0]["id"])
     m.run()
     assert _shows(plex) == {b"pick"}
+    # The twin's drive file is updated: its newer art still does not cover the pick.
+    _update_source(tmp_path)
+    m.logger.messages["info"].clear()
+    m.run()
+    assert _shows(plex) == {b"pick"}
     assert m.logger.messages["info"].count(
         "Did not upload 1 artwork image(s): another row for the same Plex item"
         " has a picked image of that type"
     ) == 1
-    # The twin's drive file is updated: its newer art still does not cover the pick.
-    _update_source(tmp_path)
+
+
+def test_a_pick_plex_refuses_holds_nothing(db, monkeypatch, tmp_path):
+    m, plex = _plex_run(db, monkeypatch, tmp_path)
+    _pick(db, tmp_path, 1)
+    plex.rejects = {b"pick"}
     m.run()
-    assert _shows(plex) == {b"pick"}
+    assert _shows(plex) == {b"png"}
+    assert _review(db) == (1, 1)
 
 
 def test_with_no_pick_both_twins_upload_their_art(db, monkeypatch, tmp_path):
@@ -164,14 +185,14 @@ def test_a_pick_on_a_row_outside_the_run_holds_its_twin_once_plex_has_it(
 
 def test_a_collection_pick_never_holds_a_movie_with_its_id(db, monkeypatch, tmp_path):
     m, plex = _plex_run(db, monkeypatch, tmp_path)
-    _pick(db, tmp_path, 1, kind="collection")
+    _plex_pick(db, 1, kind="collection")
     m.run()
     assert _shows(plex) == {b"png"}
 
 
 def test_a_pick_whose_media_row_is_gone_holds_nothing(db, monkeypatch, tmp_path):
     m, plex = _plex_run(db, monkeypatch, tmp_path)
-    _pick(db, tmp_path, 999)
+    _plex_pick(db, 999)
     m.run()
     assert _shows(plex) == {b"png"}
 
@@ -182,7 +203,16 @@ def test_on_the_kometa_path_a_twin_with_its_own_folder_gets_its_own_art(db, monk
     m = _standalone_run(db, monkeypatch, tmp_path, dest)
     m.config.instances = ["radarr1", "radarr4k"]
     _twin(db, "radarr4k", folder="Dune 4K (2021)")
-    _pick(db, tmp_path, 1)
+    # The pick was made while art went to Plex; then art moved to Kometa.
+    m.config.apply_method = "plex"
+    m.config.plex_scope = [
+        SimpleNamespace(instance="plex1", library_names=["Films"], add_posters=True)
+    ]
+    m._plex_clients = {"plex1": FakePlex()}
+    pick = tmp_path / "mine.png"
+    pick.write_bytes(b"pick")
+    assert m.apply_chosen_asset(db, "media", db.media.get_by_id(1), "logo", str(pick))[0]
+    m.config.apply_method = "kometa"
     m.run()
     assert {p.name: p.read_bytes() for p in dest.iterdir()} == {
         "Dune (2021)_logo.png": b"pick",

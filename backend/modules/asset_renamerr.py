@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.base_module import ChubModule
 from backend.modules.asset_moves import AssetMoves
-from backend.modules.poster_staging import art_held_by_pick, picked_art
+from backend.modules.poster_staging import art_held_by_pick, art_key, picked_art
 from backend.util.connector import Connector
 from backend.util.constants import ASSET_IMAGE_EXTENSIONS, illegal_chars_regex
 from backend.util.database import ChubDB
@@ -1052,12 +1052,8 @@ class AssetRenamerr(ChubModule):
         refusals: List[WriteRefused] = []
         kept_sources: List[OSError] = []
         attempted = 0
-        # Plex path: an item's media rows upload to the same Plex copies, so an art pick holds them against its other rows.
-        held = (
-            picked_art(db, applied_map.values(), self.config.instances)
-            if apply_method == "plex"
-            else set()
-        )
+        # Plex path: an item's media rows upload to the same Plex copies, so an art pick Plex has holds them against its other rows.
+        held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
         held_back = 0
         for idx, media in enumerate(all_media, 1):
             if self.is_cancelled():
@@ -1244,6 +1240,8 @@ class AssetRenamerr(ChubModule):
                         source,
                         src_mtime,
                     )
+                    if applied and not unlocked_at_start:
+                        held.add(art_key(media, image_type))  # a pick row's upload landed
                 else:
                     attempted += 1
                     # Copy, never move, a file another item placed (lent) or still
