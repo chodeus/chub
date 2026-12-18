@@ -12,7 +12,12 @@ const media = {
     fetchIncompleteMetadata: vi.fn(),
     resolveDuplicates: vi.fn(),
 };
-const nestarr = { getResults: vi.fn(() => Promise.resolve({ data: null })) };
+const nestarr = {
+    getResults: vi.fn(() => Promise.resolve({ data: null })),
+    scan: vi.fn(),
+    preview: vi.fn(),
+    fix: vi.fn(),
+};
 const poll = { pollJobUntilDone: vi.fn(), POLL_UNREACHABLE: 'unreachable' };
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() };
 
@@ -384,6 +389,158 @@ describe('MediaManagePage folder collisions', () => {
             await within(dialog).findByText("Couldn't load copy details for this group.")
         ).toBeInTheDocument();
         expect(within(dialog).getByRole('button', { name: /^Resolve$/ })).toBeDisabled();
+    });
+});
+
+describe('MediaManagePage Nestarr issues', () => {
+    const nested = {
+        id: 'n1',
+        type: 'nested_folder',
+        instance: 'radarr',
+        suggested_action: 'move',
+        suggested_path: '/films/Child (2001)',
+        path: '/films/Parent (1999)/Child (2001)',
+        nested: {
+            title: 'Child',
+            year: 2001,
+            instance: 'radarr',
+            instance_type: 'radarr',
+            media_id: 7,
+        },
+        parent: { title: 'Parent', year: 1999 },
+    };
+    const card = text => screen.getByText(text).closest('section');
+
+    beforeEach(() => {
+        media.fetchDuplicates.mockResolvedValue({ data: { duplicates: [] } });
+        media.fetchCollections.mockResolvedValue({ data: { collections: [] } });
+    });
+
+    const showIssues = async issues => {
+        nestarr.getResults.mockResolvedValue({ data: { issues, warnings: [] } });
+        render(<MediaManagePage />);
+        await screen.findByText(`(${issues.length} issue${issues.length === 1 ? '' : 's'})`);
+    };
+
+    it('labels each issue by its type and offers Fix only on a nested folder', async () => {
+        const issue = (id, type, extra = {}) => ({
+            id,
+            type,
+            instance: 'sonarr',
+            name: id,
+            path: `/tv/${id}`,
+            ...extra,
+        });
+        await showIssues([
+            issue('a', 'arr_not_in_plex'),
+            issue('b', 'plex_not_in_arr', { library_name: 'TV Shows' }),
+            issue('c', 'stray_folder'),
+            issue('d', 'stray_file'),
+            issue('e', 'extra_video_in_folder', { video_files: ['e2.mkv'] }),
+            issue('f', 'missing_file', { missing_files: ['f1.mkv'] }),
+            issue('g', 'odd_case'),
+            nested,
+        ]);
+
+        const labels = {
+            a: 'Not in Plex',
+            b: 'Not in ARR',
+            c: 'Stray Folder',
+            d: 'Stray File',
+            e: 'Extra Video Files',
+            f: 'Missing Files',
+        };
+        for (const [name, label] of Object.entries(labels)) {
+            expect(within(card(name)).getByText(label)).toBeInTheDocument();
+        }
+        expect(within(card('/tv/g')).getByText('Odd Case')).toBeInTheDocument();
+        expect(within(card('Child')).getByText('Nested Folder')).toBeInTheDocument();
+        expect(within(card('b')).getByText('TV Shows')).toBeInTheDocument();
+        expect(screen.getByText('Not recorded by sonarr: e2.mkv')).toBeInTheDocument();
+        expect(screen.getByText('Recorded but not on disk: f1.mkv')).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: 'Fix' })).toHaveLength(1);
+        expect(within(card('Child')).getByRole('button', { name: 'Fix' })).toBeInTheDocument();
+    });
+
+    const openFix = async () => {
+        await showIssues([nested]);
+        fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+        return screen.findByRole('dialog');
+    };
+
+    it('moves a nested item and drops its card', async () => {
+        nestarr.preview.mockResolvedValue({
+            data: {
+                title: 'Child',
+                current_path: nested.path,
+                target_path: nested.suggested_path,
+                rename_preview: [{ existing_path: '/a/old.mkv', new_path: '/b/new.mkv' }],
+            },
+        });
+        nestarr.fix.mockResolvedValue({ data: {} });
+        const dialog = await openFix();
+        expect(await within(dialog).findByText('→ /b/new.mkv')).toBeInTheDocument();
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Move' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(nestarr.fix).toHaveBeenCalledWith({
+            instance_type: 'radarr',
+            instance_name: 'radarr',
+            media_id: 7,
+            target_path: '/films/Child (2001)',
+        });
+        expect(toast.success).toHaveBeenCalledWith('Nested media item moved successfully');
+        expect(screen.queryByText('Nested Folder')).not.toBeInTheDocument();
+    });
+
+    it('cannot be closed while the move runs, so its outcome still lands', async () => {
+        let finish;
+        nestarr.preview.mockResolvedValue({ data: { title: 'Child', rename_preview: [] } });
+        nestarr.fix.mockReturnValue(new Promise(r => (finish = r)));
+        const dialog = await openFix();
+        fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm Move' }));
+        await within(dialog).findByRole('button', { name: 'Moving...' });
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        expect(screen.getByRole('dialog')).toBe(dialog);
+
+        finish({ data: {} });
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(toast.success).toHaveBeenCalledWith('Nested media item moved successfully');
+        expect(screen.queryByText('Nested Folder')).not.toBeInTheDocument();
+    });
+
+    it('keeps the card and the dialog when the move fails', async () => {
+        nestarr.preview.mockResolvedValue({ data: { title: 'Child', rename_preview: [] } });
+        nestarr.fix.mockRejectedValue(new Error('Target folder already exists'));
+        const dialog = await openFix();
+        fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm Move' }));
+
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith('Target folder already exists')
+        );
+        expect(screen.getByRole('dialog')).toBe(dialog);
+        expect(screen.getByText('Nested Folder')).toBeInTheDocument();
+    });
+
+    it('closes with a message when the preview fails', async () => {
+        nestarr.preview.mockRejectedValue(new Error('offline'));
+        await openFix();
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to load preview'));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByText('Nested Folder')).toBeInTheDocument();
+    });
+
+    it('aborts the preview request when the dialog closes before it answers', async () => {
+        nestarr.preview.mockReturnValue(new Promise(() => {}));
+        const dialog = await openFix();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(nestarr.preview.mock.calls[0][1].aborted).toBe(true);
     });
 });
 

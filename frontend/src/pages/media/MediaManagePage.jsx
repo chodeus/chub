@@ -3,14 +3,12 @@ import { useApiData, useApiMutation } from '../../hooks/useApiData.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { mediaAPI } from '../../utils/api/media.js';
-import { nestarrAPI } from '../../utils/api/nestarr.js';
 import { apiCore } from '../../utils/api/core.js';
 import { Modal } from '../../components/modals/Modal';
-import { Button, LoadingButton, ScanWarnings } from '../../components/ui/index.js';
+import { Button, LoadingButton } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { LibraryMaintenance } from '../../components/maintenance/LibraryMaintenance.jsx';
-import { formatDateTime } from '../../utils/datetime.js';
 import { downloadBlob } from '../../utils/download.js';
 import { POLL_UNREACHABLE, pollJobUntilDone } from '../../utils/jobPoll.js';
 import { showDeleteOutcome } from '../../utils/deleteOutcome.js';
@@ -18,6 +16,7 @@ import { dupIds, dupKey, instanceNames } from './duplicateGroups.js';
 import { FolderCollisions } from './FolderCollisions.jsx';
 import { ManageSectionHeader } from './ManageSectionHeader.jsx';
 import { ResolveDuplicatesModal } from './ResolveDuplicatesModal.jsx';
+import { NestedIssues } from './NestedIssues.jsx';
 
 const fmtBytes = n => {
     if (!n) return '0 B';
@@ -400,13 +399,6 @@ const DuplicatesSection = ({ duplicates, onResolve, onRefresh }) => {
 const MediaManagePage = () => {
     const toast = useToast();
     const [resolveTarget, setResolveTarget] = useState(null);
-    const [nestedIssues, setNestedIssues] = useState([]);
-    const [lastScanTime, setLastScanTime] = useState(null);
-    const [unmatchedEnabled, setUnmatchedEnabled] = useState(true);
-    const [scanWarnings, setScanWarnings] = useState([]);
-    const [fixTarget, setFixTarget] = useState(null);
-    const [fixPreview, setFixPreview] = useState(null);
-    const [previewLoading, setPreviewLoading] = useState(false);
 
     const { data: dupData, refresh: refreshDups } = useApiData({
         apiFunction: mediaAPI.fetchDuplicates,
@@ -421,47 +413,6 @@ const MediaManagePage = () => {
         apiFunction: mediaAPI.fetchCollections,
         options: { showErrorToast: false },
     });
-
-    const { execute: runNestedScan, isLoading: isNestScanning } = useApiMutation(
-        async () => {
-            const result = await nestarrAPI.scan();
-            setNestedIssues(result?.data?.issues || []);
-            setLastScanTime(result?.data?.scanned_at || null);
-            setUnmatchedEnabled(result?.data?.unmatched_enabled !== false);
-            setScanWarnings(result?.data?.warnings || []);
-            return result;
-        },
-        {
-            successMessage: 'Nested media scan complete',
-            onSuccess: () => {
-                // Clear any stale nestarr cache so page re-mounts get fresh DB results
-                apiCore.clearCache('/nestarr');
-            },
-        }
-    );
-
-    // Load cached nestarr scan results on mount
-    useEffect(() => {
-        nestarrAPI
-            .getResults()
-            .then(result => {
-                const data = result?.data;
-                if (data?.issues?.length > 0) {
-                    setNestedIssues(data.issues);
-                    setLastScanTime(data.scanned_at || null);
-                }
-                if (data) {
-                    setUnmatchedEnabled(data.unmatched_enabled !== false);
-                    setScanWarnings(data.warnings || []);
-                }
-            })
-            .catch(() => {});
-    }, []);
-
-    const { execute: runNestedFix, isLoading: isNestFixing } = useApiMutation(
-        params => nestarrAPI.fix(params),
-        { successMessage: 'Nested media item moved successfully' }
-    );
 
     const duplicates = useMemo(() => dupData?.data?.duplicates || [], [dupData]);
     const folderCollisions = useMemo(() => dupData?.data?.folder_collisions || [], [dupData]);
@@ -520,52 +471,6 @@ const MediaManagePage = () => {
         }
     };
 
-    const handleNestedScan = async () => {
-        try {
-            await runNestedScan();
-        } catch {
-            toast.error('Nested media scan failed');
-        }
-    };
-
-    const handlePreviewFix = async issue => {
-        setFixTarget(issue);
-        setFixPreview(null);
-        setPreviewLoading(true);
-        try {
-            const result = await nestarrAPI.preview({
-                instance_type: issue.nested.instance_type,
-                instance_name: issue.nested.instance,
-                media_id: issue.nested.media_id,
-                target_path: issue.suggested_path,
-            });
-            setFixPreview(result?.data || null);
-        } catch {
-            toast.error('Failed to load preview');
-            setFixTarget(null);
-        } finally {
-            setPreviewLoading(false);
-        }
-    };
-
-    const handleNestedFix = async () => {
-        if (!fixTarget) return;
-        const targetId = fixTarget.id;
-        try {
-            await runNestedFix({
-                instance_type: fixTarget.nested.instance_type,
-                instance_name: fixTarget.nested.instance,
-                media_id: fixTarget.nested.media_id,
-                target_path: fixTarget.suggested_path,
-            });
-            setFixTarget(null);
-            setFixPreview(null);
-            setNestedIssues(prev => prev.filter(i => i.id !== targetId));
-        } catch {
-            toast.error('Failed to fix nested media');
-        }
-    };
-
     return (
         <div className="flex flex-col gap-5">
             <PageHeader
@@ -609,222 +514,7 @@ const MediaManagePage = () => {
                 onResolve={isRefreshing ? null : setResolveTarget}
             />
 
-            {/* Nestarr — Unmatched & Nested Media */}
-            <section className="mt-9">
-                <ManageSectionHeader
-                    icon="account_tree"
-                    iconClass="text-warning"
-                    title="Unmatched & Nested Media"
-                >
-                    {nestedIssues.length > 0 && (
-                        <span className="font-mono text-xs text-warning">
-                            ({nestedIssues.length} issue{nestedIssues.length !== 1 ? 's' : ''})
-                        </span>
-                    )}
-                    <LoadingButton
-                        loading={isNestScanning}
-                        loadingText="Scanning..."
-                        variant="surface"
-                        size="small"
-                        icon="radar"
-                        onClick={handleNestedScan}
-                        title="Compare ARR media against Plex and detect nested paths"
-                    >
-                        Scan
-                    </LoadingButton>
-                    {lastScanTime && (
-                        <span className="ml-auto font-mono text-meta text-fg-subtle">
-                            Last scan: {formatDateTime(lastScanTime)}
-                        </span>
-                    )}
-                </ManageSectionHeader>
-                {!unmatchedEnabled && (
-                    <div className="mb-3 p-3 rounded-lg bg-info/10 border border-info/20 text-sm text-fg-muted">
-                        <span className="material-symbols-outlined text-info align-middle mr-1 text-base">
-                            info
-                        </span>
-                        Unmatched ARR ↔ Plex detection is off. Add{' '}
-                        <a className="text-accent hover:underline" href="/settings/modules">
-                            library mappings in Nestarr settings
-                        </a>{' '}
-                        to enable it. Nested and stray-file detection still run.
-                    </div>
-                )}
-                <ScanWarnings warnings={scanWarnings} className="mb-3" />
-                {nestedIssues.length > 0 ? (
-                    <div className="grid gap-2">
-                        {nestedIssues.map(issue => {
-                            const isArrNotPlex = issue.type === 'arr_not_in_plex';
-                            const isPlexNotArr = issue.type === 'plex_not_in_arr';
-                            const isUnmatched = isArrNotPlex || isPlexNotArr;
-                            const isFilesystem = [
-                                'stray_folder',
-                                'stray_file',
-                                'extra_video_in_folder',
-                                'missing_file',
-                            ].includes(issue.type);
-                            const isNested =
-                                !isUnmatched &&
-                                !isFilesystem &&
-                                issue.suggested_action === 'move' &&
-                                Boolean(issue.suggested_path);
-
-                            let badgeLabel, badgeColor, badgeBg;
-                            if (isArrNotPlex) {
-                                badgeLabel = 'Not in Plex';
-                                badgeColor = 'text-warning';
-                                badgeBg = 'bg-warning/10';
-                            } else if (isPlexNotArr) {
-                                badgeLabel = 'Not in ARR';
-                                badgeColor = 'text-info';
-                                badgeBg = 'bg-info/10';
-                            } else if (issue.type === 'stray_folder') {
-                                badgeLabel = 'Stray Folder';
-                                badgeColor = 'text-error';
-                                badgeBg = 'bg-error/10';
-                            } else if (issue.type === 'stray_file') {
-                                badgeLabel = 'Stray File';
-                                badgeColor = 'text-error';
-                                badgeBg = 'bg-error/10';
-                            } else if (issue.type === 'extra_video_in_folder') {
-                                badgeLabel = 'Extra Video Files';
-                                badgeColor = 'text-error';
-                                badgeBg = 'bg-error/10';
-                            } else if (issue.type === 'missing_file') {
-                                badgeLabel = 'Missing Files';
-                                badgeColor = 'text-error';
-                                badgeBg = 'bg-error/10';
-                            } else if (isNested) {
-                                badgeLabel = 'Nested Folder';
-                                badgeColor = 'text-warning';
-                                badgeBg = 'bg-warning/10';
-                            } else {
-                                badgeLabel = issue.type
-                                    .replace(/_/g, ' ')
-                                    .replace(/\b\w/g, c => c.toUpperCase());
-                                badgeColor = 'text-error';
-                                badgeBg = 'bg-error/10';
-                            }
-
-                            return (
-                                <section
-                                    key={issue.id}
-                                    className="rounded-xl bg-surface border border-border p-[15px] transition-colors hover:border-border-light"
-                                >
-                                    <div className="flex items-center flex-wrap gap-2.5 mb-2.5">
-                                        <span
-                                            className={`font-mono text-micro font-semibold px-2.5 py-[3px] rounded-md ${badgeBg} ${badgeColor}`}
-                                        >
-                                            {badgeLabel}
-                                        </span>
-                                        <span className="font-mono text-meta text-fg-subtle">
-                                            {issue.instance}
-                                        </span>
-                                        {isPlexNotArr && issue.library_name && (
-                                            <span className="font-mono text-meta text-fg-subtle">
-                                                {issue.library_name}
-                                            </span>
-                                        )}
-                                        {isNested && (
-                                            <div className="ml-auto flex gap-1.5">
-                                                <Button
-                                                    variant="surface"
-                                                    size="small"
-                                                    icon="drive_file_move"
-                                                    onClick={() => handlePreviewFix(issue)}
-                                                >
-                                                    Fix
-                                                </Button>
-                                            </div>
-                                        )}
-                                    </div>
-                                    {isUnmatched ? (
-                                        <>
-                                            <div className="flex items-baseline gap-2">
-                                                <span className="font-display text-base font-semibold text-fg">
-                                                    {issue.name}
-                                                </span>
-                                                {issue.year && (
-                                                    <span className="font-mono text-dense text-fg-subtle">
-                                                        {issue.year}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            {issue.path && (
-                                                <div
-                                                    className="mt-1 font-mono text-xs text-fg-subtle break-all"
-                                                    title={issue.path}
-                                                >
-                                                    {issue.path}
-                                                </div>
-                                            )}
-                                        </>
-                                    ) : isFilesystem ? (
-                                        <>
-                                            <div className="flex items-baseline gap-2">
-                                                <span className="font-display text-base font-semibold text-fg">
-                                                    {issue.name}
-                                                </span>
-                                                {issue.year && (
-                                                    <span className="font-mono text-dense text-fg-subtle">
-                                                        {issue.year}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div
-                                                className="mt-1 font-mono text-xs text-fg-subtle break-all"
-                                                title={issue.path}
-                                            >
-                                                {issue.path}
-                                            </div>
-                                            {issue.video_files && issue.video_files.length > 0 && (
-                                                <div className="mt-1.5 font-mono text-xs leading-relaxed text-error/80 break-words">
-                                                    Not recorded by {issue.instance}:{' '}
-                                                    {issue.video_files.join(' · ')}
-                                                </div>
-                                            )}
-                                            {issue.missing_files &&
-                                                issue.missing_files.length > 0 && (
-                                                    <div className="mt-1.5 font-mono text-xs leading-relaxed text-error/80 break-words">
-                                                        Recorded but not on disk:{' '}
-                                                        {issue.missing_files.join(' · ')}
-                                                    </div>
-                                                )}
-                                        </>
-                                    ) : (
-                                        <>
-                                            <div className="flex items-baseline gap-2">
-                                                <span className="font-display text-base font-semibold text-fg">
-                                                    {issue.nested?.title}
-                                                </span>
-                                                {issue.nested?.year && (
-                                                    <span className="font-mono text-dense text-fg-subtle">
-                                                        {issue.nested.year}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <div className="mt-1 font-mono text-xs text-fg-subtle break-all">
-                                                {issue.path}
-                                            </div>
-                                            <div className="mt-1.5 font-mono text-xs leading-relaxed text-warning/80 break-words">
-                                                Nested inside {issue.parent?.title}
-                                                {issue.parent?.year
-                                                    ? ` (${issue.parent.year})`
-                                                    : ''}{' '}
-                                                — flatten so the *arr can detect it.
-                                            </div>
-                                        </>
-                                    )}
-                                </section>
-                            );
-                        })}
-                    </div>
-                ) : (
-                    <p className="text-sm text-fg-muted">
-                        Click Scan to compare ARR media against Plex and detect nested media paths.
-                    </p>
-                )}
-            </section>
+            <NestedIssues />
 
             {/* Collections */}
             {Array.isArray(collections) && collections.length > 0 && (
@@ -875,101 +565,6 @@ const MediaManagePage = () => {
                     }}
                 />
             )}
-            {/* Fix Nested Media Modal — shows preview before executing */}
-            <Modal
-                isOpen={!!fixTarget}
-                onClose={() => {
-                    setFixTarget(null);
-                    setFixPreview(null);
-                }}
-                size="medium"
-            >
-                <Modal.Header>Fix Nested Media</Modal.Header>
-                <Modal.Body>
-                    {previewLoading ? (
-                        <Spinner size="medium" text="Loading preview..." center />
-                    ) : fixPreview?.already_correct ? (
-                        <p className="text-fg-muted">
-                            This item is already at the correct path — no action needed.
-                        </p>
-                    ) : (
-                        <>
-                            <p className="text-fg-muted">
-                                Move{' '}
-                                <span className="font-semibold text-fg">
-                                    {fixPreview?.title || fixTarget?.nested?.title}
-                                </span>
-                                {fixPreview?.year && ` (${fixPreview.year})`} out of{' '}
-                                <span className="font-semibold text-fg">
-                                    {fixTarget?.parent?.title}
-                                </span>
-                                &apos;s folder?
-                            </p>
-                            <div className="mt-3 p-2 rounded bg-surface-alt">
-                                <span className="text-xs text-fg-muted block">Current path</span>
-                                <span className="text-sm font-mono text-fg break-all">
-                                    {fixPreview?.current_path || fixTarget?.nested?.path}
-                                </span>
-                            </div>
-                            <div className="mt-2 p-2 rounded bg-surface-alt">
-                                <span className="text-xs text-fg-muted block">Move to</span>
-                                <span className="text-sm font-mono text-success break-all">
-                                    {fixPreview?.target_path || fixTarget?.suggested_path}
-                                </span>
-                            </div>
-                            {fixPreview?.rename_preview?.length > 0 && (
-                                <div className="mt-3">
-                                    <span className="text-xs text-fg-muted block mb-1">
-                                        Pending file renames (from {fixTarget?.nested?.instance}{' '}
-                                        naming format)
-                                    </span>
-                                    <div className="space-y-1 max-h-40 overflow-y-auto">
-                                        {fixPreview.rename_preview.map((r, idx) => (
-                                            <div
-                                                key={idx}
-                                                className="p-2 rounded bg-surface-alt text-xs font-mono"
-                                            >
-                                                <div className="text-fg-muted truncate">
-                                                    {r.existing_path}
-                                                </div>
-                                                <div className="text-success truncate">
-                                                    → {r.new_path}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                            {fixPreview && fixPreview.rename_preview?.length === 0 && (
-                                <p className="text-xs text-fg-muted mt-2">
-                                    No file renames pending — names already match the naming format.
-                                </p>
-                            )}
-                        </>
-                    )}
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button
-                        variant="ghost"
-                        onClick={() => {
-                            setFixTarget(null);
-                            setFixPreview(null);
-                        }}
-                    >
-                        Cancel
-                    </Button>
-                    {!previewLoading && !fixPreview?.already_correct && (
-                        <Button
-                            variant="primary"
-                            icon="drive_file_move"
-                            onClick={handleNestedFix}
-                            disabled={isNestFixing}
-                        >
-                            {isNestFixing ? 'Moving...' : 'Confirm Move'}
-                        </Button>
-                    )}
-                </Modal.Footer>
-            </Modal>
         </div>
     );
 };
