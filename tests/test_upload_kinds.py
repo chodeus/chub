@@ -213,11 +213,16 @@ class _Item:
         self._removed.append((self.ratingKey, label))
 
 
-class _Labels(PlexClient):
-    """The real remove_label over a fake plexapi server; uploads are the HTTP seam."""
+class _Labels(_Plex):
+    """PlexClient's own label path over a fake plexapi server; uploads are the seam."""
+
+    remove_label = PlexClient.remove_label
+    _label_target = PlexClient._label_target
+    _fetch_by_rating_key = PlexClient._fetch_by_rating_key
 
     def __init__(self, fail):
-        self.calls, self.fail, self.unlabelled = [], set(fail), []
+        super().__init__(fail)
+        self.unlabelled = []
         noop = lambda *a, **k: None  # noqa: E731
         self.logger = SimpleNamespace(info=noop, debug=noop, warning=noop, error=noop)
         items = {key: _Item(key, self.unlabelled) for key in ("8", "7")}
@@ -228,10 +233,6 @@ class _Labels(PlexClient):
             fetchItem=lambda key: items[str(key)],
             library=SimpleNamespace(section=lambda name: section),
         )
-
-    def upload_poster(self, *, library_name, plex_id=None, **kw):
-        self.calls.append((library_name, plex_id))
-        return plex_id not in self.fail
 
 
 def _two_dune_copies(db):
