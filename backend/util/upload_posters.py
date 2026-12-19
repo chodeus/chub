@@ -625,10 +625,8 @@ class PosterUploader:
         )
         if not ok:
             return False
-        # Artist art reversion hedge: Plex's music agent re-derives an
-        # artist's image from album art on refresh, which would revert a
-        # custom poster. When opted in, lock thumb/art after the upload.
-        # Artist-only (albums are sticky); Plex-metadata only, no files.
+        # Plex's music agent reverts an artist's image to album art on refresh:
+        # lock thumb/art when opted in (artists only; albums keep theirs).
         if asset_type == "artist" and getattr(
             self.config, "music_lock_artist_art", False
         ):
