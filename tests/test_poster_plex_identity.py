@@ -605,7 +605,7 @@ def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh)
     assert json.loads(noted) == {"plex1/Movies": "20:plex://collection/1"}
 
 
-def _run(db, plexes, manifest, force=False, infos=None):
+def _run(db, plexes, manifest, force=False, infos=None, **config):
     """One uploader run over ``plexes`` ({server: client}, config order), as a schedule starts it."""
     up = _uploader(db, [] if infos is None else infos)
     up.force, up.refresh_plex, up.manifest = force, False, manifest
@@ -613,6 +613,7 @@ def _run(db, plexes, manifest, force=False, infos=None):
         upload_delay_ms=0,
         dry_run=False,
         plex_scope=[PlexScope(instance=name, add_posters=True) for name in plexes],
+        **config,
     )
     servers = {name: SimpleNamespace(url=name, api="key") for name in plexes}
     up.full_config = SimpleNamespace(instances=SimpleNamespace(plex=servers))
