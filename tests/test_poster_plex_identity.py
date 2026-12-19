@@ -11,7 +11,7 @@ from backend.util.config import PlexScope, PosterRenamerrConfig
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
 from backend.util.plex_index import PlexMediaIndex
-from backend.util.upload_posters import PosterUploader, library_holders
+from backend.util.upload_posters import PosterUploader, file_sha256, library_holders
 from tests.conftest import StubLogger
 
 
@@ -498,7 +498,7 @@ def _applied_dune(db, tmp_path, **record):
         db,
         tmp_path,
         original_file=str(src),
-        source_file_hash=PosterRenamerr._source_hash(str(src)),
+        source_file_hash=file_sha256(str(src)),
         uploaded_libraries='["Movies"]',
         **record,
     )
@@ -596,7 +596,7 @@ def test_a_skipped_collection_writes_no_media_row(db, tmp_path, no_plex_refresh)
     db.collection.update(
         title="Dune Collection", year=None, library_name="Movies", instance_name="plex1",
         matched_value=1, original_file=str(src), uploaded_libraries='["Movies"]',
-        source_file_hash=PosterRenamerr._source_hash(str(src)),
+        source_file_hash=file_sha256(str(src)),
     )
     collection = db.collection.execute_query(
         "SELECT id FROM collections_cache", fetch_one=True

@@ -22,7 +22,7 @@ asset_renamerr) — the index is the fast path, not the only path.
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, TypeVar
 
 from backend.util.helper import YEAR_MATCH_TOLERANCE
 from backend.util.normalization import normalize_titles
@@ -65,6 +65,19 @@ def media_kind(row: Dict) -> Optional[str]:
     if asset_type == "show":
         return "show" if row.get("season_number") is None else "season"
     return asset_type if asset_type in _ROW_KINDS else None
+
+
+def distinct_copies(entries: Iterable[Dict]) -> List[Dict]:
+    """Each Plex copy once: by library and ratingKey, by library if title-searched."""
+    seen: Set[Tuple[str, Optional[str]]] = set()
+    copies: List[Dict] = []
+    for entry in entries:
+        library = entry.get("library_name")
+        key = (library, entry.get("plex_id") or None)
+        if library and key not in seen:
+            seen.add(key)
+            copies.append(entry)
+    return copies
 
 
 T = TypeVar("T")

@@ -1,7 +1,6 @@
 # modules/poster_renamerr.py
 
 import contextlib
-import hashlib
 import json
 import os
 import shutil
@@ -65,6 +64,7 @@ from backend.util.public_error import failure_text
 from backend.util.run_summary import RunSummary
 from backend.util.upload_posters import (
     PosterUploader,
+    file_sha256,
     library_holders,
     upload_enabled_instances,
     upload_index,
@@ -1008,16 +1008,6 @@ class PosterRenamerr(ChubModule):
             )
         return os.path.join(dest_dir, new_file_name)
 
-    @staticmethod
-    def _source_hash(path: str) -> Optional[str]:
-        """sha256 of a source poster file, or None if it can't be read (a missing
-        source means "not unchanged" → re-process, never a silent skip)."""
-        try:
-            with open(path, "rb") as f:
-                return hashlib.sha256(f.read()).hexdigest()
-        except OSError:
-            return None
-
     def _build_upload_lib_indexes(self, db: ChubDB) -> List[PlexMediaIndex]:
         """One PlexMediaIndex per add_posters-enabled instance, built over the
         same plex_media_cache snapshot the uploader resolves against — so the
@@ -1072,7 +1062,7 @@ class PosterRenamerr(ChubModule):
         src = row.get("original_file")
         if not src:
             return False
-        current = self._source_hash(src)
+        current = file_sha256(src)
         return bool(current) and current == stored
 
     def _needs_staging(self, row: dict, db: ChubDB) -> bool:

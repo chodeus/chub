@@ -16,6 +16,7 @@ from backend.util.plex_index import (
     PlexMediaIndex,
     _coerce_year,
     collection_sections,
+    distinct_copies,
     media_kind,
 )
 from backend.util.plex_identity import (
@@ -69,6 +70,15 @@ def upload_index(db: ChubDB, instance: str) -> Optional[PlexMediaIndex]:
     return PlexMediaIndex(rows + db.collection.get_by_instance(instance))
 
 
+def file_sha256(path: str) -> Optional[str]:
+    """sha256 of the file at ``path``; None when it can't be read."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
 class PosterUploadError(PublicError):
     """Base exception for poster upload operations"""
 
@@ -107,6 +117,16 @@ class InstanceResult:
     connected: bool
     uploads: List[UploadResult]
     error_message: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class PosterFile:
+    """This pass's staged poster; ``on_record``: its upload record holds these bytes."""
+
+    file_hash: Optional[str]
+    mtime: Optional[float]
+    on_record: bool
+    by_mtime: bool
 
 
 class PosterUploader:
@@ -422,23 +442,8 @@ class PosterUploader:
                     reason="No matching Plex entry found",
                 )
 
-            # The same title can be in more than one enabled library on this
-            # instance (e.g. an HD and a 4K library) — every library gets the
-            # poster. Within a library: ratingKey resolution fetches exactly
-            # ONE item, so distinct un-merged copies (distinct plex_ids) in the
-            # SAME library each need their own upload call. Only entries
-            # WITHOUT a plex_id resolve via title search, which covers every
-            # copy in the library — those dedupe per library.
-            targets: List[Dict] = []
-            seen = set()
-            for entry in matched_entries:
-                lib = entry.get("library_name")
-                pid = entry.get("plex_id")
-                key = (lib, pid) if pid else lib
-                if key in seen:
-                    continue
-                seen.add(key)
-                targets.append(entry)
+            # Every Plex copy gets the poster: each library (HD and 4K), each copy.
+            targets = distinct_copies(matched_entries)
             lib_label = ", ".join(
                 dict.fromkeys(str(t.get("library_name")) for t in targets)
             )
@@ -451,162 +456,48 @@ class PosterUploader:
             gone = moved(record, current_items)
             owed = (set(current_items) - set(record)) | gone
 
-            # mtime fast-path: a single stat() tells us whether the file changed
-            # since the last successful upload. When it matches, skip the sha256
-            # read entirely — reading every poster file on each run was a major
-            # source of page-cache churn on large libraries.
-            current_mtime: Optional[float] = None
-            try:
-                current_mtime = os.stat(poster_path).st_mtime
-            except OSError:
-                current_mtime = None
-
-            record_mtime = asset.get("file_mtime")
-            record_hash = asset.get("file_hash")
-            mtime_unchanged = (
-                not self.force
-                and record_mtime is not None
-                and current_mtime is not None
-                and float(record_mtime) == float(current_mtime)
-            )
-
-            # sha256 of the RAW source poster (original_file, unlike file_hash
-            # which is the staged/bordered output). Persisted alongside the
-            # upload record so the plex apply path can skip re-staging a poster
-            # whose source is unchanged. Computed lazily; never in dry-run.
-            source_path = asset.get("original_file")
-            source_file_hash = (
-                self._compute_file_hash(source_path)
-                if source_path and not dry_run
-                else None
-            )
-
-            # base = the record entries kept after this pass's uploads.
-            if mtime_unchanged:
+            poster = self._poster_file(asset, poster_path, dry_run)
+            if poster is None:
+                return UploadResult(
+                    asset_title=asset_title,
+                    asset_type=asset_type,
+                    success=False,
+                    action="failed",
+                    reason="Could not read poster file",
+                )
+            if poster.on_record and not self.force:
                 upload_targets = self._owed_targets(
                     plex_client, targets, owed, season_number, is_collection
                 )
                 if not upload_targets:
-                    # Unchanged file, every library already has it — true skip.
-                    noted = after_skip(current_items, record)
-                    if noted is not None and not dry_run:
-                        self._update_asset_database(
-                            asset, record_hash, uploaded_items=noted
-                        )
                     return UploadResult(
                         asset_title=asset_title,
                         asset_type=asset_type,
                         success=True,
                         action="skipped",
-                        reason="File unchanged (mtime)",
+                        reason=self._note_skip(
+                            asset, poster, record, current_items, dry_run
+                        ),
                         library_name=lib_label,
                         match_type=match_type,
                     )
-                # Unchanged bytes but some targets lack it — backfill without
-                # re-reading the file.
-                current_file_hash = record_hash
-                base = record
             else:
-                # mtime missing/changed — fall back to the sha256 comparison.
-                current_file_hash = self._compute_file_hash(poster_path, dry_run)
-
-                if not current_file_hash:
-                    return UploadResult(
-                        asset_title=asset_title,
-                        asset_type=asset_type,
-                        success=False,
-                        action="failed",
-                        reason="Could not read poster file",
-                    )
-
-                if current_file_hash == record_hash and not self.force:
-                    upload_targets = self._owed_targets(
-                        plex_client, targets, owed, season_number, is_collection
-                    )
-                    if not upload_targets:
-                        # Same bytes, every library covered: refresh the mtime
-                        # fast-path key (preserving the record) and skip.
-                        # Never persist in dry-run — a pretend run must not
-                        # touch the hash/mtime record (unreachable today since
-                        # the dry-run hash can't equal a real record hash, but
-                        # keep the guard structural).
-                        if not dry_run:
-                            self._update_asset_database(
-                                asset,
-                                current_file_hash,
-                                current_mtime,
-                                uploaded_items=coverage_json(
-                                    record, current_items, record
-                                ),
-                                source_file_hash=source_file_hash,
-                            )
-                        return UploadResult(
-                            asset_title=asset_title,
-                            asset_type=asset_type,
-                            success=True,
-                            action="skipped",
-                            reason="File unchanged",
-                            library_name=lib_label,
-                            match_type=match_type,
-                        )
-                    # Same bytes, some targets lack it — backfill those.
-                    base = record
-                else:
-                    # New bytes (or forced): (re)push to every matched library.
-                    upload_targets = targets
-                    # New bytes reset the record; a forced pass keeps every server's.
-                    base = record if current_file_hash == record_hash else {}
+                upload_targets = targets
+            # New bytes reset the record; the same bytes keep it, forced or not.
+            base = record if poster.on_record else {}
 
             if gone:
                 self.logger.info(rematch_note(asset, gone, "poster", dry_run))
-            # Upload the poster to the resolved target libraries.
             uploaded_libs: List[str] = []
             reached: Set[str] = set()
             refused: Set[str] = set()
             for entry in upload_targets:
                 key = library_key(entry, server)
-                ok = plex_client.upload_poster(
-                    library_name=entry["library_name"],
-                    item_title=entry["title"],
-                    poster_path=poster_path,
-                    year=entry.get("year"),
-                    is_collection=is_collection,
-                    season_number=season_number,
-                    dry_run=dry_run,
-                    plex_id=entry.get("plex_id"),
-                )
-                if not ok:
+                if not self._push(plex_client, asset, entry, poster_path, dry_run):
                     refused.add(key)
                     continue
                 uploaded_libs.append(str(entry.get("library_name")))
                 reached.add(key)
-                # Artist art reversion hedge: Plex's music agent re-derives an
-                # artist's image from album art on refresh, which would revert a
-                # custom poster. When opted in, lock thumb/art after the upload.
-                # Artist-only (albums are sticky); Plex-metadata only, no files.
-                if asset_type == "artist" and getattr(
-                    self.config, "music_lock_artist_art", False
-                ):
-                    plex_client.lock_field(
-                        library_name=entry["library_name"],
-                        item_title=entry["title"],
-                        fields=["thumb", "art"],
-                        year=entry.get("year"),
-                        dry_run=dry_run,
-                        plex_id=entry.get("plex_id"),
-                    )
-                # Optional LMA disk sidecars (image-only, refresh-proof).
-                if asset_type in ("artist", "album") and getattr(
-                    self.config, "music_lma_sidecars", False
-                ):
-                    self._write_music_sidecar(asset_type, poster_path, entry, dry_run)
-                # Remove overlay label if present (per-library item).
-                if self._has_overlay(entry):
-                    plex_client.remove_label(entry, "Overlay", dry_run)
-                # Be gentle on Plex: optional inter-upload delay between each
-                # real upload (never after a skip, never in dry-run).
-                if not dry_run:
-                    self._throttle()
 
             if uploaded_libs:
                 # Never persist in dry-run — a pretend upload must not write the
@@ -617,10 +508,10 @@ class PosterUploader:
                     covered = (set(base) | reached) - refused
                     self._update_asset_database(
                         asset,
-                        current_file_hash,
-                        current_mtime,
+                        poster.file_hash,
+                        poster.mtime,
                         uploaded_items=coverage_json(covered, current_items, record),
-                        source_file_hash=source_file_hash,
+                        source_file_hash=self._source_file_hash(asset),
                     )
 
                 self._note_year_discrepancy(asset, matched_entries, match_type)
@@ -660,6 +551,112 @@ class PosterUploader:
                 action="failed",
                 reason=failure_text("Processing", e),
             )
+
+    def _poster_file(
+        self, asset: Dict, poster_path: str, dry_run: bool
+    ) -> Optional[PosterFile]:
+        """Trusts an unforced same mtime, else hashes the file (None if unreadable)."""
+        try:
+            mtime: Optional[float] = os.stat(poster_path).st_mtime
+        except OSError:
+            mtime = None
+        record_hash = asset.get("file_hash")
+        record_mtime = asset.get("file_mtime")
+        if (
+            not self.force
+            and record_mtime is not None
+            and mtime is not None
+            and float(record_mtime) == float(mtime)
+        ):
+            return PosterFile(record_hash, mtime, on_record=True, by_mtime=True)
+        file_hash = self._compute_file_hash(poster_path, dry_run)
+        if not file_hash:
+            return None
+        return PosterFile(file_hash, mtime, file_hash == record_hash, by_mtime=False)
+
+    def _note_skip(
+        self,
+        asset: Dict,
+        poster: PosterFile,
+        record: Dict[str, str],
+        current_items: Dict[str, Optional[str]],
+        dry_run: bool,
+    ) -> str:
+        """Record a skip's Plex items (never in dry-run); returns why it skipped."""
+        if poster.by_mtime:
+            noted = after_skip(current_items, record)
+            if noted is not None and not dry_run:
+                self._update_asset_database(
+                    asset, poster.file_hash, uploaded_items=noted
+                )
+            return "File unchanged (mtime)"
+        # Same bytes, new or unknown mtime: refresh the fast-path key too.
+        if not dry_run:
+            self._update_asset_database(
+                asset,
+                poster.file_hash,
+                poster.mtime,
+                uploaded_items=coverage_json(record, current_items, record),
+                source_file_hash=self._source_file_hash(asset),
+            )
+        return "File unchanged"
+
+    def _push(
+        self,
+        plex_client: PlexClient,
+        asset: Dict,
+        entry: Dict,
+        poster_path: str,
+        dry_run: bool,
+    ) -> bool:
+        """Upload to one target, then the steps that apply; False if Plex refused."""
+        asset_type = asset.get("asset_type")
+        ok = plex_client.upload_poster(
+            library_name=entry["library_name"],
+            item_title=entry["title"],
+            poster_path=poster_path,
+            year=entry.get("year"),
+            is_collection=asset_type == "collection",
+            season_number=asset.get("season_number"),
+            dry_run=dry_run,
+            plex_id=entry.get("plex_id"),
+        )
+        if not ok:
+            return False
+        # Artist art reversion hedge: Plex's music agent re-derives an
+        # artist's image from album art on refresh, which would revert a
+        # custom poster. When opted in, lock thumb/art after the upload.
+        # Artist-only (albums are sticky); Plex-metadata only, no files.
+        if asset_type == "artist" and getattr(
+            self.config, "music_lock_artist_art", False
+        ):
+            plex_client.lock_field(
+                library_name=entry["library_name"],
+                item_title=entry["title"],
+                fields=["thumb", "art"],
+                year=entry.get("year"),
+                dry_run=dry_run,
+                plex_id=entry.get("plex_id"),
+            )
+        # Optional LMA disk sidecars (image-only, refresh-proof).
+        if asset_type in ("artist", "album") and getattr(
+            self.config, "music_lma_sidecars", False
+        ):
+            self._write_music_sidecar(asset_type, poster_path, entry, dry_run)
+        # Remove overlay label if present (per-library item).
+        if self._has_overlay(entry):
+            plex_client.remove_label(entry, "Overlay", dry_run)
+        # Be gentle on Plex: optional inter-upload delay between each
+        # real upload (never after a skip, never in dry-run).
+        if not dry_run:
+            self._throttle()
+        return True
+
+    @staticmethod
+    def _source_file_hash(asset: Dict) -> Optional[str]:
+        """sha256 of ``original_file``, the source Poster Renamerr's skip compares."""
+        path = asset.get("original_file")
+        return file_sha256(path) if path else None
 
     # Plex section type(s) an asset of each type can live in — targets the LIVE
     # fallback at only the right kind of library. A collection's: collection_sections.
@@ -1022,12 +1019,7 @@ class PosterUploader:
         """Compute file hash with proper error handling"""
         if dry_run:
             return "dry_run_hash"
-
-        try:
-            with open(poster_path, "rb") as f:
-                return hashlib.sha256(f.read()).hexdigest()
-        except (FileNotFoundError, PermissionError, OSError):
-            return None
+        return file_sha256(poster_path)
 
     @staticmethod
     def _has_overlay(item: Dict) -> bool:

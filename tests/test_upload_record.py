@@ -1,13 +1,16 @@
 """A poster's upload record: what a skip or an upload writes, and what a pass reads."""
 
+import hashlib
 import os
 
 import pytest
 
 from backend.util.database import ChubDB
+from backend.util.plex_index import PlexMediaIndex
 from tests.conftest import StubLogger
 from tests.test_poster_plex_identity import (
     _Plex,
+    _another_server_on_record,
     _dune,
     _items,
     _plex_row,
@@ -15,6 +18,7 @@ from tests.test_poster_plex_identity import (
     _renamerr,
     _staged_ids,
     _sync,
+    _uploader,
 )
 
 
@@ -41,9 +45,7 @@ def _touch(db, row_id):
     os.utime(db.media.get_by_id(row_id)["renamed_file"], (1, 1))
 
 
-def test_same_bytes_after_a_touch_go_only_to_the_library_that_lacks_them(
-    db, tmp_path
-):
+def test_same_bytes_after_a_touch_go_only_to_the_library_that_lacks_them(db, tmp_path):
     row_id, plex = _dune(db, tmp_path), _Plex()
     _refresh(db, "Movies", _plex_row())
     _sync(db, row_id, plex, [])
@@ -111,3 +113,47 @@ def test_a_same_bytes_skip_records_its_source_so_renamerr_stages_nothing(
 
     assert skip.reason == "File unchanged"
     assert staged == []
+
+
+def test_an_mtime_skip_reads_neither_the_poster_nor_its_source(
+    db, tmp_path, monkeypatch
+):
+    source, opened = _source(tmp_path), []
+    row_id, plex = _dune(db, tmp_path, original_file=source), _Plex()
+    poster = db.media.get_by_id(row_id)["renamed_file"]
+    _refresh(db, "Movies", _plex_row())
+
+    def spy(path, *args, **kwargs):
+        opened.append(path)
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setattr("backend.util.upload_posters.open", spy, raising=False)
+    _sync(db, row_id, plex, [])
+    first = set(opened)
+    opened.clear()
+    result = _sync(db, row_id, plex, [])
+
+    assert first == {poster, source}
+    assert result.reason == "File unchanged (mtime)"
+    assert opened == []
+
+
+def test_a_forced_run_reads_new_bytes_behind_an_unchanged_mtime(db, tmp_path):
+    row_id = _dune(db, tmp_path)
+    poster = db.media.get_by_id(row_id)["renamed_file"]
+    os.utime(poster, (5, 5))
+    _refresh(db, "Movies", _plex_row())
+    _sync(db, row_id, _Plex(), [])
+    _another_server_on_record(db, row_id)
+    with open(poster, "wb") as f:
+        f.write(b"new-poster-bytes")
+    os.utime(poster, (5, 5))
+    new_hash, up = hashlib.sha256(b"new-poster-bytes").hexdigest(), _uploader(db, [])
+    up.force = True
+    index = PlexMediaIndex(db.plex.get_by_instance("plex1"))
+
+    up._sync_single_asset(db.media.get_by_id(row_id), _Plex(), index, False)
+    recorded = db.media.get_by_id(row_id)["file_hash"]
+
+    assert recorded == new_hash
+    assert _items(db, row_id) == {"plex1/Movies": "7:plex://movie/a"}

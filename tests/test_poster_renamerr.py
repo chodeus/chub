@@ -14,6 +14,7 @@ from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
+from backend.util.upload_posters import file_sha256
 
 
 def make_module():
@@ -1973,16 +1974,15 @@ def test_remove_superseded_ignores_paths_outside_destination(tmp_path, db):
     assert outside.exists()  # untouched
 
 
-# --- skip-unchanged plex fast-path (_is_unchanged_upload / _source_hash) ---
+# --- skip-unchanged plex fast-path (_is_unchanged_upload / file_sha256) ---
 
 
 def test_source_hash_reads_and_missing_is_none(tmp_path):
-    m = make_module()
     src = tmp_path / "poster.jpg"
     src.write_bytes(b"POSTER-BYTES-V1")
-    h = m._source_hash(str(src))
+    h = file_sha256(str(src))
     assert h and len(h) == 64
-    assert m._source_hash(str(tmp_path / "gone.jpg")) is None
+    assert file_sha256(str(tmp_path / "gone.jpg")) is None
 
 
 def _plex_cfg(**over):
@@ -1996,7 +1996,7 @@ def test_is_unchanged_upload_skips_when_source_matches(tmp_path):
     m.config = _plex_cfg()
     src = tmp_path / "p.jpg"
     src.write_bytes(b"V1")
-    h = m._source_hash(str(src))
+    h = file_sha256(str(src))
     row = {
         "original_file": str(src),
         "source_file_hash": h,
@@ -2013,7 +2013,7 @@ def test_is_unchanged_upload_fail_safe_cases(tmp_path):
     m = make_module()
     src = tmp_path / "p.jpg"
     src.write_bytes(b"V1")
-    h = m._source_hash(str(src))
+    h = file_sha256(str(src))
     row = {
         "original_file": str(src),
         "source_file_hash": h,
@@ -2072,7 +2072,7 @@ def _unchanged_movie_row(tmp_path, uploaded_libraries):
         "title": "Dune",
         "tmdb_id": 1,
         "original_file": str(src),
-        "source_file_hash": m._source_hash(str(src)),
+        "source_file_hash": file_sha256(str(src)),
         "uploaded_libraries": uploaded_libraries,
     }
     return m, row

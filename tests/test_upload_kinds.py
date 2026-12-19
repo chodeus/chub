@@ -1,13 +1,25 @@
 """Every kind of poster through a whole uploader run reaches its own Plex item."""
 
+from types import SimpleNamespace
+
 import pytest
 
+from backend.util import upload_posters
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from backend.util.plex_index import PlexMediaIndex
 from tests.conftest import StubLogger
 from tests.test_collection_identity import _matched as _matched_collection
 from tests.test_collection_identity import _sync_collection
-from tests.test_poster_plex_identity import _Plex, _refresh, _run
+from tests.test_poster_plex_identity import (
+    _Plex,
+    _dune,
+    _plex_row,
+    _refresh,
+    _run,
+    _sync,
+    _uploader,
+)
 
 
 @pytest.fixture
@@ -190,6 +202,48 @@ def test_an_artist_plex_names_differently_is_found_by_its_musicbrainz_id(db, tmp
     _run(db, {"plex1": plex}, {"media_cache": [artist]})
 
     assert plex.calls == [("Music", "4")]
+
+
+class _Labels(_Plex):
+    """Records each label removed."""
+
+    def __init__(self, fail=()):
+        super().__init__(fail)
+        self.unlabelled = []
+
+    def remove_label(self, item, label, dry_run):
+        self.unlabelled.append((item["plex_id"], label))
+
+
+def _two_dune_copies(db):
+    second = _plex_row(plex_id="8", guid="plex://movie/c", labels=["Overlay"])
+    _refresh(db, "Movies", _plex_row(labels=["Overlay"]), second)
+
+
+def test_only_a_copy_that_took_the_poster_loses_its_overlay_label(db, tmp_path):
+    row_id, plex = _dune(db, tmp_path), _Labels(fail={"8"})
+    _two_dune_copies(db)
+
+    _sync(db, row_id, plex, [])
+
+    assert plex.calls == [("Movies", "7"), ("Movies", "8")]
+    assert plex.unlabelled == [("7", "Overlay")]
+
+
+@pytest.mark.parametrize("dry_run, waits", [(False, [0.05]), (True, [])])
+def test_only_a_real_upload_plex_took_waits_the_configured_delay(
+    db, tmp_path, monkeypatch, dry_run, waits
+):
+    slept, row_id = [], _dune(db, tmp_path)
+    _two_dune_copies(db)
+    monkeypatch.setattr(upload_posters.time, "sleep", slept.append)
+    up = _uploader(db, [])
+    up.config = SimpleNamespace(upload_delay_ms=50)
+    index = PlexMediaIndex(db.plex.get_by_instance("plex1"))
+
+    up._sync_single_asset(db.media.get_by_id(row_id), _Plex(fail={"8"}), index, dry_run)
+
+    assert slept == waits
 
 
 @pytest.mark.parametrize(
