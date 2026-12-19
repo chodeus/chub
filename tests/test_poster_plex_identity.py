@@ -538,7 +538,8 @@ def test_a_plex_server_with_no_snapshot_yet_leaves_the_skip_to_the_others(
     m.config.plex_scope.append(PlexScope(instance="plex2", add_posters=True))
     _refresh(db, "Movies", _plex_row())
 
-    assert _staged_ids(m, db) == []
+    staged = _staged_ids(m, db)
+    assert staged == []
 
 
 def test_a_dry_run_skip_records_nothing(db, tmp_path, no_plex_refresh):
