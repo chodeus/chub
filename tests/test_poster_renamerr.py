@@ -1974,15 +1974,13 @@ def test_remove_superseded_ignores_paths_outside_destination(tmp_path, db):
     assert outside.exists()  # untouched
 
 
-# --- skip-unchanged plex fast-path (_is_unchanged_upload / file_sha256) ---
-
-
 def test_source_hash_reads_and_missing_is_none(tmp_path):
     src = tmp_path / "poster.jpg"
     src.write_bytes(b"POSTER-BYTES-V1")
     h = file_sha256(str(src))
     assert h and len(h) == 64
-    assert file_sha256(str(tmp_path / "gone.jpg")) is None
+    missing = file_sha256(str(tmp_path / "gone.jpg"))
+    assert missing is None
 
 
 def _plex_cfg(**over):

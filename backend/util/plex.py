@@ -1112,11 +1112,17 @@ class PlexClient:
                     self.logger.info(
                         f"[DRY RUN] Would remove label '{label_name}' from '{title}' in '{library}'"
                     )
-                else:
+                    continue
+                try:
                     item.removeLabel(label_name)
-                    self.logger.debug(
-                        f"Removed label '{label_name}' from '{title}' in '{library}'"
+                except Exception as e:
+                    self.logger.error(
+                        f"Failed to remove label '{label_name}' from '{title}' in '{library}': {e}"
                     )
+                    continue
+                self.logger.debug(
+                    f"Removed label '{label_name}' from '{title}' in '{library}'"
+                )
         except Exception as e:
             self.logger.error(
                 f"Failed to remove label '{label_name}' from '{matched_entry.get('title', '')}': {e}"
