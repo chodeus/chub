@@ -1090,24 +1090,33 @@ class PlexClient:
         label_name: str = "Overlay",
         dry_run: bool = False,
     ) -> None:
-        """Remove a label from the entry's own Plex item (its ratingKey when known)."""
+        """Remove a label from each item an upload for ``matched_entry`` reaches."""
         try:
             title = matched_entry.get("title")
             library = matched_entry.get("library_name")
-            item = self._label_target(matched_entry)
-            if item is None:
+            # The upload's own lookup (cached): ratingKey first, title if it went stale.
+            items = self._locate_targets(
+                library,
+                title,
+                year=matched_entry.get("year"),
+                is_collection=matched_entry.get("asset_type") == "collection",
+                season_number=matched_entry.get("season_number"),
+                plex_id=matched_entry.get("plex_id"),
+            )
+            if not items:
                 self.logger.error(f"Item '{title}' not found in '{library}'")
                 return
 
-            if dry_run:
-                self.logger.info(
-                    f"[DRY RUN] Would remove label '{label_name}' from '{title}' in '{library}'"
-                )
-            else:
-                item.removeLabel(label_name)
-                self.logger.debug(
-                    f"Removed label '{label_name}' from '{title}' in '{library}'"
-                )
+            for item in items:
+                if dry_run:
+                    self.logger.info(
+                        f"[DRY RUN] Would remove label '{label_name}' from '{title}' in '{library}'"
+                    )
+                else:
+                    item.removeLabel(label_name)
+                    self.logger.debug(
+                        f"Removed label '{label_name}' from '{title}' in '{library}'"
+                    )
         except Exception as e:
             self.logger.error(
                 f"Failed to remove label '{label_name}' from '{matched_entry.get('title', '')}': {e}"

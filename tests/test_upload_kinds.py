@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from plexapi.exceptions import NotFound
 
 from backend.util import upload_posters
 from backend.util.database import ChubDB
@@ -217,21 +218,27 @@ class _Labels(_Plex):
     """PlexClient's own label path over a fake plexapi server; uploads are the seam."""
 
     remove_label = PlexClient.remove_label
-    _label_target = PlexClient._label_target
+    _locate_targets = PlexClient._locate_targets
+    _locate_targets_uncached = PlexClient._locate_targets_uncached
     _fetch_by_rating_key = PlexClient._fetch_by_rating_key
 
-    def __init__(self, fail):
+    def __init__(self, fail=(), keys=("8", "7")):
         super().__init__(fail)
         self.unlabelled = []
         noop = lambda *a, **k: None  # noqa: E731
         self.logger = SimpleNamespace(info=noop, debug=noop, warning=noop, error=noop)
-        items = {key: _Item(key, self.unlabelled) for key in ("8", "7")}
+        self.items = {key: _Item(key, self.unlabelled) for key in keys}
+
+        def fetch(key):
+            if str(key) not in self.items:
+                raise NotFound(f"no item {key}")
+            return self.items[str(key)]
+
         section = SimpleNamespace(
-            title="Movies", search=lambda **kw: list(items.values())
+            title="Movies", search=lambda **kw: list(self.items.values())
         )
         self.plex = SimpleNamespace(
-            fetchItem=lambda key: items[str(key)],
-            library=SimpleNamespace(section=lambda name: section),
+            fetchItem=fetch, library=SimpleNamespace(section=lambda name: section)
         )
 
 
@@ -248,6 +255,46 @@ def test_only_a_copy_that_took_the_poster_loses_its_overlay_label(db, tmp_path):
 
     assert plex.calls == [("Movies", "7"), ("Movies", "8")]
     assert plex.unlabelled == [("7", "Overlay")]
+
+
+def test_a_re_added_item_loses_its_overlay_label_where_the_poster_went(db, tmp_path):
+    row_id, plex = _dune(db, tmp_path), _Labels(keys=("9",))
+    _refresh(db, "Movies", _plex_row(labels=["Overlay"]))
+
+    _sync(db, row_id, plex, [])
+
+    assert plex.calls == [("Movies", "7")]
+    assert plex.unlabelled == [("9", "Overlay")]
+
+
+class _Show(_Item):
+    TYPE = "show"
+
+    def __init__(self, rating_key, removed, season):
+        super().__init__(rating_key, removed)
+        self.season = season
+
+    def seasons(self):
+        return [self.season]
+
+
+def test_a_season_found_through_its_show_takes_the_label_off_that_season(db, tmp_path):
+    show = _item(
+        "10", "TV", "show", "Daredevil", {"tvdb": "281662"}, labels=["Overlay"]
+    )
+    _refresh(db, "TV", show)
+    season_id = _matched(
+        db, tmp_path, "show", "Daredevil", "sonarr", tvdb_id=281662, season_number=2
+    )
+    plex = _Labels(keys=())
+    season = _Item("12", plex.unlabelled)
+    season.index = 2
+    plex.items["10"] = _Show("10", plex.unlabelled, season)
+
+    _run(db, {"plex1": plex}, {"media_cache": [season_id]})
+
+    assert plex.calls == [("TV", "10")]
+    assert plex.unlabelled == [("12", "Overlay")]
 
 
 @pytest.mark.parametrize("dry_run, waits", [(False, [0.05]), (True, [])])

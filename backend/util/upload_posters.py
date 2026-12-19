@@ -643,9 +643,10 @@ class PosterUploader:
             self.config, "music_lma_sidecars", False
         ):
             self._write_music_sidecar(asset_type, poster_path, entry, dry_run)
-        # This copy loses its Overlay label, if it has one.
+        # Every item this upload reached loses its Overlay label.
         if self._has_overlay(entry):
-            plex_client.remove_label(entry, "Overlay", dry_run)
+            reached = {**entry, "season_number": asset.get("season_number")}
+            plex_client.remove_label(reached, "Overlay", dry_run)
         # Be gentle on Plex: optional inter-upload delay between each
         # real upload (never after a skip, never in dry-run).
         if not dry_run:
