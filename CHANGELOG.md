@@ -2,6 +2,56 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.60.0](https://github.com/chodeus/chub/compare/v2.59.0...v2.60.0) (2026-12-19)
+
+
+### Features
+
+* **borders:** Plex label, genre and collection rules ([#857](https://github.com/chodeus/chub/issues/857)) ([677cab9](https://github.com/chodeus/chub/commit/677cab9549c383a766d37c50be1644a470fa64ed))
+* **borders:** Plex rules get their own width, Plex value suggestions and a preview ([#859](https://github.com/chodeus/chub/issues/859)) ([4b697c3](https://github.com/chodeus/chub/commit/4b697c311ffae472fed059f2e15ed48cf503bc14))
+
+
+### Bug Fixes
+
+* **arr:** a library read that failed is no empty library ([#879](https://github.com/chodeus/chub/issues/879)) ([5789679](https://github.com/chodeus/chub/commit/5789679c0c5f9abbb77d04262069765e47d8b833))
+* **asset-renamerr:** upload direct assets again after a Plex re-match or re-add ([#872](https://github.com/chodeus/chub/issues/872)) ([d38f42f](https://github.com/chodeus/chub/commit/d38f42fd10394b08464b4fc8daf3dcdedc6b2a34))
+* **assets:** an art pick stays in Plex when another row holds the same item ([#885](https://github.com/chodeus/chub/issues/885)) ([2ddd18d](https://github.com/chodeus/chub/commit/2ddd18d7910d43e678b5421344c696e9b72234d0))
+* **cleanarr:** never read Plex's live database off a local disk ([#881](https://github.com/chodeus/chub/issues/881)) ([9aa10c2](https://github.com/chodeus/chub/commit/9aa10c2c49224da16aa98b06688e60a72204a33e))
+* **cleanarr:** warn of Metadata folders a run or scan could not list, and notify orphans and stale duplicates ([#878](https://github.com/chodeus/chub/issues/878)) ([5668ca6](https://github.com/chodeus/chub/commit/5668ca680f1405c1fe2f63dae66610df6b476e28))
+* collection posters by library kind, quiet *arr 404s, one notification per failed read, assets across instances ([#877](https://github.com/chodeus/chub/issues/877)) ([1e336c5](https://github.com/chodeus/chub/commit/1e336c54062ceec142f900216aebcd1135983617))
+* **collections:** upload a re-created Plex collection's poster and assets again ([#875](https://github.com/chodeus/chub/issues/875)) ([6264cbf](https://github.com/chodeus/chub/commit/6264cbf99957affabe8062014ff71cd118c9bb67))
+* **media-manage:** a failed nested move keeps its card and the Fix dialog ([#888](https://github.com/chodeus/chub/issues/888)) ([046860e](https://github.com/chodeus/chub/commit/046860edaa17c41ffb93c2c19c5029af494fa9b9))
+* **media-manage:** each folder-collision copy shows its own id ([#887](https://github.com/chodeus/chub/issues/887)) ([d71ef10](https://github.com/chodeus/chub/commit/d71ef1001a446964d8edd4f0b33892726e46ad49))
+* **modals:** Escape stops the moment a dialog turns busy ([#891](https://github.com/chodeus/chub/issues/891)) ([967d339](https://github.com/chodeus/chub/commit/967d33947f45f799b22366c38ca13001082d90fb))
+* **poster-cleanarr:** attribute stale folders of non-Latin and accented titles to their own item ([#871](https://github.com/chodeus/chub/issues/871)) ([0f13174](https://github.com/chodeus/chub/commit/0f13174c6be9bba05c2b1bd494922d0f5264d5fe))
+* **poster-renamerr:** let Abort stop the post-rename orphan pass ([#864](https://github.com/chodeus/chub/issues/864)) ([1a55718](https://github.com/chodeus/chub/commit/1a55718403831eff4f61bbf4f001bcf2c36b5591))
+* **posters:** a film beside its namesake show in one drive is filed as a movie ([#886](https://github.com/chodeus/chub/issues/886)) ([46b9aed](https://github.com/chodeus/chub/commit/46b9aed81f28fbb3796d676163d0da430a5f674c))
+* **posters:** clear episode cards left staged for unmatched shows ([#883](https://github.com/chodeus/chub/issues/883)) ([900063a](https://github.com/chodeus/chub/commit/900063a27cef1f8e5443dfed1344614b68b3a857))
+* **posters:** Plex uploads keep each row's own poster and a pick's title ([#884](https://github.com/chodeus/chub/issues/884)) ([3a4627e](https://github.com/chodeus/chub/commit/3a4627ee65b6996cfbc680ded1899e6e2be6c73b))
+* **posters:** restage a poster whose file is gone or updated ([#882](https://github.com/chodeus/chub/issues/882)) ([7d32970](https://github.com/chodeus/chub/commit/7d32970cca0206a374edb1232945ec8fdbf5adc7))
+* **posters:** the Overlay label leaves the copy that took the poster ([#890](https://github.com/chodeus/chub/issues/890)) ([272ceaf](https://github.com/chodeus/chub/commit/272ceaf4679acf637fd7487d322887b1697ee6cc))
+* report *arr failures once, link tied TMDB collections, name slow or unreachable Plex ([#876](https://github.com/chodeus/chub/issues/876)) ([44f5507](https://github.com/chodeus/chub/commit/44f5507db48fb30ae31bd55717e084c96270a553))
+* **ui:** one ScanWarnings banner, announced on both scan pages ([#880](https://github.com/chodeus/chub/issues/880)) ([1277448](https://github.com/chodeus/chub/commit/1277448affb7a822e90c12769940a5bb412049d2))
+* **upload-posters:** record poster uploads per Plex server, not per library name ([#874](https://github.com/chodeus/chub/issues/874)) ([2bf346f](https://github.com/chodeus/chub/commit/2bf346fd9b100552ad615038198f97c43cc75f37))
+* **upload-posters:** upload a poster again after a Plex re-match or re-add ([#873](https://github.com/chodeus/chub/issues/873)) ([3ea7703](https://github.com/chodeus/chub/commit/3ea7703b7949b0cfe3eefa063e4c7364b2731883))
+
+
+### Refactoring
+
+* **poster-cleanarr:** move the asset passes' shared parts into asset_passes ([#861](https://github.com/chodeus/chub/issues/861)) ([4baa5e5](https://github.com/chodeus/chub/commit/4baa5e50eff8fd76eab0ad92582bcce03b940efe))
+* **poster-cleanarr:** move the bundle tree row and the log and preview modals out of the page ([68240c0](https://github.com/chodeus/chub/commit/68240c0569ffc08c2c6962bd56f07aeff6fc6c77))
+* **poster-cleanarr:** move the confined file ops into ConfinedFS ([#860](https://github.com/chodeus/chub/issues/860)) ([389094c](https://github.com/chodeus/chub/commit/389094cab3361dd193c8d3d93f385dc7eb796db4))
+* **poster-cleanarr:** move the orphan pass into asset_passes ([#863](https://github.com/chodeus/chub/issues/863)) ([6dfb72b](https://github.com/chodeus/chub/commit/6dfb72b6751697b80eb01c421bc28130f676b0c0))
+* **poster-cleanarr:** move the page's bundle tree, requests, variant tile and Kometa lists out of the page ([4360b22](https://github.com/chodeus/chub/commit/4360b223c386e75e64ea73c2ad29b941195914ed))
+* **poster-cleanarr:** move the page's helpers, variant tile and Kometa lists into their own files ([#865](https://github.com/chodeus/chub/issues/865)) ([4360b22](https://github.com/chodeus/chub/commit/4360b223c386e75e64ea73c2ad29b941195914ed))
+* **poster-cleanarr:** move the page's Kometa lists, cleanup jobs and tree state into hooks ([#867](https://github.com/chodeus/chub/issues/867)) ([d21f871](https://github.com/chodeus/chub/commit/d21f871de5cb6b2bb0ac4dedb9b1572958fe250f))
+* **poster-cleanarr:** move the page's Plex scan into a hook and its stale and detail math into bundleTree ([#868](https://github.com/chodeus/chub/issues/868)) ([af1e731](https://github.com/chodeus/chub/commit/af1e731e6705ee86bc12edd3821131c257be80d8))
+* **poster-cleanarr:** move the page's toolbar, pane layout and confirm dialogs into their own files ([#870](https://github.com/chodeus/chub/issues/870)) ([ba8a8b9](https://github.com/chodeus/chub/commit/ba8a8b951f33557128ca926b9465d625f4b8b3fb))
+* **poster-cleanarr:** move the page's tree pane and detail pane into their own files ([#869](https://github.com/chodeus/chub/issues/869)) ([ffc2c2c](https://github.com/chodeus/chub/commit/ffc2c2c82d5e52ff3d6fd8a63c64e17c7f10bb6e))
+* **poster-cleanarr:** move the stale-duplicate pass into asset_passes ([#862](https://github.com/chodeus/chub/issues/862)) ([831b5f0](https://github.com/chodeus/chub/commit/831b5f07ed6d8f83a44414adc7931081d7ab898c))
+* **poster-cleanarr:** move the tree row and the log and preview modals into their own files ([#866](https://github.com/chodeus/chub/issues/866)) ([68240c0](https://github.com/chodeus/chub/commit/68240c0569ffc08c2c6962bd56f07aeff6fc6c77))
+* **upload-posters:** resolve targets through PlexMediaIndex ([#889](https://github.com/chodeus/chub/issues/889)) ([1d68b8f](https://github.com/chodeus/chub/commit/1d68b8f5e8ebf1375f46cedb2ccc16fc4e1b8bb5))
+
 ## [2.59.0](https://github.com/chodeus/chub/compare/v2.58.0...v2.59.0) (2026-12-15)
 
 
