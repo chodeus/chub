@@ -73,13 +73,13 @@ def _matched(db, tmp_path, asset_type, title, source, **fields):
     return row_id
 
 
-def _music(db, tmp_path, **plex_fields):
+def _music(db, tmp_path, artist_paths=(), album_paths=()):
     """REZZ and her album Hits, in Plex and matched; returns their row ids."""
     _refresh(
         db,
         "Music",
-        _item("4", "Music", "artist", "REZZ", {"mbid": "a-1"}, **plex_fields),
-        _album("5", "Hits", "REZZ", {"mbid": "b-1"}, **plex_fields),
+        _item("4", "Music", "artist", "REZZ", {"mbid": "a-1"}, file_paths=artist_paths),
+        _album("5", "Hits", "REZZ", {"mbid": "b-1"}, file_paths=album_paths),
     )
     artist = _matched(db, tmp_path, "artist", "REZZ", "lidarr", musicbrainz_id="a-1")
     album = _matched(
@@ -214,9 +214,10 @@ def test_only_an_artist_poster_locks_its_art_and_only_when_asked(
 def test_music_sidecars_land_in_each_items_own_folder_only_when_asked(
     db, tmp_path, sidecars
 ):
-    folder = tmp_path / "music" / "REZZ"
-    folder.mkdir(parents=True)
-    rows = _music(db, tmp_path, file_paths=[str(folder)])
+    artist_dir = tmp_path / "music" / "REZZ"
+    album_dir = artist_dir / "Hits"
+    album_dir.mkdir(parents=True)
+    rows = _music(db, tmp_path, [str(artist_dir)], [str(album_dir)])
 
     _run(
         db,
@@ -225,13 +226,14 @@ def test_music_sidecars_land_in_each_items_own_folder_only_when_asked(
         music_lma_sidecars=sidecars,
     )
 
-    written = sorted(p.name for p in folder.iterdir())
+    files = [p for p in artist_dir.rglob("*") if p.is_file()]
+    written = sorted(str(p.relative_to(artist_dir)) for p in files)
     if not sidecars:
         assert written == []
         return
-    assert written == ["artist-poster.jpg", "cover.jpg"]
-    assert (folder / "artist-poster.jpg").read_bytes() == b"artist REZZ"
-    assert (folder / "cover.jpg").read_bytes() == b"album Hits"
+    assert written == ["Hits/cover.jpg", "artist-poster.jpg"]
+    assert (artist_dir / "artist-poster.jpg").read_bytes() == b"artist REZZ"
+    assert (album_dir / "cover.jpg").read_bytes() == b"album Hits"
 
 
 def test_a_server_with_no_library_snapshot_uploads_nothing_and_says_why(db, tmp_path):
