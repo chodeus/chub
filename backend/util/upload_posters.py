@@ -643,7 +643,7 @@ class PosterUploader:
             self.config, "music_lma_sidecars", False
         ):
             self._write_music_sidecar(asset_type, poster_path, entry, dry_run)
-        # Remove overlay label if present (per-library item).
+        # This copy loses its Overlay label, if it has one.
         if self._has_overlay(entry):
             plex_client.remove_label(entry, "Overlay", dry_run)
         # Be gentle on Plex: optional inter-upload delay between each
