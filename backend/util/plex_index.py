@@ -56,6 +56,17 @@ def collections_of_kind(
     return collections.get(collection_sections(row.get("library_type")), {})
 
 
+_ROW_KINDS = ("movie", "collection", "artist", "album")
+
+
+def media_kind(row: Dict) -> Optional[str]:
+    """The index ``row`` resolves in: a show row with a season number is a season."""
+    asset_type = row.get("asset_type")
+    if asset_type == "show":
+        return "show" if row.get("season_number") is None else "season"
+    return asset_type if asset_type in _ROW_KINDS else None
+
+
 T = TypeVar("T")
 
 
@@ -389,6 +400,12 @@ class PlexMediaIndex:
             album_values = self._search_values(asset, title_override=scoped)
             return self._match(self.albums, ALBUM_PRIORITY_KEYS, album_values)
         return [], None
+
+    def resolve_row(self, row: Dict) -> Tuple[List[Dict], Optional[str]]:
+        """:meth:`resolve` in the index of ``row``'s own kind (``media_kind``)."""
+        return self.resolve(
+            row, media_type=media_kind(row), season_number=row.get("season_number")
+        )
 
     @staticmethod
     def show_for_season(

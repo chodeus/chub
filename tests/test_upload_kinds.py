@@ -94,10 +94,17 @@ def _music(db, tmp_path, **plex_fields):
     return artist, album
 
 
-class _MusicPlex(_Plex):
+class _Recording(_Plex):
+    """Records what each upload asks Plex for, and each art lock."""
+
     def __init__(self):
         super().__init__()
-        self.locks = []
+        self.sent, self.locks = [], []
+
+    def upload_poster(self, *, library_name, plex_id=None, **kw):
+        asked = (kw["is_collection"], kw["season_number"])
+        self.sent.append((library_name, plex_id, *asked))
+        return super().upload_poster(library_name=library_name, plex_id=plex_id, **kw)
 
     def lock_field(self, *, library_name, fields, plex_id=None, **kw):
         self.locks.append((library_name, plex_id, tuple(fields)))
@@ -118,17 +125,17 @@ def test_one_run_uploads_every_kind_to_its_own_item_in_kind_order(db, tmp_path):
         "media_cache": [album, artist, season, series, movie],
         "collections_cache": [_matched_collection(db, tmp_path)],
     }
-    plex = _Plex()
+    plex = _Recording()
 
     result = _run(db, {"plex1": plex}, manifest)
 
-    assert plex.calls == [
-        ("Movies", "1"),
-        ("TV", "2"),
-        ("TV", "3"),
-        ("Movies", "6"),
-        ("Music", "4"),
-        ("Music", "5"),
+    assert plex.sent == [
+        ("Movies", "1", False, None),
+        ("TV", "2", False, None),
+        ("TV", "3", False, 1),
+        ("Movies", "6", True, None),
+        ("Music", "4", False, None),
+        ("Music", "5", False, None),
     ]
     assert [
         (r["title"], r["season_number"]) for r in result["payload"]["uploaded"]
@@ -140,6 +147,25 @@ def test_one_run_uploads_every_kind_to_its_own_item_in_kind_order(db, tmp_path):
         ("REZZ", None),
         ("Hits", None),
     ]
+
+
+def test_an_unmatched_row_in_the_manifest_gets_no_upload(db, tmp_path):
+    _refresh(db, "Movies", _item("1", "Movies", "movie", "Dune", {"tmdb": "438631"}))
+    movie = _matched(db, tmp_path, "movie", "Dune", "radarr", tmdb_id=438631)
+    db.media.update(
+        asset_type="movie",
+        title="Dune",
+        year=None,
+        instance_name="radarr_main",
+        id=movie,
+        matched_value=0,
+    )
+    plex = _Plex()
+
+    result = _run(db, {"plex1": plex}, {"media_cache": [movie]})
+
+    counts = (result["payload"]["updated"], result["payload"]["failed"])
+    assert (plex.calls, counts) == ([], (0, 0))
 
 
 def test_an_album_goes_only_to_its_own_artists_album_of_that_name(db, tmp_path):
@@ -172,7 +198,7 @@ def test_an_artist_plex_names_differently_is_found_by_its_musicbrainz_id(db, tmp
 def test_only_an_artist_poster_locks_its_art_and_only_when_asked(
     db, tmp_path, lock, locks
 ):
-    plex = _MusicPlex()
+    plex = _Recording()
 
     _run(
         db,

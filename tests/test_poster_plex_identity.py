@@ -10,6 +10,7 @@ from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import PlexScope, PosterRenamerrConfig
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from backend.util.plex_index import PlexMediaIndex
 from backend.util.upload_posters import PosterUploader, library_holders
 from tests.conftest import StubLogger
 
@@ -109,12 +110,10 @@ def _uploader(db, infos):
 
 
 def _sync(db, row_id, plex, infos, dry_run=False):
-    movies = PosterUploader._build_indexes(db.plex.get_by_instance("plex1"))[0]
     return _uploader(db, infos)._sync_single_asset(
         asset=db.media.get_by_id(row_id),
         plex_client=plex,
-        index=movies,
-        priority_keys=["tmdb", "imdb", "title"],
+        index=PlexMediaIndex(db.plex.get_by_instance("plex1")),
         dry_run=dry_run,
     )
 
@@ -432,7 +431,7 @@ def test_a_season_found_through_its_show_is_not_called_re_matched_later(
     _refresh(db, "TV", show)
     season = {
         "id": 5, "title": "Daredevil", "asset_type": "show", "season_number": 2,
-        "year": "2015", "instance_name": "sonarr_main", "tvdb_id": 281662,
+        "year": "2015", "instance_name": "sonarr_main", "tvdb_id": 281662, "matched": 1,
         "renamed_file": str(poster),
     }
     plex, infos, writes = _Plex(), [], []
@@ -441,10 +440,8 @@ def test_a_season_found_through_its_show_is_not_called_re_matched_later(
     up.db = SimpleNamespace(media=media)
 
     def sync(asset):
-        _, shows, seasons, *_ = PosterUploader._build_indexes(
-            db.plex.get_by_instance("plex1")
-        )
-        return up._sync_seasons([asset], plex, seasons, shows, False)[0]
+        index = PlexMediaIndex(db.plex.get_by_instance("plex1"))
+        return up._sync_all_assets([asset], plex, index, False)[0]
 
     sync(season)
     _refresh(db, "TV", show, {**show, "plex_id": "12", "season_number": 2})
@@ -533,6 +530,17 @@ def test_a_skipped_poster_records_its_plex_item_then_is_staged_once_re_matched(
     assert staged == [row_id]
 
 
+def test_a_plex_server_with_no_snapshot_yet_leaves_the_skip_to_the_others(
+    db, tmp_path, no_plex_refresh
+):
+    m = _renamerr()
+    _applied_dune(db, tmp_path)
+    m.config.plex_scope.append(PlexScope(instance="plex2", add_posters=True))
+    _refresh(db, "Movies", _plex_row())
+
+    assert _staged_ids(m, db) == []
+
+
 def test_a_dry_run_skip_records_nothing(db, tmp_path, no_plex_refresh):
     row_id = _applied_dune(db, tmp_path)
     _refresh(db, "Movies", _plex_row())
@@ -617,7 +625,7 @@ def _run(db, plexes, manifest, force=False, infos=None, **config):
     )
     servers = {name: SimpleNamespace(url=name, api="key") for name in plexes}
     up.full_config = SimpleNamespace(instances=SimpleNamespace(plex=servers))
-    up._plex_clients, up._media_indexes = dict(plexes), {}
+    up._plex_clients = dict(plexes)
     return up.run()
 
 

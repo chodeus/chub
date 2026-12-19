@@ -1,4 +1,4 @@
-"""Tests for backend/util/upload_posters.py — static index + match helpers."""
+"""Tests for backend/util/upload_posters.py."""
 
 import hashlib
 import json
@@ -7,157 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.plex import PlexClient
-from backend.util.plex_index import collections_of_kind
+from backend.util.plex_index import PlexMediaIndex
 from backend.util.upload_posters import PosterUploader
-
-
-# --- _build_indexes ---
-
-
-def test_build_indexes_movie_by_title_and_guids():
-    cache = [
-        {
-            "asset_type": "movie",
-            "normalized_title": "inception",
-            "guids": {"tmdb": "27205", "imdb": "tt1375666"},
-        }
-    ]
-    movie_idx, show_idx, season_idx, coll_idx, artist_idx, album_idx = (
-        PosterUploader._build_indexes(cache)
-    )
-    assert "title:inception" in movie_idx
-    assert "tmdb:27205" in movie_idx
-    assert "imdb:tt1375666" in movie_idx
-    assert show_idx == {} and season_idx == {} and coll_idx == {}
-    assert artist_idx == {} and album_idx == {}
-
-
-def test_build_indexes_show_with_no_season_indexed_as_show():
-    cache = [
-        {
-            "asset_type": "show",
-            "normalized_title": "showname",
-            "season_number": None,
-            "guids": {"tvdb": "999"},
-        }
-    ]
-    _, show_idx, season_idx, *_ = PosterUploader._build_indexes(cache)
-    assert "title:showname" in show_idx
-    assert "tvdb:999" in show_idx
-    assert season_idx == {}
-
-
-def test_build_indexes_season_indexed_separately():
-    cache = [
-        {
-            "asset_type": "show",
-            "normalized_title": "showname",
-            "season_number": 2,
-            "guids": {"tvdb": "999"},
-        }
-    ]
-    _, show_idx, season_idx, *_ = PosterUploader._build_indexes(cache)
-    assert show_idx == {}
-    assert "title:showname:S2" in season_idx
-    assert "tvdb:999:S2" in season_idx
-
-
-def test_build_indexes_collection():
-    cache = [{"asset_type": "collection", "normalized_title": "marvelcinematic"}]
-    _, _, _, coll_idx, _, _ = PosterUploader._build_indexes(cache)
-    movies = collections_of_kind(coll_idx, {"library_type": "movie"})
-    assert "title:marvelcinematic" in movies
-
-
-def test_build_indexes_parses_json_guids_string():
-    """guids serialized as JSON string should still index by id."""
-    cache = [
-        {
-            "asset_type": "movie",
-            "normalized_title": "movie",
-            "guids": '{"tmdb": "1", "imdb": "tt2"}',
-        }
-    ]
-    movie_idx, *_ = PosterUploader._build_indexes(cache)
-    assert "tmdb:1" in movie_idx
-    assert "imdb:tt2" in movie_idx
-
-
-def test_build_indexes_tolerates_broken_entries():
-    """A single bad entry should not break the whole index build."""
-    cache = [
-        None,  # type: ignore[list-item] — defensive against bad cache data
-        {"asset_type": "movie", "normalized_title": "good", "guids": {}},
-    ]
-    movie_idx, *_ = PosterUploader._build_indexes(cache)
-    assert "title:good" in movie_idx
-
-
-# --- match_asset ---
-
-
-def test_match_asset_returns_first_priority_hit():
-    index = {"tmdb:1": [{"data": "by_tmdb"}], "title:x": [{"data": "by_title"}]}
-    assets, key = PosterUploader.match_asset(
-        index, ["tmdb", "title"], {"tmdb": "1", "title": "x"}
-    )
-    assert assets == [{"data": "by_tmdb"}]
-    assert key == "TMDB"
-
-
-def test_match_asset_falls_back_to_secondary():
-    index = {"title:x": [{"data": "by_title"}]}
-    assets, key = PosterUploader.match_asset(
-        index, ["tmdb", "title"], {"tmdb": "1", "title": "x"}
-    )
-    assert assets == [{"data": "by_title"}]
-    assert key == "TITLE"
-
-
-def test_match_asset_no_match():
-    assets, key = PosterUploader.match_asset({}, ["tmdb"], {"tmdb": "1"})
-    assert assets == [] and key is None
-
-
-def test_match_asset_skips_missing_values():
-    index = {"title:x": [{"data": "x"}]}
-    assets, key = PosterUploader.match_asset(
-        index,
-        ["tmdb", "title"],
-        {"title": "x"},  # no tmdb value
-    )
-    assert assets == [{"data": "x"}]
-
-
-def test_build_and_match_same_title_in_multiple_libraries():
-    """A movie that lives in two enabled libraries on one instance (e.g. an HD
-    and a 4K library) must index both rows under the shared guid so the poster
-    can be uploaded to every library, not just the last one scanned."""
-    cache = [
-        {
-            "asset_type": "movie",
-            "normalized_title": "dune",
-            "title": "Dune",
-            "library_name": "Movies",
-            "guids": {"tmdb": "438631"},
-        },
-        {
-            "asset_type": "movie",
-            "normalized_title": "dune",
-            "title": "Dune",
-            "library_name": "Movies 4K",
-            "guids": {"tmdb": "438631"},
-        },
-    ]
-    movie_idx, *_ = PosterUploader._build_indexes(cache)
-    assert len(movie_idx["tmdb:438631"]) == 2
-    assert len(movie_idx["title:dune"]) == 2
-
-    assets, key = PosterUploader.match_asset(
-        movie_idx, ["tmdb", "title"], {"tmdb": "438631", "title": "dune"}
-    )
-    assert key == "TMDB"
-    assert {a["library_name"] for a in assets} == {"Movies", "Movies 4K"}
 
 
 # --- _compute_file_hash ---
@@ -309,6 +160,19 @@ def test_year_discrepancy_recorded_once_per_asset():
 # --- _sync_single_asset uploads to every matched library ---
 
 
+def _dune(library, plex_id=None):
+    """Dune's row in ``library``, as the Plex snapshot holds it."""
+    return {
+        "asset_type": "movie",
+        "library_name": library,
+        "title": "Dune",
+        "normalized_title": "dune",
+        "year": "2021",
+        "guids": {"tmdb": "438631"},
+        "plex_id": plex_id,
+    }
+
+
 def test_sync_single_asset_uploads_to_all_libraries(tmp_path):
     """A movie matched in two libraries gets its poster pushed to both, the DB
     is updated once, and the result reports both library names."""
@@ -340,12 +204,7 @@ def test_sync_single_asset_uploads_to_all_libraries(tmp_path):
         media=SimpleNamespace(update=lambda **kw: updates.append(kw))
     )
 
-    index = {
-        "tmdb:438631": [
-            {"library_name": "Movies", "title": "Dune", "year": "2021"},
-            {"library_name": "Movies 4K", "title": "Dune", "year": "2021"},
-        ]
-    }
+    index = PlexMediaIndex([_dune("Movies"), _dune("Movies 4K")])
     asset = {
         "title": "Dune",
         "asset_type": "movie",
@@ -357,7 +216,6 @@ def test_sync_single_asset_uploads_to_all_libraries(tmp_path):
         asset=asset,
         plex_client=fake_plex,
         index=index,
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -428,8 +286,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
     result = up._sync_single_asset(
         asset=asset,
         plex_client=fake_plex,
-        index={},  # EMPTY cache → the live fallback must carry it
-        priority_keys=["tmdb", "imdb", "title"],
+        index=PlexMediaIndex([]),  # EMPTY cache → the live fallback must carry it
         dry_run=False,
     )
 
@@ -481,8 +338,7 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
             "renamed_file": str(poster),
         },
         plex_client=FakePlex(),
-        index={},
-        priority_keys=["tmdb", "imdb", "title"],
+        index=PlexMediaIndex([]),
         dry_run=False,
     )
 
@@ -533,8 +389,7 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
             "renamed_file": str(poster),
         },
         plex_client=FakePlex(),
-        index={},
-        priority_keys=["tmdb", "imdb", "title"],
+        index=PlexMediaIndex([]),
         dry_run=False,
     )
 
@@ -569,12 +424,7 @@ def test_sync_single_asset_dedupes_same_library(tmp_path):
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
 
-    index = {
-        "tmdb:438631": [
-            {"library_name": "Movies", "title": "Dune", "year": "2021"},
-            {"library_name": "Movies", "title": "Dune", "year": "2021"},
-        ]
-    }
+    index = PlexMediaIndex([_dune("Movies"), _dune("Movies")])
     asset = {
         "title": "Dune",
         "asset_type": "movie",
@@ -586,7 +436,6 @@ def test_sync_single_asset_dedupes_same_library(tmp_path):
         asset=asset,
         plex_client=fake_plex,
         index=index,
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -625,22 +474,7 @@ def test_sync_single_asset_uploads_to_all_unmerged_copies_same_library(tmp_path)
     poster.write_bytes(b"poster-bytes")
 
     up, fake_plex = _plex_id_uploader()
-    index = {
-        "tmdb:438631": [
-            {
-                "library_name": "Movies",
-                "title": "Dune",
-                "year": "2021",
-                "plex_id": "111",
-            },
-            {
-                "library_name": "Movies",
-                "title": "Dune",
-                "year": "2021",
-                "plex_id": "222",
-            },
-        ]
-    }
+    index = PlexMediaIndex([_dune("Movies", "111"), _dune("Movies", "222")])
     asset = {
         "title": "Dune",
         "asset_type": "movie",
@@ -652,7 +486,6 @@ def test_sync_single_asset_uploads_to_all_unmerged_copies_same_library(tmp_path)
         asset=asset,
         plex_client=fake_plex,
         index=index,
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -668,22 +501,7 @@ def test_sync_single_asset_dedupes_identical_plex_id(tmp_path):
     poster.write_bytes(b"poster-bytes")
 
     up, fake_plex = _plex_id_uploader()
-    index = {
-        "tmdb:438631": [
-            {
-                "library_name": "Movies",
-                "title": "Dune",
-                "year": "2021",
-                "plex_id": "111",
-            },
-            {
-                "library_name": "Movies",
-                "title": "Dune",
-                "year": "2021",
-                "plex_id": "111",
-            },
-        ]
-    }
+    index = PlexMediaIndex([_dune("Movies", "111"), _dune("Movies", "111")])
     asset = {
         "title": "Dune",
         "asset_type": "movie",
@@ -695,7 +513,6 @@ def test_sync_single_asset_dedupes_identical_plex_id(tmp_path):
         asset=asset,
         plex_client=fake_plex,
         index=index,
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -707,12 +524,7 @@ def test_sync_single_asset_dedupes_identical_plex_id(tmp_path):
 
 
 def _two_library_index():
-    return {
-        "tmdb:438631": [
-            {"library_name": "Movies", "title": "Dune", "year": "2021"},
-            {"library_name": "Movies 4K", "title": "Dune", "year": "2021"},
-        ]
-    }
+    return PlexMediaIndex([_dune("Movies"), _dune("Movies 4K")])
 
 
 def _make_uploader(updates):
@@ -766,7 +578,6 @@ def test_sync_skips_when_all_libraries_already_covered(tmp_path):
         asset=asset,
         plex_client=plex,
         index=_two_library_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -798,7 +609,6 @@ def test_sync_backfills_only_missing_library(tmp_path):
         asset=asset,
         plex_client=plex,
         index=_two_library_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -833,7 +643,6 @@ def test_sync_legacy_row_backfills_all_libraries(tmp_path):
         asset=asset,
         plex_client=plex,
         index=_two_library_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -863,7 +672,6 @@ def test_sync_dry_run_does_not_persist_libraries(tmp_path):
         asset=asset,
         plex_client=plex,
         index=_two_library_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=True,
     )
 
@@ -1022,14 +830,13 @@ def test_new_season_uploads_through_its_show_when_sonarr_names_it_differently(
          "title": "Daredevil", "normalized_title": "daredevil",
          "season_number": 1, "guids": {"tvdb": "281662"}},
     ]
-    _, show_idx, season_idx, *_ = PosterUploader._build_indexes(cache)
     season = {
         "title": "Marvel's Daredevil", "asset_type": "show", "season_number": 2,
-        "tvdb_id": 281662, "renamed_file": str(poster),
+        "tvdb_id": 281662, "renamed_file": str(poster), "matched": 1,
     }
 
-    results = _uploader([])._sync_seasons(
-        [season], _real_client({10: show}), season_idx, show_idx, False
+    results = _uploader([])._sync_all_assets(
+        [season], _real_client({10: show}), PlexMediaIndex(cache), False
     )
 
     assert [r.action for r in results] == ["updated"]
@@ -1037,12 +844,7 @@ def test_new_season_uploads_through_its_show_when_sonarr_names_it_differently(
 
 
 def _two_copies_index():
-    return {
-        "tmdb:438631": [
-            {"library_name": "Movies", "title": "Dune", "year": "2021", "plex_id": "1"},
-            {"library_name": "Movies 4K", "title": "Dune", "year": "2021", "plex_id": "2"},
-        ]
-    }
+    return PlexMediaIndex([_dune("Movies", "1"), _dune("Movies 4K", "2")])
 
 
 def _unchanged_dune(tmp_path):
@@ -1065,7 +867,6 @@ def test_webhook_reuploads_where_plex_fell_back_to_a_provider_poster(tmp_path):
         asset=asset,
         plex_client=_real_client({1: kept, 2: lost}),
         index=_two_copies_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -1084,7 +885,6 @@ def test_unchanged_poster_still_skips_when_plex_shows_an_upload(tmp_path):
         asset=_unchanged_dune(tmp_path),
         plex_client=_real_client({1: overlay, 2: own}),
         index=_two_copies_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -1104,7 +904,6 @@ def test_full_runs_never_ask_plex_what_it_shows(tmp_path):
         asset=_unchanged_dune(tmp_path),
         plex_client=_real_client({1: _Unasked(), 2: _Unasked()}),
         index=_two_copies_index(),
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
@@ -1121,14 +920,13 @@ def test_a_show_without_the_season_never_falls_back_to_a_title_search(tmp_path):
          "title": "Daredevil", "normalized_title": "daredevil",
          "season_number": None, "guids": {"tvdb": "281662"}},
     ]
-    _, show_idx, season_idx, *_ = PosterUploader._build_indexes(cache)
     season = {
         "title": "Marvel's Daredevil", "asset_type": "show", "season_number": 3,
-        "tvdb_id": 281662, "renamed_file": str(poster),
+        "tvdb_id": 281662, "renamed_file": str(poster), "matched": 1,
     }
 
-    results = _uploader([])._sync_seasons(
-        [season], _real_client({10: show}), season_idx, show_idx, False
+    results = _uploader([])._sync_all_assets(
+        [season], _real_client({10: show}), PlexMediaIndex(cache), False
     )
 
     assert [(r.action, r.reason) for r in results] == [
@@ -1152,13 +950,12 @@ def test_a_title_searched_target_reuploads_only_the_copy_that_lost_it(tmp_path):
     )
     asset = _unchanged_dune(tmp_path)
     asset["uploaded_libraries"] = '["Movies"]'
-    index = {"tmdb:438631": [{"library_name": "Movies", "title": "Dune", "year": "2021"}]}
+    index = PlexMediaIndex([_dune("Movies")])
 
     result = _uploader([], verify_skips=True)._sync_single_asset(
         asset=asset,
         plex_client=client,
         index=index,
-        priority_keys=["tmdb", "imdb", "title"],
         dry_run=False,
     )
 
