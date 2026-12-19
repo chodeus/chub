@@ -6,7 +6,7 @@ import { useEscapeKey } from './useEscapeKey.js';
 const Probe = ({ onEscape }) => {
     const [active, setActive] = useState(true);
     useEscapeKey(onEscape, active);
-    // Off once a request resolves, as useApiMutation turns a dialog's Escape off.
+    // Off in a microtask, as useApiMutation raises its loading flag (and a dialog drops Escape) when a request starts.
     const start = () => Promise.resolve().then(() => setActive(false));
     return (
         <button type="button" onClick={start}>
