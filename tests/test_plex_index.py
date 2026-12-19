@@ -4,7 +4,7 @@ asset_renamerr's plex apply path."""
 
 import json
 
-from backend.util.plex_index import PlexMediaIndex
+from backend.util.plex_index import PlexMediaIndex, distinct_copies
 
 
 def _movie(plex_id, lib, *, tmdb=None, imdb=None, title="The Film", norm="thefilm"):
@@ -276,3 +276,24 @@ def test_season_never_falls_back_to_a_show_by_title():
     found = idx.resolve({"title": "The Show"}, media_type="season", season_number=2)
 
     assert found == ([], None)
+
+
+def test_each_plex_copy_is_a_target_once():
+    entries = [
+        {"library_name": "Movies", "plex_id": "7"},
+        {"library_name": "Movies", "plex_id": "8"},
+        {"library_name": "Movies", "plex_id": "7"},
+        {"library_name": "Movies 4K", "plex_id": "7"},
+        {"library_name": "TV", "plex_id": None},
+        {"library_name": "TV", "plex_id": None},
+        {"library_name": None, "plex_id": "9"},
+    ]
+
+    copies = distinct_copies(entries)
+
+    assert [(e["library_name"], e["plex_id"]) for e in copies] == [
+        ("Movies", "7"),
+        ("Movies", "8"),
+        ("Movies 4K", "7"),
+        ("TV", None),
+    ]

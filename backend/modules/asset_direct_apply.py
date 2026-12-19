@@ -1,9 +1,10 @@
 """Asset Renamerr's direct apply: upload art straight to the Plex items that hold it."""
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from backend.util.database import ChubDB
 from backend.util.plex import PlexClient
+from backend.util.plex_index import distinct_copies
 from backend.util.plex_identity import (
     after_skip,
     items_json,
@@ -62,16 +63,7 @@ class DirectApply:
         index = self._get_plex_index(db, instance_name)
         if index is None:
             return None
-        entries, _key = index.resolve_row(media)
-        # Every copy, once each (mirrors PosterUploader's (library, plex_id) dedupe).
-        seen: Set[Tuple[str, Any]] = set()
-        out: List[dict] = []
-        for e in entries:
-            key = (e.get("library_name"), e.get("plex_id"))
-            if key[0] and key not in seen:
-                seen.add(key)
-                out.append(e)
-        return out
+        return distinct_copies(index.resolve_row(media)[0])
 
     def _resolve_apply_targets(
         self, db: ChubDB, media: dict, is_collection: bool

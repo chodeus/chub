@@ -8,7 +8,7 @@ import pytest
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.database import ChubDB
 from backend.util.plex import PlexClient
-from backend.util.upload_posters import PosterUploader
+from backend.util.upload_posters import PosterUploader, file_sha256
 from tests.conftest import StubLogger
 from tests.test_asset_renamerr import _logger, make_module
 from tests.test_poster_plex_identity import (
@@ -255,7 +255,7 @@ def _applied_collection(db, tmp_path, items):
     return _matched(
         db,
         tmp_path,
-        source_file_hash=PosterRenamerr._source_hash(str(src)),
+        source_file_hash=file_sha256(str(src)),
         uploaded_items=items,
     )
 
@@ -286,7 +286,7 @@ def test_renamerr_skips_an_unchanged_collection_beside_a_same_named_one(
         db,
         tmp_path,
         "Fast & Furious",
-        source_file_hash=PosterRenamerr._source_hash(str(src)),
+        source_file_hash=file_sha256(str(src)),
         uploaded_items='{"plex1/Movies": "50:collection://a"}',
     )
 
