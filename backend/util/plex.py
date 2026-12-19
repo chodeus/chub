@@ -1090,39 +1090,23 @@ class PlexClient:
         label_name: str = "Overlay",
         dry_run: bool = False,
     ) -> None:
-        """
-        Remove a label from a Plex item (movie, show, collection) using matched_entry from the index/db.
-        Assumes the label is present—does NOT check labels (this should be done by caller).
-        Does NOT attempt to remove labels from seasons or episodes.
-        """
+        """Remove a label from the entry's own Plex item (its ratingKey when known)."""
         try:
-            section = self.plex.library.section(matched_entry["library_name"])
-            asset_type = matched_entry.get("asset_type")
             title = matched_entry.get("title")
-            year = matched_entry.get("year")
-            if asset_type == "collection":
-                items = section.search(title=title, libtype="collection")
-                if not items:
-                    self.logger.error(
-                        f"Collection '{title}' not found in '{section.title}'"
-                    )
-                    return
-                item = items[0]
-            else:
-                items = section.search(title=title, year=year)
-                if not items:
-                    self.logger.error(f"Item '{title}' not found in '{section.title}'")
-                    return
-                item = items[0]
+            library = matched_entry.get("library_name")
+            item = self._label_target(matched_entry)
+            if item is None:
+                self.logger.error(f"Item '{title}' not found in '{library}'")
+                return
 
             if dry_run:
                 self.logger.info(
-                    f"[DRY RUN] Would remove label '{label_name}' from '{title}' in '{section.title}'"
+                    f"[DRY RUN] Would remove label '{label_name}' from '{title}' in '{library}'"
                 )
             else:
                 item.removeLabel(label_name)
                 self.logger.debug(
-                    f"Removed label '{label_name}' from '{title}' in '{section.title}'"
+                    f"Removed label '{label_name}' from '{title}' in '{library}'"
                 )
         except Exception as e:
             self.logger.error(

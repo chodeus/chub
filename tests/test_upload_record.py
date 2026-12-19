@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from pathlib import Path
 
 import pytest
 
@@ -115,19 +116,26 @@ def test_a_same_bytes_skip_records_its_source_so_renamerr_stages_nothing(
     assert staged == []
 
 
-def test_an_mtime_skip_reads_neither_the_poster_nor_its_source(
-    db, tmp_path, monkeypatch
-):
-    source, opened = _source(tmp_path), []
-    row_id, plex = _dune(db, tmp_path, original_file=source), _Plex()
-    poster = db.media.get_by_id(row_id)["renamed_file"]
-    _refresh(db, "Movies", _plex_row())
+def _reads(monkeypatch):
+    """Every path the uploader opens from now on."""
+    opened = []
 
     def spy(path, *args, **kwargs):
         opened.append(path)
         return open(path, *args, **kwargs)
 
     monkeypatch.setattr("backend.util.upload_posters.open", spy, raising=False)
+    return opened
+
+
+def test_an_mtime_skip_reads_neither_the_poster_nor_its_source(
+    db, tmp_path, monkeypatch
+):
+    source, opened = _source(tmp_path), _reads(monkeypatch)
+    row_id, plex = _dune(db, tmp_path, original_file=source), _Plex()
+    poster = db.media.get_by_id(row_id)["renamed_file"]
+    _refresh(db, "Movies", _plex_row())
+
     _sync(db, row_id, plex, [])
     first = set(opened)
     opened.clear()
@@ -135,6 +143,17 @@ def test_an_mtime_skip_reads_neither_the_poster_nor_its_source(
 
     assert first == {poster, source}
     assert result.reason == "File unchanged (mtime)"
+    assert opened == []
+
+
+def test_a_dry_run_reads_no_poster_file(db, tmp_path, monkeypatch):
+    opened = _reads(monkeypatch)
+    row_id = _dune(db, tmp_path, original_file=_source(tmp_path))
+    _refresh(db, "Movies", _plex_row())
+
+    result = _sync(db, row_id, _Plex(), [], dry_run=True)
+
+    assert result.action == "updated"
     assert opened == []
 
 
@@ -157,3 +176,31 @@ def test_a_forced_run_reads_new_bytes_behind_an_unchanged_mtime(db, tmp_path):
 
     assert recorded == new_hash
     assert _items(db, row_id) == {"plex1/Movies": "7:plex://movie/a"}
+
+
+class _SourceReplacedDuringUpload(_Plex):
+    """A source poster replaced (a sync, the user) while Plex takes the upload."""
+
+    def __init__(self, source):
+        super().__init__()
+        self.source = source
+
+    def upload_poster(self, **kwargs):
+        taken = super().upload_poster(**kwargs)
+        Path(self.source).write_bytes(b"source-v2")
+        return taken
+
+
+def test_a_source_replaced_while_plex_uploads_is_staged_again(
+    db, tmp_path, no_plex_refresh
+):
+    source = _source(tmp_path)
+    row_id = _dune(db, tmp_path, original_file=source)
+    _refresh(db, "Movies", _plex_row())
+
+    _sync(db, row_id, _SourceReplacedDuringUpload(source), [])
+    recorded = db.media.get_by_id(row_id)["source_file_hash"]
+    staged = _staged_ids(_renamerr(), db)
+
+    assert recorded == hashlib.sha256(b"source").hexdigest()
+    assert staged == [row_id]

@@ -7,6 +7,7 @@ import pytest
 from backend.util import upload_posters
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
 from tests.conftest import StubLogger
 from tests.test_collection_identity import _matched as _matched_collection
@@ -204,15 +205,33 @@ def test_an_artist_plex_names_differently_is_found_by_its_musicbrainz_id(db, tmp
     assert plex.calls == [("Music", "4")]
 
 
-class _Labels(_Plex):
-    """Records each label removed."""
+class _Item:
+    def __init__(self, rating_key, removed):
+        self.ratingKey, self._removed = rating_key, removed
 
-    def __init__(self, fail=()):
-        super().__init__(fail)
-        self.unlabelled = []
+    def removeLabel(self, label):
+        self._removed.append((self.ratingKey, label))
 
-    def remove_label(self, item, label, dry_run):
-        self.unlabelled.append((item["plex_id"], label))
+
+class _Labels(PlexClient):
+    """The real remove_label over a fake plexapi server; uploads are the HTTP seam."""
+
+    def __init__(self, fail):
+        self.calls, self.fail, self.unlabelled = [], set(fail), []
+        noop = lambda *a, **k: None  # noqa: E731
+        self.logger = SimpleNamespace(info=noop, debug=noop, warning=noop, error=noop)
+        items = {key: _Item(key, self.unlabelled) for key in ("8", "7")}
+        section = SimpleNamespace(
+            title="Movies", search=lambda **kw: list(items.values())
+        )
+        self.plex = SimpleNamespace(
+            fetchItem=lambda key: items[str(key)],
+            library=SimpleNamespace(section=lambda name: section),
+        )
+
+    def upload_poster(self, *, library_name, plex_id=None, **kw):
+        self.calls.append((library_name, plex_id))
+        return plex_id not in self.fail
 
 
 def _two_dune_copies(db):
@@ -221,7 +240,7 @@ def _two_dune_copies(db):
 
 
 def test_only_a_copy_that_took_the_poster_loses_its_overlay_label(db, tmp_path):
-    row_id, plex = _dune(db, tmp_path), _Labels(fail={"8"})
+    row_id, plex = _dune(db, tmp_path), _Labels(fail={"8"})  # a search lists 8 first
     _two_dune_copies(db)
 
     _sync(db, row_id, plex, [])

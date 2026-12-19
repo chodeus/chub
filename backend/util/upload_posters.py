@@ -488,6 +488,8 @@ class PosterUploader:
 
             if gone:
                 self.logger.info(rematch_note(asset, gone, "poster", dry_run))
+            # Hashed before the uploads: a source replaced meanwhile must stage again.
+            source_hash = None if dry_run else self._source_file_hash(asset)
             uploaded_libs: List[str] = []
             reached: Set[str] = set()
             refused: Set[str] = set()
@@ -511,7 +513,7 @@ class PosterUploader:
                         poster.file_hash,
                         poster.mtime,
                         uploaded_items=coverage_json(covered, current_items, record),
-                        source_file_hash=self._source_file_hash(asset),
+                        source_file_hash=source_hash,
                     )
 
                 self._note_year_discrepancy(asset, matched_entries, match_type)
