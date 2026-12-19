@@ -364,17 +364,18 @@ class PlexMediaIndex:
         self,
         asset: Dict,
         *,
-        media_type: str,
+        media_type: Optional[str],
         season_number: Optional[int] = None,
         title_override: Optional[str] = None,
     ) -> Tuple[List[Dict], Optional[str]]:
         """Resolve a media/asset row to its Plex library entries.
 
         ``media_type`` selects the type-specific index ("movie" | "show" |
-        "season" | "collection"), so a movie is never matched against a show
-        library. Returns (entries, matched_key) — entries is one row per library
-        copy (dedupe by library at the call site if needed). ([], None) on miss,
-        which the caller may treat as a signal to fall back to a live search.
+        "season" | "collection" | "artist" | "album"; any other, or None, finds
+        nothing), so a movie is never matched against a show library. Returns
+        (entries, matched_key) — entries is one row per library copy (dedupe by
+        library at the call site if needed). ([], None) on miss, which the
+        caller may treat as a signal to fall back to a live search.
         """
         values = self._search_values(
             asset, season_number=season_number, title_override=title_override
