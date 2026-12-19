@@ -11,13 +11,12 @@ from backend.util.database import ChubDB
 from backend.util.file_ops import copy_into_place
 from backend.util.helper import progress, YEAR_MATCH_TOLERANCE
 from backend.util.logger import Logger
-from backend.util.normalization import normalize_titles
 from backend.util.public_error import PublicError, failure_text
 from backend.util.plex_index import (
     PlexMediaIndex,
     _coerce_year,
     collection_sections,
-    collections_of_kind,
+    media_kind,
 )
 from backend.util.plex_identity import (
     after_skip,
@@ -62,9 +61,12 @@ def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
     return {name: server for name, server in holders.items() if server}
 
 
-def collection_rows(db: ChubDB, instance: str) -> List[Dict[str, Any]]:
-    """``instance``'s synced collections, of every library kind."""
-    return db.collection.get_by_instance(instance)
+def upload_index(db: ChubDB, instance: str) -> Optional[PlexMediaIndex]:
+    """``instance``'s snapshot plus its synced collections; None without a snapshot."""
+    rows = db.plex.get_by_instance(instance)
+    if not rows:
+        return None
+    return PlexMediaIndex(rows + db.collection.get_by_instance(instance))
 
 
 class PosterUploadError(PublicError):
@@ -136,9 +138,8 @@ class PosterUploader:
         # applies on the next run.
         self.refresh_plex = refresh_plex
 
-        # Cache for connections and indexes
+        # Cache for connections
         self._plex_clients = {}
-        self._media_indexes = {}
         # Live library-type map per instance, for the webhook/manual LIVE
         # fallback when an item isn't in the cached snapshot. Filled on first use.
         self._live_lib_types: Dict[str, Dict[str, Optional[str]]] = {}
@@ -257,9 +258,8 @@ class PosterUploader:
                         error_message=f"Failed to connect to Plex instance '{instance_name}'",
                     )
 
-                # Build media indexes
-                indexes = self._get_media_indexes(instance_name)
-                if not indexes:
+                index = upload_index(self.db, instance_name)
+                if index is None:
                     return InstanceResult(
                         instance_name=instance_name,
                         enabled=True,
@@ -272,7 +272,7 @@ class PosterUploader:
                 self._server = instance_name
                 assets = self._get_assets_from_manifest()
                 upload_results = self._sync_all_assets(
-                    assets, plex_client, indexes, self.config.dry_run
+                    assets, plex_client, index, self.config.dry_run
                 )
 
                 return InstanceResult(
@@ -307,23 +307,6 @@ class PosterUploader:
 
         yield self._plex_clients[instance_name]
 
-    def _get_media_indexes(
-        self, instance_name: str
-    ) -> Optional[Tuple[Dict, Dict, Dict, Dict, Dict, Dict]]:
-        """Get or build media indexes for an instance"""
-        if instance_name in self._media_indexes:
-            return self._media_indexes[instance_name]
-
-        plex_media_cache = self.db.plex.get_by_instance(instance_name)
-        if not plex_media_cache:
-            return None
-
-        # Collections are synced into collections_cache, never into the snapshot.
-        collections = collection_rows(self.db, instance_name)
-        indexes = self._build_indexes(plex_media_cache + collections)
-        self._media_indexes[instance_name] = indexes
-        return indexes
-
     def _get_assets_from_manifest(self) -> List[Dict]:
         """Get assets from manifest with error handling"""
         assets = []
@@ -352,393 +335,55 @@ class PosterUploader:
 
         return assets
 
+    # Each kind's progress bar, in the order a run uploads them.
+    _KINDS = {
+        "movie": ("Syncing movie posters", "movie"),
+        "show": ("Syncing series posters", "series"),
+        "season": ("Syncing season posters", "season"),
+        "collection": ("Syncing collection posters", "collection"),
+        "artist": ("Syncing artist posters", "artist"),
+        "album": ("Syncing album covers", "album"),
+    }
+
     def _sync_all_assets(
         self,
         assets: List[Dict],
         plex_client: PlexClient,
-        indexes: Tuple[Dict, Dict, Dict, Dict, Dict, Dict],
+        index: PlexMediaIndex,
         dry_run: bool,
     ) -> List[UploadResult]:
-        """Sync all assets with consolidated progress reporting"""
-        (
-            movie_index,
-            show_index,
-            season_index,
-            collection_index,
-            artist_index,
-            album_index,
-        ) = indexes
-        all_results = []
-
-        # Group assets by type for efficient processing
-        movies = [
-            a
-            for a in assets
-            if a.get("asset_type") == "movie" and a.get("matched") == 1
-        ]
-        series = [
-            a
-            for a in assets
-            if a.get("asset_type") == "show"
-            and a.get("matched") == 1
-            and a.get("season_number") is None
-        ]
-        seasons = [
-            a
-            for a in assets
-            if a.get("asset_type") == "show"
-            and a.get("matched") == 1
-            and a.get("season_number") is not None
-        ]
-        collections = [
-            a
-            for a in assets
-            if a.get("asset_type") == "collection" and a.get("matched") == 1
-        ]
-        artists = [
-            a
-            for a in assets
-            if a.get("asset_type") == "artist" and a.get("matched") == 1
-        ]
-        albums = [
-            a
-            for a in assets
-            if a.get("asset_type") == "album" and a.get("matched") == 1
-        ]
-
-        # Process each type with progress bars
-        if movies:
-            all_results.extend(
-                self._sync_movies(movies, plex_client, movie_index, dry_run)
-            )
-
-        if series:
-            all_results.extend(
-                self._sync_series(series, plex_client, show_index, dry_run)
-            )
-
-        if seasons:
-            all_results.extend(
-                self._sync_seasons(
-                    seasons, plex_client, season_index, show_index, dry_run
-                )
-            )
-
-        if collections:
-            all_results.extend(
-                self._sync_collections(
-                    collections, plex_client, collection_index, dry_run
-                )
-            )
-
-        if artists:
-            all_results.extend(
-                self._sync_artists(artists, plex_client, artist_index, dry_run)
-            )
-
-        if albums:
-            all_results.extend(
-                self._sync_albums(albums, plex_client, album_index, dry_run)
-            )
-
-        return all_results
-
-    def _sync_movies(
-        self,
-        movies: List[Dict],
-        plex_client: PlexClient,
-        movie_index: Dict,
-        dry_run: bool,
-    ) -> List[UploadResult]:
-        """Sync movie posters"""
-        results = []
-
-        with progress(
-            movies,
-            desc="Syncing movie posters",
-            total=len(movies),
-            unit="movie",
-            logger=self.logger,
-        ) as bar:
-            for movie in bar:
-                try:
-                    result = self._sync_single_asset(
-                        asset=movie,
-                        plex_client=plex_client,
-                        index=movie_index,
-                        priority_keys=["tmdb", "imdb", "title"],
-                        dry_run=dry_run,
-                    )
-                    results.append(result)
-                except Exception as e:
-                    self.logger.warning(
-                        f"Error syncing movie '{movie.get('title')}': {e}"
-                    )
+        """Upload each matched asset, a kind at a time in ``_KINDS`` order."""
+        kinds: Dict[Optional[str], List[Dict]] = {}
+        for asset in assets:
+            if asset.get("matched") == 1:
+                kinds.setdefault(media_kind(asset), []).append(asset)
+        results: List[UploadResult] = []
+        for kind, (desc, unit) in self._KINDS.items():
+            batch = kinds.get(kind)
+            if not batch:
+                continue
+            with progress(
+                batch, desc=desc, total=len(batch), unit=unit, logger=self.logger
+            ) as bar:
+                for asset in bar:
                     results.append(
-                        UploadResult(
-                            asset_title=movie.get("title", "Unknown"),
-                            asset_type="movie",
-                            success=False,
-                            action="failed",
-                            reason=failure_text("Processing", e),
-                        )
+                        self._sync_single_asset(asset, plex_client, index, dry_run)
                     )
-
-        return results
-
-    def _sync_series(
-        self,
-        series: List[Dict],
-        plex_client: PlexClient,
-        show_index: Dict,
-        dry_run: bool,
-    ) -> List[UploadResult]:
-        """Sync TV series posters"""
-        results = []
-
-        with progress(
-            series,
-            desc="Syncing series posters",
-            total=len(series),
-            unit="series",
-            logger=self.logger,
-        ) as bar:
-            for show in bar:
-                try:
-                    result = self._sync_single_asset(
-                        asset=show,
-                        plex_client=plex_client,
-                        index=show_index,
-                        priority_keys=["tvdb", "tmdb", "imdb", "title"],
-                        dry_run=dry_run,
-                    )
-                    results.append(result)
-                except Exception as e:
-                    self.logger.warning(
-                        f"Error syncing series '{show.get('title')}': {e}"
-                    )
-                    results.append(
-                        UploadResult(
-                            asset_title=show.get("title", "Unknown"),
-                            asset_type="series",
-                            success=False,
-                            action="failed",
-                            reason=failure_text("Processing", e),
-                        )
-                    )
-
-        return results
-
-    def _sync_seasons(
-        self,
-        seasons: List[Dict],
-        plex_client: PlexClient,
-        season_index: Dict,
-        show_index: Dict,
-        dry_run: bool,
-    ) -> List[UploadResult]:
-        """Sync season posters"""
-        results = []
-
-        with progress(
-            seasons,
-            desc="Syncing season posters",
-            total=len(seasons),
-            unit="season",
-            logger=self.logger,
-        ) as bar:
-            for season in bar:
-                try:
-                    # Modify search key for season matching
-                    season_num = season.get("season_number")
-                    norm_title = normalize_titles(season.get("title", ""))
-
-                    result = self._sync_single_asset(
-                        asset=season,
-                        plex_client=plex_client,
-                        index=season_index,
-                        priority_keys=["tvdb", "tmdb", "imdb", "title"],
-                        dry_run=dry_run,
-                        season_number=season_num,
-                        title_override=f"{norm_title}:S{season_num}",
-                        show_index=show_index,
-                    )
-                    results.append(result)
-                except Exception as e:
-                    season_num = season.get("season_number", "?")
-                    self.logger.warning(
-                        f"Error syncing season {season_num} of '{season.get('title')}': {e}"
-                    )
-                    results.append(
-                        UploadResult(
-                            asset_title=f"{season.get('title', 'Unknown')} S{season_num}",
-                            asset_type="season",
-                            success=False,
-                            action="failed",
-                            reason=failure_text("Processing", e),
-                        )
-                    )
-
-        return results
-
-    def _sync_collections(
-        self,
-        collections: List[Dict],
-        plex_client: PlexClient,
-        collection_index: Dict,
-        dry_run: bool,
-    ) -> List[UploadResult]:
-        """Sync collection posters"""
-        results = []
-
-        with progress(
-            collections,
-            desc="Syncing collection posters",
-            total=len(collections),
-            unit="collection",
-            logger=self.logger,
-        ) as bar:
-            for collection in bar:
-                try:
-                    result = self._sync_single_asset(
-                        asset=collection,
-                        plex_client=plex_client,
-                        index=collections_of_kind(collection_index, collection),
-                        priority_keys=["title"],
-                        dry_run=dry_run,
-                        is_collection=True,
-                    )
-                    results.append(result)
-                except Exception as e:
-                    self.logger.warning(
-                        f"Error syncing collection '{collection.get('title')}': {e}"
-                    )
-                    results.append(
-                        UploadResult(
-                            asset_title=collection.get("title", "Unknown"),
-                            asset_type="collection",
-                            success=False,
-                            action="failed",
-                            reason=failure_text("Processing", e),
-                        )
-                    )
-
-        return results
-
-    def _sync_artists(
-        self,
-        artists: List[Dict],
-        plex_client: PlexClient,
-        artist_index: Dict,
-        dry_run: bool,
-    ) -> List[UploadResult]:
-        """Sync artist posters (music). MusicBrainz id first, then title."""
-        results = []
-
-        with progress(
-            artists,
-            desc="Syncing artist posters",
-            total=len(artists),
-            unit="artist",
-            logger=self.logger,
-        ) as bar:
-            for artist in bar:
-                try:
-                    result = self._sync_single_asset(
-                        asset=artist,
-                        plex_client=plex_client,
-                        index=artist_index,
-                        priority_keys=["mbid", "title"],
-                        dry_run=dry_run,
-                    )
-                    results.append(result)
-                except Exception as e:
-                    self.logger.warning(
-                        f"Error syncing artist '{artist.get('title')}': {e}"
-                    )
-                    results.append(
-                        UploadResult(
-                            asset_title=artist.get("title", "Unknown"),
-                            asset_type="artist",
-                            success=False,
-                            action="failed",
-                            reason=failure_text("Processing", e),
-                        )
-                    )
-
-        return results
-
-    def _sync_albums(
-        self,
-        albums: List[Dict],
-        plex_client: PlexClient,
-        album_index: Dict,
-        dry_run: bool,
-    ) -> List[UploadResult]:
-        """Sync album covers (music). MBID first, else parent-scoped title.
-
-        Album covers are uploaded to the same "poster" slot as everything else
-        (upload_poster targets by ratingKey, type-agnostic). The title key is
-        scoped under the parent artist ("{artist}::{album}") so identically
-        named albums across artists don't collide.
-        """
-        results = []
-
-        with progress(
-            albums,
-            desc="Syncing album covers",
-            total=len(albums),
-            unit="album",
-            logger=self.logger,
-        ) as bar:
-            for album in bar:
-                try:
-                    album_norm = normalize_titles(album.get("title") or "")
-                    parent_norm = normalize_titles(album.get("parent_title") or "")
-                    scoped = (
-                        f"{parent_norm}::{album_norm}" if parent_norm else album_norm
-                    )
-                    result = self._sync_single_asset(
-                        asset=album,
-                        plex_client=plex_client,
-                        index=album_index,
-                        priority_keys=["mbid", "title"],
-                        dry_run=dry_run,
-                        title_override=scoped,
-                    )
-                    results.append(result)
-                except Exception as e:
-                    self.logger.warning(
-                        f"Error syncing album '{album.get('title')}': {e}"
-                    )
-                    results.append(
-                        UploadResult(
-                            asset_title=album.get("title", "Unknown"),
-                            asset_type="album",
-                            success=False,
-                            action="failed",
-                            reason=failure_text("Processing", e),
-                        )
-                    )
-
         return results
 
     def _sync_single_asset(
         self,
         asset: Dict,
         plex_client: PlexClient,
-        index: Dict,
-        priority_keys: List[str],
+        index: PlexMediaIndex,
         dry_run: bool,
-        season_number: Optional[int] = None,
-        title_override: Optional[str] = None,
-        is_collection: bool = False,
-        show_index: Optional[Dict] = None,
     ) -> UploadResult:
         """Sync a single asset with comprehensive error handling"""
 
         asset_title = asset.get("title", "Unknown")
         asset_type = asset.get("asset_type", "unknown")
+        season_number = asset.get("season_number")
+        is_collection = asset_type == "collection"
         poster_path = asset.get("renamed_file")
         if not poster_path:
             # Nullable for a matched row whose poster was never staged. The
@@ -752,42 +397,7 @@ class PosterUploader:
             )
 
         try:
-            # Find matching Plex entry
-            search_values = {
-                "tmdb": str(asset.get("tmdb_id")) if asset.get("tmdb_id") else None,
-                "imdb": asset.get("imdb_id"),
-                "tvdb": str(asset.get("tvdb_id")) if asset.get("tvdb_id") else None,
-                "mbid": (
-                    str(asset.get("musicbrainz_id")).lower()
-                    if asset.get("musicbrainz_id")
-                    else None
-                ),
-                "title": title_override or normalize_titles(asset_title),
-                "exact_title": asset_title,
-                # Year-disambiguates title-only matches so a same-title/different-
-                # year collision can't upload the wrong release (see
-                # PlexMediaIndex._match). Inert for guid hits.
-                "year": asset.get("year"),
-            }
-
-            # Season entries are indexed with a ":S{n}" suffix on EVERY key
-            # (tmdb:123:S2, title:show:S2). title_override already carries it,
-            # but the guid values were left bare, so the guid priority keys
-            # never matched and season posters silently fell back to title-only
-            # matching (wrong-show collisions). Suffix the guid values too.
-            if season_number is not None:
-                for _k in ("tmdb", "imdb", "tvdb"):
-                    if search_values.get(_k):
-                        search_values[_k] = f"{search_values[_k]}:S{season_number}"
-
-            matched_entries, match_type = self.match_asset(
-                index, priority_keys, search_values
-            )
-            if not matched_entries and show_index:
-                matched_entries, match_type = PlexMediaIndex.show_for_season(
-                    show_index, asset
-                )
-
+            matched_entries, match_type = index.resolve_row(asset)
             if not matched_entries:
                 # LIVE per-item fallback. The cached plex_media_cache snapshot
                 # doesn't have this item — the common case for a webhook fired on
@@ -1378,38 +988,6 @@ class PosterUploader:
     def _cleanup_connections(self):
         """Clean up cached connections"""
         self._plex_clients.clear()
-        self._media_indexes.clear()
-
-    # Static/utility methods (keeping existing implementations but with improvements)
-    @staticmethod
-    def _build_indexes(
-        media_cache: List[Dict],
-    ) -> Tuple[Dict, Dict, Dict, Dict, Dict, Dict]:
-        """PlexMediaIndex's six dicts; each key maps to a list (one per library)."""
-        # collections is one such index per library kind: pick one with
-        # collections_of_kind before matching
-        idx = PlexMediaIndex(media_cache)
-        return (
-            idx.movies,
-            idx.shows,
-            idx.seasons,
-            idx.collections,
-            idx.artists,
-            idx.albums,
-        )
-
-    @staticmethod
-    def match_asset(
-        index: Dict, priority_keys: List[str], values: Dict
-    ) -> Tuple[List[Dict], Optional[str]]:
-        """Match asset using index with priority keys.
-
-        Returns the *list* of cache entries (one per Plex library that holds
-        the item) for the highest-priority key that hits, plus that key's name.
-        Returns ([], None) when nothing matches. Delegates to the shared
-        PlexMediaIndex matcher so poster and asset paths key identically.
-        """
-        return PlexMediaIndex._match(index, priority_keys, values)
 
     def _write_music_sidecar(
         self, asset_type: str, poster_path: str, entry: Dict, dry_run: bool

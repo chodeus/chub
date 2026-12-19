@@ -56,6 +56,17 @@ def collections_of_kind(
     return collections.get(collection_sections(row.get("library_type")), {})
 
 
+_ROW_KINDS = ("movie", "collection", "artist", "album")
+
+
+def media_kind(row: Dict) -> Optional[str]:
+    """The index ``row`` resolves in: a show row with a season number is a season."""
+    asset_type = row.get("asset_type")
+    if asset_type == "show":
+        return "show" if row.get("season_number") is None else "season"
+    return asset_type if asset_type in _ROW_KINDS else None
+
+
 T = TypeVar("T")
 
 
@@ -353,18 +364,11 @@ class PlexMediaIndex:
         self,
         asset: Dict,
         *,
-        media_type: str,
+        media_type: Optional[str],
         season_number: Optional[int] = None,
         title_override: Optional[str] = None,
     ) -> Tuple[List[Dict], Optional[str]]:
-        """Resolve a media/asset row to its Plex library entries.
-
-        ``media_type`` selects the type-specific index ("movie" | "show" |
-        "season" | "collection"), so a movie is never matched against a show
-        library. Returns (entries, matched_key) — entries is one row per library
-        copy (dedupe by library at the call site if needed). ([], None) on miss,
-        which the caller may treat as a signal to fall back to a live search.
-        """
+        """Each copy of ``asset`` in the ``media_type`` index; ([], None) on a miss."""
         values = self._search_values(
             asset, season_number=season_number, title_override=title_override
         )
@@ -389,6 +393,12 @@ class PlexMediaIndex:
             album_values = self._search_values(asset, title_override=scoped)
             return self._match(self.albums, ALBUM_PRIORITY_KEYS, album_values)
         return [], None
+
+    def resolve_row(self, row: Dict) -> Tuple[List[Dict], Optional[str]]:
+        """:meth:`resolve` in the index of ``row``'s own kind (``media_kind``)."""
+        return self.resolve(
+            row, media_type=media_kind(row), season_number=row.get("season_number")
+        )
 
     @staticmethod
     def show_for_season(

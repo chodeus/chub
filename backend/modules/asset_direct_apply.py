@@ -62,19 +62,7 @@ class DirectApply:
         index = self._get_plex_index(db, instance_name)
         if index is None:
             return None
-        asset_type = media.get("asset_type")
-        season_number = media.get("season_number")
-        if asset_type == "movie":
-            media_type = "movie"
-        elif asset_type == "show":
-            media_type = "season" if season_number is not None else "show"
-        elif asset_type in ("artist", "album"):
-            media_type = asset_type
-        else:
-            return None  # collections resolve via their own instance/library
-        entries, _key = index.resolve(
-            media, media_type=media_type, season_number=season_number
-        )
+        entries, _key = index.resolve_row(media)
         # Every copy, once each (mirrors PosterUploader's (library, plex_id) dedupe).
         seen: Set[Tuple[str, Any]] = set()
         out: List[dict] = []

@@ -65,9 +65,9 @@ from backend.util.public_error import failure_text
 from backend.util.run_summary import RunSummary
 from backend.util.upload_posters import (
     PosterUploader,
-    collection_rows,
     library_holders,
     upload_enabled_instances,
+    upload_index,
     upload_skip_reason,
 )
 from backend.util.file_ops import (
@@ -1042,45 +1042,15 @@ class PosterRenamerr(ChubModule):
         for scope in self.config.plex_scope or []:
             if not scope.add_posters:
                 continue
-            rows = db.plex.get_by_instance(scope.instance)
-            if rows:
-                # Mirrors upload_posters._get_media_indexes: collections too.
-                rows = rows + collection_rows(db, scope.instance)
-                indexes.append(PlexMediaIndex(rows))
+            index = upload_index(db, scope.instance)
+            if index is not None:
+                indexes.append(index)
         return indexes
 
     @staticmethod
     def _current_targets(row: dict, lib_indexes: List[PlexMediaIndex]) -> List[Dict]:
         """Plex entries the uploader would target for ``row`` on every enabled instance; [] (no block on the skip) when it resolves nowhere."""
-        asset_type = row.get("asset_type")
-        season_number = row.get("season_number")
-        title_override = None
-        if asset_type == "movie":
-            media_type = "movie"
-        elif asset_type == "show":
-            if season_number is None:
-                media_type = "show"
-            else:
-                media_type = "season"
-                # Mirror the uploader's season title key (_sync_seasons) so
-                # title-only season matches count as targets too.
-                title_override = (
-                    f"{normalize_titles(row.get('title', ''))}:S{season_number}"
-                )
-        elif asset_type in ("collection", "artist", "album"):
-            media_type = asset_type
-        else:
-            return []
-        targets: List[Dict] = []
-        for idx in lib_indexes:
-            entries, _key = idx.resolve(
-                row,
-                media_type=media_type,
-                season_number=season_number if media_type == "season" else None,
-                title_override=title_override,
-            )
-            targets.extend(entries)
-        return targets
+        return [entry for index in lib_indexes for entry in index.resolve_row(row)[0]]
 
     def _is_unchanged_upload(
         self, row: dict, lib_indexes: List[PlexMediaIndex], holders: Dict[str, str]

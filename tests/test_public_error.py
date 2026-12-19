@@ -19,6 +19,7 @@ from backend.util.arr_delete import ArrDeleter
 from backend.util.connector import Connector, InstanceConfig
 from backend.util.module_orchestrator import ModuleOrchestrator
 from backend.util.notification import NotificationManager
+from backend.util.plex_index import PlexMediaIndex
 from backend.util.poster_self_heal import apply as heal_apply
 from backend.util.upload_posters import PlexConnectionError, PosterUploader
 
@@ -288,38 +289,17 @@ def _boom(*args, **kwargs):
 def _uploader():
     uploader = object.__new__(PosterUploader)
     uploader.logger = MagicMock()
-    uploader._plex_clients, uploader._media_indexes = {}, {}
+    uploader._plex_clients = {}
     uploader.manifest = {}
     return uploader
 
 
-@pytest.mark.parametrize(
-    "method, extra",
-    [
-        ("_sync_movies", ()),
-        ("_sync_series", ()),
-        ("_sync_seasons", ({},)),
-        ("_sync_collections", ()),
-        ("_sync_artists", ()),
-        ("_sync_albums", ()),
-    ],
-)
-def test_a_failed_poster_item_reports_only_the_kind(method, extra, monkeypatch):
-    uploader = _uploader()
-    monkeypatch.setattr(uploader, "_sync_single_asset", _boom)
-    item = {"title": "T", "asset_type": "movie", "season_number": 1}
-
-    [result] = getattr(uploader, method)([item], None, {}, *extra, False)
-
-    assert result.reason == "Processing failed: unexpected error — see the server log"
-
-
 def test_a_failed_poster_match_reports_only_the_kind(monkeypatch):
     uploader = _uploader()
-    monkeypatch.setattr(uploader, "match_asset", _boom)
+    monkeypatch.setattr(PlexMediaIndex, "resolve_row", _boom)
     asset = {"title": "T", "asset_type": "movie", "renamed_file": "/x.jpg"}
 
-    result = uploader._sync_single_asset(asset, None, {}, ["tmdb"], False)
+    result = uploader._sync_single_asset(asset, None, PlexMediaIndex([]), False)
 
     assert result.reason == "Processing failed: unexpected error — see the server log"
 
