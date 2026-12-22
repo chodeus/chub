@@ -802,14 +802,15 @@ EXCISION = _artist(279607, "Excision & Dion Timmer", "/data/music/Excision")
 def plex_server(monkeypatch):
     """Plex server plex_main behind the real Connector and PlexClient: plexapi's PlexServer and the config are fakes."""
     # libraries[title] = (type, items the Unmatched filter lists, other items); an Exception there fails the search
-    state = SimpleNamespace(libraries={}, down=False, connects=0, cfg=ChubConfig())
+    # twins = more libraries as (title, type, unmatched, other): a title may repeat one in libraries
+    state = SimpleNamespace(
+        libraries={}, twins=[], down=False, connects=0, cfg=ChubConfig()
+    )
     state.cfg.instances.plex["plex_main"] = InstanceDetail(
         url="http://127.0.0.1:32400", api="x", enabled_libraries=[]
     )
 
-    def section(title):
-        kind, unmatched, matched = state.libraries[title]
-
+    def make(title, kind, unmatched, matched):
         def search(**filters):
             if isinstance(unmatched, Exception):
                 raise unmatched
@@ -819,6 +820,14 @@ def plex_server(monkeypatch):
 
         return SimpleNamespace(title=title, type=kind, search=search)
 
+    def sections():
+        named = [make(title, *spec) for title, spec in state.libraries.items()]
+        return named + [make(*spec) for spec in state.twins]
+
+    def section(title):
+        # as plexapi: the last section of a shared title
+        return [s for s in sections() if s.title == title][-1]
+
     class Server:
         version = "1.0"
 
@@ -826,10 +835,7 @@ def plex_server(monkeypatch):
             state.connects += 1
             if state.down:
                 raise ConnectionError("Plex is down")
-            self.library = SimpleNamespace(
-                sections=lambda: [section(title) for title in state.libraries],
-                section=section,
-            )
+            self.library = SimpleNamespace(sections=sections, section=section)
 
     monkeypatch.setattr("backend.util.plex.PlexServer", Server)
     monkeypatch.setattr("backend.util.connector.load_config", lambda: state.cfg)
@@ -923,6 +929,23 @@ def test_plex_unmatched_leaves_out_a_library_that_is_not_opted_in(
     assert warnings == []
 
 
+def test_plex_unmatched_reads_both_of_two_libraries_that_share_a_title(
+    plex_server, stub_logger
+):
+    dune = _film(401, "Dune", 2021, "/data/media/films-4k/Dune (2021)/Dune.mkv")
+    plex_server.libraries = {"Films": ("movie", [MOTU_FILM], [])}
+    plex_server.twins = [("Films", "movie", [dune], [])]
+    _opt_in(plex_server, "Films")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert [(issue["name"], issue["library_name"]) for issue in issues] == [
+        ("Masters of the Universe", "Films"),
+        ("Dune", "Films"),
+    ]
+    assert warnings == []
+
+
 def test_plex_unmatched_warns_for_a_library_plex_cannot_read(plex_server, stub_logger):
     plex_server.libraries = {
         "Films": ("movie", ConnectionError("Plex dropped the request"), []),
@@ -1006,7 +1029,9 @@ def test_an_item_unmatched_in_plex_is_not_also_listed_as_not_in_arr(
     }
     _opt_in(plex_server, "Movies")
 
-    assert _mapped_scan(phase1, plex_server, stub_logger) == [
+    listed = _mapped_scan(phase1, plex_server, stub_logger)
+
+    assert listed == [
         ("plex_not_in_arr", "Plex Only"),
         ("unmatched_in_plex", "Masters of the Universe"),
     ]
@@ -1020,9 +1045,9 @@ def test_a_film_radarr_owns_by_title_is_still_listed_as_unmatched_in_plex(
     plex_server.libraries = {"Movies": ("movie", [_film(5007, "In Both", 2024)], [])}
     _opt_in(plex_server, "Movies")
 
-    assert _mapped_scan(phase1, plex_server, stub_logger) == [
-        ("unmatched_in_plex", "In Both")
-    ]
+    listed = _mapped_scan(phase1, plex_server, stub_logger)
+
+    assert listed == [("unmatched_in_plex", "In Both")]
 
 
 def test_a_season_row_in_plex_is_not_listed_as_not_in_arr(phase1, stub_logger):
@@ -1037,6 +1062,62 @@ def test_a_season_row_in_plex_is_not_listed_as_not_in_arr(phase1, stub_logger):
     issues, _ = _scan(phase1, stub_logger)
 
     assert _unmatched(issues) == [("plex_not_in_arr", "Plex Only")]
+
+
+MUSIC = [
+    {
+        "arr_instance": "lidarr_main",
+        "plex_instances": [{"instance": "plex_main", "library_names": ["Music"]}],
+    }
+]
+
+
+def test_an_album_of_an_artist_lidarr_owns_is_not_listed_as_not_in_arr(
+    phase1, stub_logger
+):
+    for row_id, asset_type, title in ((7, "artist", "Excision"), (8, "album", "Onyx")):
+        phase1.db.plex.execute_query(
+            "INSERT INTO plex_media_cache (id, plex_id, instance_name, asset_type, "
+            "library_name, title, normalized_title, year, guids) "
+            "VALUES (?, ?, 'plex_main', ?, 'Music', ?, ?, '', '{}')",
+            (row_id, str(5000 + row_id), asset_type, title, title.lower()),
+        )
+    phase1.arr["lidarr_main"] = [
+        {
+            "id": 1,
+            "artistName": "Excision",
+            "foreignArtistId": "aaaa-1111",
+            "path": "/data/music/Excision",
+            "rootFolderPath": "/data/music",
+            "statistics": {"trackFileCount": 5},
+        }
+    ]
+    instances = _instances()
+    instances.lidarr = _instances("lidarr_main").radarr
+    scanner = _NestScanner(
+        instances, stub_logger, db=phase1.db, library_mappings=MUSIC
+    )
+
+    issues = scanner.scan()
+
+    assert _unmatched(issues) == []
+
+
+def test_plex_unmatched_failing_outside_plex_warns_and_keeps_the_scan(
+    plex_server, stub_logger, monkeypatch
+):
+    plex_server.libraries = {"Music": ("artist", [EXCISION], [])}
+    _opt_in(plex_server, "Music")
+
+    def broken_config():
+        raise OSError("config.yml: permission denied")
+
+    monkeypatch.setattr("backend.util.connector.load_config", broken_config)
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert issues == []
+    assert warnings == ["Unmatched-in-Plex check failed: see the Nestarr log."]
 
 
 def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
@@ -1055,7 +1136,9 @@ def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
     scanner = _NestScanner(instances, stub_logger, db=phase1.db)
     scanner.set_cancel_check(lambda: bool(pulls))
 
-    assert (scanner.scan(), plex_server.connects) == ([], 0)
+    issues = scanner.scan()
+
+    assert (issues, plex_server.connects) == ([], 0)
 
 
 def test_nestarr_notification_counts_unmatched_in_plex_under_its_own_label():

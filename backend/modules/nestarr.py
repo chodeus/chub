@@ -515,13 +515,15 @@ class _NestScanner:
     def _plex_only_issues(
         self, plex_rows: list, referenced: set, plex_unmatched: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        """A "Not in ARR" issue per Plex row no ARR item owns, bar season rows and ``plex_unmatched``."""
+        """A "Not in ARR" issue per Plex row no ARR item owns, bar season and album rows and ``plex_unmatched``."""
         listed = {(issue["instance"], issue["plex_id"]) for issue in plex_unmatched}
         return [
             self._plex_not_in_arr_issue(row)
             for row in plex_rows
             if row.get("id") not in referenced
             and row.get("season_number") is None
+            # Lidarr is asked for artists, not albums: an album row can't be judged
+            and row.get("asset_type") != "album"
             and (row.get("instance_name"), row.get("plex_id")) not in listed
         ]
 
@@ -540,7 +542,7 @@ class _NestScanner:
                 rows, unread = connector.unmatched_plex_items()
         except Exception as e:
             self.logger.error(f"[Plex] Unmatched check failed: {e}")
-            self._warn("Unmatched-in-Plex check skipped: Plex could not be read.")
+            self._warn("Unmatched-in-Plex check failed: see the Nestarr log.")
             return []
         for instance, library in unread:
             where = f"{instance}/{library}" if library else instance

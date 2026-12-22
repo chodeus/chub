@@ -891,12 +891,16 @@ class Connector:
 
     def _collect_unmatched(self, client, name: str, rows: list, unread: list) -> None:
         """Add one Plex instance's unmatched items to ``rows`` and its unread libraries to ``unread``."""
-        libraries = self._apply_instance_opt_in(
-            name, client.get_libraries(), self.logger
+        opted_in = set(
+            self._apply_instance_opt_in(name, client.get_libraries(), self.logger)
         )
-        for library in libraries:
+        # by section, not title: Plex lets two libraries share a name
+        for section in client.unmatched_sections():
+            library = section.title
+            if library not in opted_in:
+                continue
             try:
-                found = client.unmatched_items(library)
+                found = client.unmatched_items(section)
             except Exception as e:
                 self._warn_unread(
                     f"Plex '{name}' '{library}': unmatched items not read: {e}"

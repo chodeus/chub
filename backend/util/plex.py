@@ -30,7 +30,7 @@ PLEX_PRODUCT_NAME = "CHUB"
 _PLEX_IDENTITY_FALLBACK = "chub"
 # Dict rather than a bare flag so apply_plex_identity needs no `global`.
 _plex_identity = {"applied": False}
-# The library types PlexClient.unmatched_items reports on.
+# The library types PlexClient.unmatched_sections lists.
 UNMATCHED_SECTION_TYPES = ("movie", "show", "artist")
 
 
@@ -237,11 +237,14 @@ class PlexClient:
         self._section_type_cache[library_name] = typ
         return typ
 
-    def unmatched_items(self, library_name: str) -> List[Dict[str, Any]]:
-        """The films, shows or artists Plex left unmatched in a library; raises if Plex can't answer."""
-        section = self.plex.library.section(library_name)
-        if section.type not in UNMATCHED_SECTION_TYPES:
-            return []
+    def unmatched_sections(self) -> List[Any]:
+        """The film, show and music library sections."""
+        return [
+            s for s in self.plex.library.sections() if s.type in UNMATCHED_SECTION_TYPES
+        ]
+
+    def unmatched_items(self, section: Any) -> List[Dict[str, Any]]:
+        """What Plex left unmatched in the plexapi ``section``; raises if Plex can't answer."""
         return [
             {
                 "plex_id": str(item.ratingKey),

@@ -201,7 +201,7 @@ export const NestedIssues = () => {
                     size="small"
                     icon="radar"
                     onClick={() => runNestedScan()}
-                    title="Compare ARR media against Plex, list what Plex could not match, and detect nested paths"
+                    title="Compare ARR media against Plex, list the films, shows and artists Plex could not match, and detect nested paths"
                 >
                     Scan
                 </LoadingButton>
@@ -238,8 +238,8 @@ export const NestedIssues = () => {
                 </div>
             ) : (
                 <p className="text-sm text-fg-muted">
-                    Click Scan to compare ARR media against Plex, list what Plex could not match,
-                    and detect nested media paths.
+                    Click Scan to compare ARR media against Plex, list the films, shows and artists
+                    Plex could not match, and detect nested media paths.
                 </p>
             )}
             {fixTarget && (
