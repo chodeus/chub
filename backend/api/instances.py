@@ -23,6 +23,7 @@ from backend.api.utils import (
     ok,
     require_bool_field,
 )
+from backend.modules.nestarr import clear_scan_results
 from backend.util.config import (
     config_write,
     REDACTED_PLACEHOLDER,
@@ -893,6 +894,8 @@ def update_instance_libraries(
     purged_rows = 0
     try:
         with ChubDB(logger=logger) as db:
+            # Nestarr's saved list can hold cards from a library just opted out
+            clear_scan_results(db, logger=logger)
             for lib in db.plex.get_library_names_for_instance(instance):
                 if lib.strip().lower() not in allowed_norm:
                     purged_rows += db.plex.clear_library(instance, lib) or 0

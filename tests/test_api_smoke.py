@@ -936,3 +936,22 @@ def test_security_headers_never_override_a_route_choice():
     for header, value in SECURITY_HEADERS.items():
         if header != "X-Frame-Options":
             assert resp.headers[header] == value
+
+
+# --- index.html ---
+
+
+@pytest.mark.parametrize("path", ["/", "/media/manage"])
+def test_the_index_page_makes_the_browser_check_for_a_new_build(
+    monkeypatch, tmp_path, path
+):
+    from backend.api import main
+
+    page = '<script src="/assets/index-CDvKHWhk.js"></script>'
+    (tmp_path / "index.html").write_text(page)
+    monkeypatch.setattr(main, "STATIC_DIR", tmp_path)
+
+    resp = TestClient(main.app).get(path)
+
+    assert (resp.status_code, resp.text) == (200, page)
+    assert resp.headers["Cache-Control"] == "no-cache"

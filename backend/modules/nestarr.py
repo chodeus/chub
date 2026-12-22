@@ -18,6 +18,25 @@ from backend.util.notification import NotificationManager
 from backend.util.plex_refresh import walk_plex_libraries
 
 SCAN_TYPE = "nestarr"
+# guid scheme of a row PlexClient.unmatched_items lists -> (issue type, issue id prefix); other schemes are no issue
+PLEX_UNMATCHED_KINDS = {
+    "local": ("unmatched_in_plex", "plex_nomatch"),
+    "mbid": ("plex_match_incomplete", "plex_incomplete"),
+}
+# Plex-side issue type -> (summary row, log heading, log tag), in report order
+PLEX_ISSUE_REPORT = {
+    "plex_not_in_arr": ("In Plex, Not in ARR", "In Plex but Not in ARR", "NOT IN ARR"),
+    "unmatched_in_plex": (
+        "Unmatched in Plex",
+        "Unmatched in Plex",
+        "UNMATCHED IN PLEX",
+    ),
+    "plex_match_incomplete": (
+        "Match Incomplete in Plex",
+        "Match Incomplete in Plex",
+        "MATCH INCOMPLETE",
+    ),
+}
 
 
 def _scan_cache_db(db: ChubDB):
@@ -512,8 +531,13 @@ class _NestScanner:
     def _plex_only_issues(
         self, plex_rows: list, referenced: set, plex_unmatched: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        """A "Not in ARR" issue per Plex row no ARR item owns, bar season and album rows and ``plex_unmatched``."""
-        listed = {(issue["instance"], issue["plex_id"]) for issue in plex_unmatched}
+        """A "Not in ARR" issue per Plex row no ARR item owns, bar season and album rows and what ``plex_unmatched`` lists as unmatched."""
+        listed = {
+            (issue["instance"], issue["plex_id"])
+            for issue in plex_unmatched
+            # an artist Plex holds under a MusicBrainz id can still be judged against Lidarr
+            if issue["type"] == "unmatched_in_plex"
+        }
         return [
             self._plex_not_in_arr_issue(row)
             for row in plex_rows
@@ -525,7 +549,7 @@ class _NestScanner:
         ]
 
     def _detect_unmatched_in_plex(self) -> List[Dict[str, Any]]:
-        """An issue per item Plex left unmatched, over each enabled Plex instance that has a URL and key."""
+        """An issue per item Plex's Unmatched filter lists, over each enabled Plex instance that has a URL and key."""
         plex = getattr(self.instances_config, "plex", None) or {}
         names = sorted(
             name for name, info in plex.items() if info.enabled and info.url and info.api
@@ -546,17 +570,22 @@ class _NestScanner:
             self._warn(
                 f"Unmatched-in-Plex check skipped for {where}: Plex could not be read."
             )
-        return [self._unmatched_in_plex_issue(row) for row in rows]
+        return [
+            self._unmatched_in_plex_issue(row)
+            for row in rows
+            if row["guid_scheme"] in PLEX_UNMATCHED_KINDS
+        ]
 
     def _unmatched_in_plex_issue(self, row: Dict[str, Any]) -> Dict[str, Any]:
         instance_name = row["instance_name"]
+        issue_type, prefix = PLEX_UNMATCHED_KINDS[row["guid_scheme"]]
         self.logger.debug(
-            f"  [Plex] UNMATCHED: {instance_name} [{row['library_name']}] "
+            f"  [Plex] {issue_type}: {instance_name} [{row['library_name']}] "
             f"'{row.get('title')}' plex_id={row['plex_id']}"
         )
         return {
-            "id": f"plex_nomatch_{instance_name}_{row['plex_id']}".replace(" ", "_"),
-            "type": "unmatched_in_plex",
+            "id": f"{prefix}_{instance_name}_{row['plex_id']}".replace(" ", "_"),
+            "type": issue_type,
             "name": row.get("title") or "Unknown",
             "year": row.get("year"),
             "path": row.get("path"),
@@ -1178,20 +1207,14 @@ class Nestarr(ChubModule):
                     "extra_video_in_folder",
                     "missing_file",
                 }
-                UNMATCHED_TYPES = {
-                    "arr_not_in_plex",
-                    "plex_not_in_arr",
-                    "unmatched_in_plex",
-                }
+                UNMATCHED_TYPES = {"arr_not_in_plex", *PLEX_ISSUE_REPORT}
                 arr_not_in_plex = [
                     i for i in all_issues if i["type"] == "arr_not_in_plex"
                 ]
-                plex_not_in_arr = [
-                    i for i in all_issues if i["type"] == "plex_not_in_arr"
-                ]
-                unmatched_in_plex = [
-                    i for i in all_issues if i["type"] == "unmatched_in_plex"
-                ]
+                plex_side = {
+                    kind: [i for i in all_issues if i["type"] == kind]
+                    for kind in PLEX_ISSUE_REPORT
+                }
                 nesting_issues = [
                     i
                     for i in all_issues
@@ -1205,10 +1228,11 @@ class Nestarr(ChubModule):
                 summary = [["Issue Type", "Count"]]
                 if arr_not_in_plex:
                     summary.append(["In ARR, Not in Plex", str(len(arr_not_in_plex))])
-                if plex_not_in_arr:
-                    summary.append(["In Plex, Not in ARR", str(len(plex_not_in_arr))])
-                if unmatched_in_plex:
-                    summary.append(["Unmatched in Plex", str(len(unmatched_in_plex))])
+                summary += [
+                    [PLEX_ISSUE_REPORT[kind][0], str(len(found))]
+                    for kind, found in plex_side.items()
+                    if found
+                ]
                 if nesting_issues:
                     summary.append(["Nested Media", str(len(nesting_issues))])
                 if filesystem_issues:
@@ -1240,12 +1264,9 @@ class Nestarr(ChubModule):
                                 f" — {issue['instance']}"
                             )
 
-                self._log_plex_issues(
-                    "In Plex but Not in ARR", "NOT IN ARR", plex_not_in_arr
-                )
-                self._log_plex_issues(
-                    "Unmatched in Plex", "UNMATCHED IN PLEX", unmatched_in_plex
-                )
+                for kind, found in plex_side.items():
+                    _, heading, tag = PLEX_ISSUE_REPORT[kind]
+                    self._log_plex_issues(heading, tag, found)
 
                 # Report nesting issues
                 if nesting_issues and not self.is_cancelled():

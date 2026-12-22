@@ -899,13 +899,41 @@ def test_plex_unmatched_lists_the_film_and_the_artist_plex_left_unmatched(
     ]
 
 
-def test_plex_unmatched_leaves_out_an_artist_plex_holds_under_a_musicbrainz_id(
+BEARTOOTH = _artist(9, "Beartooth", "/data/music/Beartooth", guid="mbid://2c3b6d1a")
+BEARTOOTH_ISSUE = {
+    **_plex_issue("9", "Beartooth", None, "/data/music/Beartooth", "Music", "artist"),
+    "id": "plex_incomplete_plex_main_9",
+    "type": "plex_match_incomplete",
+}
+
+
+def test_plex_scan_lists_an_artist_plex_holds_under_a_musicbrainz_id_as_match_incomplete(
     plex_server, stub_logger
 ):
-    beartooth = _artist(
-        9, "Beartooth", "/data/music/Beartooth", guid="mbid://2c3b6d1a"
-    )
-    plex_server.libraries = {"Music": ("artist", [beartooth, EXCISION], [])}
+    plex_server.libraries = {"Music": ("artist", [BEARTOOTH, EXCISION], [])}
+    _opt_in(plex_server, "Music")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert issues == [
+        BEARTOOTH_ISSUE,
+        _plex_issue(
+            "279607",
+            "Excision & Dion Timmer",
+            None,
+            "/data/music/Excision",
+            "Music",
+            "artist",
+        ),
+    ]
+    assert warnings == []
+
+
+def test_plex_scan_leaves_out_what_the_filter_lists_under_any_other_guid(
+    plex_server, stub_logger
+):
+    agent = _artist(10, "Home Tapes", "/data/music/Home Tapes", guid="plex://artist/5d07")
+    plex_server.libraries = {"Music": ("artist", [agent, EXCISION], [])}
     _opt_in(plex_server, "Music")
 
     issues, warnings = _plex_scan(plex_server, stub_logger)
@@ -1050,6 +1078,32 @@ def test_a_film_radarr_owns_by_title_is_still_listed_as_unmatched_in_plex(
     assert listed == [("unmatched_in_plex", "In Both")]
 
 
+def test_an_artist_plex_holds_under_a_musicbrainz_id_is_still_judged_against_lidarr(
+    phase1, plex_server, stub_logger
+):
+    phase1.db.plex.execute_query(
+        "INSERT INTO plex_media_cache (id, plex_id, instance_name, asset_type, "
+        "library_name, title, normalized_title, year, guids) "
+        "VALUES (7, '9', 'plex_main', 'artist', 'Music', 'Beartooth', 'beartooth', '', '{}')"
+    )
+    phase1.arr["lidarr_main"] = []
+    plex_server.libraries = {"Music": ("artist", [BEARTOOTH], [])}
+    _opt_in(plex_server, "Music")
+    instances = _instances()
+    instances.lidarr = _instances("lidarr_main").radarr
+    instances.plex = plex_server.cfg.instances.plex
+    scanner = _NestScanner(
+        instances, stub_logger, db=phase1.db, library_mappings=MUSIC
+    )
+
+    listed = sorted((issue["type"], issue["name"]) for issue in scanner.scan())
+
+    assert listed == [
+        ("plex_match_incomplete", "Beartooth"),
+        ("plex_not_in_arr", "Beartooth"),
+    ]
+
+
 def test_a_season_row_in_plex_is_not_listed_as_not_in_arr(phase1, stub_logger):
     _insert_plex(phase1.db, row_id=7, title="Plex Only", tmdb=202)
     phase1.db.plex.execute_query(
@@ -1141,9 +1195,9 @@ def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
     assert (issues, plex_server.connects) == ([], 0)
 
 
-def test_nestarr_notification_counts_unmatched_in_plex_under_its_own_label():
+def test_nestarr_notification_counts_each_plex_kind_under_its_own_label():
     fields, success = format_for_discord(
-        SimpleNamespace(module_name="nestarr"), [MOTU_ISSUE]
+        SimpleNamespace(module_name="nestarr"), [MOTU_ISSUE, BEARTOOTH_ISSUE]
     )
 
     assert success is True
@@ -1151,18 +1205,16 @@ def test_nestarr_notification_counts_unmatched_in_plex_under_its_own_label():
         1: [
             {
                 "name": "Summary",
-                "value": "```Total issues: 1\nUnmatched in Plex: 1```",
+                "value": "```Total issues: 2\nMatch Incomplete in Plex: 1\n"
+                "Unmatched in Plex: 1```",
             }
         ]
     }
 
 
-def test_a_run_reports_unmatched_in_plex_in_its_own_row(
-    plex_server, stub_logger, tmp_path, monkeypatch
-):
-    plex_server.libraries = {"Films": ("movie", [MOTU_FILM], [])}
-    _opt_in(plex_server, "Films")
-    monkeypatch.setattr("backend.util.base_module.load_config", lambda: plex_server.cfg)
+def _run_report(cfg, stub_logger, tmp_path, monkeypatch):
+    """(summary rows, section headings, issue lines) a Nestarr run logs under ``cfg``, with its database at tmp_path."""
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda: cfg)
     monkeypatch.setattr(
         "backend.modules.nestarr.ChubDB",
         functools.partial(ChubDB, db_path=str(tmp_path / "chub.db")),
@@ -1177,9 +1229,54 @@ def test_a_run_reports_unmatched_in_plex_in_its_own_row(
         for line in table.splitlines()
         if line.count("|") == 3
     ]
-    assert rows == [["Issue Type", "Count"], ["Unmatched in Plex", "1"], ["Total", "1"]]
-    assert info[-1] == (
-        "  [UNMATCHED IN PLEX] Masters of the Universe (2026) — plex_main [Films] — "
-        + MOTU
+    headings = [line for line in info if line.startswith("--- ")]
+    return rows, headings, [line for line in info if line.startswith("  [")]
+
+
+def test_a_run_reports_each_plex_kind_in_its_own_row(
+    plex_server, stub_logger, tmp_path, monkeypatch
+):
+    plex_server.libraries = {
+        "Films": ("movie", [MOTU_FILM], []),
+        "Music": ("artist", [BEARTOOTH], []),
+    }
+    _opt_in(plex_server, "Films", "Music")
+
+    rows, headings, lines = _run_report(
+        plex_server.cfg, stub_logger, tmp_path, monkeypatch
     )
 
+    assert rows == [
+        ["Issue Type", "Count"],
+        ["Unmatched in Plex", "1"],
+        ["Match Incomplete in Plex", "1"],
+        ["Total", "2"],
+    ]
+    assert headings == ["--- Unmatched in Plex ---", "--- Match Incomplete in Plex ---"]
+    assert lines == [
+        "  [UNMATCHED IN PLEX] Masters of the Universe (2026) — plex_main [Films] — "
+        + MOTU,
+        "  [MATCH INCOMPLETE] Beartooth — plex_main [Music] — /data/music/Beartooth",
+    ]
+
+
+def test_a_run_reports_what_only_plex_has_as_not_in_arr(
+    phase1, stub_logger, tmp_path, monkeypatch
+):
+    _insert_plex(phase1.db, row_id=7, title="Plex Only", tmdb=202)
+    phase1.arr["radarr_main"] = []
+    cfg = ChubConfig()
+    cfg.instances.radarr["radarr_main"] = InstanceDetail(
+        url="http://radarr_main", api="key"
+    )
+    cfg.nestarr = NestarrConfig(library_mappings=MOVIES)
+
+    rows, headings, lines = _run_report(cfg, stub_logger, tmp_path, monkeypatch)
+
+    assert rows == [
+        ["Issue Type", "Count"],
+        ["In Plex, Not in ARR", "1"],
+        ["Total", "1"],
+    ]
+    assert headings == ["--- In Plex but Not in ARR ---"]
+    assert lines == ["  [NOT IN ARR] Plex Only (2024) — plex_main [Movies]"]

@@ -105,6 +105,46 @@ const cardTexts = text =>
         .filter(el => el.children.length === 0)
         .map(el => el.textContent);
 
+const FILM = plexUnmatched({
+    id: 'plex_nomatch_plex_main_301',
+    name: 'Masters of the Universe',
+    year: 2026,
+    path: FILM_PATH,
+    library_name: 'Films',
+    media_type: 'movie',
+    plex_id: '301',
+});
+const VA = plexUnmatched({
+    id: 'plex_incomplete_plex_main_9',
+    type: 'plex_match_incomplete',
+    name: 'VA',
+    year: null,
+    path: '/data/music/Various Artists',
+    library_name: 'Music',
+    media_type: 'artist',
+    plex_id: '9',
+});
+const MOTU_GUID = 'plex://movie/5d776d1bad5437001f7cd684';
+const MOTU = { guid: MOTU_GUID, name: 'Masters of the Universe', year: '2026', score: null };
+
+const CANDIDATES = 'POST /api/nestarr/plex-match/candidates';
+const MATCH = 'POST /api/nestarr/plex-match';
+const REFRESH = 'POST /api/nestarr/plex-refresh';
+const candidates = (list, query = null) =>
+    json(200, {
+        success: true,
+        message: 'Plex match candidates loaded',
+        data: { title: 'Masters of the Universe', year: 2026, query, candidates: list },
+    });
+const refused = (status, error_code, message) =>
+    json(status, { success: false, message, error_code });
+const bodyOf = key => JSON.parse(calls.find(c => c.key === key).init.body);
+
+const openMatch = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Match' }));
+    return screen.findByRole('dialog');
+};
+
 const openDialog = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
     return screen.findByRole('dialog');
@@ -238,26 +278,18 @@ describe('NestedIssues through the real API client', () => {
     });
 
     it('shows a film Plex left unmatched with its library, file and where to match it', async () => {
-        await mount([
-            plexUnmatched({
-                id: 'plex_nomatch_plex_main_301',
-                name: 'Masters of the Universe',
-                year: 2026,
-                path: FILM_PATH,
-                library_name: 'Films',
-                media_type: 'movie',
-                plex_id: '301',
-            }),
-        ]);
+        await mount([FILM]);
 
         expect(cardTexts('Masters of the Universe')).toEqual([
             'Unmatched in Plex',
             'plex_main',
             'Films',
+            'travel_explore',
+            'Match',
             'Masters of the Universe',
             '2026',
             FILM_PATH,
-            'Plex found no match: choose Match… from its ⋯ menu in Plex. An id such as tmdb-12345 works as the title under Search Options.',
+            'Plex found no match. Match searches Plex by the id in this path, or by title if that finds nothing.',
         ]);
         expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
     });
@@ -283,6 +315,222 @@ describe('NestedIssues through the real API client', () => {
             '/data/music/Excision',
             'Plex found no artist of this name: check the album artist tag on the files in this folder, or choose Match… from its ⋯ menu in Plex.',
         ]);
-        expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Fix|Match|Refresh/ })).not.toBeInTheDocument();
+    });
+
+    it('matches a film to the result its path id found, after a Confirm', async () => {
+        reply(CANDIDATES, candidates([MOTU], 'tmdb-454639'));
+        reply(
+            MATCH,
+            json(200, {
+                success: true,
+                message: "Matched 'Masters of the Universe' in Plex",
+                data: { plex_id: '301', guid: MOTU_GUID },
+            })
+        );
+        await mount([FILM]);
+        const dialog = await openMatch();
+
+        expect(
+            await within(dialog).findByText(/Found in Plex by the id in the path/)
+        ).toHaveTextContent('Found in Plex by the id in the path, tmdb-454639:');
+        expect(
+            within(dialog).getByRole('radio', { name: 'Masters of the Universe 2026' })
+        ).toBeChecked();
+        expect(within(dialog).getByText(FILM_PATH)).toBeInTheDocument();
+        expect(calls.some(c => c.key === MATCH)).toBe(false);
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Match' }));
+
+        expect(
+            await screen.findByText("Matched 'Masters of the Universe' in Plex")
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.queryByText('Unmatched in Plex')).not.toBeInTheDocument();
+        expect(bodyOf(CANDIDATES)).toEqual({ instance: 'plex_main', plex_id: '301' });
+        expect(bodyOf(MATCH)).toEqual({ instance: 'plex_main', plex_id: '301', guid: MOTU_GUID });
+    });
+
+    it("makes the user pick one of Plex's closest results when no path id found a match", async () => {
+        const heMan = {
+            guid: 'plex://movie/he-man',
+            name: 'He-Man Has the Power',
+            year: null,
+            score: 0,
+        };
+        reply(CANDIDATES, candidates([{ ...MOTU, score: 97 }, heMan]));
+        reply(MATCH, json(200, { success: true, message: 'Matched', data: {} }));
+        await mount([FILM]);
+        const dialog = await openMatch();
+
+        expect(
+            await within(dialog).findByText(/No id in the path found a match/)
+        ).toHaveTextContent(
+            "No id in the path found a match. Plex's closest results for Masters of the Universe (2026):"
+        );
+        const first = within(dialog).getByRole('radio', {
+            name: 'Masters of the Universe 2026 score 97',
+        });
+        const second = within(dialog).getByRole('radio', { name: 'He-Man Has the Power score 0' });
+        expect([first.checked, second.checked]).toEqual([false, false]);
+        expect(within(dialog).getByRole('button', { name: 'Confirm Match' })).toBeDisabled();
+
+        fireEvent.click(second);
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Match' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(bodyOf(MATCH).guid).toBe('plex://movie/he-man');
+    });
+
+    it('offers no Confirm Match when Plex finds nothing', async () => {
+        reply(CANDIDATES, candidates([]));
+        await mount([FILM]);
+        const dialog = await openMatch();
+
+        expect(await within(dialog).findByText(/Plex found nothing for/)).toHaveTextContent(
+            'Plex found nothing for Masters of the Universe. To search with other words, choose Match… from its ⋯ menu in Plex.'
+        );
+        expect(
+            within(dialog).queryByRole('button', { name: 'Confirm Match' })
+        ).not.toBeInTheDocument();
+    });
+
+    it('keeps the card and the dialog when Plex does not show the match', async () => {
+        const unconfirmed =
+            "Plex took the match for 'Masters of the Universe' but still lists it as unmatched after 15 s. Scan again to check.";
+        reply(CANDIDATES, candidates([MOTU], 'tmdb-454639'));
+        reply(MATCH, refused(502, 'PLEX_MATCH_NOT_CONFIRMED', unconfirmed));
+        await mount([FILM]);
+        const dialog = await openMatch();
+        fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm Match' }));
+
+        expect(await screen.findByText(unconfirmed)).toBeInTheDocument();
+        expect(screen.getByRole('dialog')).toBe(dialog);
+        expect(within(dialog).getByRole('button', { name: 'Confirm Match' })).toBeEnabled();
+        expect(screen.getByText('Unmatched in Plex')).toBeInTheDocument();
+    });
+
+    it.each([
+        [
+            'on opening Match',
+            CANDIDATES,
+            refused(409, 'PLEX_ALREADY_MATCHED', 'Plex has already matched this item'),
+        ],
+        ['on Confirm Match', MATCH, refused(404, 'PLEX_ITEM_GONE', 'Plex no longer has this item')],
+    ])('drops a card Plex no longer agrees with, %s', async (_when, route, answer) => {
+        if (route === MATCH) reply(CANDIDATES, candidates([MOTU], 'tmdb-454639'));
+        reply(route, answer);
+        await mount([FILM]);
+        fireEvent.click(screen.getByRole('button', { name: 'Match' }));
+        if (route === MATCH) {
+            fireEvent.click(await screen.findByRole('button', { name: 'Confirm Match' }));
+        }
+
+        expect(await screen.findByText((await answer.json()).message)).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.queryByText('Unmatched in Plex')).not.toBeInTheDocument();
+    });
+
+    it('keeps the card and says why when the match search fails', async () => {
+        reply(CANDIDATES, refused(502, 'CONNECTION_FAILED', "Cannot connect to Plex 'plex_main'"));
+        await mount([FILM]);
+        fireEvent.click(screen.getByRole('button', { name: 'Match' }));
+
+        expect(
+            await screen.findByText(
+                "Failed to load Plex's matches: Cannot connect to Plex 'plex_main'"
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByText('Unmatched in Plex')).toBeInTheDocument();
+    });
+
+    it('aborts the match search on Cancel, with no error toast', async () => {
+        reply(CANDIDATES);
+        await mount([FILM]);
+        const dialog = await openMatch();
+        await waitFor(() => expect(calls.some(c => c.key === CANDIDATES)).toBe(true));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(calls.find(c => c.key === CANDIDATES).init.signal.aborted).toBe(true);
+        expect(screen.queryByText(/Failed to load/)).not.toBeInTheDocument();
+    });
+
+    it('offers no Match or Refresh while a scan runs', async () => {
+        const answerScan = reply('POST /api/nestarr/scan');
+        await mount([FILM, VA]);
+        fireEvent.click(screen.getByRole('button', { name: /scan/i }));
+        await screen.findByText('Scanning...');
+
+        expect(screen.getByRole('button', { name: 'Match' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+
+        await act(async () => {
+            answerScan(json(200, { success: true, data: { issues: [FILM, VA], warnings: [] } }));
+        });
+        await screen.findByText('Nested media scan complete');
+        expect(screen.getByRole('button', { name: 'Match' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+    });
+
+    it('shows an artist Plex holds under a MusicBrainz id with a Refresh, not as unmatched', async () => {
+        await mount([VA]);
+
+        expect(cardTexts('VA')).toEqual([
+            'Match Incomplete in Plex',
+            'plex_main',
+            'Music',
+            'refresh',
+            'Refresh',
+            'VA',
+            '/data/music/Various Artists',
+            'Plex holds this artist under its MusicBrainz id only, and lists it as unmatched. Refresh asks Plex to complete the match.',
+        ]);
+        expect(screen.queryByRole('button', { name: 'Match' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+        [
+            'drops the card once Plex completes the match',
+            json(200, {
+                success: true,
+                message: "Plex now holds 'VA' under a Plex id",
+                data: { plex_id: '9', resolved: true },
+            }),
+            false,
+        ],
+        [
+            'keeps the card when Plex still holds the MusicBrainz id only',
+            json(200, {
+                success: true,
+                message: "Plex refreshed 'VA' and still holds it under its MusicBrainz id only",
+                data: { plex_id: '9', resolved: false },
+            }),
+            true,
+        ],
+        [
+            'drops a card Plex has matched meanwhile',
+            refused(409, 'PLEX_ALREADY_MATCHED', 'Plex has already matched this item'),
+            false,
+        ],
+        [
+            'keeps the card when the refresh fails',
+            refused(
+                502,
+                'PLEX_REQUEST_FAILED',
+                'Plex refresh failed: timed out — see the server log'
+            ),
+            true,
+        ],
+    ])('Refresh %s', async (_name, answer, kept) => {
+        reply(REFRESH, answer);
+        await mount([VA]);
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+        expect(await screen.findByText((await answer.json()).message)).toBeInTheDocument();
+        expect(bodyOf(REFRESH)).toEqual({ instance: 'plex_main', plex_id: '9' });
+        expect(screen.queryAllByText('Match Incomplete in Plex')).toHaveLength(kept ? 1 : 0);
+        if (kept) expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
     });
 });
