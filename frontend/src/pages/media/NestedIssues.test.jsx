@@ -86,6 +86,25 @@ const preview = data =>
         data: { title: 'Child', rename_preview: [], already_correct: false, ...data },
     });
 
+const plexUnmatched = extra => ({
+    type: 'unmatched_in_plex',
+    instance: 'plex_main',
+    instance_type: 'plex',
+    parent: null,
+    nested: null,
+    suggested_path: null,
+    suggested_action: 'review',
+    ...extra,
+});
+const FILM_PATH =
+    '/data/media/films/Masters of the Universe (2026) {tmdb-454639}/Masters of the Universe (2026) {tmdb-454639}.mkv';
+
+/** Every piece of text on the card that shows `text`, in reading order. */
+const cardTexts = text =>
+    [...screen.getByText(text).closest('section').querySelectorAll('*')]
+        .filter(el => el.children.length === 0)
+        .map(el => el.textContent);
+
 const openDialog = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
     return screen.findByRole('dialog');
@@ -216,5 +235,54 @@ describe('NestedIssues through the real API client', () => {
         expect(within(dialog).getByText(/out of/)).toHaveTextContent(
             "Move Child out of Parent's folder?"
         );
+    });
+
+    it('shows a film Plex left unmatched with its library, file and where to match it', async () => {
+        await mount([
+            plexUnmatched({
+                id: 'plex_nomatch_plex_main_301',
+                name: 'Masters of the Universe',
+                year: 2026,
+                path: FILM_PATH,
+                library_name: 'Films',
+                media_type: 'movie',
+                plex_id: '301',
+            }),
+        ]);
+
+        expect(cardTexts('Masters of the Universe')).toEqual([
+            'Unmatched in Plex',
+            'plex_main',
+            'Films',
+            'Masters of the Universe',
+            '2026',
+            FILM_PATH,
+            'Plex found no match: choose Match… from its ⋯ menu in Plex. An id such as tmdb-12345 works as the title under Search Options.',
+        ]);
+        expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
+    });
+
+    it('points an artist Plex left unmatched at the album artist tag', async () => {
+        await mount([
+            plexUnmatched({
+                id: 'plex_nomatch_plex_main_279607',
+                name: 'Excision & Dion Timmer',
+                year: null,
+                path: '/data/music/Excision',
+                library_name: 'Music',
+                media_type: 'artist',
+                plex_id: '279607',
+            }),
+        ]);
+
+        expect(cardTexts('Excision & Dion Timmer')).toEqual([
+            'Unmatched in Plex',
+            'plex_main',
+            'Music',
+            'Excision & Dion Timmer',
+            '/data/music/Excision',
+            'Plex found no artist of this name: check the album artist tag on the files in this folder, or choose Match… from its ⋯ menu in Plex.',
+        ]);
+        expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
     });
 });

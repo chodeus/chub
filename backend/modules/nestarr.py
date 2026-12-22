@@ -113,6 +113,9 @@ class _NestScanner:
     """
     Scans for media mismatches and path nesting:
 
+    Plex check — lists the films, shows and artists Plex left unmatched in the
+    opted-in libraries.
+
     Phase 1 — Live comparison: finds media in ARR but not in Plex (and vice
     versa) by matching live ARR items against a fresh walk of the mapped Plex libraries.
 
@@ -305,6 +308,10 @@ class _NestScanner:
                 elif instance_type == "lidarr":
                     lidarr_media.extend(media_items)
 
+        # Asks Plex itself, so it needs no library_mappings
+        plex_unmatched = [] if self._cancelled() else self._detect_unmatched_in_plex()
+        issues.extend(plex_unmatched)
+
         # Phase 1: Live comparison — ARR vs Plex.
         # Opt-in only: runs when valid library_mappings scope the comparison
         # to specific Plex libraries. Without that scope the diff would flag
@@ -312,13 +319,16 @@ class _NestScanner:
         if self.db and not self._cancelled():
             if mapped_libraries:
                 issues.extend(
-                    self._detect_unmatched(arr_rows, loaded_instances, failed_instances)
+                    self._detect_unmatched(
+                        arr_rows, loaded_instances, failed_instances, plex_unmatched
+                    )
                 )
             else:
                 self.logger.info(
-                    "[Phase 1] Skipping ARR/Plex unmatched comparison — no "
-                    "valid library_mappings configured. Add library mappings "
-                    "in Nestarr settings to enable unmatched detection."
+                    "[Phase 1] Skipping the ARR/Plex comparison — no valid "
+                    "library_mappings configured. Add library mappings in "
+                    "Nestarr settings to enable it. The Unmatched in Plex "
+                    "list does not need them."
                 )
 
         # Phase 2: Path nesting among tracked items
@@ -420,6 +430,7 @@ class _NestScanner:
         arr_rows: Dict[str, List[Dict[str, Any]]],
         loaded_instances: set,
         failed_instances: set,
+        plex_unmatched: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
         """Match live ARR rows against a fresh walk of their mapped Plex libraries, both ways."""
         issues: List[Dict[str, Any]] = []
@@ -492,12 +503,7 @@ class _NestScanner:
         )
 
         arr_unmatched = len(issues)
-        for plex_item in plex_rows:
-            if plex_item.get("id") in referenced:
-                continue
-            if plex_item.get("season_number") is not None:
-                continue
-            issues.append(self._plex_not_in_arr_issue(plex_item))
+        issues.extend(self._plex_only_issues(plex_rows, referenced, plex_unmatched))
 
         self.logger.debug(
             f"[Phase 1] ARR→Plex: {arr_matched} matched, {arr_unmatched} unmatched; "
@@ -505,6 +511,66 @@ class _NestScanner:
             f"across {len(usable)} refreshed libraries"
         )
         return issues
+
+    def _plex_only_issues(
+        self, plex_rows: list, referenced: set, plex_unmatched: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """A "Not in ARR" issue per Plex row no ARR item owns, bar season rows and ``plex_unmatched``."""
+        listed = {(issue["instance"], issue["plex_id"]) for issue in plex_unmatched}
+        return [
+            self._plex_not_in_arr_issue(row)
+            for row in plex_rows
+            if row.get("id") not in referenced
+            and row.get("season_number") is None
+            and (row.get("instance_name"), row.get("plex_id")) not in listed
+        ]
+
+    def _detect_unmatched_in_plex(self) -> List[Dict[str, Any]]:
+        """An issue per item Plex left unmatched, over each enabled Plex instance that has a URL and key."""
+        plex = getattr(self.instances_config, "plex", None) or {}
+        names = sorted(
+            name for name, info in plex.items() if info.enabled and info.url and info.api
+        )
+        if not names:
+            return []
+        try:
+            with Connector(
+                db=self.db, logger=self.logger, instance_map={"plex": {n: [] for n in names}}
+            ) as connector:
+                rows, unread = connector.unmatched_plex_items()
+        except Exception as e:
+            self.logger.error(f"[Plex] Unmatched check failed: {e}")
+            self._warn("Unmatched-in-Plex check skipped: Plex could not be read.")
+            return []
+        for instance, library in unread:
+            where = f"{instance}/{library}" if library else instance
+            self._warn(
+                f"Unmatched-in-Plex check skipped for {where}: Plex could not be read."
+            )
+        return [self._unmatched_in_plex_issue(row) for row in rows]
+
+    def _unmatched_in_plex_issue(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        instance_name = row["instance_name"]
+        self.logger.debug(
+            f"  [Plex] UNMATCHED: {instance_name} [{row['library_name']}] "
+            f"'{row.get('title')}' plex_id={row['plex_id']}"
+        )
+        return {
+            "id": f"plex_nomatch_{instance_name}_{row['plex_id']}".replace(" ", "_"),
+            "type": "unmatched_in_plex",
+            "name": row.get("title") or "Unknown",
+            "year": row.get("year"),
+            "path": row.get("path"),
+            "instance": instance_name,
+            "instance_type": "plex",
+            "library_name": row["library_name"],
+            "media_type": row["asset_type"],
+            "plex_id": row["plex_id"],
+            "parent": None,
+            "nested": None,
+            "suggested_path": None,
+            "suggested_action": "review",
+        }
 
     def _arr_not_in_plex_issue(self, row: Dict[str, Any]) -> Dict[str, Any]:
         instance_name = row.get("instance_name", "unknown")
@@ -1066,8 +1132,8 @@ class Nestarr(ChubModule):
 
     def run(self) -> None:
         """
-        Compare ARR media against Plex to find unmatched items,
-        and detect incorrectly nested media paths.
+        Compare ARR media against Plex to find unmatched items, list what Plex
+        could not match, and detect incorrectly nested media paths.
         """
         try:
             if self.config.log_level.lower() == "debug":
@@ -1116,12 +1182,19 @@ class Nestarr(ChubModule):
                     "extra_video_in_folder",
                     "missing_file",
                 }
-                UNMATCHED_TYPES = {"arr_not_in_plex", "plex_not_in_arr"}
+                UNMATCHED_TYPES = {
+                    "arr_not_in_plex",
+                    "plex_not_in_arr",
+                    "unmatched_in_plex",
+                }
                 arr_not_in_plex = [
                     i for i in all_issues if i["type"] == "arr_not_in_plex"
                 ]
                 plex_not_in_arr = [
                     i for i in all_issues if i["type"] == "plex_not_in_arr"
+                ]
+                unmatched_in_plex = [
+                    i for i in all_issues if i["type"] == "unmatched_in_plex"
                 ]
                 nesting_issues = [
                     i
@@ -1138,6 +1211,8 @@ class Nestarr(ChubModule):
                     summary.append(["In ARR, Not in Plex", str(len(arr_not_in_plex))])
                 if plex_not_in_arr:
                     summary.append(["In Plex, Not in ARR", str(len(plex_not_in_arr))])
+                if unmatched_in_plex:
+                    summary.append(["Unmatched in Plex", str(len(unmatched_in_plex))])
                 if nesting_issues:
                     summary.append(["Nested Media", str(len(nesting_issues))])
                 if filesystem_issues:
@@ -1169,30 +1244,12 @@ class Nestarr(ChubModule):
                                 f" — {issue['instance']}"
                             )
 
-                if plex_not_in_arr and not self.is_cancelled():
-                    self.logger.info("")
-                    self.logger.info("--- In Plex but Not in ARR ---")
-                    self.logger.info("")
-                    with progress(
-                        plex_not_in_arr,
-                        desc="Plex unmatched",
-                        unit="items",
-                        logger=self.logger,
-                        leave=True,
-                    ) as pbar:
-                        for issue in pbar:
-                            if self.is_cancelled():
-                                break
-                            year = f" ({issue['year']})" if issue.get("year") else ""
-                            lib = (
-                                f" [{issue.get('library_name', '')}]"
-                                if issue.get("library_name")
-                                else ""
-                            )
-                            self.logger.info(
-                                f"  [NOT IN ARR] {issue['name']}{year}"
-                                f" — {issue['instance']}{lib}"
-                            )
+                self._log_plex_issues(
+                    "In Plex but Not in ARR", "NOT IN ARR", plex_not_in_arr
+                )
+                self._log_plex_issues(
+                    "Unmatched in Plex", "UNMATCHED IN PLEX", unmatched_in_plex
+                )
 
                 # Report nesting issues
                 if nesting_issues and not self.is_cancelled():
@@ -1258,6 +1315,26 @@ class Nestarr(ChubModule):
             raise
         finally:
             self.logger.log_outro()
+
+    def _log_plex_issues(self, heading: str, tag: str, issues: list) -> None:
+        """Log a line per Plex-side issue under ``heading``, until the run is cancelled."""
+        if not issues or self.is_cancelled():
+            return
+        self.logger.info("")
+        self.logger.info(f"--- {heading} ---")
+        self.logger.info("")
+        with progress(
+            issues, desc=heading, unit="items", logger=self.logger, leave=True
+        ) as pbar:
+            for issue in pbar:
+                if self.is_cancelled():
+                    break
+                year = f" ({issue['year']})" if issue.get("year") else ""
+                lib = f" [{issue['library_name']}]" if issue.get("library_name") else ""
+                path = f" — {issue['path']}" if issue.get("path") else ""
+                self.logger.info(
+                    f"  [{tag}] {issue['name']}{year} — {issue['instance']}{lib}{path}"
+                )
 
     def _log_nesting_issue(self, issue: Dict[str, Any]) -> None:
         parent = issue["parent"]

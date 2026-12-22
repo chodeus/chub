@@ -1,5 +1,6 @@
 """Focused tests for Nestarr scanner and API safety behavior."""
 
+import functools
 import json
 import os
 import unicodedata
@@ -17,7 +18,7 @@ from backend.api.nestarr import (
     get_cached_scan_results,
     router,
 )
-from backend.modules.nestarr import _NestScanner, nestarr_config_fingerprint
+from backend.modules.nestarr import Nestarr, _NestScanner, nestarr_config_fingerprint
 from backend.util.config import ChubConfig, InstanceDetail, NestarrConfig
 from backend.util.database import ChubDB
 from backend.util.notification_formatting import format_for_discord
@@ -771,3 +772,331 @@ def test_an_item_the_arr_cannot_give_says_why(monkeypatch, route, status, answer
 
     payload = _response_payload(response)
     assert (response.status_code, payload["error_code"], payload["message"]) == answer
+
+
+MOTU = (
+    "/data/media/films/Masters of the Universe (2026) {tmdb-454639}/"
+    "Masters of the Universe (2026) {tmdb-454639}.mkv"
+)
+
+
+def _film(key, title, year, path=MOTU):
+    """An unmatched film as plexapi lists it: int ratingKey and year, locations = its files."""
+    return SimpleNamespace(
+        ratingKey=key, title=title, year=year, locations=[path], guid=f"local://{key}"
+    )
+
+
+def _artist(key, title, folder, guid=None):
+    """An artist as plexapi lists it: no year, locations = its folder; unmatched unless ``guid`` is given."""
+    return SimpleNamespace(
+        ratingKey=key, title=title, locations=[folder], guid=guid or f"local://{key}"
+    )
+
+
+MOTU_FILM = _film(301, "Masters of the Universe", 2026)
+EXCISION = _artist(279607, "Excision & Dion Timmer", "/data/music/Excision")
+
+
+@pytest.fixture
+def plex_server(monkeypatch):
+    """Plex server plex_main behind the real Connector and PlexClient: plexapi's PlexServer and the config are fakes."""
+    # libraries[title] = (type, items the Unmatched filter lists, other items); an Exception there fails the search
+    state = SimpleNamespace(libraries={}, down=False, connects=0, cfg=ChubConfig())
+    state.cfg.instances.plex["plex_main"] = InstanceDetail(
+        url="http://127.0.0.1:32400", api="x", enabled_libraries=[]
+    )
+
+    def section(title):
+        kind, unmatched, matched = state.libraries[title]
+
+        def search(**filters):
+            if isinstance(unmatched, Exception):
+                raise unmatched
+            if filters == {"unmatched": True}:
+                return list(unmatched)
+            return [*unmatched, *matched]
+
+        return SimpleNamespace(title=title, type=kind, search=search)
+
+    class Server:
+        version = "1.0"
+
+        def __init__(self, url, token):
+            state.connects += 1
+            if state.down:
+                raise ConnectionError("Plex is down")
+            self.library = SimpleNamespace(
+                sections=lambda: [section(title) for title in state.libraries],
+                section=section,
+            )
+
+    monkeypatch.setattr("backend.util.plex.PlexServer", Server)
+    monkeypatch.setattr("backend.util.connector.load_config", lambda: state.cfg)
+    return state
+
+
+def _opt_in(plex_server, *libraries):
+    plex_server.cfg.instances.plex["plex_main"].enabled_libraries = list(libraries)
+
+
+def _plex_scan(plex_server, stub_logger):
+    scanner = _NestScanner(plex_server.cfg.instances, stub_logger)
+    return scanner.scan(), scanner.warnings
+
+
+def _plex_issue(plex_id, name, year, path, library, media_type):
+    return {
+        "id": f"plex_nomatch_plex_main_{plex_id}",
+        "type": "unmatched_in_plex",
+        "name": name,
+        "year": year,
+        "path": path,
+        "instance": "plex_main",
+        "instance_type": "plex",
+        "library_name": library,
+        "media_type": media_type,
+        "plex_id": plex_id,
+        "parent": None,
+        "nested": None,
+        "suggested_path": None,
+        "suggested_action": "review",
+    }
+
+
+MOTU_ISSUE = _plex_issue("301", "Masters of the Universe", 2026, MOTU, "Films", "movie")
+
+
+def test_plex_unmatched_lists_the_film_and_the_artist_plex_left_unmatched(
+    plex_server, stub_logger
+):
+    matched = _film(302, "Matched Film", 2024, "/data/media/films/Matched Film/a.mkv")
+    plex_server.libraries = {
+        "Films": ("movie", [MOTU_FILM], [matched]),
+        "Music": ("artist", [EXCISION], []),
+    }
+    _opt_in(plex_server, "Films", "Music")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert warnings == []
+    assert issues == [
+        MOTU_ISSUE,
+        _plex_issue(
+            "279607",
+            "Excision & Dion Timmer",
+            None,
+            "/data/music/Excision",
+            "Music",
+            "artist",
+        ),
+    ]
+
+
+def test_plex_unmatched_leaves_out_an_artist_plex_holds_under_a_musicbrainz_id(
+    plex_server, stub_logger
+):
+    beartooth = _artist(
+        9, "Beartooth", "/data/music/Beartooth", guid="mbid://2c3b6d1a"
+    )
+    plex_server.libraries = {"Music": ("artist", [beartooth, EXCISION], [])}
+    _opt_in(plex_server, "Music")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert [issue["name"] for issue in issues] == ["Excision & Dion Timmer"]
+    assert warnings == []
+
+
+def test_plex_unmatched_leaves_out_a_library_that_is_not_opted_in(
+    plex_server, stub_logger
+):
+    plex_server.libraries = {
+        "Films": ("movie", [MOTU_FILM], []),
+        "Music": ("artist", [EXCISION], []),
+    }
+    _opt_in(plex_server, "Music")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert [issue["name"] for issue in issues] == ["Excision & Dion Timmer"]
+    assert warnings == []
+
+
+def test_plex_unmatched_warns_for_a_library_plex_cannot_read(plex_server, stub_logger):
+    plex_server.libraries = {
+        "Films": ("movie", ConnectionError("Plex dropped the request"), []),
+        "Music": ("artist", [EXCISION], []),
+    }
+    _opt_in(plex_server, "Films", "Music")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert [issue["name"] for issue in issues] == ["Excision & Dion Timmer"]
+    assert warnings == [
+        "Unmatched-in-Plex check skipped for plex_main/Films: Plex could not be read."
+    ]
+
+
+def test_plex_unmatched_warns_when_the_server_is_down(plex_server, stub_logger):
+    plex_server.libraries = {"Music": ("artist", [EXCISION], [])}
+    _opt_in(plex_server, "Music")
+    plex_server.down = True
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert issues == []
+    assert warnings == [
+        "Unmatched-in-Plex check skipped for plex_main: Plex could not be read."
+    ]
+
+
+@pytest.mark.parametrize("field, value", [("enabled", False), ("url", ""), ("api", "")])
+def test_plex_unmatched_does_not_call_an_instance_that_is_off_or_not_set_up(
+    plex_server, stub_logger, field, value
+):
+    plex_server.libraries = {"Music": ("artist", [EXCISION], [])}
+    _opt_in(plex_server, "Music")
+    setattr(plex_server.cfg.instances.plex["plex_main"], field, value)
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert (issues, warnings, plex_server.connects) == ([], [], 0)
+
+
+def test_plex_unmatched_does_not_search_a_photo_library(plex_server, stub_logger):
+    plex_server.libraries = {"Photos": ("photo", AssertionError("searched"), [])}
+    _opt_in(plex_server, "Photos")
+
+    issues, warnings = _plex_scan(plex_server, stub_logger)
+
+    assert (issues, warnings) == ([], [])
+
+
+def _insert_unmatched_plex(db, *, row_id, title, year):
+    """A cache row as the Plex walk stores an unmatched film: no ids, a local:// guid."""
+    plex_id = str(5000 + row_id)
+    db.plex.execute_query(
+        "INSERT INTO plex_media_cache (id, plex_id, instance_name, asset_type, "
+        "library_name, title, year, guids, plex_guid, file_paths) "
+        "VALUES (?, ?, 'plex_main', 'movie', 'Movies', ?, ?, '{}', ?, ?)",
+        (row_id, plex_id, title, year, f"local://{plex_id}", json.dumps([MOTU])),
+    )
+
+
+def _mapped_scan(phase1, plex_server, stub_logger):
+    instances = _instances("radarr_main")
+    instances.plex = plex_server.cfg.instances.plex
+    scanner = _NestScanner(
+        instances, stub_logger, db=phase1.db, library_mappings=MOVIES
+    )
+    return sorted((issue["type"], issue["name"]) for issue in scanner.scan())
+
+
+def test_an_item_unmatched_in_plex_is_not_also_listed_as_not_in_arr(
+    phase1, plex_server, stub_logger
+):
+    _insert_unmatched_plex(
+        phase1.db, row_id=7, title="Masters of the Universe", year="2026"
+    )
+    _insert_plex(phase1.db, row_id=8, title="Plex Only", tmdb=202)
+    phase1.arr["radarr_main"] = []
+    plex_server.libraries = {
+        "Movies": ("movie", [_film(5007, "Masters of the Universe", 2026)], [])
+    }
+    _opt_in(plex_server, "Movies")
+
+    assert _mapped_scan(phase1, plex_server, stub_logger) == [
+        ("plex_not_in_arr", "Plex Only"),
+        ("unmatched_in_plex", "Masters of the Universe"),
+    ]
+
+
+def test_a_film_radarr_owns_by_title_is_still_listed_as_unmatched_in_plex(
+    phase1, plex_server, stub_logger
+):
+    _insert_unmatched_plex(phase1.db, row_id=7, title="In Both", year="2024")
+    phase1.arr["radarr_main"] = [_movie(11, "In Both", 303)]
+    plex_server.libraries = {"Movies": ("movie", [_film(5007, "In Both", 2024)], [])}
+    _opt_in(plex_server, "Movies")
+
+    assert _mapped_scan(phase1, plex_server, stub_logger) == [
+        ("unmatched_in_plex", "In Both")
+    ]
+
+
+def test_a_season_row_in_plex_is_not_listed_as_not_in_arr(phase1, stub_logger):
+    _insert_plex(phase1.db, row_id=7, title="Plex Only", tmdb=202)
+    phase1.db.plex.execute_query(
+        "INSERT INTO plex_media_cache (id, plex_id, instance_name, library_name, "
+        "title, year, guids, season_number) "
+        "VALUES (8, '5008', 'plex_main', 'Movies', 'Some Show', '2024', '{}', 1)"
+    )
+    phase1.arr["radarr_main"] = []
+
+    issues, _ = _scan(phase1, stub_logger)
+
+    assert _unmatched(issues) == [("plex_not_in_arr", "Plex Only")]
+
+
+def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
+    phase1, plex_server, stub_logger, monkeypatch
+):
+    plex_server.libraries = {"Music": ("artist", [EXCISION], [])}
+    _opt_in(plex_server, "Music")
+    phase1.arr["lidarr_main"] = []
+    pulls = []
+    monkeypatch.setattr(
+        _FakeArr, "get_media", lambda arr: pulls.append(arr) or arr.media
+    )
+    instances = _instances()
+    instances.lidarr = _instances("lidarr_main").radarr
+    instances.plex = plex_server.cfg.instances.plex
+    scanner = _NestScanner(instances, stub_logger, db=phase1.db)
+    scanner.set_cancel_check(lambda: bool(pulls))
+
+    assert (scanner.scan(), plex_server.connects) == ([], 0)
+
+
+def test_nestarr_notification_counts_unmatched_in_plex_under_its_own_label():
+    fields, success = format_for_discord(
+        SimpleNamespace(module_name="nestarr"), [MOTU_ISSUE]
+    )
+
+    assert success is True
+    assert fields == {
+        1: [
+            {
+                "name": "Summary",
+                "value": "```Total issues: 1\nUnmatched in Plex: 1```",
+            }
+        ]
+    }
+
+
+def test_a_run_reports_unmatched_in_plex_in_its_own_row(
+    plex_server, stub_logger, tmp_path, monkeypatch
+):
+    plex_server.libraries = {"Films": ("movie", [MOTU_FILM], [])}
+    _opt_in(plex_server, "Films")
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda: plex_server.cfg)
+    monkeypatch.setattr(
+        "backend.modules.nestarr.ChubDB",
+        functools.partial(ChubDB, db_path=str(tmp_path / "chub.db")),
+    )
+
+    Nestarr(logger=stub_logger).run()
+
+    info = stub_logger.messages["info"]
+    table = next(text for text in info if "Issue Type" in text)
+    rows = [
+        [cell.strip() for cell in line.split("|")[1:3]]
+        for line in table.splitlines()
+        if line.count("|") == 3
+    ]
+    assert rows == [["Issue Type", "Count"], ["Unmatched in Plex", "1"], ["Total", "1"]]
+    assert info[-1] == (
+        "  [UNMATCHED IN PLEX] Masters of the Universe (2026) — plex_main [Films] — "
+        + MOTU
+    )
+

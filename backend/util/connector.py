@@ -873,6 +873,44 @@ class Connector:
                     ]
         return rows
 
+    def unmatched_plex_items(
+        self,
+    ) -> Tuple[List[Dict[str, Any]], List[Tuple[str, Optional[str]]]]:
+        """Each opted-in library's unmatched items, and the (instance, library) pairs unread: library None = all."""
+        rows: List[Dict[str, Any]] = []
+        unread: List[Tuple[str, Optional[str]]] = []
+        for instance_config in self.parsed_instances.get("plex", []):
+            name = instance_config.name
+            try:
+                with self.connection_manager.get_plex_client(instance_config) as client:
+                    self._collect_unmatched(client, name, rows, unread)
+            except ConnectionPoolError as e:
+                self._warn_unread(f"Plex '{name}': unmatched items not read: {e}")
+                unread.append((name, None))
+        return rows, unread
+
+    def _collect_unmatched(self, client, name: str, rows: list, unread: list) -> None:
+        """Add one Plex instance's unmatched items to ``rows`` and its unread libraries to ``unread``."""
+        libraries = self._apply_instance_opt_in(
+            name, client.get_libraries(), self.logger
+        )
+        for library in libraries:
+            try:
+                found = client.unmatched_items(library)
+            except Exception as e:
+                self._warn_unread(
+                    f"Plex '{name}' '{library}': unmatched items not read: {e}"
+                )
+                unread.append((name, library))
+                continue
+            rows += [
+                {**row, "instance_name": name, "library_name": library} for row in found
+            ]
+
+    def _warn_unread(self, message: str) -> None:
+        if self.logger:
+            self.logger.warning(message)
+
     @staticmethod
     def _drop_gone_libraries(cache, instance: str, live: List[str], logger) -> None:
         """Clear ``cache`` rows of each library Plex no longer lists, with a warning."""

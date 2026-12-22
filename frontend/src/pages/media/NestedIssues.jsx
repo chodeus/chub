@@ -12,6 +12,7 @@ const ERROR = { color: 'text-error', bg: 'bg-error/10' };
 const ISSUE_BADGES = {
     arr_not_in_plex: { label: 'Not in Plex', ...WARNING },
     plex_not_in_arr: { label: 'Not in ARR', color: 'text-info', bg: 'bg-info/10' },
+    unmatched_in_plex: { label: 'Unmatched in Plex', ...ERROR },
     stray_folder: { label: 'Stray Folder', ...ERROR },
     stray_file: { label: 'Stray File', ...ERROR },
     extra_video_in_folder: { label: 'Extra Video Files', ...ERROR },
@@ -19,9 +20,16 @@ const ISSUE_BADGES = {
 };
 const UNMATCHED = new Set(['arr_not_in_plex', 'plex_not_in_arr']);
 const FILESYSTEM = new Set(['stray_folder', 'stray_file', 'extra_video_in_folder', 'missing_file']);
+// Menu names as Plex Web shows them
+const MATCH_IN_PLEX = 'choose Match… from its ⋯ menu in Plex';
+const PLEX_VIDEO_HINT = `Plex found no match: ${MATCH_IN_PLEX}. An id such as tmdb-12345 works as the title under Search Options.`;
+const PLEX_ARTIST_HINT = `Plex found no artist of this name: check the album artist tag on the files in this folder, or ${MATCH_IN_PLEX}.`;
 
 /** An issue's kind (unmatched, filesystem, nested or other) and its badge. */
 const describeIssue = issue => {
+    if (issue.type === 'unmatched_in_plex') {
+        return { kind: 'plexUnmatched', badge: ISSUE_BADGES[issue.type] };
+    }
     if (UNMATCHED.has(issue.type)) return { kind: 'unmatched', badge: ISSUE_BADGES[issue.type] };
     if (FILESYSTEM.has(issue.type)) return { kind: 'filesystem', badge: ISSUE_BADGES[issue.type] };
     if (issue.suggested_action === 'move' && issue.suggested_path) {
@@ -46,6 +54,15 @@ const UnmatchedBody = ({ issue }) => (
                 {issue.path}
             </div>
         )}
+    </>
+);
+
+const PlexUnmatchedBody = ({ issue }) => (
+    <>
+        <UnmatchedBody issue={issue} />
+        <div className="mt-1.5 font-mono text-xs leading-relaxed text-error/80 break-words">
+            {issue.media_type === 'artist' ? PLEX_ARTIST_HINT : PLEX_VIDEO_HINT}
+        </div>
     </>
 );
 
@@ -80,7 +97,11 @@ const NestedBody = ({ issue }) => (
     </>
 );
 
-const BODIES = { unmatched: UnmatchedBody, filesystem: FilesystemBody };
+const BODIES = {
+    unmatched: UnmatchedBody,
+    plexUnmatched: PlexUnmatchedBody,
+    filesystem: FilesystemBody,
+};
 
 const NestedIssueCard = ({ issue, onFix }) => {
     const { kind, badge } = describeIssue(issue);
@@ -94,7 +115,7 @@ const NestedIssueCard = ({ issue, onFix }) => {
                     {badge.label}
                 </span>
                 <span className="font-mono text-meta text-fg-subtle">{issue.instance}</span>
-                {issue.type === 'plex_not_in_arr' && issue.library_name && (
+                {issue.library_name && (
                     <span className="font-mono text-meta text-fg-subtle">{issue.library_name}</span>
                 )}
                 {kind === 'nested' && (
@@ -180,7 +201,7 @@ export const NestedIssues = () => {
                     size="small"
                     icon="radar"
                     onClick={() => runNestedScan()}
-                    title="Compare ARR media against Plex and detect nested paths"
+                    title="Compare ARR media against Plex, list what Plex could not match, and detect nested paths"
                 >
                     Scan
                 </LoadingButton>
@@ -199,7 +220,8 @@ export const NestedIssues = () => {
                     <a className="text-accent hover:underline" href="/settings/modules">
                         library mappings in Nestarr settings
                     </a>{' '}
-                    to enable it. Nested and stray-file detection still run.
+                    to enable it. The Plex unmatched list, nested and stray-file detection still
+                    run.
                 </div>
             )}
             <ScanWarnings warnings={scanWarnings} className="mb-3" />
@@ -216,7 +238,8 @@ export const NestedIssues = () => {
                 </div>
             ) : (
                 <p className="text-sm text-fg-muted">
-                    Click Scan to compare ARR media against Plex and detect nested media paths.
+                    Click Scan to compare ARR media against Plex, list what Plex could not match,
+                    and detect nested media paths.
                 </p>
             )}
             {fixTarget && (
