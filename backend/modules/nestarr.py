@@ -1130,10 +1130,7 @@ class Nestarr(ChubModule):
         super().__init__(logger=logger)
 
     def run(self) -> None:
-        """
-        Compare ARR media against Plex to find unmatched items, list what Plex
-        could not match, and detect incorrectly nested media paths.
-        """
+        """Report ARR↔Plex mismatches, what Plex left unmatched, nested folders, and stray or missing files."""
         try:
             if self.config.log_level.lower() == "debug":
                 print_settings(self.logger, self.config)
