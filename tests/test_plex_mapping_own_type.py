@@ -14,7 +14,7 @@ def db(tmp_path):
         yield database
 
 
-def _plex(db, title, asset_type, library, year="2021", **guids):
+def _plex(db, title, asset_type, library, year="2021", paths=(), **guids):
     """Add one Plex row and return its integer id."""
     row = {
         "plex_id": f"{library}-{title}",
@@ -27,6 +27,7 @@ def _plex(db, title, asset_type, library, year="2021", **guids):
         "guids": guids,
         "labels": [],
         "season_number": None,
+        "file_paths": list(paths),
     }
     db.plex.upsert(row)
     return next(r["id"] for r in db.plex.get_all() if r["plex_id"] == row["plex_id"])
@@ -106,6 +107,20 @@ def test_mappings_within_a_type_are_never_cleared(db):
     stats, mapped = _remap(db)
 
     assert (mapped[steady], mapped[sibling], stats["cleared"]) == (renamed, first, 0)
+
+
+def test_a_mapping_to_a_guid_sibling_moves_to_the_copy_its_folder_names(db):
+    """Two Plex copies share their GUIDs: the row's root folder and folder pick between them."""
+    first = _plex(db, "Twin", "movie", "Films", paths=["/films/Twin (2021)/Twin.mkv"], tmdb="7")
+    other = _plex(db, "Twin", "movie", "Films 4K", paths=["/films4k/Twin (2021)/Twin.mkv"], tmdb="7")
+    movie = _media(
+        db, "Twin", "movie", "radarr", mapped=first,
+        tmdb_id=7, folder="Twin (2021)", root_folder="/data/media/films4k",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[movie] == other
 
 
 def test_an_empty_plex_cache_clears_nothing(db):

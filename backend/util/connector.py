@@ -1020,7 +1020,7 @@ class Connector:
         try:
             plex_items = self.db.plex.get_all()
             plex_types = {item.get("id"): item.get("asset_type") for item in plex_items}
-            # A row mapped to a GUID sibling is re-checked: its file paths pick the right copy.
+            # A row mapped to a GUID sibling is re-checked, so its folder can pick between the copies.
             ambiguous_plex_ids = self._guid_sibling_ids(plex_items)
 
             # Re-check a row with no mapping, one whose Plex row is gone or of
@@ -1087,7 +1087,7 @@ class Connector:
         plex_types: Dict[int, str],
         stats: Dict[str, int],
     ) -> List[Tuple[Optional[int], int]]:
-        """A (new plex_mapping_id, media row id) per row to rewrite, counted into ``stats``."""
+        """The (new plex_mapping_id, media row id) writes for ``media_items``; counts each row into ``stats``."""
         by_type: Dict[str, List[Dict[str, Any]]] = {}
         for plex_item in plex_items:
             by_type.setdefault(plex_item.get("asset_type"), []).append(plex_item)
