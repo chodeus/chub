@@ -28,9 +28,8 @@ def is_missing_value(field: str, value) -> bool:
     return value is None or value in ("", "0", 0)
 
 
-# Fields the ARR normalize layer never populates for a given asset_type, so
-# flagging them as "missing" is a false positive. Radarr has no tvdbId,
-# Sonarr has no tmdbId.
+# Fields the ARR normalize layer never populates for an asset_type: listing
+# them as missing is a false positive (Radarr: tvdbId, Sonarr: tmdbId).
 NEVER_POPULATED_FIELDS = {
     "movie": {"tvdb_id"},
     "show": {"tmdb_id"},
