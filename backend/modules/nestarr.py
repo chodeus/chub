@@ -113,9 +113,6 @@ class _NestScanner:
     """
     Scans for media mismatches and path nesting:
 
-    Plex check — lists the films, shows and artists Plex left unmatched in the
-    opted-in libraries.
-
     Phase 1 — Live comparison: finds media in ARR but not in Plex (and vice
     versa) by matching live ARR items against a fresh walk of the mapped Plex libraries.
 
