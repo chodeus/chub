@@ -1011,7 +1011,7 @@ class Connector:
         ]
 
     def update_media_plex_mappings(self) -> Dict[str, int]:
-        """Point each media_cache row at the Plex row that matches it among its own asset_type; returns the counts."""
+        """Re-check each new, stale or GUID-sibling mapping against Plex rows of the row's own asset_type; returns the counts."""
         if self.logger:
             self.logger.info("Starting media-to-plex mapping update...")
 
@@ -1071,7 +1071,7 @@ class Connector:
 
     @staticmethod
     def _guid_sibling_ids(plex_items: List[Dict[str, Any]]) -> Set[int]:
-        """Ids of the Plex rows that share their guids string with another row."""
+        """Ids of the Plex rows whose guids string, when it holds any, another row shares."""
         guids_to_ids: Dict[str, list] = {}
         for p in plex_items:
             g = p.get("guids")

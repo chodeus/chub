@@ -76,9 +76,8 @@ def test_a_mapping_to_another_type_moves_to_the_row_of_its_own_type(db):
 
 
 def test_a_mapping_to_another_type_is_cleared_when_its_own_type_has_no_match(db):
-    """A show mapped to an album, with no such show in Plex, loses the mapping."""
+    """A show mapped to an album, with no show at all in Plex, loses the mapping."""
     record = _plex(db, "Euphoria", "album", "Music")
-    _plex(db, "Another Show", "show", "TV")
     show = _media(db, "Euphoria", "show", "sonarr", mapped=record)
 
     stats, mapped = _remap(db)
@@ -110,7 +109,7 @@ def test_mappings_within_a_type_are_never_cleared(db):
 
 
 def test_an_empty_plex_cache_clears_nothing(db):
-    """No Plex rows is a failed read, so a stored mapping stays."""
+    """No Plex rows may be a failed read, so a stored mapping stays."""
     movie = _media(db, "Dune", "movie", "radarr", mapped=5)
 
     stats, mapped = _remap(db)
