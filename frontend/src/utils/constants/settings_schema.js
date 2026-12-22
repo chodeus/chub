@@ -1573,7 +1573,7 @@ const CORE_SETTINGS_SCHEMA = [
                 displayType: 'nestarr',
                 alwaysExpanded: true,
                 description:
-                    'Map Plex libraries to ARR instances to enable ARR↔Plex unmatched detection. Only mapped libraries are checked — unmapped libraries (e.g. Music) are excluded. Leave empty to keep unmatched detection off (nested and stray-file detection still run).',
+                    'Map Plex libraries to ARR instances to enable the ARR↔Plex comparison. It checks only mapped libraries — unmapped ones (e.g. Music) are left out. Leave empty to keep it off. The Plex unmatched list, nested and stray-file detection run either way.',
                 fields: [
                     {
                         key: 'arr_instance',

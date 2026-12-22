@@ -30,6 +30,8 @@ PLEX_PRODUCT_NAME = "CHUB"
 _PLEX_IDENTITY_FALLBACK = "chub"
 # Dict rather than a bare flag so apply_plex_identity needs no `global`.
 _plex_identity = {"applied": False}
+# The library types PlexClient.unmatched_sections lists.
+UNMATCHED_SECTION_TYPES = ("movie", "show", "artist")
 
 
 def _plex_identity_path() -> str:
@@ -234,6 +236,27 @@ class PlexClient:
             return None  # not cached: the next call retries
         self._section_type_cache[library_name] = typ
         return typ
+
+    def unmatched_sections(self) -> List[Any]:
+        """The film, show and music library sections."""
+        return [
+            s for s in self.plex.library.sections() if s.type in UNMATCHED_SECTION_TYPES
+        ]
+
+    def unmatched_items(self, section: Any) -> List[Dict[str, Any]]:
+        """What Plex left unmatched in the plexapi ``section``; raises if Plex can't answer."""
+        return [
+            {
+                "plex_id": str(item.ratingKey),
+                "asset_type": section.type,
+                "title": item.title,
+                "year": getattr(item, "year", None),
+                "path": next(iter(item.locations), None),
+            }
+            for item in section.search(unmatched=True)
+            # the filter also lists music Plex holds under a MusicBrainz id (mbid://)
+            if item.guid.startswith("local://")
+        ]
 
     def get_collections(
         self,
