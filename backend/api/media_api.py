@@ -8,7 +8,7 @@ fixes, duplicate detection, import/export, and ARR integration.
 
 import csv
 import io
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 import requests
 from fastapi import APIRouter, Depends, Query, Request
@@ -1266,7 +1266,7 @@ def get_low_rated(
 
 @router.get(
     "/incomplete-metadata",
-    summary="List media with missing key metadata",
+    summary="List movies and shows with missing key metadata",
     responses={400: {"description": "No valid fields requested"}},
 )
 def get_incomplete_metadata(
@@ -1276,7 +1276,7 @@ def get_incomplete_metadata(
     logger: Any = Depends(get_logger),
     db: ChubDB = Depends(get_database),
 ) -> JSONResponse:
-    """Return rows missing expected metadata, each annotated with what it lacks."""
+    """Return movie and show rows missing expected metadata, each annotated with what it lacks."""
     try:
         requested = [
             f.strip()
@@ -1326,8 +1326,15 @@ def get_incomplete_metadata(
         )
 
 
-def _live_arr_ids_by_instance(config, logger) -> Dict[str, Optional[Set[int]]]:
-    """Live media ids per enabled *arr; None for one not reached or read."""
+class _LiveLibrary(NamedTuple):
+    """What one *arr lists now: its items' ids and its artists' MusicBrainz ids."""
+
+    ids: Set[int]
+    mbids: Set[str]
+
+
+def _live_arr_ids_by_instance(config, logger) -> Dict[str, Optional[_LiveLibrary]]:
+    """Each enabled *arr's live library; None for one not reached or read."""
     from concurrent.futures import ThreadPoolExecutor
 
     targets = []
@@ -1348,12 +1355,24 @@ def _live_arr_ids_by_instance(config, logger) -> Dict[str, Optional[Set[int]]]:
             items = None
         if items is None:
             return name, None
-        return name, {it.get("arr_id") for it in items if it.get("arr_id") is not None}
+        return name, _LiveLibrary(
+            {it["arr_id"] for it in items if it.get("arr_id") is not None},
+            {it["musicbrainz_id"] for it in items if it.get("musicbrainz_id")},
+        )
 
     if not targets:
         return {}
     with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
         return dict(pool.map(_fetch, targets))
+
+
+def _gone_from_arr(row, live: _LiveLibrary) -> bool:
+    """Whether the row's *arr item is gone; an album goes with the artist it names."""
+    if row["asset_type"] != "album":
+        return row["arr_id"] not in live.ids
+    # An album's arr_id is an album id, which the library read does not list.
+    artist = row["parent_musicbrainz_id"]
+    return bool(artist) and artist not in live.mbids
 
 
 @router.get("/orphaned", summary="List cache rows whose ARR entry no longer exists")
@@ -1366,13 +1385,13 @@ def get_orphaned_cache(
         config = load_config()
         live = _live_arr_ids_by_instance(config, logger)
         # An unread instance lists none of its rows (an empty answer would orphan all)
-        read = {name: ids for name, ids in live.items() if ids is not None}
+        read = {name: library for name, library in live.items() if library is not None}
         rows = db.media.get_arr_linked()
         orphaned = [
             dict(r)
             for r in rows
             if r["instance_name"] in read
-            and r["arr_id"] not in read[r["instance_name"]]
+            and _gone_from_arr(r, read[r["instance_name"]])
         ]
         return ok(
             f"Found {len(orphaned)} orphaned cache row(s)",
