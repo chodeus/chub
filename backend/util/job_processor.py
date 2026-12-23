@@ -853,6 +853,7 @@ def _process_media_sync_job(
     try:
         from backend.util.config import load_config
         from backend.util.connector import Connector, build_sync_instance_map
+        from backend.util.lidarr_cache_scope import drop_uncached_lidarr
         from backend.util.plex_refresh import refresh_plex_cache_if_stale
 
         start = time.time()
@@ -867,6 +868,8 @@ def _process_media_sync_job(
         try:
             connector = Connector(db=db_ctx, logger=logger, instance_map=instance_map)
             try:
+                # Same config as instance_map: a Lidarr it leaves out as unread loses its rows.
+                drop_uncached_lidarr(db_ctx, cfg, log)
                 arr_results = connector.update_arr_database()
 
                 # Plex: gentle, TTL-guarded refresh (walks only stale libraries,
@@ -1333,6 +1336,11 @@ def _process_kometa_assets_scan_job(
     }
 
 
+def _names_no_instance(payload: Dict[str, Any]) -> bool:
+    """True for a cache refresh that names no instance: it takes build_sync_instance_map's."""
+    return not payload.get("arr_instances") and not payload.get("plex_instances")
+
+
 def _cache_refresh_map(
     payload: Dict[str, Any], cfg: Any, left_out: Dict[str, str], log: Any
 ) -> Dict[str, Any]:
@@ -1342,7 +1350,7 @@ def _cache_refresh_map(
     named = payload.get("arr_instances", [])
     arrs = [name for name in named if name not in left_out]
     plex = payload.get("plex_instances", [])
-    if not named and not plex:
+    if _names_no_instance(payload):
         found = build_sync_instance_map(cfg, log)
         arrs, plex = found["arrs"], list(found["plex"])
     # Expected format: {'arrs': ['Radarr Test'], 'plex': {'plex_1': ['Test Movies']}}
@@ -1376,7 +1384,7 @@ def _process_cache_refresh_job(
     try:
         from backend.util.config import load_config
         from backend.util.connector import Connector
-        from backend.util.lidarr_cache_scope import uncached_lidarr
+        from backend.util.lidarr_cache_scope import drop_uncached_lidarr, uncached_lidarr
 
         # Extract refresh configuration from payload
         arr_instances = payload.get("arr_instances", [])
@@ -1412,6 +1420,9 @@ def _process_cache_refresh_job(
             with Connector(
                 db=db, instance_map=instance_map, logger=logger
             ) as connector:
+                # Same config as instance_map; a refresh that names instances drops nothing.
+                if _names_no_instance(payload):
+                    drop_uncached_lidarr(db, cfg, log)
                 results = connector.sync_all_databases()
 
                 # Log results

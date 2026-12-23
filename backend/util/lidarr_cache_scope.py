@@ -67,3 +67,18 @@ def uncached_lidarr(config: Any) -> Dict[str, str]:
         for name in lidarr
         if name not in shared and name.casefold() not in listed
     }
+
+
+def drop_uncached_lidarr(db: Any, config: Any, logger: Any) -> None:
+    """Delete the cached rows of each Lidarr the cache leaves out, but those the user ignored or locked."""
+    for name in uncached_lidarr(config):
+        try:
+            count = db.media.delete_uncurated("lidarr", name)
+        except Exception as e:
+            # The sync goes on; the next one tries again.
+            logger.warning(f"Could not remove the cached music rows of {name}: {e}")
+            continue
+        if count:
+            logger.info(
+                f"Removed {count} cached music rows of {name}: no module reads them."
+            )
