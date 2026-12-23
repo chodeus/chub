@@ -565,6 +565,7 @@ def get_match_candidates(
             {
                 "poster_id": c.get("id"),
                 "title": c.get("title"),
+                "parent_title": c.get("parent_title"),
                 "year": c.get("year"),
                 "season_number": c.get("season_number"),
                 "style": c.get("style"),

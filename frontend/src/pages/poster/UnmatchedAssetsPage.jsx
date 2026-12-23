@@ -11,6 +11,7 @@ import { formatTimeAgo } from '../../utils/schedule.js';
 import { copyText } from '../../utils/clipboard.js';
 import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
 import { nextSort, sortRows } from '../../utils/tableSort.js';
+import { musicBrainzUrl } from '../../utils/musicBrainz.js';
 import { extensionCapability } from '../../extensions/index.js';
 import { Button, ChipGroup, IconButton, Modal, SortHeader } from '../../components/ui/index.js';
 import Spinner from '../../components/ui/Spinner.jsx';
@@ -23,11 +24,14 @@ import { PageHeader } from '../../components/ui/PageHeader';
 // extension registers it; null on main.
 const rowActionFor = extensionCapability('unmatchedAssets.rowAction');
 
+// `filter` is the list tab a card selects; seasons live under the series list.
 const SUMMARY_TYPES = [
-    { key: 'movies', label: 'Movies', icon: '🎬' },
-    { key: 'series', label: 'Series', icon: '📺' },
-    { key: 'seasons', label: 'Seasons', icon: '🗓️' },
-    { key: 'collections', label: 'Collections', icon: '🗂️' },
+    { key: 'movies', label: 'Movies', icon: '🎬', filter: 'movie' },
+    { key: 'series', label: 'Series', icon: '📺', filter: 'series' },
+    { key: 'seasons', label: 'Seasons', icon: '🗓️', filter: 'series' },
+    { key: 'artists', label: 'Artists', icon: '🎤', filter: 'artist', music: true },
+    { key: 'albums', label: 'Albums', icon: '💿', filter: 'album', music: true },
+    { key: 'collections', label: 'Collections', icon: '🗂️', filter: 'collection' },
 ];
 
 // Additional (non-poster) artwork shown behind the "Additional artwork" toggle.
@@ -38,11 +42,19 @@ const ARTWORK_TYPES = [
     { key: 'squareart', label: 'Square art', icon: '🔳' },
 ];
 
-const TYPE_LABELS = { movie: 'Movie', series: 'Series', collection: 'Collection' };
+const TYPE_LABELS = {
+    movie: 'Movie',
+    series: 'Series',
+    artist: 'Artist',
+    album: 'Album',
+    collection: 'Collection',
+};
 const TYPE_TABS = [
     { key: 'all', label: 'All' },
     { key: 'movie', label: 'Movies' },
     { key: 'series', label: 'Series' },
+    { key: 'artist', label: 'Artists' },
+    { key: 'album', label: 'Albums' },
     { key: 'collection', label: 'Collections' },
 ];
 
@@ -272,6 +284,7 @@ const externalIdList = item =>
         },
         item.tvdb_id && { label: `tvdb ${item.tvdb_id}` },
         item.imdb_id && { label: String(item.imdb_id) },
+        item.musicbrainz_id && { label: 'musicbrainz', href: musicBrainzUrl(item) },
     ].filter(Boolean);
 
 const externalIdTitle = item =>
@@ -280,9 +293,14 @@ const externalIdTitle = item =>
         item.tmdb_collection_id && `TMDB collection ${item.tmdb_collection_id}`,
         item.imdb_id && `IMDB ${item.imdb_id}`,
         item.tvdb_id && `TVDB ${item.tvdb_id}`,
+        item.musicbrainz_id && `MusicBrainz ${item.musicbrainz_id}`,
     ]
         .filter(Boolean)
         .join('   ·   ') || undefined;
+
+/** True when the lower-cased `q` is in the row's title or in its artist's name. */
+const nameIncludes = (row, q) =>
+    [row.title, row.parent_title].some(name => (name || '').toLowerCase().includes(q));
 
 /** Every media_cache row a display row addresses (show poster first, then seasons).
  *  Series carry an explicit list; movies/collections are one implicit target. */
@@ -407,6 +425,8 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
         () => [
             ...(items.movies || []).map(it => ({ ...it, _type: 'movie' })),
             ...(items.series || []).map(it => ({ ...it, _type: 'series' })),
+            ...(items.artists || []).map(it => ({ ...it, _type: 'artist' })),
+            ...(items.albums || []).map(it => ({ ...it, _type: 'album' })),
             ...(items.collections || []).map(it => ({ ...it, _type: 'collection' })),
         ],
         [items]
@@ -416,11 +436,7 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
-        return all.filter(
-            i =>
-                (typeKey === 'all' || i._type === typeKey) &&
-                (!q || (i.title || '').toLowerCase().includes(q))
-        );
+        return all.filter(i => (typeKey === 'all' || i._type === typeKey) && nameIncludes(i, q));
     }, [all, typeKey, query]);
 
     const sorted = useMemo(() => sortRows(filtered, sort, UNMATCHED_SORT), [filtered, sort]);
@@ -570,7 +586,9 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                                             )}
                                                         </div>
                                                         <div className="font-mono text-micro text-fg-subtle mt-0.5">
-                                                            {item.year || '—'}
+                                                            {[item.parent_title, item.year]
+                                                                .filter(Boolean)
+                                                                .join(' · ') || '—'}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -641,7 +659,8 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                                             </span>
                                                         </Link>
                                                     )}
-                                                    {item._type !== 'collection' && (
+                                                    {/* A request links to TMDb or TVDb */}
+                                                    {['movie', 'series'].includes(item._type) && (
                                                         <button
                                                             type="button"
                                                             onClick={() => handleCopy(item)}
@@ -796,7 +815,7 @@ const MatchReviewList = ({ rows, mode, onRefresh, onPick }) => {
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
-        return rows.filter(r => !q || (r.title || '').toLowerCase().includes(q));
+        return rows.filter(r => nameIncludes(r, q));
     }, [rows, query]);
 
     const sorted = useMemo(() => sortRows(filtered, sort, REVIEW_SORT), [filtered, sort]);
@@ -920,6 +939,12 @@ const MatchReviewList = ({ rows, mode, onRefresh, onPick }) => {
                                         >
                                             {item.title}
                                         </Link>
+                                        {item.parent_title && (
+                                            <span className="text-fg-muted">
+                                                {' '}
+                                                by {item.parent_title}
+                                            </span>
+                                        )}
                                         {item.targets?.length > 0 && (
                                             // Any grouped series row, including a one-target one —
                                             // a show with only S01 ignored must not read as the
@@ -1595,7 +1620,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
 };
 
 /** One selectable poster thumbnail in the picker. */
-const PickerThumb = ({ cand, busy, onApply }) => {
+const PickerThumb = ({ cand, busy, square, onApply }) => {
     const [failed, setFailed] = useState(false);
     return (
         <button
@@ -1609,7 +1634,7 @@ const PickerThumb = ({ cand, busy, onApply }) => {
         >
             <div
                 className="bg-input flex items-center justify-center"
-                style={{ aspectRatio: '2 / 3' }}
+                style={{ aspectRatio: square ? '1 / 1' : '2 / 3' }}
             >
                 {failed ? (
                     <span className="material-symbols-outlined text-fg-subtle text-3xl">
@@ -1626,7 +1651,10 @@ const PickerThumb = ({ cand, busy, onApply }) => {
                 )}
             </div>
             <div className="px-2 py-1">
-                <p className="text-xs text-fg-muted truncate">{cand.style || cand.owner || '—'}</p>
+                {/* A cover's folder is its album, so covers of two artists would read the same */}
+                <p className="text-xs text-fg-muted truncate">
+                    {cand.parent_title || cand.style || cand.owner || '—'}
+                </p>
                 {cand.season_number != null && (
                     <p className="text-micro text-fg-subtle">Season {cand.season_number}</p>
                 )}
@@ -1696,6 +1724,7 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
         <Modal isOpen onClose={onClose} size="large">
             <Modal.Header>
                 Choose a poster — {item.title}
+                {item.parent_title ? ` by ${item.parent_title}` : ''}
                 {item.year ? ` (${item.year})` : ''}
                 {target?.season_number != null ? ` · Season ${target.season_number}` : ''}
             </Modal.Header>
@@ -1754,6 +1783,7 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
                                 key={c.poster_id}
                                 cand={c}
                                 busy={busy != null}
+                                square={item.asset_type === 'album'}
                                 onApply={apply}
                             />
                         ))}
@@ -2085,6 +2115,7 @@ const UnmatchedAssetsPage = () => {
 
     if (isLoading) return <Spinner size="large" text="Loading unmatched assets..." center />;
 
+    const summaryTypes = SUMMARY_TYPES.filter(t => !t.music || summary[t.key]?.total > 0);
     const hasData = SUMMARY_TYPES.some(t => summary[t.key]?.total > 0);
 
     return (
@@ -2219,16 +2250,8 @@ const UnmatchedAssetsPage = () => {
                             </p>
                         )}
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                            {SUMMARY_TYPES.map(({ key, label, icon }) => {
+                            {summaryTypes.map(({ key, label, icon, filter: filterFor }) => {
                                 const typeData = summary[key] || {};
-                                // Each summary card maps to a list filter; seasons
-                                // live under the series list, so both point at it.
-                                const filterFor = {
-                                    movies: 'movie',
-                                    series: 'series',
-                                    seasons: 'series',
-                                    collections: 'collection',
-                                }[key];
                                 const isActive = posterTypeFilter === filterFor;
                                 return (
                                     <button

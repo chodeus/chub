@@ -2017,7 +2017,8 @@ const CORE_SETTINGS_SCHEMA = [
                 instance_types: ['radarr', 'sonarr', 'lidarr'],
                 // Backend: UnmatchedAssetsConfig.instances is List[str].
                 valueFormat: 'string',
-                description: 'Instances to scan for unmatched assets.',
+                description:
+                    'Instances to scan for unmatched assets. A Lidarr adds its artists and albums when it is selected in Poster Renamerr too.',
             },
             {
                 key: 'plex_scope',
@@ -2048,7 +2049,8 @@ const CORE_SETTINGS_SCHEMA = [
                 label: 'Ignore Titles',
                 type: 'textarea',
                 section: 'Ignore rules',
-                description: 'Media titles to skip when scanning (one per line).',
+                description:
+                    'Media titles to skip when scanning (one per line). An artist also skips their albums.',
             },
             {
                 key: 'ignore_tags',

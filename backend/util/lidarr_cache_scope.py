@@ -9,16 +9,15 @@ _ART_PLACER_LISTS = (
 )
 # Settings that list the *arr instances whose cached rows a module reads.
 _CACHE_READER_LISTS = _ART_PLACER_LISTS + (
-    ("unmatched_assets", "instances"),
     ("poster_cleanarr", "orphan_instances"),
 )
 
 # Names the cache readers whose picker offers a Lidarr.
 _NOT_READ = (
     "No module reads its music from the media cache, which Media > Search and Media > Statistics "
-    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr "
-    "or Unmatched Assets, under Library Instances in Poster Cleanarr, or in an enabled Labelarr "
-    "mapping or a Nestarr mapping."
+    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr, "
+    "under Library Instances in Poster Cleanarr, or in an enabled Labelarr mapping or a Nestarr "
+    "mapping."
 )
 
 
@@ -78,10 +77,19 @@ def uncached_lidarr(config: Any) -> Dict[str, str]:
     }
 
 
+def _listed_lidarr(config: Any, lists: Tuple[Tuple[str, str], ...]) -> List[str]:
+    listed = _listed_names(config, lists)
+    return [name for name in config.instances.lidarr or {} if name.casefold() in listed]
+
+
 def art_placing_lidarr(config: Any) -> List[str]:
     """Each configured Lidarr instance whose music art Poster Renamerr or Asset Renamerr places."""
-    listed = _listed_names(config, _ART_PLACER_LISTS)
-    return [name for name in config.instances.lidarr or {} if name.casefold() in listed]
+    return _listed_lidarr(config, _ART_PLACER_LISTS)
+
+
+def poster_matched_lidarr(config: Any) -> List[str]:
+    """Each configured Lidarr instance whose posters Poster Renamerr matches."""
+    return _listed_lidarr(config, (("poster_renamerr", "instances"),))
 
 
 def drop_uncached_lidarr(db: Any, config: Any, logger: Any) -> None:

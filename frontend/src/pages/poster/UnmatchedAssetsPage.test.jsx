@@ -184,6 +184,136 @@ describe('Unmatched tab — row actions', () => {
 /** The IDs cell of the row that shows `title`: the sixth column. */
 const idsCell = title => within(screen.getByText(title).closest('tr')).getAllByRole('cell')[5];
 
+describe('Unmatched tab — music', () => {
+    const AN_ARTIST = {
+        id: 30,
+        title: 'Queen',
+        parent_title: null,
+        year: null,
+        asset_type: 'artist',
+        instance_name: 'lidarr',
+        musicbrainz_id: 'q',
+    };
+    const AN_ALBUM = {
+        ...AN_ARTIST,
+        id: 31,
+        title: 'Jazz',
+        parent_title: 'Queen',
+        asset_type: 'album',
+        musicbrainz_id: 'q3',
+    };
+    const withMusic = () => {
+        const base = payload({ movies: [A_MOVIE] });
+        const count = { total: 2, unmatched: 1, percent_complete: 50 };
+        return {
+            ...base,
+            unmatched: { ...base.unmatched, artists: [AN_ARTIST], albums: [AN_ALBUM] },
+            summary: { ...base.summary, artists: count, albums: count },
+        };
+    };
+    const rowOf = title => screen.getByText(title, { selector: 'a' }).closest('tr');
+
+    it('lists artists and albums, an album with its artist', () => {
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+
+        expect(within(rowOf('Queen')).getByText('Artist')).toBeInTheDocument();
+        expect(within(rowOf('Jazz')).getByText('Album')).toBeInTheDocument();
+        expect(within(rowOf('Jazz')).getByText('Queen')).toBeInTheDocument();
+    });
+
+    it('links an artist and an album to their MusicBrainz pages', () => {
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+
+        const linkIn = title => within(rowOf(title)).getByRole('link', { name: 'musicbrainz' });
+        expect(linkIn('Queen')).toHaveAttribute('href', 'https://musicbrainz.org/artist/q');
+        expect(linkIn('Jazz')).toHaveAttribute('href', 'https://musicbrainz.org/release-group/q3');
+    });
+
+    it('offers Match and Ignore on music, but no TMDb request', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+
+        const album = within(rowOf('Jazz'));
+        expect(album.queryByRole('button', { name: /request/i })).toBeNull();
+        expect(
+            within(rowOf('Blade Runner 2049')).getByRole('button', { name: /request/i })
+        ).toBeInTheDocument();
+        await user.click(album.getByRole('button', { name: IGNORE_BTN }));
+        expect(sortedIgnoreCalls()).toEqual([[31, { kind: 'media', ignored: true }]]);
+        await user.click(within(rowOf('Jazz')).getByRole('button', { name: 'Match' }));
+        expect(mockPostersAPI.fetchMatchCandidates).toHaveBeenLastCalledWith(31, { kind: 'media' });
+        expect(screen.getByRole('dialog')).toHaveTextContent('Choose a poster — Jazz by Queen');
+    });
+
+    it('names the artist of each cover in the picker, not the folder they share', async () => {
+        const user = userEvent.setup();
+        const cover = { title: 'Greatest Hits', owner: 'Greatest Hits', would_match: false };
+        mockPostersAPI.fetchMatchCandidates.mockResolvedValue({
+            data: {
+                candidates: [
+                    { ...cover, poster_id: 1, parent_title: 'Queen' },
+                    { ...cover, poster_id: 2, parent_title: 'ABBA' },
+                ],
+            },
+        });
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+
+        await user.click(within(rowOf('Jazz')).getByRole('button', { name: 'Match' }));
+
+        const dialog = within(screen.getByRole('dialog'));
+        expect(await dialog.findByText('Queen')).toBeInTheDocument();
+        expect(dialog.getByText('ABBA')).toBeInTheDocument();
+    });
+
+    it('finds an album by its artist', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+
+        await user.type(screen.getByPlaceholderText('Search unmatched…'), 'queen');
+
+        expect(rowOf('Jazz')).toBeInTheDocument();
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+    });
+
+    it('filters the list from the Albums card', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+
+        await user.click(screen.getByTitle('Filter the list to albums'));
+
+        expect(rowOf('Jazz')).toBeInTheDocument();
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+    });
+
+    it('shows no music card or tab without music', () => {
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        unmatchedPayload.summary.artists = { total: 0, unmatched: 0, percent_complete: 0 };
+        unmatchedPayload.summary.albums = { total: 0, unmatched: 0, percent_complete: 0 };
+        render(<UnmatchedAssetsPage />);
+
+        expect(screen.getByTitle('Filter the list to movies')).toBeInTheDocument();
+        expect(screen.queryByText('Artists')).toBeNull();
+        expect(screen.queryByText('Albums')).toBeNull();
+    });
+
+    it("names an ignored album's artist", async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = { ...withMusic(), ignored: [{ ...AN_ALBUM, type: 'album' }] };
+        render(<UnmatchedAssetsPage />);
+
+        await user.click(screen.getByRole('radio', { name: /^Ignored/ }));
+
+        expect(rowOf('Jazz')).toHaveTextContent('Jazz by Queen');
+        expect(within(rowOf('Jazz')).getByText('Album')).toBeInTheDocument();
+    });
+});
+
 describe('Unmatched tab — IDs column', () => {
     const WICK = { id: 9, title: 'John Wick Collection', asset_type: 'collection' };
 

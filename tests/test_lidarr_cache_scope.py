@@ -32,20 +32,19 @@ def _map_in_nestarr(config, name):
 READERS = {
     "poster_renamerr": lambda cfg: cfg.poster_renamerr.instances.append("Music"),
     "asset_renamerr": lambda cfg: cfg.asset_renamerr.instances.append("Music"),
-    "unmatched_assets": lambda cfg: cfg.unmatched_assets.instances.append("Music"),
     "poster_cleanarr": lambda cfg: cfg.poster_cleanarr.orphan_instances.append("Music"),
     "labelarr": lambda cfg: cfg.labelarr.mappings.append(
         LabelarrMapping(app_instance="Music")
     ),
     "nestarr": lambda cfg: _map_in_nestarr(cfg, "Music"),
 }
-LISTS = ("poster_renamerr", "asset_renamerr", "unmatched_assets", "poster_cleanarr")
+LISTS = ("poster_renamerr", "asset_renamerr", "poster_cleanarr")
 MAPPINGS = ("labelarr", "nestarr")
 NOT_READ = (
     "No module reads its music from the media cache, which Media > Search and Media > Statistics "
-    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr "
-    "or Unmatched Assets, under Library Instances in Poster Cleanarr, or in an enabled Labelarr "
-    "mapping or a Nestarr mapping."
+    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr, "
+    "under Library Instances in Poster Cleanarr, or in an enabled Labelarr mapping or a Nestarr "
+    "mapping."
 )
 
 
@@ -131,9 +130,16 @@ def test_a_lidarr_that_a_cache_reading_module_names_is_cached(config, reader):
 
 def test_a_module_may_name_the_lidarr_in_another_case(config):
     """resolve_instance_names matches a listed name without its case, so the scope does too."""
-    config.unmatched_assets.instances.append("music")
+    config.poster_renamerr.instances.append("music")
 
     assert uncached_lidarr(config) == {}
+
+
+def test_unmatched_assets_alone_keeps_no_lidarr_cached(config):
+    """It counts the music that Poster Renamerr matches, so it reads no other Lidarr's rows."""
+    config.unmatched_assets.instances.append("Music")
+
+    assert uncached_lidarr(config) == {"Music": NOT_READ}
 
 
 def test_a_lidarr_that_shares_its_name_with_a_radarr_is_left_alone(config):

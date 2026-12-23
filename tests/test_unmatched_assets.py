@@ -442,6 +442,15 @@ def test_should_include_hides_ignored():
     assert m.should_include({}) is True
 
 
+def test_an_accented_ignore_title_matches_each_stored_form():
+    """Radarr, Sonarr and artist names are stored without accents; Plex collections and albums keep them."""
+    m = make_module()
+    m.config.ignore_titles = ["Amélie"]
+    assert m.should_include({"title": "Amelie"}) is False
+    assert m.should_include({"title": "Amélie"}) is False
+    assert m.should_include({"title": "Amelia"}) is True
+
+
 def test_serialize_match_row_parses_conflicts_and_status():
     row = {
         "id": 7,

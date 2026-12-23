@@ -1,16 +1,67 @@
 # modules/unmatched_assets.py
 
-from typing import Any, Dict, List, Optional
+from functools import lru_cache
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
+
+from unidecode import unidecode
 
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
+from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.release_readiness import is_release_ready
 from backend.util.tmdb import collection_links
 
+MUSIC_TYPES = ("artist", "album")
+MUSIC_KEYS = ("artists", "albums")
+# What the page shows or acts on; a big Lidarr has tens of thousands of rows.
+MUSIC_FIELDS = (
+    "id",
+    "title",
+    "parent_title",
+    "year",
+    "asset_type",
+    "instance_name",
+    "musicbrainz_id",
+    "match_reason",
+)
+
+
+@lru_cache(maxsize=1)
+def _title_forms(titles: Tuple[str, ...]) -> FrozenSet[str]:
+    """Each title as typed and without accents, as a sync stores film, show and artist names."""
+    return frozenset(titles) | frozenset(unidecode(t) for t in titles)
+
+
+def _coverage(total: int, unmatched: int) -> Dict[str, Any]:
+    """One summary row."""
+    return {
+        "total": total,
+        "unmatched": unmatched,
+        "percent_complete": (total - unmatched) / total * 100 if total else 0,
+    }
+
+
+def _summary_table(summary: Dict[str, Any]) -> List[List[Any]]:
+    """The summary as a table; a music row only when there is music to report."""
+    keys = ["movies", "series", "seasons", "collections", "grand_total"]
+    keys[3:3] = [key for key in MUSIC_KEYS if summary[key]["total"]]
+    return [["Type", "Total", "Unmatched", "Percent Complete"]] + [
+        [
+            key.replace("_", " ").title(),
+            summary[key]["total"],
+            summary[key]["unmatched"],
+            f"{summary[key]['percent_complete']:.2f}%",
+        ]
+        for key in keys
+    ]
+
 
 class UnmatchedAssets(ChubModule):
+    # The Lidarrs whose music counts, of those in allowed_instances.
+    music_instances: Sequence[str] = ()
+
     def __init__(self, logger: Optional[Logger] = None) -> None:
         """
         Standard constructor using dependency injection.
@@ -50,7 +101,9 @@ class UnmatchedAssets(ChubModule):
 
     def allowed_media(self, asset: Dict[str, Any]) -> bool:
         inst = asset.get("instance_name")
-        return bool(inst and inst in self.allowed_instances)
+        if not inst or inst not in self.allowed_instances:
+            return False
+        return asset.get("asset_type") not in MUSIC_TYPES or inst in self.music_instances
 
     def allowed_collection(self, asset: Dict[str, Any]) -> bool:
         inst = asset.get("instance_name")
@@ -88,9 +141,9 @@ class UnmatchedAssets(ChubModule):
         if not is_release_ready(asset):
             return False
         if getattr(cfg, "ignore_unmonitored", False):
-            monitored = asset.get("monitored")
-            if monitored is not None and not monitored:
-                return False
+            for flag in ("monitored", "artist_monitored"):
+                if asset.get(flag) is not None and not asset[flag]:
+                    return False
         if (
             getattr(cfg, "ignore_folders", [])
             and asset.get("folder") in cfg.ignore_folders
@@ -110,10 +163,9 @@ class UnmatchedAssets(ChubModule):
         if getattr(cfg, "ignore_tags", []):
             if any(tag in cfg.ignore_tags for tag in tags):
                 return False
-        if (
-            getattr(cfg, "ignore_titles", [])
-            and asset.get("title") in cfg.ignore_titles
-        ):
+        # An ignored artist takes the albums along
+        ignored = _title_forms(tuple(getattr(cfg, "ignore_titles", [])))
+        if asset.get("title") in ignored or asset.get("parent_title") in ignored:
             return False
         return True
 
@@ -130,9 +182,15 @@ class UnmatchedAssets(ChubModule):
         ]
 
     def group_assets(self) -> tuple:
-        group_map = {"movie": "movies", "show": "series", "series": "series"}
-        unmatched = {"movies": [], "series": [], "collections": []}
-        all_media_grouped = {"movies": [], "series": []}
+        group_map = {
+            "movie": "movies",
+            "show": "series",
+            "series": "series",
+            "artist": "artists",
+            "album": "albums",
+        }
+        all_media_grouped = {key: [] for key in ("movies", "series", *MUSIC_KEYS)}
+        unmatched = {key: [] for key in (*all_media_grouped, "collections")}
         all_collections_grouped = []
 
         # (title, year) -> grouped series entry, so we group in O(1) instead of
@@ -183,6 +241,8 @@ class UnmatchedAssets(ChubModule):
                         "match_reason": entry.get("match_reason"),
                     }
                 )
+            elif key in MUSIC_KEYS:
+                unmatched[key].append({f: row.get(f) for f in MUSIC_FIELDS})
             else:
                 unmatched[key].append(entry)
 
@@ -228,86 +288,30 @@ class UnmatchedAssets(ChubModule):
         all_collections_grouped: List[Dict],
     ) -> Dict[str, Any]:
         """Calculate completion statistics"""
-        unmatched_movies_total = len(unmatched["movies"])
-        total_movies = len(all_media_grouped["movies"])
-        percent_movies_complete = (
-            ((total_movies - unmatched_movies_total) / total_movies * 100)
-            if total_movies
-            else 0
-        )
-
-        unmatched_series_total = sum(
-            1 for item in unmatched["series"] if item.get("missing_main_poster", False)
-        )
-        total_series = len(all_media_grouped["series"])
-        percent_series_complete = (
-            ((total_series - unmatched_series_total) / total_series * 100)
-            if total_series
-            else 0
-        )
-
-        unmatched_seasons_total = sum(
-            len(item.get("missing_seasons", [])) for item in unmatched["series"]
-        )
-        total_seasons = sum(
-            len(item.get("seasons", [])) for item in all_media_grouped["series"]
-        )
-        percent_seasons_complete = (
-            ((total_seasons - unmatched_seasons_total) / total_seasons * 100)
-            if total_seasons
-            else 0
-        )
-
-        unmatched_collections_total = len(unmatched["collections"])
-        total_collections = len(all_collections_grouped)
-        percent_collections_complete = (
-            (
-                (total_collections - unmatched_collections_total)
-                / total_collections
-                * 100
-            )
-            if total_collections
-            else 0
-        )
-
-        grand_total = total_movies + total_series + total_seasons + total_collections
-        grand_unmatched = (
-            unmatched_movies_total
-            + unmatched_series_total
-            + unmatched_seasons_total
-            + unmatched_collections_total
-        )
-        percent_grand_complete = (
-            ((grand_total - grand_unmatched) / grand_total * 100) if grand_total else 0
-        )
-
+        series, all_series = unmatched["series"], all_media_grouped["series"]
         summary = {
-            "movies": {
-                "total": total_movies,
-                "unmatched": unmatched_movies_total,
-                "percent_complete": percent_movies_complete,
-            },
-            "series": {
-                "total": total_series,
-                "unmatched": unmatched_series_total,
-                "percent_complete": percent_series_complete,
-            },
-            "seasons": {
-                "total": total_seasons,
-                "unmatched": unmatched_seasons_total,
-                "percent_complete": percent_seasons_complete,
-            },
-            "collections": {
-                "total": total_collections,
-                "unmatched": unmatched_collections_total,
-                "percent_complete": percent_collections_complete,
-            },
-            "grand_total": {
-                "total": grand_total,
-                "unmatched": grand_unmatched,
-                "percent_complete": percent_grand_complete,
-            },
+            "movies": _coverage(
+                len(all_media_grouped["movies"]), len(unmatched["movies"])
+            ),
+            "series": _coverage(
+                len(all_series), sum(bool(i.get("missing_main_poster")) for i in series)
+            ),
+            "seasons": _coverage(
+                sum(len(i.get("seasons", [])) for i in all_series),
+                sum(len(i.get("missing_seasons", [])) for i in series),
+            ),
+            "collections": _coverage(
+                len(all_collections_grouped), len(unmatched["collections"])
+            ),
         }
+        for key in MUSIC_KEYS:
+            summary[key] = _coverage(
+                len(all_media_grouped.get(key, [])), len(unmatched.get(key, []))
+            )
+        summary["grand_total"] = _coverage(
+            sum(row["total"] for row in summary.values()),
+            sum(row["unmatched"] for row in summary.values()),
+        )
         return summary
 
     def get_stats_adhoc(self) -> Dict[str, Any]:
@@ -322,6 +326,8 @@ class UnmatchedAssets(ChubModule):
         self.fetch_data(db)
 
         self.compute_instance_filters()
+        # Poster Renamerr places no cover matched for another Lidarr's music
+        self.music_instances = poster_matched_lidarr(self.full_config)
         if not self.allowed_instances:
             all_instance_names = {
                 asset.get("instance_name")
@@ -653,6 +659,8 @@ class UnmatchedAssets(ChubModule):
             "tmdb_id": row.get("tmdb_id"),
             "tvdb_id": row.get("tvdb_id"),
             "imdb_id": row.get("imdb_id"),
+            "musicbrainz_id": row.get("musicbrainz_id"),
+            "parent_title": row.get("parent_title"),
             "match_status": row.get("match_status"),
             "match_confidence": row.get("match_confidence"),
             "match_reason": row.get("match_reason"),
@@ -739,7 +747,7 @@ class UnmatchedAssets(ChubModule):
             stats = self.get_stats(db)
             unmatched = stats["unmatched"]
             summary = stats["summary"]
-            asset_types = ["movies", "series", "collections"]
+            asset_types = ["movies", "series", *MUSIC_KEYS, "collections"]
 
             for asset_type in asset_types:
                 data_set = unmatched.get(asset_type, [])
@@ -767,44 +775,13 @@ class UnmatchedAssets(ChubModule):
                                 f"{title} ({year}) — missing: {' + '.join(parts)}"
                             )
                     else:
+                        artist = item.get("parent_title")
+                        name = f"{artist} - " if artist else ""
                         year = f" ({item.get('year')})" if item.get("year") else ""
-                        self.logger.info(f"{item.get('title')}{year}")
+                        self.logger.info(f"{name}{item.get('title')}{year}")
 
             self.logger.info(create_table([["Statistics"]]))
-            table = [
-                ["Type", "Total", "Unmatched", "Percent Complete"],
-                [
-                    "Movies",
-                    summary["movies"]["total"],
-                    summary["movies"]["unmatched"],
-                    f"{summary['movies']['percent_complete']:.2f}%",
-                ],
-                [
-                    "Series",
-                    summary["series"]["total"],
-                    summary["series"]["unmatched"],
-                    f"{summary['series']['percent_complete']:.2f}%",
-                ],
-                [
-                    "Seasons",
-                    summary["seasons"]["total"],
-                    summary["seasons"]["unmatched"],
-                    f"{summary['seasons']['percent_complete']:.2f}%",
-                ],
-                [
-                    "Collections",
-                    summary["collections"]["total"],
-                    summary["collections"]["unmatched"],
-                    f"{summary['collections']['percent_complete']:.2f}%",
-                ],
-                [
-                    "Grand Total",
-                    summary["grand_total"]["total"],
-                    summary["grand_total"]["unmatched"],
-                    f"{summary['grand_total']['percent_complete']:.2f}%",
-                ],
-            ]
-            self.logger.info(create_table(table))
+            self.logger.info(create_table(_summary_table(summary)))
         except Exception as exc:
             self.logger.error(f"\n\nAn error occurred: {exc}\n", exc_info=True)
 
@@ -813,43 +790,10 @@ class UnmatchedAssets(ChubModule):
         unmatched_dict = stats["unmatched"]
         summary = stats["summary"]
 
-        table = [
-            ["Type", "Total", "Unmatched", "Percent Complete"],
-            [
-                "Movies",
-                summary["movies"]["total"],
-                summary["movies"]["unmatched"],
-                f"{summary['movies']['percent_complete']:.2f}%",
-            ],
-            [
-                "Series",
-                summary["series"]["total"],
-                summary["series"]["unmatched"],
-                f"{summary['series']['percent_complete']:.2f}%",
-            ],
-            [
-                "Seasons",
-                summary["seasons"]["total"],
-                summary["seasons"]["unmatched"],
-                f"{summary['seasons']['percent_complete']:.2f}%",
-            ],
-            [
-                "Collections",
-                summary["collections"]["total"],
-                summary["collections"]["unmatched"],
-                f"{summary['collections']['percent_complete']:.2f}%",
-            ],
-            [
-                "Grand Total",
-                summary["grand_total"]["total"],
-                summary["grand_total"]["unmatched"],
-                f"{summary['grand_total']['percent_complete']:.2f}%",
-            ],
-        ]
         renamerr = db.run_state.get_run_state("poster_renamerr") or {}
         return {
             "unmatched_dict": unmatched_dict,
-            "summary": table,
+            "summary": _summary_table(summary),
             "last_match": renamerr.get("last_run"),
         }
 
