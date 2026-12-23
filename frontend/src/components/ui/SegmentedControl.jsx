@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import PropTypes from 'prop-types';
 
 /** Pill row of mutually-exclusive options, exposed as a radiogroup with arrow-key navigation.
- *  Unless `fullWidth`, it wraps when its container is too narrow for one row. */
+ *  It wraps when one row is too narrow; `fullWidth` segments shrink to 44px first. */
 const SegmentedControl = ({
     options,
     value,

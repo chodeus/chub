@@ -57,7 +57,13 @@ describe('MediaSearchPage music', () => {
     it('narrows the results to albums', async () => {
         await search();
         fireEvent.click(screen.getByRole('radio', { name: 'Albums' }));
-        await waitFor(() => expect(screen.queryByText('Queen')).toBeNull(), { timeout: 3000 });
-        expect(await screen.findByText('Jazz')).toBeInTheDocument();
+        // Both in one wait: the page hides every row while it searches.
+        await waitFor(
+            () => {
+                expect(screen.getByText('Jazz')).toBeInTheDocument();
+                expect(screen.queryByText('Queen')).toBeNull();
+            },
+            { timeout: 3000 }
+        );
     });
 });
