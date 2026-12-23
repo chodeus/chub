@@ -12,6 +12,12 @@ from .media_stats import StatsMixin
 # The id each *arr keys its items by, so every instance's row has it
 _ARR_OWN_ID = {"movie": "tmdb_id", "show": "tvdb_id"}
 
+# Rows the user neither ignored (dismissed) nor locked (user_confirmed).
+_NOT_CURATED = (
+    "(ignored IS NULL OR ignored = 0) "
+    "AND (user_confirmed IS NULL OR user_confirmed = 0)"
+)
+
 
 def _stored_tags(raw: Any) -> List[str]:
     try:
@@ -429,15 +435,11 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         identity (not poster-match state). Returns the number of previously
         matched rows that were reset.
         """
-        predicate = (
-            "(ignored IS NULL OR ignored = 0) "
-            "AND (user_confirmed IS NULL OR user_confirmed = 0)"
-        )
         # Scope COUNT and UPDATE identically so the returned count matches the
         # rows actually cleared. Include needs_review rows (match_status set but
         # matched = 0) — they carry match metadata that the reset clears too —
         # while excluding never-evaluated rows (no flag, no status).
-        scope = f"(matched = 1 OR match_status IS NOT NULL) AND {predicate}"
+        scope = f"(matched = 1 OR match_status IS NOT NULL) AND {_NOT_CURATED}"
         row = self.execute_query(
             f"SELECT COUNT(*) AS n FROM media_cache WHERE {scope}",
             fetch_one=True,
@@ -613,6 +615,18 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         self.execute_query(
             "DELETE FROM media_cache WHERE instance_name=? AND asset_type=?",
             (instance_name, asset_type),
+        )
+
+    def delete_uncurated(self, kind: str, instance_name: str) -> int:
+        """Delete the rows of one instance of *arr type ``kind`` that the user neither ignored nor locked; returns rows deleted."""
+        # LOWER: rows written before upsert lowercased it carry "Lidarr".
+        return (
+            self.execute_query(
+                "DELETE FROM media_cache WHERE instance_name=? AND LOWER(source)=? "
+                f"AND {_NOT_CURATED}",
+                (instance_name, kind),
+            )
+            or 0
         )
 
     def delete(

@@ -250,3 +250,154 @@ def test_the_instance_buttons_sync_a_lidarr_a_module_reads(config, db, route):
 
     assert status == 200
     assert len(db.worker.get_pending_jobs("jobs")) == 1
+
+
+def _row(db, title, asset_type, source, instance):
+    """Add one media row; ``source`` is stored as given, in its case."""
+    item = {"title": title, "normalized_title": title.lower(), "year": 2021}
+    db.media.upsert(item, asset_type, source, instance)
+    db.media.execute_query(
+        "UPDATE media_cache SET source=? WHERE title=?", (source, title)
+    )
+
+
+def _titles(db):
+    return sorted(row["title"] for row in db.media.get_all())
+
+
+def _seed_library(db):
+    """Three music rows of the Lidarr 'Music' (one in the old title case), and three rows that are not its music."""
+    _row(db, "Dune", "movie", "radarr", "Films")
+    # Left under the name by a Radarr that the Lidarr replaced.
+    _row(db, "Old Film", "movie", "radarr", "Music")
+    _row(db, "Prince", "artist", "lidarr", "Music")
+    _row(db, "Purple Rain", "album", "lidarr", "Music")
+    _row(db, "1999", "album", "Lidarr", "Music")
+    _row(db, "Deleted Instance Album", "album", "lidarr", "Old Lidarr")
+
+
+def test_the_media_sync_drops_the_rows_of_the_lidarr_no_module_reads(config, db):
+    """Only its music: a film under its name, and the rows of an instance gone from the config, stay."""
+    _seed_library(db)
+    logger = StubLogger()
+
+    result = jp._process_media_sync_job({}, logger, 1, db=db)
+
+    assert result["success"] is True
+    assert _titles(db) == ["Deleted Instance Album", "Dune", "Old Film"]
+    assert (
+        "Removed 3 cached music rows of Music: no module reads them."
+        in logger.messages["info"]
+    )
+
+
+def test_a_media_sync_with_no_row_to_drop_logs_no_removal(config, db):
+    logger = StubLogger()
+
+    jp._process_media_sync_job({}, logger, 1, db=db)
+
+    assert [line for line in logger.messages["info"] if "Removed" in line] == []
+
+
+def test_the_media_sync_drops_nothing_once_a_module_reads_the_lidarr(config, db):
+    # Off, so a sync through the real Connector dials nothing.
+    config.instances.lidarr["Music"].enabled = False
+    config.poster_renamerr.instances.append("Music")
+    _seed_library(db)
+
+    jp._process_media_sync_job({}, StubLogger(), 1, db=db)
+
+    assert {"1999", "Prince", "Purple Rain"} <= set(_titles(db))
+
+
+def test_the_drop_takes_only_the_lidarr_that_no_module_lists(config, db):
+    """Poster Renamerr lists 'Music' alone: the rows of 'Vinyl' beside it go, and Music's stay."""
+    # Off, so a sync through the real Connector dials nothing.
+    config.instances.lidarr["Music"].enabled = False
+    config.instances.lidarr["Vinyl"] = InstanceDetail(url="http://vinyl.test", api="key")
+    config.poster_renamerr.instances.append("Music")
+    _seed_library(db)
+    _row(db, "Autobahn", "album", "lidarr", "Vinyl")
+
+    jp._process_media_sync_job({}, StubLogger(), 1, db=db)
+
+    assert _titles(db) == [
+        "1999",
+        "Deleted Instance Album",
+        "Dune",
+        "Old Film",
+        "Prince",
+        "Purple Rain",
+    ]
+
+
+def test_the_drop_keeps_the_rows_the_user_ignored_or_locked(config, db):
+    _seed_library(db)
+    ids = {row["title"]: row["id"] for row in db.media.get_all()}
+    db.media.set_ignored(ids["Prince"], True)
+    db.media.set_user_confirmed(ids["Purple Rain"], True)
+
+    jp._process_media_sync_job({}, StubLogger(), 1, db=db)
+
+    assert "1999" not in _titles(db)
+    assert {"Prince", "Purple Rain"} <= set(_titles(db))
+
+
+def test_a_media_sync_goes_on_when_the_rows_cannot_be_dropped(config, db, monkeypatch):
+    """The failed delete is a warning in the log."""
+
+    def _locked(kind, name):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(db.media, "delete_uncurated", _locked)
+    _seed_library(db)
+    logger = StubLogger()
+
+    result = jp._process_media_sync_job({}, logger, 1, db=db)
+
+    assert result["success"] is True
+    assert (
+        "Could not remove the cached music rows of Music: database is locked"
+        in logger.messages["warning"]
+    )
+    assert "Purple Rain" in _titles(db)
+
+
+def test_a_lidarr_whose_rows_cannot_be_dropped_does_not_stop_the_next(
+    config, db, monkeypatch
+):
+    config.instances.lidarr["Vinyl"] = InstanceDetail(url="http://vinyl.test", api="key")
+    _seed_library(db)
+    _row(db, "Autobahn", "album", "lidarr", "Vinyl")
+    delete = db.media.delete_uncurated
+
+    def _music_locked(kind, name):
+        if name == "Music":
+            raise RuntimeError("database is locked")
+        return delete(kind, name)
+
+    monkeypatch.setattr(db.media, "delete_uncurated", _music_locked)
+
+    jp._process_media_sync_job({}, StubLogger(), 1, db=db)
+
+    assert "Autobahn" not in _titles(db)
+    assert "Purple Rain" in _titles(db)
+
+
+def test_a_full_cache_refresh_drops_them_too(config, default_db):
+    _seed_library(default_db)
+
+    jp._process_cache_refresh_job({}, StubLogger(), 1)
+
+    assert _titles(default_db) == ["Deleted Instance Album", "Dune", "Old Film"]
+
+
+def test_a_cache_refresh_of_named_instances_drops_nothing(
+    config, default_db, sync_maps
+):
+    _seed_library(default_db)
+
+    jp._process_cache_refresh_job({"arr_instances": ["Films"]}, StubLogger(), 1)
+
+    assert sync_maps == [{"arrs": ["Films"]}]
+    assert "Purple Rain" in _titles(default_db)
