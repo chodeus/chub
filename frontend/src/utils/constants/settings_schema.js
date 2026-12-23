@@ -452,7 +452,7 @@ const CORE_SETTINGS_SCHEMA = [
                 helpText:
                     'Walk the full pipeline and log every action that would be taken — but write nothing to disk and upload nothing to Plex.',
             },
-            // ─── Music (only shown when a Lidarr instance is configured) ──
+            // ─── Music (shown when a Lidarr is selected under Instances, or a value is set) ──
             {
                 key: 'music_source_dirs',
                 label: 'Music Art Source Directories',
@@ -461,9 +461,10 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'music',
                 conditional: {
                     field: 'instances',
-                    condition: 'service_configured',
+                    condition: 'instance_type_selected',
                     value: 'lidarr',
                     api_lookup: 'instances',
+                    show_when_set: true,
                 },
                 description: 'Folders holding your custom artist / album art.',
                 helpText:
@@ -476,9 +477,10 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'music',
                 conditional: {
                     field: 'instances',
-                    condition: 'service_configured',
+                    condition: 'instance_type_selected',
                     value: 'lidarr',
                     api_lookup: 'instances',
+                    show_when_set: true,
                 },
                 description: "Lock artist art in Plex so the music agent can't override it.",
                 helpText:
@@ -491,9 +493,10 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'music',
                 conditional: {
                     field: 'instances',
-                    condition: 'service_configured',
+                    condition: 'instance_type_selected',
                     value: 'lidarr',
                     api_lookup: 'instances',
+                    show_when_set: true,
                 },
                 description: 'Write image-only art sidecars into Plex music folders.',
                 helpText:

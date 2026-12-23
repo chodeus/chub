@@ -40,15 +40,19 @@ const CONDITION_TYPES = {
     // True when the api_lookup payload's named flag is true. For state only the
     // server can determine — e.g. whether a keyfile actually exists on disk.
     api_flag: (_selectedValue, flagName, apiData) => apiData?.[flagName] === true,
-    // True when at least one instance of the given service type is configured.
-    // `apiData` is the instances dict (via api_lookup: 'instances'); `value` is
-    // the service type, e.g. 'lidarr'. Used to reveal music-only options only
-    // when a Lidarr instance exists, independent of any selected-instance field.
-    service_configured: (selectedValue, serviceType, apiData) => {
-        const instances = apiData && apiData[serviceType];
-        return Boolean(instances && Object.keys(instances).length > 0);
+    // True when the selected instance names include one of the given service type.
+    // `apiData` is the instances dict (via api_lookup: 'instances').
+    instance_type_selected: (selectedValue, serviceType, apiData) => {
+        // Not getInstanceType: a name can belong to two services, and it returns the first.
+        const ofType = apiData?.[serviceType] || {};
+        return (
+            Array.isArray(selectedValue) && selectedValue.some(name => Object.hasOwn(ofType, name))
+        );
     },
 };
+
+// A ticked box, or a list or text that is not empty.
+const holdsValue = value => value !== false && CONDITION_TYPES.is_not_empty(value);
 
 /**
  * Evaluate if a field should be visible based on conditional schema
@@ -61,6 +65,8 @@ export const shouldShowField = (field, formData, apiData = {}) => {
     // Handle new conditional format
     if (field.conditional) {
         const { field: dependentField, condition, value, api_lookup } = field.conditional;
+        // show_when_set: a saved value stays on the page, where it can be cleared.
+        if (field.conditional.show_when_set && holdsValue(formData[field.key])) return true;
         const selectedValue = formData[dependentField];
         const lookupData = api_lookup ? apiData[api_lookup] : null;
 

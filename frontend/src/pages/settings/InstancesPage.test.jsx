@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { UIStateProvider } from '../../contexts/UIStateContext.jsx';
+import { apiCore } from '../../utils/api/core.js';
 
 const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() };
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => toast }));
@@ -24,20 +25,27 @@ const stubServer = server => {
                     ? json({ success: true, message: 'Connection successful' })
                     : json({ success: false, message: 'Invalid credentials' }, 401);
             }
-            if (path.endsWith('/instances/Chodeus/health')) {
+            if (/\/instances\/(Chodeus|Music)\/health$/.test(path)) {
                 if (server.healthDown) return json({ success: false, message: 'down' }, 500);
                 // Like the backend: without a service, the first match (Plex) answers.
                 const service = new URL(url, 'http://chub').searchParams.get('service') || 'plex';
                 const works = server.tokenWorks && service !== server.failingService;
                 const status = works ? 'healthy' : 'unhealthy';
-                return json({ success: true, data: { service, status } });
+                const response_time_ms = server.ping;
+                return json({ success: true, data: { service, status, response_time_ms } });
             }
-            if (path.endsWith('/instances/Chodeus') && init.method === 'PUT') {
+            if (/\/instances\/(Chodeus|Music)$/.test(path) && init.method === 'PUT') {
                 server.saved = JSON.parse(init.body);
                 return json({ success: true, message: 'updated' });
             }
+            if (path.endsWith('/instances/Music/stats')) {
+                return json({ success: true, data: server.musicStats });
+            }
             if (path.endsWith('/instances')) {
                 const data = { plex: { Chodeus: { url: 'http://plex:32400', api: '***' } } };
+                if (server.musicStats) {
+                    data.lidarr = { Music: { url: 'http://lidarr:8686', api: '***' } };
+                }
                 if (server.failingService) {
                     data[server.failingService] = { Chodeus: { url: 'http://s:8989', api: '***' } };
                 }
@@ -121,5 +129,79 @@ describe('InstancesPage health badge', () => {
 
         expect(await label('healthy')).toBeInTheDocument();
         expect(await label('unhealthy')).toBeInTheDocument();
+    });
+});
+
+describe('InstancesPage Lidarr sync state', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        apiCore.clearCache();
+    });
+
+    // The Lidarr's card: the parent of the row that holds its name and its details button.
+    const musicCard = async () => {
+        let row = await screen.findByText('Music');
+        while (!within(row).queryByRole('button', { name: 'Show details' })) {
+            row = row.parentElement;
+        }
+        return within(row.parentElement);
+    };
+
+    it('says a Lidarr the media cache leaves out is not synced, and why in its details', async () => {
+        const why = 'No module reads its music from the media cache.';
+        stubServer({
+            tokenWorks: true,
+            musicStats: { total_media: 0, snapshot_age_seconds: null, not_cached: why },
+        });
+        await renderPage();
+        const music = await musicCard();
+
+        expect(await music.findByText('not synced')).toBeInTheDocument();
+        expect(music.queryByText(why)).toBeNull();
+        fireEvent.click(music.getByRole('button', { name: 'Show details' }));
+
+        expect(music.getByText(why)).toBeInTheDocument();
+        expect(music.queryByText('synced')).toBeNull();
+    });
+
+    it('shows the ping, 0 ms too, before the sync state', async () => {
+        const musicStats = { total_media: 0, snapshot_age_seconds: null, not_cached: 'Unread.' };
+        stubServer({ tokenWorks: true, ping: 0, musicStats });
+        await renderPage();
+
+        expect(await (await musicCard()).findByText('0 ms · not synced')).toBeInTheDocument();
+    });
+
+    it('shows when a Lidarr that a module reads was last synced', async () => {
+        stubServer({
+            tokenWorks: true,
+            musicStats: { total_media: 5, snapshot_age_seconds: 120, not_cached: null },
+        });
+        await renderPage();
+        const music = await musicCard();
+        fireEvent.click(music.getByRole('button', { name: 'Show details' }));
+
+        expect(await music.findByText('synced')).toBeInTheDocument();
+        expect(music.queryByText('not synced')).toBeNull();
+        expect(music.queryByText(/No module reads/)).toBeNull();
+    });
+
+    it('asks for the stats of a Lidarr again once its edit is saved', async () => {
+        const synced = { total_media: 5, snapshot_age_seconds: 120, not_cached: null };
+        const server = { tokenWorks: true, musicStats: synced };
+        stubServer(server);
+        await renderPage();
+        const music = await musicCard();
+        fireEvent.click(music.getByRole('button', { name: 'Show details' }));
+        await music.findByText('synced');
+
+        server.musicStats = { ...synced, not_cached: 'No module reads its music.' };
+        fireEvent.click(music.getByRole('button', { name: 'Edit instance' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText(/api/i), { target: { value: 'new' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: /Save Changes/ }));
+
+        expect(await (await musicCard()).findByText('not synced')).toBeInTheDocument();
     });
 });

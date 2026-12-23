@@ -100,6 +100,21 @@ export const InstancesPage = () => {
     const [logsData, setLogsData] = useState({});
     const [librariesData, setLibrariesData] = useState({});
 
+    /** Load one instance's stats into statsData (best-effort, no toasts). */
+    const loadStats = useCallback((serviceType, instanceName) => {
+        instancesAPI
+            .fetchStatistics(instanceName, { service_type: serviceType })
+            .then(res => {
+                if (res?.data) {
+                    setStatsData(prev => ({
+                        ...prev,
+                        [`${serviceType}:${instanceName}`]: res.data,
+                    }));
+                }
+            })
+            .catch(() => {});
+    }, []);
+
     const refreshHealth = useCallback(async (serviceType, instanceName) => {
         const res = await instancesAPI
             .fetchHealthStatus(instanceName, serviceType)
@@ -471,6 +486,7 @@ export const InstancesPage = () => {
                         setEditModalOpen(false);
                         refreshInstances({ useCache: false });
                         handleTest(modalServiceType, formData.name, formData, true);
+                        loadStats(modalServiceType, formData.name);
                     } catch (saveError) {
                         setIsSaving(false);
                         console.error('Instance save error:', saveError);
@@ -494,6 +510,7 @@ export const InstancesPage = () => {
             toast,
             refreshInstances,
             handleTest,
+            loadStats,
         ]
     );
 
@@ -588,21 +605,10 @@ export const InstancesPage = () => {
             handleTest(serviceType, instanceName, instanceData, true);
         });
 
-        // Fetch stats for all instances (best-effort, no toasts)
         instancesToTest.forEach(({ serviceType, instanceName }) => {
-            instancesAPI
-                .fetchStatistics(instanceName, { service_type: serviceType })
-                .then(res => {
-                    if (res?.data) {
-                        setStatsData(prev => ({
-                            ...prev,
-                            [`${serviceType}:${instanceName}`]: res.data,
-                        }));
-                    }
-                })
-                .catch(() => {});
+            loadStats(serviceType, instanceName);
         });
-    }, [instances, handleTest, services]);
+    }, [instances, handleTest, loadStats, services]);
 
     // Loading state
     if (isLoading) {
