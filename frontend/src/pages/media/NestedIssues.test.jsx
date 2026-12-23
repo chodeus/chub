@@ -140,6 +140,9 @@ const refused = (status, error_code, message) =>
     json(status, { success: false, message, error_code });
 const bodyOf = key => JSON.parse(calls.find(c => c.key === key).init.body);
 
+const STILL_MBID =
+    "Plex still holds 'VA' under its MusicBrainz id only, 15 s after the refresh. Scan again later to check.";
+
 const openMatch = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Match' }));
     return screen.findByRole('dialog');
@@ -504,7 +507,7 @@ describe('NestedIssues through the real API client', () => {
             'keeps the card when Plex still holds the MusicBrainz id only',
             json(200, {
                 success: true,
-                message: "Plex refreshed 'VA' and still holds it under its MusicBrainz id only",
+                message: STILL_MBID,
                 data: { plex_id: '9', resolved: false },
             }),
             true,
@@ -549,12 +552,12 @@ describe('NestedIssues through the real API client', () => {
             answerRefresh(
                 json(200, {
                     success: true,
-                    message: "Plex refreshed 'VA' and still holds it under its MusicBrainz id only",
+                    message: STILL_MBID,
                     data: { plex_id: '9', resolved: false },
                 })
             );
         });
-        await screen.findByText(/still holds it under its MusicBrainz id only/);
+        await screen.findByText(STILL_MBID);
         expect(scan).toBeEnabled();
         expect(scan).toHaveAttribute('title', expect.stringMatching(/^Compare ARR media/));
     });

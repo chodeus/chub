@@ -410,7 +410,8 @@ def test_refresh_that_leaves_the_musicbrainz_id_says_so_and_keeps_the_saved_list
     assert answer == (
         200,
         None,
-        "Plex refreshed 'VA' and still holds it under its MusicBrainz id only",
+        "Plex still holds 'VA' under its MusicBrainz id only, 15 s after the refresh. "
+        "Scan again later to check.",
         {"plex_id": "9", "resolved": False},
     )
     assert _writes(plex) == [("refresh",)]
@@ -428,13 +429,14 @@ def test_refresh_of_an_item_plex_drops_meanwhile_says_it_is_gone(plex):
 
 
 @pytest.mark.parametrize(
-    "route, spec, message, saved",
+    "route, spec, message, write, saved",
     [
         (
             plex_match_apply,
             _motu(reread_error=ConnectionError("http://plex?X-Plex-Token=s3cret")),
             "Plex took the match for 'Masters of the Universe'. Reading the result back "
             "failed: could not connect — see the server log. Scan again to check.",
+            ("match", MOTU_GUID, "Masters of the Universe"),
             None,
         ),
         (
@@ -449,20 +451,21 @@ def test_refresh_of_an_item_plex_drops_meanwhile_says_it_is_gone(plex):
             ),
             "Plex took the refresh for 'VA'. Reading the result back failed: timed out "
             "— see the server log. Scan again to check.",
+            ("refresh",),
             KEPT,
         ),
     ],
     ids=["match", "refresh"],
 )
 def test_a_write_plex_took_is_not_called_failed_when_the_read_back_fails(
-    plex, stub_logger, route, spec, message, saved
+    plex, stub_logger, route, spec, message, write, saved
 ):
     _add(plex, spec)
 
     answer = _call(plex, route)
 
     assert answer == (502, "PLEX_REREAD_FAILED", message, None)
-    assert len(_writes(plex)) == 1
+    assert _writes(plex) == [write]
     assert "s3cret" in stub_logger.messages["error"][-1]
     assert _saved_cards(plex) == saved
 

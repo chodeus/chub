@@ -224,8 +224,8 @@ def plex_refresh(
             message = f"Plex now holds '{item.title}' under a Plex id"
         else:
             message = (
-                f"Plex refreshed '{item.title}' and still holds it under its "
-                "MusicBrainz id only"
+                f"Plex still holds '{item.title}' under its MusicBrainz id only, "
+                f"{plex_match.GUID_WAIT_SECONDS} s after the refresh. Scan again later to check."
             )
         logger.info(f"{message} (item {body.plex_id} on {body.instance})")
         return ok(message, {"plex_id": body.plex_id, "resolved": resolved})
