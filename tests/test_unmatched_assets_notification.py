@@ -53,7 +53,9 @@ def test_build_output_carries_poster_renamerrs_last_run():
     module = UnmatchedAssets.__new__(UnmatchedAssets)
     stats = {"unmatched": {}, "summary": {
         key: {"total": 0, "unmatched": 0, "percent_complete": 0.0}
-        for key in ("movies", "series", "seasons", "collections", "grand_total")
+        for key in (
+            "movies", "series", "seasons", "artists", "albums", "collections", "grand_total"
+        )
     }}
     module.get_stats = lambda db: stats
     asked = []
