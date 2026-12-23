@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.util.arr import create_arr_client, normalize_arr_media
+from backend.util.arr_instances import WHOLE_ITEM_TYPES
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
@@ -306,7 +307,10 @@ class _NestScanner:
                     media_items.append(
                         {
                             "media_id": item.get("id"),
-                            "title": item.get("title", "Unknown"),
+                            # Lidarr names an artist in artistName.
+                            "title": item.get("title")
+                            or item.get("artistName")
+                            or "Unknown",
                             "year": item.get("year"),
                             "path": normed,
                             "root_folder": item.get("rootFolderPath") or "",
@@ -484,7 +488,7 @@ class _NestScanner:
         # logger=None keeps the matcher's per-item lines out of the Nestarr log
         matcher = Connector(db=self.db, logger=None, instance_map={})
         live_instances = loaded_instances & arr_to_libraries.keys()
-        indexes: Dict[frozenset, tuple] = {}
+        indexes: Dict[tuple, tuple] = {}
         referenced: set = set()
         arr_matched = 0
 
@@ -492,18 +496,23 @@ class _NestScanner:
             libs = frozenset(arr_to_libraries[arr_inst] & usable)
             if not libs:
                 continue
-            if libs not in indexes:
-                candidates = [
-                    row
-                    for row in plex_rows
-                    if (row.get("instance_name"), row.get("library_name")) in libs
-                ]
-                indexes[libs] = (candidates, matcher._prepare_plex_index(candidates))
-            candidates, index = indexes[libs]
             for row in arr_rows.get(arr_inst, []):
                 if self._cancelled():
                     return issues
-                plex_row_id = matcher._find_plex_match(row, candidates, index)
+                # A music library holds artists and albums: match the row's own type.
+                kind = WHOLE_ITEM_TYPES[row["instance_type"]]
+                if (libs, kind) not in indexes:
+                    candidates = [
+                        p
+                        for p in plex_rows
+                        if (p.get("instance_name"), p.get("library_name")) in libs
+                        and p.get("asset_type") == kind
+                    ]
+                    indexes[libs, kind] = (
+                        candidates,
+                        matcher._prepare_plex_index(candidates),
+                    )
+                plex_row_id = matcher._find_plex_match(row, *indexes[libs, kind])
                 if plex_row_id is not None:
                     referenced.add(plex_row_id)
                     arr_matched += 1

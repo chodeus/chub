@@ -121,8 +121,9 @@ def _instances(*names):
 
 def _insert_plex(db, *, row_id, title, tmdb, library="Movies"):
     db.plex.execute_query(
-        "INSERT INTO plex_media_cache (id, plex_id, instance_name, library_name, "
-        "title, year, guids) VALUES (?, ?, 'plex_main', ?, ?, '2024', ?)",
+        "INSERT INTO plex_media_cache (id, plex_id, instance_name, asset_type, "
+        "library_name, title, year, guids) "
+        "VALUES (?, ?, 'plex_main', 'movie', ?, ?, '2024', ?)",
         (row_id, str(5000 + row_id), library, title, json.dumps({"tmdb": str(tmdb)})),
     )
 
@@ -1155,6 +1156,90 @@ def test_an_album_of_an_artist_lidarr_owns_is_not_listed_as_not_in_arr(
     issues = scanner.scan()
 
     assert _unmatched(issues) == []
+
+
+def _lidarr_scan(phase1, stub_logger, artists):
+    """Every issue of a scan with one mapped Lidarr that holds ``artists``."""
+    phase1.arr["lidarr_main"] = artists
+    instances = _instances()
+    instances.lidarr = _instances("lidarr_main").radarr
+    return _NestScanner(
+        instances, stub_logger, db=phase1.db, library_mappings=MUSIC
+    ).scan()
+
+
+def _lidarr_artist(arr_id, name, path):
+    """An artist as Lidarr's API lists it: the name is in artistName, and there is no title."""
+    return {
+        "id": arr_id,
+        "artistName": name,
+        "foreignArtistId": f"mbid-{arr_id}",
+        "path": path,
+        "rootFolderPath": "/data/music",
+        "statistics": {"trackFileCount": 5},
+    }
+
+
+def test_an_artist_only_an_album_is_named_after_is_listed_as_not_in_plex(
+    phase1, stub_logger
+):
+    phase1.db.plex.execute_query(
+        "INSERT INTO plex_media_cache (id, plex_id, instance_name, asset_type, "
+        "library_name, title, normalized_title, parent_title, "
+        "parent_normalized_title, year, guids) VALUES (7, '5007', 'plex_main', "
+        "'album', 'Music', 'Excision', 'excision', 'Datsik', 'datsik', '2010', '{}')"
+    )
+
+    issues = _lidarr_scan(
+        phase1, stub_logger, [_lidarr_artist(1, "Excision", "/data/music/Excision")]
+    )
+
+    assert _unmatched(issues) == [("arr_not_in_plex", "Excision")]
+
+
+def test_a_series_is_not_taken_for_the_film_with_its_tmdb_number(phase1, stub_logger):
+    """One Sonarr mapped to a film library too: film 303 is not series 303."""
+    _insert_plex(phase1.db, row_id=7, title="Some Film", tmdb=303)
+    phase1.arr["sonarr_main"] = [
+        {
+            "id": 1,
+            "title": "Some Series",
+            "year": 2024,
+            "tvdbId": 9,
+            "tmdbId": 303,
+            "path": "/data/tv/Some Series",
+            "rootFolderPath": "/data/tv",
+            "statistics": {"episodeFileCount": 3},
+        }
+    ]
+    instances = _instances()
+    instances.sonarr = _instances("sonarr_main").radarr
+    mapping = [{**MOVIES[0], "arr_instance": "sonarr_main"}]
+
+    issues = _NestScanner(
+        instances, stub_logger, db=phase1.db, library_mappings=mapping
+    ).scan()
+
+    assert _unmatched(issues) == [
+        ("arr_not_in_plex", "Some Series"),
+        ("plex_not_in_arr", "Some Film"),
+    ]
+
+
+def test_a_nested_artist_folder_is_listed_under_the_artists_name(phase1, stub_logger):
+    issues = _lidarr_scan(
+        phase1,
+        stub_logger,
+        [
+            _lidarr_artist(1, "Excision", "/data/music/Excision"),
+            _lidarr_artist(2, "Dion Timmer", "/data/music/Excision/Dion Timmer"),
+        ],
+    )
+
+    nested = [i for i in issues if i["type"] != "arr_not_in_plex"]
+    assert [(i["name"], i["parent"]["title"]) for i in nested] == [
+        ("Dion Timmer", "Excision")
+    ]
 
 
 def test_plex_unmatched_failing_outside_plex_warns_and_keeps_the_scan(

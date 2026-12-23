@@ -6,7 +6,7 @@ ARR_TYPES = ("radarr", "sonarr", "lidarr")
 
 # Rows whose arr_id names their own whole *arr item. A Sonarr season row carries its
 # series' id and a Lidarr album row an album id, which the artist endpoints misread.
-_WHOLE_ITEMS = {("radarr", "movie"), ("sonarr", "show"), ("lidarr", "artist")}
+WHOLE_ITEM_TYPES = {"radarr": "movie", "sonarr": "show", "lidarr": "artist"}
 
 
 def row_kind(row: Dict[str, Any]) -> str:
@@ -37,6 +37,9 @@ def wrong_client(client: Any, kind: str, name: str) -> Optional[str]:
 def whole_item(row: Dict[str, Any]) -> bool:
     """Whether the row's arr_id is its own whole movie, series or artist."""
     # season_number 0 is Specials: still a season row carrying the series' id.
-    return (row_kind(row), row.get("asset_type")) in _WHOLE_ITEMS and row.get(
-        "season_number"
-    ) is None
+    own_type = WHOLE_ITEM_TYPES.get(row_kind(row))
+    return (
+        own_type is not None
+        and row.get("asset_type") == own_type
+        and row.get("season_number") is None
+    )

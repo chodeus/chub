@@ -1,4 +1,4 @@
-"""update_media_plex_mappings: a cached row maps only to a Plex row of its own asset_type."""
+"""update_media_plex_mappings: a cached row maps only to its own item's Plex row, of its own asset_type."""
 
 import pytest
 
@@ -14,10 +14,12 @@ def db(tmp_path):
         yield database
 
 
-def _plex(db, title, asset_type, library, year="2021", paths=(), **guids):
+def _plex(db, title, asset_type, library, year="2021", paths=(), artist=None, **guids):
     """Add one Plex row and return its integer id."""
     row = {
-        "plex_id": f"{library}-{title}",
+        "plex_id": f"{library}-{artist}-{title}-{guids}",
+        "parent_title": artist,
+        "parent_normalized_title": artist and artist.lower(),
         "instance_name": "plex",
         "asset_type": asset_type,
         "library_name": library,
@@ -38,7 +40,7 @@ def _media(db, title, asset_type, source, mapped=None, **fields):
     item = {"title": title, "normalized_title": title.lower(), "year": 2021, **fields}
     db.media.upsert(item, asset_type, source, source)
     row = db.media.execute_query(
-        "SELECT id FROM media_cache WHERE title=? AND asset_type=?",
+        "SELECT id FROM media_cache WHERE title=? AND asset_type=? ORDER BY id DESC",
         (title, asset_type),
         fetch_one=True,
     )
@@ -96,8 +98,8 @@ def test_a_mapping_to_a_plex_row_that_is_gone_is_cleared(db):
     assert (mapped[movie], stats["cleared"]) == (None, 1)
 
 
-def test_mappings_within_a_type_are_never_cleared(db):
-    """A mapping of the row's own type stays: one not re-checked, and a GUID sibling with no match."""
+def test_a_mapping_no_id_or_artist_contradicts_stays(db):
+    """With no match now, a mapping to a row of the same type and no other id stays."""
     renamed = _plex(db, "New Name", "movie", "Films")
     first = _plex(db, "Twin", "movie", "Films", year="1990", tmdb="7")
     _plex(db, "Twin", "movie", "Films 4K", year="1990", tmdb="7")
@@ -130,3 +132,110 @@ def test_an_empty_plex_cache_clears_nothing(db):
     stats, mapped = _remap(db)
 
     assert (mapped[movie], stats) == (5, {"updated": 0, "no_match": 0, "cleared": 0})
+
+
+@pytest.mark.parametrize("namesake", [{"tmdb": "1"}, {}])
+def test_a_film_maps_to_the_plex_row_with_its_id_not_to_a_namesake(db, namesake):
+    """The id decides, also against a film of that name Plex listed first or left unmatched."""
+    _plex(db, "The Guilty", "movie", "Films", year="2021", **namesake)
+    own = _plex(db, "The Guilty", "movie", "Films", year="2022", tmdb="2")
+    film = _media(db, "The Guilty", "movie", "radarr", tmdb_id=2, year=2022)
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[film] == own
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_film_plex_does_not_have_is_not_mapped_to_its_namesake(db, stored):
+    """Plex holds only the other film of that name: no mapping, and a stored one is cleared."""
+    other = _plex(db, "The Guilty", "movie", "Films", year="2021", tmdb="1")
+    film = _media(
+        db, "The Guilty", "movie", "radarr", mapped=other if stored else None,
+        tmdb_id=2, year=2022,
+    )
+
+    stats, mapped = _remap(db)
+
+    assert mapped[film] is None
+    assert stats == {"updated": 0, "no_match": 1, "cleared": int(stored)}
+
+
+def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(db):
+    """Plex gave the film's own file another film's id: the folder still maps it."""
+    path = "/films/The Guilty (2022)/The Guilty.mkv"
+    misread = _plex(db, "The Guilty", "movie", "Films", year="2021", paths=[path], tmdb="1")
+    film = _media(
+        db, "The Guilty", "movie", "radarr",
+        tmdb_id=2, year=2022, folder="The Guilty (2022)", root_folder="/data/films",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[film] == misread
+
+
+def test_an_id_the_arr_does_not_know_does_not_block_the_title(db):
+    """Sonarr sends tmdbId 0 for a show it has no TMDB number for."""
+    row = _plex(db, "Bluey", "show", "TV", tmdb="82728")
+    show = _media(db, "Bluey", "show", "sonarr", tmdb_id=0, tvdb_id=353546)
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[show] == row
+
+
+def test_each_copy_of_a_show_maps_to_the_library_that_holds_its_folder(db):
+    """Plex lists a show's folder with no trailing slash."""
+    folder = "Severance (2022)"
+    hd = _plex(db, "Severance", "show", "TV", paths=[f"/tv/{folder}"], tvdb="371980")
+    uhd = _plex(db, "Severance", "show", "TV 4K", paths=[f"/tv4k/{folder}"], tvdb="371980")
+    ids = {"tvdb_id": 371980, "folder": folder}
+    first = _media(db, "Severance", "show", "sonarr", root_folder="/data/tv", **ids)
+    second = _media(db, "Severance", "show", "sonarr4k", root_folder="/data/tv4k", **ids)
+
+    _stats, mapped = _remap(db)
+
+    assert (mapped[first], mapped[second]) == (hd, uhd)
+
+
+def _album(db, artist, group, mapped=None):
+    """The media row of ``artist``'s "Greatest Hits", as a Lidarr sync writes it."""
+    return _media(
+        db, "Greatest Hits", "album", "lidarr", mapped=mapped, year=None,
+        parent_title=artist, musicbrainz_id=group, folder=artist, root_folder="/data/music",
+    )
+
+
+def test_albums_that_share_a_title_map_to_their_own_artists_album(db):
+    """Plex's album id is a release's and Lidarr's a release group's, so they never agree."""
+    queen = _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="release-1")
+    abba = _plex(db, "Greatest Hits", "album", "Music", artist="ABBA", mbid="release-2")
+    queens = _album(db, "Queen", "group-1")
+    # Stored by an older version: ABBA's album mapped to Queen's.
+    abbas = _album(db, "ABBA", "group-2", mapped=queen)
+
+    _stats, mapped = _remap(db)
+
+    assert (mapped[queens], mapped[abbas]) == (queen, abba)
+
+
+def test_an_album_is_not_left_on_another_artists_album(db):
+    """Plex has only Queen's "Greatest Hits": ABBA's loses its stored mapping."""
+    queen = _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="release-1")
+    abbas = _album(db, "ABBA", "group-2", mapped=queen)
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[abbas] is None
+
+
+def test_a_mapping_that_is_already_right_is_not_counted_as_updated(db):
+    """The second run changes nothing and says so."""
+    _plex(db, "Dune", "movie", "Films", tmdb="438631")
+    _media(db, "Dune", "movie", "radarr", tmdb_id=438631)
+
+    first, _ = _remap(db)
+    second, _ = _remap(db)
+
+    assert (first["updated"], second["updated"]) == (1, 0)
