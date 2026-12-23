@@ -4,7 +4,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from backend.util.arr import (
     ARRAuthenticationError,
@@ -1020,50 +1020,24 @@ class Connector:
         ]
 
     def update_media_plex_mappings(self) -> Dict[str, int]:
-        """
-        Update plex_mapping_id in media_cache table using labelarr.py matching logic.
-        This creates pre-computed mappings between ARR media and Plex items for faster access.
-
-        Returns:
-            Dict with mapping statistics: {'updated': count, 'no_match': count}
-        """
+        """Re-check each new, stale or GUID-sibling mapping against Plex rows of the row's own asset_type; returns the counts."""
         if self.logger:
             self.logger.info("Starting media-to-plex mapping update...")
 
-        stats = {"updated": 0, "no_match": 0}
+        stats = {"updated": 0, "no_match": 0, "cleared": 0}
 
         try:
-            # Import normalization function from labelarr logic
-
-            # Get all plex media cache entries for validation
             plex_items = self.db.plex.get_all()
-            valid_plex_ids = (
-                {item.get("id") for item in plex_items} if plex_items else set()
-            )
+            plex_types = {item.get("id"): item.get("asset_type") for item in plex_items}
+            # A row mapped to a GUID sibling is re-checked, so its folder can pick between the copies.
+            ambiguous_plex_ids = self._guid_sibling_ids(plex_items)
 
-            # Build a set of plex IDs that share GUIDs with at least one sibling
-            # (same guids string, different plex row). When a media_cache row
-            # currently maps to one of these ambiguous targets, we re-evaluate
-            # so file-path disambiguation can swap it to the correct copy.
-            ambiguous_plex_ids = set()
-            if plex_items:
-                guids_to_ids = {}
-                for p in plex_items:
-                    g = p.get("guids")
-                    if not g or g in ("{}", "[]", ""):
-                        continue
-                    guids_to_ids.setdefault(g, []).append(p.get("id"))
-                for ids in guids_to_ids.values():
-                    if len(ids) > 1:
-                        ambiguous_plex_ids.update(ids)
-
-            # Get all media cache entries that need mapping
-            # (NULL, invalid, or pointing at an ambiguous GUID-sibling target)
+            # Re-check a row with no mapping, one whose Plex row is gone or of
+            # another type, and one pointing at a GUID sibling.
             media_items = [
                 item
                 for item in self.db.media.get_all()
-                if item.get("plex_mapping_id") is None
-                or item.get("plex_mapping_id") not in valid_plex_ids
+                if plex_types.get(item.get("plex_mapping_id")) != item.get("asset_type")
                 or item.get("plex_mapping_id") in ambiguous_plex_ids
             ]
 
@@ -1075,28 +1049,13 @@ class Connector:
             if self.logger and plex_items:
                 self.logger.debug(f"First plex_item keys: {list(plex_items[0].keys())}")
 
+            # No Plex rows clears no mapping: an empty cache may be a failed read.
             if not plex_items:
                 if self.logger:
                     self.logger.warning("No plex items found for mapping")
                 return stats
 
-            # Precompute the normalized Plex index ONCE (parsing guids +
-            # normalizing titles for every Plex row is the expensive part, and
-            # rescanning all rows per media item was O(N×M)).
-            prepared_index = self._prepare_plex_index(plex_items)
-
-            # Process each media item for mapping using direct database-to-database matching
-            pending: list = []
-            for media_item in media_items:
-                plex_mapping_id = self._find_plex_match(
-                    media_item, plex_items, prepared_index
-                )
-
-                if plex_mapping_id:
-                    pending.append((plex_mapping_id, media_item["id"]))
-                    stats["updated"] += 1
-                else:
-                    stats["no_match"] += 1
+            pending = self._remap(media_items, plex_items, plex_types, stats)
 
             # Batched: per-row execute_query commits once per row, and the
             # first sync maps every row in media_cache.
@@ -1108,7 +1067,8 @@ class Connector:
 
             if self.logger:
                 self.logger.info(
-                    f"Plex mapping complete: {stats['updated']} mapped, {stats['no_match']} no match"
+                    f"Plex mapping complete: {stats['updated']} mapped, "
+                    f"{stats['no_match']} no match, {stats['cleared']} stale mapping(s) cleared"
                 )
 
         except Exception as e:
@@ -1117,6 +1077,48 @@ class Connector:
             raise ConnectorError(f"Plex mapping update failed: {e}")
 
         return stats
+
+    @staticmethod
+    def _guid_sibling_ids(plex_items: List[Dict[str, Any]]) -> Set[int]:
+        """Ids of the Plex rows whose guids string, when it holds any, another row shares."""
+        guids_to_ids: Dict[str, list] = {}
+        for p in plex_items:
+            g = p.get("guids")
+            if not g or g in ("{}", "[]", ""):
+                continue
+            guids_to_ids.setdefault(g, []).append(p.get("id"))
+        return {i for ids in guids_to_ids.values() if len(ids) > 1 for i in ids}
+
+    def _remap(
+        self,
+        media_items: List[Dict[str, Any]],
+        plex_items: List[Dict[str, Any]],
+        plex_types: Dict[int, str],
+        stats: Dict[str, int],
+    ) -> List[Tuple[Optional[int], int]]:
+        """The (new plex_mapping_id, media row id) writes for ``media_items``; counts each row into ``stats``."""
+        by_type: Dict[str, List[Dict[str, Any]]] = {}
+        for plex_item in plex_items:
+            by_type.setdefault(plex_item.get("asset_type"), []).append(plex_item)
+        # One index per type: a row is matched only against Plex rows of its own asset_type.
+        indexes = {kind: self._prepare_plex_index(rows) for kind, rows in by_type.items()}
+
+        pending: List[Tuple[Optional[int], int]] = []
+        for media_item in media_items:
+            kind, mapped = media_item.get("asset_type"), media_item.get("plex_mapping_id")
+            match = None
+            if kind in by_type:
+                match = self._find_plex_match(media_item, by_type[kind], indexes[kind])
+            if match:
+                pending.append((match, media_item["id"]))
+                stats["updated"] += 1
+                continue
+            stats["no_match"] += 1
+            # A mapping to a Plex row of the row's own type stays; any other is dropped.
+            if mapped is not None and plex_types.get(mapped) != kind:
+                pending.append((None, media_item["id"]))
+                stats["cleared"] += 1
+        return pending
 
     def _prepare_plex_index(self, plex_items):
         """Precompute normalized fields for every Plex row once, plus id and
