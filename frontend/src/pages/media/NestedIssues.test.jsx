@@ -111,6 +111,13 @@ const tableTexts = text => {
     return texts.filter(part => part.trim());
 };
 
+/** The names in the table titled `title`, top to bottom. */
+const namesIn = title =>
+    within(screen.getByText(title).closest('section'))
+        .getAllByRole('row')
+        .slice(1)
+        .map(row => row.cells[0].querySelector('span').textContent);
+
 /** Each table's title and count, in page order. */
 const tables = () =>
     screen.getAllByRole('heading', { level: 3 }).map(heading => {
@@ -543,6 +550,201 @@ describe('NestedIssues through the real API client', () => {
             'plex_main',
             'Films',
         ]);
+    });
+
+    // jsdom lays nothing out: this reads the width a table asks for, not where the table lands
+    it.each([
+        ['no Library or Action column', 80, 'Stray Folder', 63.6],
+        ['a Library column', 58, PLEX_ARTIST, 63.7],
+        ['a Library and an Action column', 36, 'Match Incomplete in Plex', 63.8],
+    ])(
+        'a table with %s asks for the width that shows a path of %i characters whole',
+        async (_columns, length, title, width) => {
+            const row = {
+                'Stray Folder': review({
+                    id: 'stray_folder_radarr_1',
+                    type: 'stray_folder',
+                    name: 'Old Rips',
+                    instance: 'radarr',
+                }),
+                [PLEX_ARTIST]: artist(1),
+                'Match Incomplete in Plex': VA,
+            }[title];
+            const path = `/data/${'a'.repeat(length - 6)}`;
+            await mount([
+                { ...row, id: 'a shorter path', path: '/data/a' },
+                { ...row, path },
+            ]);
+
+            expect(path).toHaveLength(length);
+            const table = screen.getByText(title).closest('section');
+            expect(table.style.getPropertyValue('--whole-path')).toBe(`${width}rem`);
+        }
+    );
+
+    it('a table whose rows have no path asks for the width of its other columns', async () => {
+        const row = review({
+            id: 'plex_not_in_arr_1',
+            type: 'plex_not_in_arr',
+            name: 'Only In Plex',
+            instance: 'plex_main',
+            instance_type: 'plex',
+            library_name: 'Films',
+            path: null,
+        });
+        await mount([row]);
+
+        const table = screen.getByText('Not in ARR').closest('section');
+        expect(table.style.getPropertyValue('--whole-path')).toBe('28.4rem');
+    });
+
+    // jsdom lays nothing out: these are the classes that decide the width, not where the table lands
+    it('a table asks for the width of its longest path only while it is open', async () => {
+        await mount([artist(1)]);
+        const header = screen.getByRole('button', { name: `${PLEX_ARTIST} 1` });
+        const table = header.closest('section');
+        const wholePath = 'min-w-[min(100%,var(--whole-path))]';
+        const closedHalf = '@5xl:basis-[calc(50%-0.375rem)]';
+        expect(table).toHaveClass(wholePath);
+        expect(table).not.toHaveClass(closedHalf);
+
+        fireEvent.click(header);
+        expect(table).toHaveClass(closedHalf);
+        expect(table).not.toHaveClass(wholePath);
+
+        fireEvent.click(header);
+        expect(table).toHaveClass(wholePath);
+        expect(table).not.toHaveClass(closedHalf);
+    });
+
+    it('sorts one table by the column header clicked, and reverses on a second click', async () => {
+        const mixed = [
+            { ...artist(2), path: '/data/music/c', instance: 'plex_c' },
+            { ...artist(10), path: '/data/music/a', instance: 'plex_b' },
+            { ...artist(1), path: '/data/music/b', instance: 'plex_a' },
+        ];
+        await mount([
+            ...mixed,
+            { ...VA, name: 'Zed' },
+            { ...VA, id: 'plex_incomplete_plex_main_8', name: 'Abe' },
+        ]);
+        expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 2', 'Artist 10', 'Artist 1']);
+        const artists = within(screen.getByText(PLEX_ARTIST).closest('section'));
+
+        fireEvent.click(artists.getByRole('button', { name: 'Sort by Name' }));
+        expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 1', 'Artist 2', 'Artist 10']);
+        fireEvent.click(artists.getByRole('button', { name: 'Sort by Name' }));
+        expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 10', 'Artist 2', 'Artist 1']);
+
+        fireEvent.click(artists.getByRole('button', { name: 'Sort by Path' }));
+        expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 10', 'Artist 1', 'Artist 2']);
+        fireEvent.click(artists.getByRole('button', { name: 'Sort by Instance' }));
+        expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 1', 'Artist 10', 'Artist 2']);
+        expect(artists.getByRole('button', { name: 'Sort by Instance' })).toHaveTextContent(
+            'Instance▲'
+        );
+
+        expect(namesIn('Match Incomplete in Plex')).toEqual(['Zed', 'Abe']);
+    });
+
+    it('keeps a table sorted while it is closed and after a row leaves it', async () => {
+        reply(
+            REFRESH,
+            json(200, {
+                success: true,
+                message: "Plex now holds 'Abe' under a Plex id",
+                data: { plex_id: '8', resolved: true },
+            })
+        );
+        await mount([
+            { ...VA, name: 'Zed' },
+            { ...VA, id: 'plex_incomplete_plex_main_8', plex_id: '8', name: 'Abe' },
+            { ...VA, id: 'plex_incomplete_plex_main_7', plex_id: '7', name: 'Moe' },
+        ]);
+        const title = 'Match Incomplete in Plex';
+        const table = within(screen.getByText(title).closest('section'));
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Name' }));
+        expect(namesIn(title)).toEqual(['Abe', 'Moe', 'Zed']);
+
+        const header = table.getByRole('button', { name: `${title} 3` });
+        fireEvent.click(header);
+        fireEvent.click(header);
+        expect(namesIn(title)).toEqual(['Abe', 'Moe', 'Zed']);
+
+        fireEvent.click(table.getAllByRole('button', { name: 'Refresh' })[0]);
+        await screen.findByText("Plex now holds 'Abe' under a Plex id");
+        expect(namesIn(title)).toEqual(['Moe', 'Zed']);
+        expect(bodyOf(REFRESH)).toEqual({ instance: 'plex_main', plex_id: '8' });
+    });
+
+    it('sorts by Library with the rows that have none last in both directions', async () => {
+        const row = (name, library_name) =>
+            review({
+                id: `plex_not_in_arr_${name}`,
+                type: 'plex_not_in_arr',
+                name,
+                instance: 'plex_main',
+                instance_type: 'plex',
+                library_name,
+                path: null,
+            });
+        await mount([row('Bee', ''), row('Ay', 'Films'), row('Dee', ''), row('Cee', 'Anime')]);
+        const table = within(screen.getByText('Not in ARR').closest('section'));
+
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Library' }));
+        expect(namesIn('Not in ARR')).toEqual(['Cee', 'Ay', 'Bee', 'Dee']);
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Library' }));
+        expect(namesIn('Not in ARR')).toEqual(['Ay', 'Cee', 'Bee', 'Dee']);
+    });
+
+    // The rem numbers of wholePathWidth in IssueTables.jsx mirror these classes
+    it('sets the widths of the Name, Instance, Library and Action columns on their header cells', async () => {
+        await mount([VA]);
+
+        const widths = within(screen.getByText('Match Incomplete in Plex').closest('section'))
+            .getAllByRole('columnheader')
+            .map(th => [
+                th.textContent,
+                [...th.classList].filter(name => name.startsWith('@4xl:w-')).join(' '),
+            ]);
+        expect(widths).toEqual([
+            ['Name', '@4xl:w-[26%]'],
+            ['Instance', '@4xl:w-36'],
+            ['Library', '@4xl:w-40'],
+            ['Path', ''],
+            ['Action', '@4xl:w-40'],
+        ]);
+    });
+
+    it('keeps a Refresh that waits for Plex on its own row when the table is sorted meanwhile', async () => {
+        const answerRefresh = reply(REFRESH);
+        await mount([
+            { ...VA, id: 'plex_incomplete_plex_main_1', plex_id: '1', name: 'Zed' },
+            { ...VA, id: 'plex_incomplete_plex_main_8', plex_id: '8', name: 'Abe' },
+            { ...VA, id: 'plex_incomplete_plex_main_7', plex_id: '7', name: 'Moe' },
+        ]);
+        const title = 'Match Incomplete in Plex';
+        const table = within(screen.getByText(title).closest('section'));
+        fireEvent.click(table.getAllByRole('button', { name: 'Refresh' })[0]);
+        await screen.findByText('Refreshing...');
+
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Name' }));
+        expect(namesIn(title)).toEqual(['Abe', 'Moe', 'Zed']);
+        expect(within(table.getAllByRole('row')[3]).getByText('Refreshing...')).toBeVisible();
+        await act(async () => {
+            answerRefresh(
+                json(200, {
+                    success: true,
+                    message: "Plex now holds 'Zed' under a Plex id",
+                    data: { plex_id: '1', resolved: true },
+                })
+            );
+        });
+
+        await screen.findByText("Plex now holds 'Zed' under a Plex id");
+        expect(namesIn(title)).toEqual(['Abe', 'Moe']);
+        expect(calls.filter(call => call.key === REFRESH)).toHaveLength(1);
+        expect(bodyOf(REFRESH)).toEqual({ instance: 'plex_main', plex_id: '1' });
     });
 
     it('shows a film Plex left unmatched with its library, file and where to match it', async () => {

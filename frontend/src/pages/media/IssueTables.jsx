@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Button } from '../../components/ui/index.js';
+import { Button, SortHeader } from '../../components/ui/index.js';
+import { nextSort, sortRows } from '../../utils/tableSort.js';
 import { MATCH_IN_PLEX, MatchAction, RefreshAction, SCAN_LOCK } from './PlexIssueActions.jsx';
 
 const WARNING = { color: 'text-warning', bg: 'bg-warning/10' };
@@ -11,8 +12,24 @@ const MATCHABLE = new Set(['movie', 'show']);
 const OPEN_ROWS = 10;
 // A table narrower than @4xl stacks each row as a block; from @4xl its columns line up
 const CELL = 'px-4 @4xl:table-cell @4xl:py-2.5 @4xl:align-middle';
-const HEAD = 'px-4 py-2.5 eyebrow';
 const TABLE = 'block @4xl:table @4xl:table-fixed w-full text-sm border-t border-border';
+// Two open tables share a row once each half is 64rem wide, unless one needs more for its longest path (wholePathWidth)
+const OPEN_WIDTH =
+    '@min-[129rem]:basis-[calc(50%-0.375rem)] min-w-[min(100%,var(--whole-path))] grow basis-full';
+// A closed table shows no path: two share a row from a 64rem page
+const CLOSED_WIDTH = '@5xl:basis-[calc(50%-0.375rem)] grow basis-full';
+// rem, mirroring IssueTable's column classes: Instance with the path cell's padding, Library or Action
+const INSTANCE = 11;
+const COLUMN = 10;
+// rem of one path character (mono, text-xs)
+const PATH_CHAR = 0.45;
+// What a click on a sortable column header sorts by
+const SORT_BY = {
+    name: issue => issue.name,
+    instance: issue => issue.instance,
+    library: issue => issue.library_name,
+    path: issue => issue.path,
+};
 
 const FixAction = ({ issue, locked, onFix }) => (
     <Button
@@ -114,6 +131,12 @@ const groupIssues = issues => {
     return [...groups.values()].sort((a, b) => a.order - b.order);
 };
 
+/** The table width in rem that fits its longest path at one mono cell per character, beside the Name column's 26%. */
+const wholePathWidth = (rows, columns) => {
+    const longest = rows.reduce((max, issue) => Math.max(max, issue.path?.length ?? 0), 0);
+    return Math.ceil(((INSTANCE + COLUMN * columns + PATH_CHAR * longest) / 0.74) * 10) / 10;
+};
+
 const IssueRow = ({ issue, group, withLibrary, locked, handlers }) => {
     // `detail` is a line under the name, `files` one under the path
     const { Action, detail, files } = group;
@@ -160,11 +183,28 @@ const IssueRow = ({ issue, group, withLibrary, locked, handlers }) => {
     );
 };
 
-/** One table: its title, count and hint once, then a row per issue while open. */
+/** One table: its title, count and hint once, then a row per issue while open, sorted by the column header clicked. */
 const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
+    const [sort, setSort] = useState({ key: null, dir: 'asc' });
+    const rows = useMemo(() => sortRows(group.rows, sort, SORT_BY), [group.rows, sort]);
     const withLibrary = group.rows.some(issue => issue.library_name);
+    const columns = [withLibrary, group.Action].filter(Boolean).length;
+    const wholePath = `${wholePathWidth(group.rows, columns)}rem`;
+    const column = (label, sortKey, className) => (
+        <SortHeader
+            label={label}
+            sortKey={sortKey}
+            sort={sort}
+            onSort={key => setSort(current => nextSort(current, key))}
+            mono
+            className={className}
+        />
+    );
     return (
-        <section className="@container bg-surface border border-border rounded-xl overflow-hidden">
+        <section
+            style={{ '--whole-path': wholePath }}
+            className={`@container ${open ? OPEN_WIDTH : CLOSED_WIDTH} bg-surface border border-border rounded-xl overflow-hidden`}
+        >
             <h3 className="m-0">
                 <button
                     type="button"
@@ -194,15 +234,17 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
             <table hidden={!open} className={open ? TABLE : undefined}>
                 <thead className="hidden @4xl:table-header-group">
                     <tr className="border-b border-border">
-                        <th className={`${HEAD} text-left @4xl:w-[26%]`}>Name</th>
-                        <th className={`${HEAD} text-left @4xl:w-36`}>Instance</th>
-                        {withLibrary && <th className={`${HEAD} text-left @4xl:w-40`}>Library</th>}
-                        <th className={`${HEAD} text-left`}>Path</th>
-                        {group.Action && <th className={`${HEAD} text-right @4xl:w-40`}>Action</th>}
+                        {column('Name', 'name', '@4xl:w-[26%]')}
+                        {column('Instance', 'instance', '@4xl:w-36')}
+                        {withLibrary && column('Library', 'library', '@4xl:w-40')}
+                        {column('Path', 'path')}
+                        {group.Action && (
+                            <th className="px-4 py-2.5 text-right eyebrow @4xl:w-40">Action</th>
+                        )}
                     </tr>
                 </thead>
                 <tbody className="block @4xl:table-row-group">
-                    {group.rows.map(issue => (
+                    {rows.map(issue => (
                         <IssueRow
                             key={issue.id}
                             issue={issue}
@@ -218,26 +260,28 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
     );
 };
 
-/** The scan's issues as one table per kind; a table with no button and many rows starts closed. */
+/** The scan's issues as one table per kind, two side by side where they fit; a table with no button and many rows starts closed. */
 export const IssueTables = ({ issues, locked, handlers }) => {
     const [toggled, setToggled] = useState({});
     const groups = useMemo(() => groupIssues(issues), [issues]);
     return (
-        <div className="grid gap-3">
-            {groups.map(group => {
-                const startsOpen = Boolean(group.Action) || group.rows.length <= OPEN_ROWS;
-                const open = toggled[group.key] ?? startsOpen;
-                return (
-                    <IssueTable
-                        key={group.key}
-                        group={group}
-                        open={open}
-                        onToggle={() => setToggled(prev => ({ ...prev, [group.key]: !open }))}
-                        locked={locked}
-                        handlers={handlers}
-                    />
-                );
-            })}
+        <div className="@container">
+            <div className="flex flex-wrap items-start gap-3">
+                {groups.map(group => {
+                    const startsOpen = Boolean(group.Action) || group.rows.length <= OPEN_ROWS;
+                    const open = toggled[group.key] ?? startsOpen;
+                    return (
+                        <IssueTable
+                            key={group.key}
+                            group={group}
+                            open={open}
+                            onToggle={() => setToggled(prev => ({ ...prev, [group.key]: !open }))}
+                            locked={locked}
+                            handlers={handlers}
+                        />
+                    );
+                })}
+            </div>
         </div>
     );
 };

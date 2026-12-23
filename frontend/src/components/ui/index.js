@@ -22,6 +22,7 @@ export { PageHeader } from './PageHeader';
 export { default as Pagination } from './Pagination';
 export { ScanWarnings } from './ScanWarnings';
 export { ServiceIcon } from './ServiceIcon';
+export { SortHeader } from './SortHeader';
 export { default as Spinner } from './Spinner';
 export { Skeleton } from './Skeleton';
 export { StatCard } from './StatCard';

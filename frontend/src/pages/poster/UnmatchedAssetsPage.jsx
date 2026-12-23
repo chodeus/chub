@@ -10,8 +10,9 @@ import { formatDateTime } from '../../utils/datetime.js';
 import { formatTimeAgo } from '../../utils/schedule.js';
 import { copyText } from '../../utils/clipboard.js';
 import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
+import { nextSort, sortRows } from '../../utils/tableSort.js';
 import { extensionCapability } from '../../extensions/index.js';
-import { Button, ChipGroup, IconButton, Modal } from '../../components/ui/index.js';
+import { Button, ChipGroup, IconButton, Modal, SortHeader } from '../../components/ui/index.js';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { StyleStamp } from '../../components/ui/StyleStamp.jsx';
 import SegmentedControl from '../../components/ui/SegmentedControl.jsx';
@@ -191,62 +192,6 @@ const RecentPosterReel = ({ posters, onRefresh }) => {
 };
 
 const UNMATCHED_PAGE_SIZE = 50;
-
-/**
- * Shared client-side sort for the unmatched / review / artwork tables.
- * `accessors` maps a column key to a value-extractor. Empty values
- * (null / '' / undefined) always sink to the bottom regardless of
- * direction; a null sort key leaves the rows in their incoming order.
- */
-const sortRows = (rows, sort, accessors) => {
-    const get = sort.key && accessors[sort.key];
-    if (!get) return rows;
-    const dir = sort.dir === 'desc' ? -1 : 1;
-    return rows
-        .map((row, i) => [row, i])
-        .sort(([a, ai], [b, bi]) => {
-            const av = get(a);
-            const bv = get(b);
-            const aEmpty = av == null || av === '';
-            const bEmpty = bv == null || bv === '';
-            if (aEmpty && bEmpty) return ai - bi;
-            if (aEmpty) return 1;
-            if (bEmpty) return -1;
-            let cmp;
-            if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-            else cmp = String(av).localeCompare(String(bv), undefined, { numeric: true });
-            return cmp === 0 ? ai - bi : cmp * dir;
-        })
-        .map(([row]) => row);
-};
-
-/** Toggle helper: click the active column to flip direction, else sort it ascending. */
-const nextSort = (sort, key) =>
-    sort.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' };
-
-/** A clickable table header that toggles the table's sort on `sortKey`.
- *  `mono` switches to the dense mono-uppercase column-label styling. */
-const SortHeader = ({ label, sortKey, sort, onSort, align = 'left', mono = false }) => {
-    const active = sort.key === sortKey;
-    const th = mono ? 'px-4 py-2.5 eyebrow' : 'px-3 py-2 font-medium';
-    return (
-        <th className={`${th} ${align === 'right' ? 'text-right' : 'text-left'}`}>
-            <button
-                type="button"
-                onClick={() => onSort(sortKey)}
-                aria-label={`Sort by ${label}`}
-                className={`inline-flex items-center gap-1 hover:text-fg ${
-                    active ? 'text-fg' : ''
-                } ${align === 'right' ? 'flex-row-reverse' : ''}`}
-            >
-                {label}
-                <span className="w-2 text-micro leading-none">
-                    {active ? (sort.dir === 'asc' ? '▲' : '▼') : ''}
-                </span>
-            </button>
-        </th>
-    );
-};
 
 // Column value-extractors for the unmatched-poster table.
 const UNMATCHED_SORT = {

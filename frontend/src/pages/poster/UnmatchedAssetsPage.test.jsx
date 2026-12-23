@@ -527,3 +527,49 @@ describe('UnmatchedAssetsPage — where the results come from', () => {
         expect(screen.queryByText(/found no media/)).toBeNull();
     });
 });
+
+/** Andor: missing S02 only. */
+const A_SEASON = {
+    title: 'Andor',
+    year: 2022,
+    instance_name: 'sonarr',
+    asset_type: 'series',
+    tvdb_id: 393189,
+    missing_main_poster: false,
+    missing_seasons: [2],
+    targets: [{ id: 30, season_number: 2 }],
+};
+
+/** The titles in the unmatched table, top to bottom. */
+const titlesInOrder = () =>
+    [...screen.getByText(A_MOVIE.title).closest('tbody').rows].map(
+        row => [A_MOVIE, A_SERIES, A_SEASON].find(item => within(row).queryByText(item.title)).title
+    );
+const sortBy = column => userEvent.click(screen.getByRole('button', { name: `Sort by ${column}` }));
+
+describe('Unmatched tab — sorting', () => {
+    beforeEach(() => {
+        unmatchedPayload = payload({ movies: [A_MOVIE], series: [A_SERIES, A_SEASON] });
+    });
+
+    it('sorts by Missing with a film, which has no count, last in both directions', async () => {
+        render(<UnmatchedAssetsPage />);
+        expect(titlesInOrder()).toEqual(['Blade Runner 2049', 'Foundation', 'Andor']);
+
+        await sortBy('Missing');
+        expect(titlesInOrder()).toEqual(['Andor', 'Foundation', 'Blade Runner 2049']);
+        await sortBy('Missing');
+        expect(titlesInOrder()).toEqual(['Foundation', 'Andor', 'Blade Runner 2049']);
+    });
+
+    it('sorts by Title, reverses on a second click and marks the header clicked', async () => {
+        render(<UnmatchedAssetsPage />);
+
+        await sortBy('Title');
+        expect(titlesInOrder()).toEqual(['Andor', 'Blade Runner 2049', 'Foundation']);
+        expect(screen.getByRole('button', { name: 'Sort by Title' })).toHaveTextContent('Title▲');
+        await sortBy('Title');
+        expect(titlesInOrder()).toEqual(['Foundation', 'Blade Runner 2049', 'Andor']);
+        expect(screen.getByRole('button', { name: 'Sort by Title' })).toHaveTextContent('Title▼');
+    });
+});
