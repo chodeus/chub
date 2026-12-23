@@ -57,7 +57,7 @@ def apply(item: Any, guid: str) -> bool:
 def settled_guid(
     client: Any, plex_id: Any, settled: Callable[[str], bool]
 ) -> Optional[str]:
-    """Re-read the item until ``settled(guid)``, GUID_WAIT_SECONDS at most: its last guid, or None once Plex has no such item."""
+    """Re-read the item until ``settled(guid)`` or a read ends past GUID_WAIT_SECONDS: its last guid, or None once Plex has no such item."""
     deadline = time.monotonic() + GUID_WAIT_SECONDS
     while True:
         item = client.item_by_key(plex_id)

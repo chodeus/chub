@@ -938,9 +938,6 @@ def test_security_headers_never_override_a_route_choice():
             assert resp.headers[header] == value
 
 
-# --- index.html ---
-
-
 @pytest.mark.parametrize("path", ["/", "/media/manage"])
 def test_the_index_page_makes_the_browser_check_for_a_new_build(
     monkeypatch, tmp_path, path

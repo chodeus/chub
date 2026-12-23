@@ -549,7 +549,7 @@ class _NestScanner:
         ]
 
     def _detect_unmatched_in_plex(self) -> List[Dict[str, Any]]:
-        """An issue per item Plex's Unmatched filter lists, over each enabled Plex instance that has a URL and key."""
+        """An issue per item of Plex's Unmatched filter whose guid scheme is in PLEX_UNMATCHED_KINDS, over each enabled Plex instance that has a URL and key."""
         plex = getattr(self.instances_config, "plex", None) or {}
         names = sorted(
             name for name, info in plex.items() if info.enabled and info.url and info.api
