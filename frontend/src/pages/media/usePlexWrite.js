@@ -7,7 +7,7 @@ const toneOf = answer => {
     return answer.data?.resolved === false ? 'warning' : 'success';
 };
 
-/** One Plex write for a card: toasts Plex's answer, and calls `onGone` once the card no longer describes Plex (matched, completed or gone). */
+/** One Plex write for a row: toasts Plex's answer, and calls `onGone` once the row no longer describes Plex (matched, completed or gone). */
 export const usePlexWrite = (write, onGone) => {
     const toast = useToast();
     return useApiMutation(

@@ -7,7 +7,10 @@ import { NestedIssues } from './NestedIssues.jsx';
 const nested = {
     id: 'movie_in_movie_radarr_7_abcdef0123',
     type: 'movie_in_movie',
+    name: 'Child',
+    root_folder: '/films',
     instance: 'radarr',
+    instance_type: 'radarr',
     suggested_action: 'move',
     suggested_path: '/films/Child (2001)',
     path: '/films/Parent (1999)/Child (2001)',
@@ -99,11 +102,60 @@ const plexUnmatched = extra => ({
 const FILM_PATH =
     '/data/media/films/Masters of the Universe (2026) {tmdb-454639}/Masters of the Universe (2026) {tmdb-454639}.mkv';
 
-/** Every piece of text on the card that shows `text`, in reading order. */
-const cardTexts = text =>
-    [...screen.getByText(text).closest('section').querySelectorAll('*')]
-        .filter(el => el.children.length === 0)
-        .map(el => el.textContent);
+/** Every piece of text in the table that shows `text`, in reading order. */
+const tableTexts = text => {
+    const table = screen.getByText(text).closest('section');
+    const walker = document.createTreeWalker(table, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode.textContent);
+    return texts.filter(part => part.trim());
+};
+
+/** Each table's title and count, in page order. */
+const tables = () =>
+    screen.getAllByRole('heading', { level: 3 }).map(heading => {
+        const [, title, count] = [...heading.querySelectorAll('span')].map(el => el.textContent);
+        return `${title} (${count})`;
+    });
+
+const PLEX_VIDEO = 'Unmatched in Plex: films and shows';
+const PLEX_ARTIST = 'Unmatched in Plex: artists';
+const NESTED_HINT =
+    "Sits inside another title's folder. Fix moves it out so the *arr can detect it.";
+const ARTIST_HINT =
+    'Plex found no artist of the name shown: check the album artist tag on the files in its folder, or choose Match… from its ⋯ menu in Plex.';
+const artist = n =>
+    plexUnmatched({
+        id: `plex_nomatch_plex_main_${n}`,
+        name: `Artist ${n}`,
+        year: null,
+        path: `/data/music/Artist ${n}`,
+        library_name: 'Music',
+        media_type: 'artist',
+        plex_id: String(n),
+    });
+// As Nestarr's file check sends them: the item is its own `parent`
+const fileIssue = extra => ({
+    name: 'The International',
+    year: 2009,
+    path: '/data/media/films/The International (2009)',
+    root_folder: '/data/media/films',
+    instance: 'radarr',
+    instance_type: 'radarr',
+    parent: { title: 'The International', year: 2009 },
+    nested: null,
+    suggested_path: null,
+    suggested_action: 'review',
+    ...extra,
+});
+const review = extra => ({
+    instance_type: 'radarr',
+    parent: null,
+    nested: null,
+    suggested_path: null,
+    suggested_action: 'review',
+    ...extra,
+});
 
 const FILM = plexUnmatched({
     id: 'plex_nomatch_plex_main_301',
@@ -280,21 +332,258 @@ describe('NestedIssues through the real API client', () => {
         );
     });
 
+    it('lists the tables in one fixed order, the ones that have a button first', async () => {
+        const stray = review({
+            id: 'stray_folder_radarr_1',
+            type: 'stray_folder',
+            name: 'Old Rips',
+            path: '/films/Old Rips',
+            root_folder: '/films',
+            instance: 'radarr',
+        });
+        const unlisted = review({
+            id: 'season_gap_sonarr_3',
+            type: 'season_gap',
+            name: 'Some Show',
+            path: '/tv/Some Show (2020)',
+            instance: 'sonarr',
+        });
+        await mount([unlisted, stray, artist(1), nested, VA, FILM, artist(2)]);
+
+        expect(tables()).toEqual([
+            `${PLEX_VIDEO} (1)`,
+            'Match Incomplete in Plex (1)',
+            'Nested Folder (1)',
+            `${PLEX_ARTIST} (2)`,
+            'Stray Folder (1)',
+            'Season Gap (1)',
+        ]);
+        expect(screen.getAllByText(ARTIST_HINT)).toHaveLength(1);
+    });
+
+    it.each([
+        [10, true],
+        [11, false],
+    ])('a table with no button and %i rows starts open: %s', async (count, open) => {
+        await mount(Array.from({ length: count }, (_, i) => artist(i + 1)));
+        const header = screen.getByRole('button', { name: `${PLEX_ARTIST} ${count}` });
+
+        // A closed table keeps its rows in the page, hidden: count the rows a user is shown
+        const shown = () => screen.queryAllByRole('row').length;
+        const all = count + 1;
+        expect(header).toHaveAttribute('aria-expanded', String(open));
+        expect(shown()).toBe(open ? all : 0);
+        expect(screen.getByText(ARTIST_HINT)).toBeVisible();
+
+        fireEvent.click(header);
+        expect(header).toHaveAttribute('aria-expanded', String(!open));
+        expect(shown()).toBe(open ? 0 : all);
+    });
+
+    it('a table that has a button starts open however long it is', async () => {
+        await mount(
+            Array.from({ length: 11 }, (_, i) => ({
+                ...FILM,
+                id: `plex_nomatch_plex_main_${i}`,
+                plex_id: String(i),
+            }))
+        );
+
+        expect(screen.getAllByRole('button', { name: 'Match' })).toHaveLength(11);
+    });
+
+    it('shows a nested title with the folder it sits in and a Fix', async () => {
+        await mount([nested]);
+
+        expect(tableTexts('Child')).toEqual([
+            'chevron_right',
+            'Nested Folder',
+            '1',
+            NESTED_HINT,
+            'Name',
+            'Instance',
+            'Path',
+            'Action',
+            'Child',
+            '2001',
+            'Inside Parent (1999)',
+            'radarr',
+            '/films/Parent (1999)/Child (2001)',
+            'drive_file_move',
+            'Fix',
+        ]);
+    });
+
+    it('lists a nesting with no folder to move it to under its type, with no Fix', async () => {
+        await mount([
+            {
+                ...nested,
+                root_folder: '',
+                suggested_action: 'review',
+                suggested_path: null,
+                parent: { ...nested.parent, year: 0 },
+            },
+        ]);
+
+        expect(tableTexts('Child')).toEqual([
+            'chevron_right',
+            'Movie In Movie',
+            '1',
+            "Sits inside another title's folder: move it out so the *arr can detect it.",
+            'Name',
+            'Instance',
+            'Path',
+            'Child',
+            '2001',
+            'Inside Parent',
+            'radarr',
+            '/films/Parent (1999)/Child (2001)',
+        ]);
+    });
+
+    it.each([
+        [
+            'the video files the *arr has no record of',
+            { id: 'extra_video_radarr_5', type: 'extra_video_in_folder' },
+            { video_files: ['The International.mkv', 'Sample.mkv'] },
+            'Extra Video Files',
+            'Not recorded by radarr: The International.mkv · Sample.mkv',
+        ],
+        [
+            'the recorded files that are not on disk',
+            { id: 'missing_file_radarr_5', type: 'missing_file' },
+            { missing_files: ['The International.mkv'] },
+            'Missing Files',
+            'Recorded but not on disk: The International.mkv',
+        ],
+    ])('names %s under the folder path', async (_what, ids, files, title, detail) => {
+        await mount([fileIssue({ ...ids, ...files })]);
+
+        expect(tableTexts('The International')).toEqual([
+            'chevron_right',
+            title,
+            '1',
+            'Name',
+            'Instance',
+            'Path',
+            'The International',
+            '2009',
+            'radarr',
+            '/data/media/films/The International (2009)',
+            detail,
+        ]);
+    });
+
+    it('lists a type this page does not know under its own name, with no claim about it', async () => {
+        await mount([
+            review({
+                id: 'season_gap_sonarr_3',
+                type: 'season_gap',
+                name: 'Some Show',
+                year: 2020,
+                path: '/tv/Some Show (2020)',
+                instance: 'sonarr',
+                instance_type: 'sonarr',
+            }),
+        ]);
+
+        expect(tableTexts('Some Show')).toEqual([
+            'chevron_right',
+            'Season Gap',
+            '1',
+            'Name',
+            'Instance',
+            'Path',
+            'Some Show',
+            '2020',
+            'sonarr',
+            '/tv/Some Show (2020)',
+        ]);
+    });
+
+    it('shows the Library column only in a table whose rows have a library', async () => {
+        await mount([
+            review({
+                id: 'arr_unmatched_radarr_4',
+                type: 'arr_not_in_plex',
+                name: 'Only In Radarr',
+                year: 2011,
+                path: '/films/Only In Radarr (2011)',
+                instance: 'radarr',
+            }),
+            review({
+                id: 'plex_unmatched_plex_main_8',
+                type: 'plex_not_in_arr',
+                name: 'Only In Plex',
+                year: 1999,
+                path: null,
+                instance: 'plex_main',
+                instance_type: 'plex',
+                library_name: 'Films',
+            }),
+        ]);
+
+        expect(tableTexts('Only In Radarr').slice(1, 6)).toEqual([
+            'Not in Plex',
+            '1',
+            'Name',
+            'Instance',
+            'Path',
+        ]);
+        expect(tableTexts('Only In Plex')).toEqual([
+            'chevron_right',
+            'Not in ARR',
+            '1',
+            'Name',
+            'Instance',
+            'Library',
+            'Path',
+            'Only In Plex',
+            '1999',
+            'plex_main',
+            'Films',
+        ]);
+    });
+
     it('shows a film Plex left unmatched with its library, file and where to match it', async () => {
         await mount([FILM]);
 
-        expect(cardTexts('Masters of the Universe')).toEqual([
-            'Unmatched in Plex',
-            'plex_main',
-            'Films',
-            'travel_explore',
-            'Match',
+        expect(tableTexts('Masters of the Universe')).toEqual([
+            'chevron_right',
+            PLEX_VIDEO,
+            '1',
+            'Plex found no match. Match searches Plex by the id in the path, or by title if that finds nothing.',
+            'Name',
+            'Instance',
+            'Library',
+            'Path',
+            'Action',
             'Masters of the Universe',
             '2026',
+            'plex_main',
+            'Films',
             FILM_PATH,
-            'Plex found no match. Match searches Plex by the id in this path, or by title if that finds nothing.',
+            'travel_explore',
+            'Match',
         ]);
+        // A table in its wide layout cuts a long path short: the whole path is in its tooltip
+        expect(screen.getByText(FILM_PATH)).toHaveAttribute('title', FILM_PATH);
         expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
+    });
+
+    it('lists a show Plex left unmatched with the films, with a Match', async () => {
+        const show = {
+            ...FILM,
+            id: 'plex_nomatch_plex_main_7',
+            plex_id: '7',
+            name: 'Some Show',
+            media_type: 'show',
+            library_name: 'TV Programmes',
+        };
+        await mount([show, FILM, artist(1)]);
+
+        expect(tables()).toEqual([`${PLEX_VIDEO} (2)`, `${PLEX_ARTIST} (1)`]);
+        expect(screen.getAllByRole('button', { name: 'Match' })).toHaveLength(2);
     });
 
     it('points an artist Plex left unmatched at the album artist tag', async () => {
@@ -310,15 +599,23 @@ describe('NestedIssues through the real API client', () => {
             }),
         ]);
 
-        expect(cardTexts('Excision & Dion Timmer')).toEqual([
-            'Unmatched in Plex',
+        expect(tableTexts('Excision & Dion Timmer')).toEqual([
+            'chevron_right',
+            PLEX_ARTIST,
+            '1',
+            ARTIST_HINT,
+            'Name',
+            'Instance',
+            'Library',
+            'Path',
+            'Excision & Dion Timmer',
             'plex_main',
             'Music',
-            'Excision & Dion Timmer',
             '/data/music/Excision',
-            'Plex found no artist of this name: check the album artist tag on the files in this folder, or choose Match… from its ⋯ menu in Plex.',
         ]);
-        expect(screen.queryByRole('button', { name: /Fix|Match|Refresh/ })).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /^(Fix|Match|Refresh)$/ })
+        ).not.toBeInTheDocument();
     });
 
     it('matches a film to the result its path id found, after a Confirm', async () => {
@@ -349,7 +646,7 @@ describe('NestedIssues through the real API client', () => {
             await screen.findByText("Matched 'Masters of the Universe' in Plex")
         ).toBeInTheDocument();
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-        expect(screen.queryByText('Unmatched in Plex')).not.toBeInTheDocument();
+        expect(screen.queryByText(PLEX_VIDEO)).not.toBeInTheDocument();
         expect(bodyOf(CANDIDATES)).toEqual({ instance: 'plex_main', plex_id: '301' });
         expect(bodyOf(MATCH)).toEqual({ instance: 'plex_main', plex_id: '301', guid: MOTU_GUID });
     });
@@ -398,7 +695,7 @@ describe('NestedIssues through the real API client', () => {
         ).not.toBeInTheDocument();
     });
 
-    it('keeps the card and the dialog when Plex does not show the match', async () => {
+    it('keeps the row and the dialog when Plex does not show the match', async () => {
         const unconfirmed =
             "Plex took the match for 'Masters of the Universe' but still lists it as unmatched after 15 s. Scan again to check.";
         reply(CANDIDATES, candidates([MOTU], 'tmdb-454639'));
@@ -410,7 +707,7 @@ describe('NestedIssues through the real API client', () => {
         expect(await screen.findByText(unconfirmed)).toBeInTheDocument();
         expect(screen.getByRole('dialog')).toBe(dialog);
         expect(within(dialog).getByRole('button', { name: 'Confirm Match' })).toBeEnabled();
-        expect(screen.getByText('Unmatched in Plex')).toBeInTheDocument();
+        expect(screen.getByText(PLEX_VIDEO)).toBeInTheDocument();
     });
 
     it.each([
@@ -420,7 +717,7 @@ describe('NestedIssues through the real API client', () => {
             refused(409, 'PLEX_ALREADY_MATCHED', 'Plex has already matched this item'),
         ],
         ['on Confirm Match', MATCH, refused(404, 'PLEX_ITEM_GONE', 'Plex no longer has this item')],
-    ])('drops a card Plex no longer agrees with, %s', async (_when, route, answer) => {
+    ])('drops a row Plex no longer agrees with, %s', async (_when, route, answer) => {
         if (route === MATCH) reply(CANDIDATES, candidates([MOTU], 'tmdb-454639'));
         reply(route, answer);
         await mount([FILM]);
@@ -431,10 +728,10 @@ describe('NestedIssues through the real API client', () => {
 
         expect(await screen.findByText((await answer.json()).message)).toBeInTheDocument();
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-        expect(screen.queryByText('Unmatched in Plex')).not.toBeInTheDocument();
+        expect(screen.queryByText(PLEX_VIDEO)).not.toBeInTheDocument();
     });
 
-    it('keeps the card and says why when the match search fails', async () => {
+    it('keeps the row and says why when the match search fails', async () => {
         reply(CANDIDATES, refused(502, 'CONNECTION_FAILED', "Cannot connect to Plex 'plex_main'"));
         await mount([FILM]);
         fireEvent.click(screen.getByRole('button', { name: 'Match' }));
@@ -445,7 +742,7 @@ describe('NestedIssues through the real API client', () => {
             )
         ).toBeInTheDocument();
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-        expect(screen.getByText('Unmatched in Plex')).toBeInTheDocument();
+        expect(screen.getByText(PLEX_VIDEO)).toBeInTheDocument();
     });
 
     it('aborts the match search on Cancel, with no error toast', async () => {
@@ -480,22 +777,29 @@ describe('NestedIssues through the real API client', () => {
     it('shows an artist Plex holds under a MusicBrainz id with a Refresh, not as unmatched', async () => {
         await mount([VA]);
 
-        expect(cardTexts('VA')).toEqual([
+        expect(tableTexts('VA')).toEqual([
+            'chevron_right',
             'Match Incomplete in Plex',
+            '1',
+            'Plex holds the artist under its MusicBrainz id only, and lists it as unmatched. Refresh asks Plex to complete the match.',
+            'Name',
+            'Instance',
+            'Library',
+            'Path',
+            'Action',
+            'VA',
             'plex_main',
             'Music',
+            '/data/music/Various Artists',
             'refresh',
             'Refresh',
-            'VA',
-            '/data/music/Various Artists',
-            'Plex holds this artist under its MusicBrainz id only, and lists it as unmatched. Refresh asks Plex to complete the match.',
         ]);
         expect(screen.queryByRole('button', { name: 'Match' })).not.toBeInTheDocument();
     });
 
     it.each([
         [
-            'drops the card once Plex completes the match',
+            'drops the row once Plex completes the match',
             json(200, {
                 success: true,
                 message: "Plex now holds 'VA' under a Plex id",
@@ -504,7 +808,7 @@ describe('NestedIssues through the real API client', () => {
             false,
         ],
         [
-            'keeps the card when Plex still holds the MusicBrainz id only',
+            'keeps the row when Plex still holds the MusicBrainz id only',
             json(200, {
                 success: true,
                 message: STILL_MBID,
@@ -513,12 +817,12 @@ describe('NestedIssues through the real API client', () => {
             true,
         ],
         [
-            'drops a card Plex has matched meanwhile',
+            'drops a row Plex has matched meanwhile',
             refused(409, 'PLEX_ALREADY_MATCHED', 'Plex has already matched this item'),
             false,
         ],
         [
-            'keeps the card when the refresh fails',
+            'keeps the row when the refresh fails',
             refused(
                 502,
                 'PLEX_REQUEST_FAILED',
@@ -536,6 +840,37 @@ describe('NestedIssues through the real API client', () => {
         expect(screen.queryAllByText('Match Incomplete in Plex')).toHaveLength(kept ? 1 : 0);
         if (kept) expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
         expect(screen.getByRole('button', { name: /scan/i })).toBeEnabled();
+    });
+
+    it('takes the answer to a Refresh for a table closed meanwhile', async () => {
+        const answerRefresh = reply(REFRESH);
+        await mount([
+            VA,
+            { ...VA, id: 'plex_incomplete_plex_main_10', plex_id: '10', name: 'Abe' },
+        ]);
+        const header = screen.getByRole('button', { name: 'Match Incomplete in Plex 2' });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Refresh' })[0]);
+        await screen.findByText('Refreshing...');
+
+        fireEvent.click(header);
+        expect(screen.queryAllByRole('row')).toHaveLength(0);
+        await act(async () => {
+            answerRefresh(
+                json(200, {
+                    success: true,
+                    message: "Plex now holds 'VA' under a Plex id",
+                    data: { plex_id: '9', resolved: true },
+                })
+            );
+        });
+
+        await screen.findByText("Plex now holds 'VA' under a Plex id");
+        expect(tables()).toEqual(['Match Incomplete in Plex (1)']);
+        expect(screen.getByRole('button', { name: /scan/i })).toBeEnabled();
+        fireEvent.click(header);
+        expect(tableTexts('Match Incomplete in Plex')).toContain('Abe');
+        expect(tableTexts('Match Incomplete in Plex')).not.toContain('VA');
+        expect(calls.filter(call => call.key === REFRESH)).toHaveLength(1);
     });
 
     it('holds Scan until Plex answers a Refresh', async () => {

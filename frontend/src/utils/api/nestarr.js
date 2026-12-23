@@ -7,10 +7,10 @@ import { apiCore } from './core.js';
 const PLEX_WRITE = { timeout: 60000 };
 const STALE_CARD = new Set(['PLEX_ALREADY_MATCHED', 'PLEX_ITEM_GONE']);
 
-/** True for a refusal that means the card no longer describes the item in Plex. */
+/** True for a refusal that means the row no longer describes the item in Plex. */
 export const isStalePlexCard = err => STALE_CARD.has(err?.data?.error_code);
 
-/** The body the Plex routes take for a card's item. */
+/** The body the Plex routes take for a row's item. */
 export const plexItemOf = issue => ({ instance: issue.instance, plex_id: issue.plex_id });
 
 export const nestarrAPI = {

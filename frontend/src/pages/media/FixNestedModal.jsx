@@ -109,7 +109,7 @@ export const FixNestedModal = ({ issue, onClose, onFixed }) => {
         { successMessage: 'Nested media item moved successfully' }
     );
 
-    // A failed move has shown its error toast and keeps the card; closing waits for the move.
+    // A failed move has shown its error toast and keeps the row; closing waits for the move.
     const handleFix = async () => {
         if (await runFix()) onFixed();
     };
