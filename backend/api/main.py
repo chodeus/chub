@@ -26,6 +26,7 @@ from backend.api import (
     media_api as media_api_router,
     modules as modules_router,
     nestarr as nestarr_router,
+    nestarr_plex as nestarr_plex_router,
     notifications as notifications_router,
     posters as posters_router,
     schedule as schedule_router,
@@ -489,6 +490,8 @@ app.add_middleware(SecurityHeadersMiddleware)
 # Frontend static directory — configurable via STATIC_DIR env var.
 # Defaults to templates/ (local dev); Docker sets STATIC_DIR=/app/public.
 STATIC_DIR = get_static_dir()
+# index.html names the build's bundle: a cached copy runs the old frontend after an update
+INDEX_HEADERS = {"Cache-Control": "no-cache"}
 
 app.mount(
     "/assets",
@@ -594,6 +597,7 @@ app.include_router(media_api_router.router)
 app.include_router(posters_router.router)
 app.include_router(webhooks_router.router)
 app.include_router(nestarr_router.router)
+app.include_router(nestarr_plex_router.router)
 app.include_router(notifications_router.router)
 app.include_router(labelarr_router.router)
 app.include_router(border_replacerr_router.router)
@@ -610,7 +614,9 @@ def root(request: Request) -> HTMLResponse:
     """Serves the main index.html page."""
     html_path = STATIC_DIR / "index.html"
     try:
-        return HTMLResponse(content=html_path.read_text(), status_code=200)
+        return HTMLResponse(
+            content=html_path.read_text(), status_code=200, headers=INDEX_HEADERS
+        )
     except Exception as e:
         get_error_logger(request).error(f"Error serving index page: {e}")
         return error(
@@ -634,4 +640,4 @@ def serve_spa(full_path: str) -> FileResponse:
     ):
         raise HTTPException(status_code=404, detail="Resource not found")
 
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers=INDEX_HEADERS)

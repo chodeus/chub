@@ -860,6 +860,15 @@ class Connector:
     def _normalize_library_name(name: str) -> str:
         return name.strip().lower() if isinstance(name, str) else ""
 
+    @staticmethod
+    def library_opted_in(detail: Any, library: str) -> bool:
+        """Read-only opt-in check for one Plex library: an unset list (None) counts every library, as a sync does."""
+        enabled = getattr(detail, "enabled_libraries", None)
+        if enabled is None:
+            return True
+        norm = Connector._normalize_library_name
+        return norm(library) in {norm(name) for name in enabled}
+
     def whole_server_collections(self) -> List[Dict[str, Any]]:
         """Each mapped Plex server's collections, opt-in aside; raises on failure."""
         rows = []

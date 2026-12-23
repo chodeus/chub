@@ -244,7 +244,7 @@ class PlexClient:
         ]
 
     def unmatched_items(self, section: Any) -> List[Dict[str, Any]]:
-        """What Plex left unmatched in the plexapi ``section``; raises if Plex can't answer."""
+        """What Plex's Unmatched filter lists in the plexapi ``section``, each with its guid scheme; raises if Plex can't answer."""
         return [
             {
                 "plex_id": str(item.ratingKey),
@@ -252,11 +252,16 @@ class PlexClient:
                 "title": item.title,
                 "year": getattr(item, "year", None),
                 "path": next(iter(item.locations), None),
+                # local = no match; the filter also lists music held under a MusicBrainz id (mbid)
+                "guid_scheme": item.guid.partition("://")[0],
             }
             for item in section.search(unmatched=True)
-            # the filter also lists music Plex holds under a MusicBrainz id (mbid://)
-            if item.guid.startswith("local://")
         ]
+
+    def item_by_key(self, plex_id: Any) -> Optional[Any]:
+        """The item with this ratingKey, read from Plex now; None when Plex has none."""
+        found = self._fetch_by_rating_key(plex_id)
+        return found[0] if found else None
 
     def get_collections(
         self,
