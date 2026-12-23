@@ -1,0 +1,243 @@
+import React, { useMemo, useState } from 'react';
+import { Button } from '../../components/ui/index.js';
+import { MATCH_IN_PLEX, MatchAction, RefreshAction, SCAN_LOCK } from './PlexIssueActions.jsx';
+
+const WARNING = { color: 'text-warning', bg: 'bg-warning/10' };
+const ERROR = { color: 'text-error', bg: 'bg-error/10' };
+const INFO = { color: 'text-info', bg: 'bg-info/10' };
+// Plex's match search is offered for these only
+const MATCHABLE = new Set(['movie', 'show']);
+// A table with no button and more rows than this starts closed
+const OPEN_ROWS = 10;
+// A table narrower than @4xl stacks each row as a block; from @4xl its columns line up
+const CELL = 'px-4 @4xl:table-cell @4xl:py-2.5 @4xl:align-middle';
+const HEAD = 'px-4 py-2.5 eyebrow';
+const TABLE = 'block @4xl:table @4xl:table-fixed w-full text-sm border-t border-border';
+
+const FixAction = ({ issue, locked, onFix }) => (
+    <Button
+        variant="surface"
+        size="small"
+        icon="drive_file_move"
+        disabled={locked}
+        title={locked ? SCAN_LOCK : undefined}
+        onClick={() => onFix(issue)}
+    >
+        Fix
+    </Button>
+);
+
+const insideParent = ({ parent }) =>
+    `Inside ${parent.title}${parent.year ? ` (${parent.year})` : ''}`;
+
+// In page order: the tables that have a button first
+const GROUPS = [
+    {
+        key: 'unmatched_in_plex_video',
+        title: 'Unmatched in Plex: films and shows',
+        ...ERROR,
+        hint: 'Plex found no match. Match searches Plex by the id in the path, or by title if that finds nothing.',
+        Action: MatchAction,
+    },
+    {
+        key: 'plex_match_incomplete',
+        title: 'Match Incomplete in Plex',
+        ...WARNING,
+        hint: 'Plex holds the artist under its MusicBrainz id only, and lists it as unmatched. Refresh asks Plex to complete the match.',
+        Action: RefreshAction,
+    },
+    {
+        key: 'nested',
+        title: 'Nested Folder',
+        ...WARNING,
+        hint: "Sits inside another title's folder. Fix moves it out so the *arr can detect it.",
+        Action: FixAction,
+        detail: insideParent,
+    },
+    {
+        key: 'unmatched_in_plex_artist',
+        title: 'Unmatched in Plex: artists',
+        ...ERROR,
+        hint: `Plex found no artist of the name shown: check the album artist tag on the files in its folder, or ${MATCH_IN_PLEX}.`,
+    },
+    { key: 'arr_not_in_plex', title: 'Not in Plex', ...WARNING },
+    { key: 'plex_not_in_arr', title: 'Not in ARR', ...INFO },
+    { key: 'stray_folder', title: 'Stray Folder', ...ERROR },
+    { key: 'stray_file', title: 'Stray File', ...ERROR },
+    {
+        key: 'extra_video_in_folder',
+        title: 'Extra Video Files',
+        ...ERROR,
+        files: issue => `Not recorded by ${issue.instance}: ${issue.video_files.join(' · ')}`,
+    },
+    {
+        key: 'missing_file',
+        title: 'Missing Files',
+        ...ERROR,
+        files: issue => `Recorded but not on disk: ${issue.missing_files.join(' · ')}`,
+    },
+];
+const GROUP = Object.fromEntries(GROUPS.map((group, order) => [group.key, { ...group, order }]));
+
+const groupKey = issue => {
+    if (issue.type === 'unmatched_in_plex') {
+        return MATCHABLE.has(issue.media_type)
+            ? 'unmatched_in_plex_video'
+            : 'unmatched_in_plex_artist';
+    }
+    if (issue.suggested_action === 'move' && issue.suggested_path) return 'nested';
+    return issue.type;
+};
+
+/** The table for a type GROUPS does not list: named after the type, after every listed table. */
+const unlistedGroup = issue => {
+    const title = issue.type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const group = { key: issue.type, title, order: GROUPS.length, ...ERROR };
+    // A type this page does not know (a newer server): listed with no claim about it
+    if (!issue.nested) return group;
+    // A nesting the scan found no folder to move to: listed, with no Fix
+    return {
+        ...group,
+        hint: "Sits inside another title's folder: move it out so the *arr can detect it.",
+        detail: insideParent,
+    };
+};
+
+/** Issues as tables: each table's title, colours, hint, button, row notes and rows, in page order. */
+const groupIssues = issues => {
+    const groups = new Map();
+    for (const issue of issues) {
+        const group = GROUP[groupKey(issue)] || unlistedGroup(issue);
+        if (!groups.has(group.key)) groups.set(group.key, { ...group, rows: [] });
+        groups.get(group.key).rows.push(issue);
+    }
+    return [...groups.values()].sort((a, b) => a.order - b.order);
+};
+
+const IssueRow = ({ issue, group, withLibrary, locked, handlers }) => {
+    // `detail` is a line under the name, `files` one under the path
+    const { Action, detail, files } = group;
+    // A nesting keeps the year of the item to move in `nested`
+    const year = issue.nested ? issue.nested.year : issue.year;
+    return (
+        <tr className="block @4xl:table-row @max-4xl:py-2.5 border-b border-border-light last:border-0 hover:bg-row-hover transition-colors">
+            <td className={`${CELL} block`}>
+                <div className="flex items-baseline gap-2">
+                    <span className="font-semibold text-sm text-fg break-words min-w-0">
+                        {issue.name}
+                    </span>
+                    {year ? <span className="font-mono text-xs text-fg-subtle">{year}</span> : null}
+                </div>
+                {detail && (
+                    <div className="mt-0.5 text-xs text-fg-muted break-words">{detail(issue)}</div>
+                )}
+            </td>
+            <td className={`${CELL} inline-block text-sm text-fg-muted break-words`}>
+                {issue.instance}
+            </td>
+            {withLibrary && (
+                <td className={`${CELL} inline-block text-sm text-fg-muted break-words`}>
+                    {issue.library_name}
+                </td>
+            )}
+            <td className={`${CELL} block`}>
+                <div
+                    className="font-mono text-xs text-fg-muted break-all @4xl:truncate"
+                    title={issue.path || undefined}
+                >
+                    {issue.path}
+                </div>
+                {files && (
+                    <div className="mt-0.5 text-xs text-fg-muted break-words">{files(issue)}</div>
+                )}
+            </td>
+            {Action && (
+                <td className={`${CELL} block @max-4xl:mt-1.5 @4xl:text-right`}>
+                    <Action issue={issue} locked={locked} {...handlers} />
+                </td>
+            )}
+        </tr>
+    );
+};
+
+/** One table: its title, count and hint once, then a row per issue while open. */
+const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
+    const withLibrary = group.rows.some(issue => issue.library_name);
+    return (
+        <section className="@container bg-surface border border-border rounded-xl overflow-hidden">
+            <h3 className="m-0">
+                <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={onToggle}
+                    className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-row-hover transition-colors"
+                >
+                    <span
+                        className="material-symbols-outlined text-[18px] text-fg-subtle transition-transform shrink-0"
+                        style={{ transform: open ? 'rotate(90deg)' : 'none' }}
+                        aria-hidden="true"
+                    >
+                        chevron_right
+                    </span>
+                    <span className="font-display text-sm font-semibold text-fg">
+                        {group.title}
+                    </span>{' '}
+                    <span
+                        className={`font-mono text-meta font-semibold px-2.5 py-0.5 rounded-full ${group.bg} ${group.color}`}
+                    >
+                        {group.rows.length}
+                    </span>
+                </button>
+            </h3>
+            {group.hint && <div className="px-4 pb-3 text-sm text-fg-muted">{group.hint}</div>}
+            {/* Closed, the rows stay mounted: a Refresh in flight still gets its answer */}
+            <table hidden={!open} className={open ? TABLE : undefined}>
+                <thead className="hidden @4xl:table-header-group">
+                    <tr className="border-b border-border">
+                        <th className={`${HEAD} text-left @4xl:w-[26%]`}>Name</th>
+                        <th className={`${HEAD} text-left @4xl:w-36`}>Instance</th>
+                        {withLibrary && <th className={`${HEAD} text-left @4xl:w-40`}>Library</th>}
+                        <th className={`${HEAD} text-left`}>Path</th>
+                        {group.Action && <th className={`${HEAD} text-right @4xl:w-40`}>Action</th>}
+                    </tr>
+                </thead>
+                <tbody className="block @4xl:table-row-group">
+                    {group.rows.map(issue => (
+                        <IssueRow
+                            key={issue.id}
+                            issue={issue}
+                            group={group}
+                            withLibrary={withLibrary}
+                            locked={locked}
+                            handlers={handlers}
+                        />
+                    ))}
+                </tbody>
+            </table>
+        </section>
+    );
+};
+
+/** The scan's issues as one table per kind; a table with no button and many rows starts closed. */
+export const IssueTables = ({ issues, locked, handlers }) => {
+    const [toggled, setToggled] = useState({});
+    const groups = useMemo(() => groupIssues(issues), [issues]);
+    return (
+        <div className="grid gap-3">
+            {groups.map(group => {
+                const startsOpen = Boolean(group.Action) || group.rows.length <= OPEN_ROWS;
+                const open = toggled[group.key] ?? startsOpen;
+                return (
+                    <IssueTable
+                        key={group.key}
+                        group={group}
+                        open={open}
+                        onToggle={() => setToggled(prev => ({ ...prev, [group.key]: !open }))}
+                        locked={locked}
+                        handlers={handlers}
+                    />
+                );
+            })}
+        </div>
+    );
+};
