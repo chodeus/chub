@@ -337,6 +337,21 @@ describe('The issue tables through the real API client', () => {
         expect(namesIn('Match Incomplete in Plex')).toEqual(['Zed', 'Abe']);
     });
 
+    it('names the sorted column and its direction for a screen reader', async () => {
+        await mount([artist(1), artist(2)]);
+        const table = within(tableOf(PLEX_ARTIST));
+        const sorted = () =>
+            table.getAllByRole('columnheader').map(th => th.getAttribute('aria-sort'));
+        expect(sorted()).toEqual([null, null, null, null]);
+
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Name' }));
+        expect(sorted()).toEqual(['ascending', null, null, null]);
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Name' }));
+        expect(sorted()).toEqual(['descending', null, null, null]);
+        fireEvent.click(table.getByRole('button', { name: 'Sort by Path' }));
+        expect(sorted()).toEqual([null, null, null, 'ascending']);
+    });
+
     it('keeps a table sorted while it is closed and after a row leaves it', async () => {
         reply(
             REFRESH,
