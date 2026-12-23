@@ -68,6 +68,8 @@ const ASSET_TYPE_LABELS = {
     movie: 'Movies',
     show: 'Shows',
     season: 'Seasons',
+    artist: 'Artists',
+    album: 'Albums',
     collection: 'Collections',
     other: 'Other',
 };
@@ -78,11 +80,12 @@ const APPLIED_TYPE_FILTERS = [
     { value: 'show', label: 'Shows' },
     { value: 'season', label: 'Seasons' },
 ];
+const MUSIC_TYPES = ['artist', 'album'];
 const APPLIED_PAGE_SIZE = 50;
 
-/** Drill-down table of media using a given poster variant, with a per-row
- * "copy request" button (same Discord block as Unmatched Assets). */
-const AppliedVariantTable = ({ style }) => {
+/** Media using a given poster variant. Each row but music has a "copy request"
+ * button (same Discord block as Unmatched Assets): it links to TMDb or TVDb. */
+const AppliedVariantTable = ({ style, countByType = {} }) => {
     const toast = useToast();
     const [typeKey, setTypeKey] = useState('all');
     const [offset, setOffset] = useState(0);
@@ -136,7 +139,13 @@ const AppliedVariantTable = ({ style }) => {
                 <SegmentedControl
                     size="sm"
                     ariaLabel="Media type"
-                    options={APPLIED_TYPE_FILTERS}
+                    options={[
+                        ...APPLIED_TYPE_FILTERS,
+                        ...MUSIC_TYPES.filter(type => countByType[type]).map(type => ({
+                            value: type,
+                            label: ASSET_TYPE_LABELS[type],
+                        })),
+                    ]}
                     value={typeKey}
                     onChange={selectType}
                 />
@@ -162,7 +171,15 @@ const AppliedVariantTable = ({ style }) => {
                             <tbody className="divide-y divide-border">
                                 {items.map(item => (
                                     <tr key={item.id} className="bg-surface hover:bg-surface-alt">
-                                        <td className="px-3 py-2 text-fg">{item.title}</td>
+                                        <td className="px-3 py-2 text-fg">
+                                            {item.title}
+                                            {item.parent_title && (
+                                                <span className="text-fg-muted">
+                                                    {' '}
+                                                    by {item.parent_title}
+                                                </span>
+                                            )}
+                                        </td>
                                         <td className="px-3 py-2 text-fg-muted capitalize">
                                             {item.resolved_type}
                                             {item.resolved_type === 'season' &&
@@ -177,14 +194,16 @@ const AppliedVariantTable = ({ style }) => {
                                             {formatId(item.tmdb_id) || '—'}
                                         </td>
                                         <td className="px-3 py-2 text-right">
-                                            <IconButton
-                                                icon="content_copy"
-                                                size="small"
-                                                variant="ghost"
-                                                aria-label="Copy poster request to clipboard"
-                                                title="Copy poster request"
-                                                onClick={() => handleCopy(item)}
-                                            />
+                                            {!MUSIC_TYPES.includes(item.resolved_type) && (
+                                                <IconButton
+                                                    icon="content_copy"
+                                                    size="small"
+                                                    variant="ghost"
+                                                    aria-label="Copy poster request to clipboard"
+                                                    title="Copy poster request"
+                                                    onClick={() => handleCopy(item)}
+                                                />
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -488,7 +507,7 @@ const PosterStatsPage = () => {
                         <div className="mt-4">
                             <div className="flex items-center justify-between gap-2 mb-2">
                                 <p className="text-sm text-fg-muted">
-                                    Pick titles to request the other variant
+                                    Pick movies or shows to request the other variant
                                 </p>
                                 <IconButton
                                     icon="close"
@@ -497,7 +516,11 @@ const PosterStatsPage = () => {
                                     onClick={() => setActiveVariant(null)}
                                 />
                             </div>
-                            <AppliedVariantTable key={activeVariant} style={activeVariant} />
+                            <AppliedVariantTable
+                                key={activeVariant}
+                                style={activeVariant}
+                                countByType={stats.applied_by_type}
+                            />
                         </div>
                     )}
                 </section>

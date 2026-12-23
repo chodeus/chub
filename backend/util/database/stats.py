@@ -121,15 +121,10 @@ class Stats(DatabaseBase):
     def get_applied_media_by_style(
         self, style, asset_type=None, limit=100, offset=0
     ) -> Dict[str, Any]:
-        """List matched media whose applied poster is of the given style variant.
-
-        Lets a user drill into a variant (e.g. CL2K) to see which titles use it
-        and request the other variant. ``asset_type`` optionally narrows to
-        movie/show/season. Returns ``{items, total}`` sorted by title.
-        """
+        """``{items, total}``, by title: matched media, of ``asset_type`` if given, whose poster is of ``style``."""
         rows = (
             self.execute_query(
-                "SELECT id, title, year, asset_type, season_number, tmdb_id, "
+                "SELECT id, title, parent_title, year, asset_type, season_number, tmdb_id, "
                 "tvdb_id, imdb_id, instance_name, original_file FROM media_cache "
                 "WHERE matched=1 AND original_file IS NOT NULL AND original_file != ''",
                 fetch_all=True,

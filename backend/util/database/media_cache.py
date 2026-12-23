@@ -393,17 +393,13 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         self,
         limit: int,
         asset_type: Optional[str] = None,
-        invert_type: bool = False,
     ) -> list:
-        """Return up to `limit` matched rows that have a poster file,
-        optionally filtered to (or excluding, with invert_type) an asset_type.
-
-        Bounded in SQL so preview-style callers never materialize the whole
-        table for a handful of sample rows."""
+        """Up to `limit` matched rows that have a poster file, of `asset_type` when given."""
+        # The limit is in SQL, so a preview never loads the whole table for a few rows
         where = "matched=1 AND original_file IS NOT NULL AND original_file != ''"
         params: list = []
         if asset_type:
-            where += " AND asset_type " + ("!= ?" if invert_type else "= ?")
+            where += " AND asset_type = ?"
             params.append(asset_type)
         params.append(limit)
         return (
@@ -957,8 +953,8 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         """Search media_cache with filters and pagination.
 
         Args:
-            query: Free-text search matched against title fields.
-            asset_type: Filter by asset type (movie, show, all).
+            query: Free-text search matched against title fields, an album's artist too.
+            asset_type: Filter by asset type (movie, show, artist, album, all).
             genres: List of genre strings to match (OR logic).
             year_min: Minimum release year (inclusive).
             year_max: Maximum release year (inclusive).
@@ -986,11 +982,18 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             # Escape LIKE metacharacters so a query with %/_ matches literally.
             norm_esc = escape_like(normalize_titles(query))
             raw_esc = escape_like(query)
+            name = "title LIKE ? ESCAPE '\\'"
+            name_params = [f"%{raw_esc}%"]
+            if norm_esc:  # can be empty ("!!!", "(1999)"), and "%%" matches every row
+                name += " OR normalized_title LIKE ? ESCAPE '\\'"
+                name_params.append(f"%{norm_esc}%")
+            # An album is found whenever its artist's own row is.
             sub = [
-                "normalized_title LIKE ? ESCAPE '\\'",
-                "title LIKE ? ESCAPE '\\'",
+                name,
+                "parent_title IN (SELECT title FROM media_cache "
+                f"WHERE asset_type = 'artist' AND ({name}))",
             ]
-            sub_params: List[Any] = [f"%{norm_esc}%", f"%{raw_esc}%"]
+            sub_params: List[Any] = name_params * 2
             # Also match an id pasted from a filename tag ({tmdb-…}/{tvdb-…}/
             # {imdb-tt…}) or a bare IMDb id, so users can search by id.
             tmdb, tvdb, imdb = parse_search_id(query)

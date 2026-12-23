@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import RecentQueries, { useRecentQueries } from '../../components/RecentQueries.jsx';
 import { formatDate } from '../../utils/datetime.js';
+import { musicBrainzUrl } from '../../utils/musicBrainz.js';
 
 const POSTER_W = 58;
 const POSTER_H = 86;
@@ -38,6 +39,33 @@ function instanceDotColor(name) {
     if (n.includes('lidarr')) return 'var(--service-lidarr)';
     if (n.includes('plex')) return 'var(--service-plex)';
     return 'var(--text-tertiary)';
+}
+
+function externalLinksOf(item) {
+    const tmdbPath = item.asset_type === 'movie' ? 'movie' : 'tv';
+    return [
+        item.tmdb_id &&
+            item.asset_type !== 'artist' && {
+                label: 'TMDB',
+                value: item.tmdb_id,
+                href: `https://www.themoviedb.org/${tmdbPath}/${item.tmdb_id}`,
+            },
+        item.tvdb_id && {
+            label: 'TVDB',
+            value: item.tvdb_id,
+            href: `https://thetvdb.com/dereferrer/series/${item.tvdb_id}`,
+        },
+        item.imdb_id && {
+            label: 'IMDb',
+            value: item.imdb_id,
+            href: `https://www.imdb.com/title/${item.imdb_id}`,
+        },
+        item.musicbrainz_id && {
+            label: 'MusicBrainz',
+            value: item.musicbrainz_id,
+            href: musicBrainzUrl(item),
+        },
+    ].filter(Boolean);
 }
 
 function PosterThumb({ mediaId }) {
@@ -93,6 +121,8 @@ const TYPE_OPTIONS = [
     { value: 'all', label: 'All' },
     { value: 'movie', label: 'Movies' },
     { value: 'show', label: 'Shows' },
+    { value: 'artist', label: 'Artists' },
+    { value: 'album', label: 'Albums' },
 ];
 
 const MediaSearchPage = () => {
@@ -269,30 +299,7 @@ const MediaSearchPage = () => {
                     </p>
                     <div className="flex flex-col gap-3">
                         {items.map(item => {
-                            const tmdbPath = item.asset_type === 'movie' ? 'movie' : 'tv';
-                            const externalLinks = [
-                                item.tmdb_id &&
-                                    item.asset_type !== 'artist' && {
-                                        label: 'TMDB',
-                                        value: item.tmdb_id,
-                                        href: `https://www.themoviedb.org/${tmdbPath}/${item.tmdb_id}`,
-                                    },
-                                item.tvdb_id && {
-                                    label: 'TVDB',
-                                    value: item.tvdb_id,
-                                    href: `https://thetvdb.com/dereferrer/series/${item.tvdb_id}`,
-                                },
-                                item.imdb_id && {
-                                    label: 'IMDb',
-                                    value: item.imdb_id,
-                                    href: `https://www.imdb.com/title/${item.imdb_id}`,
-                                },
-                                item.musicbrainz_id && {
-                                    label: 'MusicBrainz',
-                                    value: item.musicbrainz_id,
-                                    href: `https://musicbrainz.org/artist/${item.musicbrainz_id}`,
-                                },
-                            ].filter(Boolean);
+                            const externalLinks = externalLinksOf(item);
                             const genres = parseJsonList(item.genre);
                             const tags = parseJsonList(item.tags);
                             const runtime =
@@ -302,6 +309,10 @@ const MediaSearchPage = () => {
                                         : `${item.runtime}m`
                                     : null;
                             const meta = [
+                                item.parent_title && {
+                                    key: 'artist',
+                                    node: <span className="text-fg">{item.parent_title}</span>,
+                                },
                                 item.asset_type && {
                                     key: 'type',
                                     node: (

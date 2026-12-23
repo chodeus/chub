@@ -89,6 +89,25 @@ describe('BorderPreviewPage preview summary', () => {
         expect(screen.queryByText('No matched posters yet')).toBeNull();
     });
 
+    it.each([
+        ['series', 'Series'],
+        ['artist', 'Artist'],
+        ['album', 'Album'],
+        ['collection', 'Collection'],
+    ])('labels a poster of kind %s as %s', async (kind, label) => {
+        preview = { mode: 'remove', previews: [{ token: 't4', title: 'Queen', kind }] };
+        render(<BorderPreviewPage />, { wrapper: UIStateProvider });
+        expect(await screen.findByText('Queen')).toBeInTheDocument();
+        expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
+    });
+
+    it('names the artist of an album', async () => {
+        const jazz = { token: 't5', title: 'Jazz', kind: 'album', artist: 'Queen' };
+        preview = { mode: 'remove', previews: [jazz] };
+        render(<BorderPreviewPage />, { wrapper: UIStateProvider });
+        expect(await screen.findByText('Album · Queen')).toBeInTheDocument();
+    });
+
     it('says a poster on the exclusion list is not bordered', async () => {
         const skipped = { token: 't2', title: 'Skipped', kind: 'movie', excluded: true };
         preview = { mode: 'color', border_width: 26, palette_size: 1, previews: [skipped] };

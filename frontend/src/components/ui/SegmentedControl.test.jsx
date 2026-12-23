@@ -82,6 +82,14 @@ describe('SegmentedControl', () => {
         expect(onChange).toHaveBeenLastCalledWith('all');
     });
 
+    it.each(['sm', 'md'])('spaces wrapped %s rows by the 44px of a touch target', size => {
+        renderControl({ size });
+        const px = (role, prefix) =>
+            4 * screen.getAllByRole(role)[0].className.match(`(?:^| )${prefix}-(\\d+)`)[1];
+
+        expect(px('radio', 'h') + px('radiogroup', 'gap-y')).toBe(44);
+    });
+
     it('ignores keys that are not part of the contract', () => {
         const onChange = vi.fn();
         renderControl({ onChange });
