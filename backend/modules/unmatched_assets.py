@@ -34,6 +34,12 @@ def _title_forms(titles: Tuple[str, ...]) -> FrozenSet[str]:
     return frozenset(titles) | frozenset(unidecode(t) for t in titles)
 
 
+def _is_unmonitored(asset: Dict[str, Any]) -> bool:
+    """True when the row, or an album's artist, is known to be unmonitored."""
+    flags = (asset.get("monitored"), asset.get("artist_monitored"))
+    return any(flag is not None and not flag for flag in flags)
+
+
 def _coverage(total: int, unmatched: int) -> Dict[str, Any]:
     """One summary row."""
     return {
@@ -140,10 +146,8 @@ class UnmatchedAssets(ChubModule):
         # apply gate via release_readiness so the two can't drift.
         if not is_release_ready(asset):
             return False
-        if getattr(cfg, "ignore_unmonitored", False):
-            for flag in ("monitored", "artist_monitored"):
-                if asset.get(flag) is not None and not asset[flag]:
-                    return False
+        if getattr(cfg, "ignore_unmonitored", False) and _is_unmonitored(asset):
+            return False
         if (
             getattr(cfg, "ignore_folders", [])
             and asset.get("folder") in cfg.ignore_folders
