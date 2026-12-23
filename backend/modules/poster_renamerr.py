@@ -49,7 +49,11 @@ from backend.util.helper import (
     print_settings,
     progress,
 )
-from backend.util.normalization import parse_asset_filename, title_prefix
+from backend.util.normalization import (
+    album_file_name,
+    parse_asset_filename,
+    title_prefix,
+)
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex_identity import (
@@ -993,8 +997,7 @@ class PosterRenamerr(ChubModule):
         elif asset_type == "album":
             # Kometa keys an album's cover by the ALBUM title alone, inside
             # the artist's folder — an artist prefix makes it unfindable.
-            album_base = illegal_chars_regex.sub("", item.get("title") or "").strip()
-            album_base = album_base or "album"
+            album_base = album_file_name(item.get("title"))
             new_file_name = (
                 f"{album_base}{file_extension}"
                 if config.asset_folders

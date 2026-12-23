@@ -2,6 +2,7 @@ import html
 import os
 import re
 import unicodedata
+from typing import Optional
 
 from unidecode import unidecode
 
@@ -139,6 +140,11 @@ def parse_asset_filename(file_name: str) -> str:
     base = unknown_year_regex.sub("", base).strip()
     base = season_number_regex.sub("", base).strip(" -_")
     return base
+
+
+def album_file_name(title: Optional[str]) -> str:
+    """The name, without its extension, that an album's cover gets in its artist's folder."""
+    return illegal_chars_regex.sub("", title or "").strip() or "album"
 
 
 def normalize_titles(title: str) -> str:
