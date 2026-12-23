@@ -13,9 +13,11 @@ const OPEN_ROWS = 10;
 // A table narrower than @4xl stacks each row as a block; from @4xl its columns line up
 const CELL = 'px-4 @4xl:table-cell @4xl:py-2.5 @4xl:align-middle';
 const TABLE = 'block @4xl:table @4xl:table-fixed w-full text-sm border-t border-border';
-// Two tables share a row once each half is 64rem wide, unless one needs more for its longest path (wholePathWidth)
-const HALF =
+// Two open tables share a row once each half is 64rem wide, unless one needs more for its longest path (wholePathWidth)
+const OPEN_WIDTH =
     '@min-[129rem]:basis-[calc(50%-0.375rem)] min-w-[min(100%,var(--whole-path))] grow basis-full';
+// A closed table shows no path: two share a row from a 64rem page
+const CLOSED_WIDTH = '@5xl:basis-[calc(50%-0.375rem)] grow basis-full';
 // rem, mirroring IssueTable's column classes: Instance with the path cell's padding, Library or Action
 const INSTANCE = 11;
 const COLUMN = 10;
@@ -201,7 +203,7 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
     return (
         <section
             style={{ '--whole-path': wholePath }}
-            className={`@container ${HALF} bg-surface border border-border rounded-xl overflow-hidden`}
+            className={`@container ${open ? OPEN_WIDTH : CLOSED_WIDTH} bg-surface border border-border rounded-xl overflow-hidden`}
         >
             <h3 className="m-0">
                 <button

@@ -598,6 +598,25 @@ describe('NestedIssues through the real API client', () => {
         expect(table.style.getPropertyValue('--whole-path')).toBe('28.4rem');
     });
 
+    // jsdom lays nothing out: these are the classes that decide the width, not where the table lands
+    it('a table asks for the width of its longest path only while it is open', async () => {
+        await mount([artist(1)]);
+        const header = screen.getByRole('button', { name: `${PLEX_ARTIST} 1` });
+        const table = header.closest('section');
+        const wholePath = 'min-w-[min(100%,var(--whole-path))]';
+        const closedHalf = '@5xl:basis-[calc(50%-0.375rem)]';
+        expect(table).toHaveClass(wholePath);
+        expect(table).not.toHaveClass(closedHalf);
+
+        fireEvent.click(header);
+        expect(table).toHaveClass(closedHalf);
+        expect(table).not.toHaveClass(wholePath);
+
+        fireEvent.click(header);
+        expect(table).toHaveClass(wholePath);
+        expect(table).not.toHaveClass(closedHalf);
+    });
+
     it('sorts one table by the column header clicked, and reverses on a second click', async () => {
         const mixed = [
             { ...artist(2), path: '/data/music/c', instance: 'plex_c' },
