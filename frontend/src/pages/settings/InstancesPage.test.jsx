@@ -25,13 +25,14 @@ const stubServer = server => {
                     ? json({ success: true, message: 'Connection successful' })
                     : json({ success: false, message: 'Invalid credentials' }, 401);
             }
-            if (path.endsWith('/instances/Chodeus/health')) {
+            if (/\/instances\/(Chodeus|Music)\/health$/.test(path)) {
                 if (server.healthDown) return json({ success: false, message: 'down' }, 500);
                 // Like the backend: without a service, the first match (Plex) answers.
                 const service = new URL(url, 'http://chub').searchParams.get('service') || 'plex';
                 const works = server.tokenWorks && service !== server.failingService;
                 const status = works ? 'healthy' : 'unhealthy';
-                return json({ success: true, data: { service, status } });
+                const response_time_ms = server.ping;
+                return json({ success: true, data: { service, status, response_time_ms } });
             }
             if (/\/instances\/(Chodeus|Music)$/.test(path) && init.method === 'PUT') {
                 server.saved = JSON.parse(init.body);
@@ -162,6 +163,14 @@ describe('InstancesPage Lidarr sync state', () => {
 
         expect(music.getByText(why)).toBeInTheDocument();
         expect(music.queryByText('synced')).toBeNull();
+    });
+
+    it('shows the ping, 0 ms too, before the sync state', async () => {
+        const musicStats = { total_media: 0, snapshot_age_seconds: null, not_cached: 'Unread.' };
+        stubServer({ tokenWorks: true, ping: 0, musicStats });
+        await renderPage();
+
+        expect(await (await musicCard()).findByText('0 ms · not synced')).toBeInTheDocument();
     });
 
     it('shows when a Lidarr that a module reads was last synced', async () => {

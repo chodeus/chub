@@ -34,6 +34,11 @@ const formatTimestamp = timestamp => {
     return formatDateTime(timestamp);
 };
 
+// Connection/health meta only — library totals & missing counts live on the
+// Statistics page, not here.
+const healthMetaText = (ping, notSynced) =>
+    [ping != null && `${ping} ms`, notSynced && 'not synced'].filter(Boolean).join(' · ');
+
 /**
  * Compact instance row — service avatar, name + type pill, URL · masked key,
  * health dot + ping, and Test / Sync / Edit / Delete / enable-toggle.
@@ -132,13 +137,9 @@ export const InstanceCard = ({
                 : 'text-fg-muted';
     const ping = healthStatus?.response_time_ms;
 
-    // Connection/health meta only — library totals & missing counts live on the
-    // Statistics page, not here.
-    const metaBits = [];
-    if (ping != null) metaBits.push(`${ping} ms`);
     // The backend's reason why this Lidarr is left out of the media cache, if it is.
-    const notSynced = instanceStats?.not_cached || null;
-    if (notSynced) metaBits.push('not synced');
+    const notSynced = instanceStats?.not_cached;
+    const healthMeta = healthMetaText(ping, notSynced);
 
     const libraries = instanceStats?.libraries || {};
     const libEntries = Object.entries(libraries);
@@ -192,10 +193,8 @@ export const InstanceCard = ({
                         <StatusDot status={dotStatus} size={7} ring={false} />
                         <span className="capitalize">{healthLabel}</span>
                     </span>
-                    {metaBits.length > 0 && (
-                        <span className="font-mono text-meta text-fg-subtle">
-                            {metaBits.join(' · ')}
-                        </span>
+                    {healthMeta && (
+                        <span className="font-mono text-meta text-fg-subtle">{healthMeta}</span>
                     )}
                 </div>
 
