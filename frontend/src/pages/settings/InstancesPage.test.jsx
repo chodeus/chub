@@ -132,6 +132,26 @@ describe('InstancesPage health badge', () => {
     });
 });
 
+describe('InstancesPage webhook re-upload toggle', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.unstubAllGlobals());
+
+    // The poster webhook takes Radarr and Sonarr only.
+    it.each([
+        ['+ Add Radarr', 1],
+        ['+ Add Sonarr', 1],
+        ['+ Add Lidarr', 0],
+        ['+ Add Plex', 0],
+    ])('%s offers %i of it', async (button, count) => {
+        stubServer({ tokenWorks: true });
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: button }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByLabelText(/Instance Name/)).toBeInTheDocument();
+        expect(within(dialog).queryAllByText('Force re-upload on webhook')).toHaveLength(count);
+    });
+});
+
 describe('InstancesPage Lidarr sync state', () => {
     beforeEach(() => vi.clearAllMocks());
     afterEach(() => {

@@ -31,6 +31,7 @@ import stat
 import tempfile
 import time
 import uuid
+from itertools import zip_longest
 from pathlib import Path
 from typing import Annotated, Any, List, Literal, Optional
 
@@ -232,7 +233,8 @@ def _sample_assets(db: ChubDB, count: int) -> list[dict]:
     """Pick a mix of matched media + collections for the preview.
 
     Default split is 2 movies + 2 series + 2 collections (when count=6),
-    scaled proportionally for other counts. If a kind is short, the
+    scaled proportionally for other counts; music shares the collections'
+    slots: a collection, an album, an artist, in turn. If a kind is short, the
     remaining slots are filled from the other kinds so we still hit the
     requested total when possible.
     """
@@ -240,42 +242,25 @@ def _sample_assets(db: ChubDB, count: int) -> list[dict]:
     # never the whole table, which is 10k+ rows on large libraries. Each kind
     # gets its own bounded pool so one dominant type can't starve the others.
     pool_limit = max(count * 2, 24)
-    movies = db.media.get_matched_with_files(pool_limit, asset_type="movie")
-    series = db.media.get_matched_with_files(
-        pool_limit, asset_type="movie", invert_type=True
-    )
-    collections = db.collection.get_matched_with_files(pool_limit)
+
+    def media(asset_type: str, kind: str) -> list[dict]:
+        rows = db.media.get_matched_with_files(pool_limit, asset_type=asset_type)
+        return [{**row, "_kind": kind} for row in rows]
+
+    movies = media("movie", "movie")
+    series = media("show", "series")
+    collections = [
+        {**row, "_kind": "collection"}
+        for row in db.collection.get_matched_with_files(pool_limit)
+    ]
+    others = (collections, media("album", "album"), media("artist", "artist"))
+    rest = [row for turn in zip_longest(*others) for row in turn if row]
 
     target_each = max(1, count // 3)
-    picks: list[dict] = []
-
-    def take(pool: list, kind: str, want: int) -> list[dict]:
-        out = []
-        for row in pool[:want]:
-            row = dict(row)
-            row["_kind"] = kind
-            out.append(row)
-        return out
-
-    picks += take(movies, "movie", target_each)
-    picks += take(series, "series", target_each)
-    picks += take(collections, "collection", count - len(picks))
-
+    picks = movies[:target_each] + series[:target_each]
+    picks += rest[: max(0, count - len(picks))]
     # Fill any shortage from whichever pool has spare entries.
-    leftovers = (
-        [(row, "movie") for row in movies[target_each:]]
-        + [(row, "series") for row in series[target_each:]]
-        + [
-            (row, "collection")
-            for row in collections[max(0, count - 2 * target_each) :]
-        ]
-    )
-    while len(picks) < count and leftovers:
-        row, kind = leftovers.pop(0)
-        row = dict(row)
-        row["_kind"] = kind
-        picks.append(row)
-
+    picks += movies[target_each:] + series[target_each:]
     return picks[:count]
 
 
@@ -518,6 +503,7 @@ def _preview_one(
         "token": token,
         "title": asset.get("title") or "(untitled)",
         "kind": asset.get("_kind", "media"),
+        "artist": asset.get("parent_title"),
         "season_number": asset.get("season_number"),
         "color": hex_color(variant) if mode == "color" and not blend else None,
         "gradient": [hex_color(c) for c in variant] if blend else None,

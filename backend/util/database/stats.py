@@ -125,11 +125,11 @@ class Stats(DatabaseBase):
 
         Lets a user drill into a variant (e.g. CL2K) to see which titles use it
         and request the other variant. ``asset_type`` optionally narrows to
-        movie/show/season. Returns ``{items, total}`` sorted by title.
+        movie/show/season/artist/album. Returns ``{items, total}`` sorted by title.
         """
         rows = (
             self.execute_query(
-                "SELECT id, title, year, asset_type, season_number, tmdb_id, "
+                "SELECT id, title, parent_title, year, asset_type, season_number, tmdb_id, "
                 "tvdb_id, imdb_id, instance_name, original_file FROM media_cache "
                 "WHERE matched=1 AND original_file IS NOT NULL AND original_file != ''",
                 fetch_all=True,

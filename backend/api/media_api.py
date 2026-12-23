@@ -98,7 +98,7 @@ router = APIRouter(
 def search_media(
     query: Optional[str] = None,
     type: Optional[str] = Query(
-        None, description="Filter by asset type: movie, show, all"
+        None, description="Filter by asset type: movie, show, artist, album, all"
     ),
     genres: Optional[List[str]] = Query(None, description="Filter by genres"),
     year_min: Optional[int] = Query(None, alias="year_min"),
@@ -129,7 +129,7 @@ def search_media(
 
     Args:
         query: Free-text search string matched against title fields
-        type: Asset type filter (movie, show, or all)
+        type: Asset type filter (movie, show, artist, album, or all)
         genres: List of genre strings to match (OR logic)
         year_min: Minimum release year (inclusive)
         year_max: Maximum release year (inclusive)

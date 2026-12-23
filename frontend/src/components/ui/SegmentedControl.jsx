@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
 import PropTypes from 'prop-types';
 
-/** Pill row of mutually-exclusive options, exposed as a radiogroup with arrow-key navigation. */
+/** Pill row of mutually-exclusive options, exposed as a radiogroup with arrow-key navigation.
+ *  Unless `fullWidth`, it wraps when its container is too narrow for one row. */
 const SegmentedControl = ({
     options,
     value,
@@ -11,11 +12,11 @@ const SegmentedControl = ({
     fullWidth = false,
     ariaLabel,
 }) => {
-    const wrapH = size === 'sm' ? 'h-9' : 'h-11';
+    const wrapH = size === 'sm' ? 'min-h-9' : 'min-h-11';
     // min-w-11 pins touch-expand's 44px box to the segment's own width, so a
     // one-character schema label can't reach across gap-0.5 into its neighbour.
     const segH = size === 'sm' ? 'h-7 min-w-11 px-3 text-xs' : 'h-9 min-w-11 px-3.5 text-dense';
-    const wrapLayout = fullWidth ? 'flex w-full' : 'inline-flex';
+    const wrapLayout = fullWidth ? 'flex w-full' : 'inline-flex max-w-full';
     const segFlex = fullWidth ? 'flex-1' : '';
 
     const segmentRefs = useRef([]);
@@ -44,7 +45,7 @@ const SegmentedControl = ({
 
     return (
         <div
-            className={`${wrapLayout} items-center ${wrapH} p-1 gap-0.5 rounded-[10px] bg-surface-inset border border-border ${className}`}
+            className={`${wrapLayout} flex-wrap items-center ${wrapH} px-1 py-[3px] gap-x-0.5 gap-y-2 rounded-[10px] bg-surface-inset border border-border ${className}`}
             // radiogroup, not tablist: these pick a value, and no segment controls a tabpanel.
             role="radiogroup"
             aria-label={ariaLabel}

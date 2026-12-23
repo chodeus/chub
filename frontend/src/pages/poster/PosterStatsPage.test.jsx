@@ -1,8 +1,17 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { UIStateProvider } from '../../contexts/UIStateContext.jsx';
 
 const answer = data => () => Promise.resolve({ data });
+const applied = [
+    { id: 1, title: 'Dune', resolved_type: 'movie', tmdb_id: 438631 },
+    { id: 2, title: 'Queen', resolved_type: 'artist' },
+    { id: 3, title: 'Jazz', resolved_type: 'album', parent_title: 'Freddie' },
+];
 const api = {
+    fetchAppliedByStyle: vi.fn((style, { type }) => {
+        const items = applied.filter(item => !type || item.resolved_type === type);
+        return answer({ items, total: items.length })();
+    }),
     fetchStatistics: vi.fn(answer({ poster_cache_count: 1 })),
     fetchUnmatchedDetails: answer({ summary: { grand_total: {} } }),
     fetchMatchedStats: answer({ matched_posters_stats: [] }),
@@ -33,5 +42,33 @@ describe('PosterStatsPage', () => {
         expect(await screen.findByRole('spinbutton')).toHaveValue(1500);
         expect(await screen.findByText('Dune')).toBeInTheDocument();
         expect(api.fetchLowResolutionPosters).toHaveBeenLastCalledWith(1500, 100);
+    });
+
+    const openVariant = async byType => {
+        api.fetchStatistics.mockImplementationOnce(
+            answer({ applied_by_style: { CL2K: 2 }, applied_by_type: byType })
+        );
+        render(<PosterStatsPage />, { wrapper: UIStateProvider });
+        fireEvent.click(await screen.findByText('CL2K'));
+        await screen.findByText('Queen');
+    };
+
+    it('lists music under its own names and offers no TMDb request for it', async () => {
+        await openVariant({ movie: 1, artist: 1 });
+
+        expect(screen.getByText('by Freddie')).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: /Copy poster request/ })).toHaveLength(1);
+        fireEvent.click(screen.getByRole('radio', { name: 'Artists' }));
+
+        await waitFor(() => expect(screen.queryByText('Dune')).toBeNull());
+        expect(screen.getByText('Queen')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Copy poster request/ })).toBeNull();
+        expect(screen.queryByRole('radio', { name: 'Albums' })).toBeNull();
+    });
+
+    it('offers no music filter to a library without music posters', async () => {
+        await openVariant({ movie: 1 });
+        expect(screen.getByRole('radio', { name: 'Movies' })).toBeInTheDocument();
+        expect(screen.queryByRole('radio', { name: 'Artists' })).toBeNull();
     });
 });

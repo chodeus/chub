@@ -93,6 +93,8 @@ const TYPE_OPTIONS = [
     { value: 'all', label: 'All' },
     { value: 'movie', label: 'Movies' },
     { value: 'show', label: 'Shows' },
+    { value: 'artist', label: 'Artists' },
+    { value: 'album', label: 'Albums' },
 ];
 
 const MediaSearchPage = () => {
@@ -270,6 +272,8 @@ const MediaSearchPage = () => {
                     <div className="flex flex-col gap-3">
                         {items.map(item => {
                             const tmdbPath = item.asset_type === 'movie' ? 'movie' : 'tv';
+                            // An album's id is that of its release group
+                            const mbPath = item.asset_type === 'album' ? 'release-group' : 'artist';
                             const externalLinks = [
                                 item.tmdb_id &&
                                     item.asset_type !== 'artist' && {
@@ -290,7 +294,7 @@ const MediaSearchPage = () => {
                                 item.musicbrainz_id && {
                                     label: 'MusicBrainz',
                                     value: item.musicbrainz_id,
-                                    href: `https://musicbrainz.org/artist/${item.musicbrainz_id}`,
+                                    href: `https://musicbrainz.org/${mbPath}/${item.musicbrainz_id}`,
                                 },
                             ].filter(Boolean);
                             const genres = parseJsonList(item.genre);
@@ -302,6 +306,10 @@ const MediaSearchPage = () => {
                                         : `${item.runtime}m`
                                     : null;
                             const meta = [
+                                item.parent_title && {
+                                    key: 'artist',
+                                    node: <span className="text-fg">{item.parent_title}</span>,
+                                },
                                 item.asset_type && {
                                     key: 'type',
                                     node: (

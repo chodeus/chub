@@ -19,6 +19,7 @@ from backend.modules.border_replacerr import (
     pick_variant,
 )
 from backend.util.config import BorderHoliday, BorderReplacerrConfig
+from backend.util.database import ChubDB
 from backend.util.public_error import failure_text
 
 from tests.conftest import StubLogger
@@ -1488,9 +1489,7 @@ def test_the_preview_picks_the_colour_a_run_borders_each_poster_with(
     sampled = {"movie": rows}
     db = SimpleNamespace(
         media=SimpleNamespace(
-            get_matched_with_files=lambda limit, asset_type=None, invert_type=False: (
-                [] if invert_type else sampled[asset_type]
-            )
+            get_matched_with_files=lambda limit, asset_type: sampled.get(asset_type, [])
         ),
         collection=SimpleNamespace(get_matched_with_files=lambda limit: []),
     )
@@ -1901,19 +1900,16 @@ def test_the_preview_borders_each_poster_as_a_run_writes_it(tmp_path, monkeypatc
     monkeypatch.setattr(api, "load_config", lambda: config)
     monkeypatch.setattr(api, "PREVIEW_DIR", tmp_path / "previews")
     movies = [row("Film", "movie"), row("Skipped", "movie")]
-    others = [row("Show", "show", season=1), row("Album", "album")]
-    db = SimpleNamespace(
-        media=SimpleNamespace(
-            get_matched_with_files=lambda limit, asset_type=None, invert_type=False: (
-                others if invert_type else movies
-            )
-        ),
-        collection=SimpleNamespace(get_matched_with_files=lambda limit: []),
-    )
+    others = [
+        row("Show", "show", season=1),
+        {**row("Album", "album"), "parent_title": "Queen"},
+    ]
 
+    db = _preview_db(movies, others)
     data = json.loads(api.generate_preview(4, "default", db, StubLogger()).body)["data"]
 
     cards = {c["title"]: c for c in data["previews"]}
+    assert (cards["Album"]["artist"], cards["Film"]["artist"]) == ("Queen", None)
     shown = {t: (c["color"], c["excluded"]) for t, c in cards.items()}
     assert (data["season"], shown) == (
         {"mode": "color", "border_width": 60, "crop": 60},
@@ -1937,12 +1933,58 @@ def test_the_preview_borders_each_poster_as_a_run_writes_it(tmp_path, monkeypatc
 def _preview_db(movies, others):
     return SimpleNamespace(
         media=SimpleNamespace(
-            get_matched_with_files=lambda limit, asset_type=None, invert_type=False: (
-                others if invert_type else movies
-            )
+            get_matched_with_files=lambda limit, asset_type: [
+                r for r in [*movies, *others] if r["asset_type"] == asset_type
+            ]
         ),
         collection=SimpleNamespace(get_matched_with_files=lambda limit: []),
     )
+
+
+def _matched(db, asset_type, titles):
+    for title in titles:
+        db.media.execute_query(
+            "INSERT INTO media_cache (identity_key, instance_name, title, asset_type, matched, "
+            "original_file) VALUES (?, 'x', ?, ?, 1, ?)",
+            (title, title, asset_type, f"/art/{title}.jpg"),
+        )
+
+
+def _sampled(db, count):
+    from backend.api.border_replacerr import _sample_assets
+
+    return [(row["title"], row["_kind"]) for row in _sample_assets(db, count)]
+
+
+def test_the_preview_shows_an_album_and_keeps_the_series_their_slots(tmp_path):
+    """Thirty albums cached before the first show used to take every series slot."""
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        _matched(db, "album", [f"Album {i}" for i in range(30)])
+        _matched(db, "artist", ["Queen"])
+        _matched(db, "show", ["Bluey", "Bluey S01"])
+        _matched(db, "movie", ["Heat", "Alien", "Dune"])
+        series = [("Bluey", "series"), ("Bluey S01", "series")]
+
+        assert _sampled(db, 6) == [
+            ("Heat", "movie"),
+            ("Alien", "movie"),
+            *series,
+            ("Album 0", "album"),
+            ("Queen", "artist"),
+        ]
+        db.collection.execute_query(
+            "INSERT INTO collections_cache (instance_name, title, matched, "
+            "original_file) VALUES ('x', 'Mann Collection', 1, '/art/c.jpg')"
+        )
+        assert _sampled(db, 6)[4:] == [("Mann Collection", "collection"), ("Album 0", "album")]
+
+
+def test_the_preview_fills_the_slots_of_a_kind_the_library_lacks(tmp_path):
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        _matched(db, "movie", [f"Film {i}" for i in range(8)])
+        assert _sampled(db, 6) == [(f"Film {i}", "movie") for i in range(6)]
+        _matched(db, "show", ["Bluey"])
+        assert _sampled(db, 3) == [("Film 0", "movie"), ("Bluey", "series"), ("Film 1", "movie")]
 
 
 def test_the_preview_shows_holiday_art_and_a_season_border_of_its_own(

@@ -817,9 +817,8 @@ const PreviewCard = ({ preview }) => {
               ? preview.season_number != null
                   ? `Series · S${String(preview.season_number).padStart(2, '0')}`
                   : 'Series'
-              : preview.kind === 'collection'
-                ? 'Collection'
-                : preview.kind || 'Media';
+              : { collection: 'Collection', artist: 'Artist', album: 'Album' }[preview.kind] ||
+                'Media';
 
     return (
         <div className="bg-surface border border-border rounded-xl overflow-hidden flex flex-col transition-colors hover:border-border-light">
@@ -837,7 +836,10 @@ const PreviewCard = ({ preview }) => {
                     >
                         {preview.title}
                     </div>
-                    <div className="font-mono text-meta text-fg-subtle mt-0.5">{kindLabel}</div>
+                    <div className="font-mono text-meta text-fg-subtle mt-0.5">
+                        {kindLabel}
+                        {preview.artist && ` · ${preview.artist}`}
+                    </div>
                 </div>
                 <PreviewBadge preview={preview} />
             </div>

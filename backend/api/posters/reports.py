@@ -122,7 +122,7 @@ def list_recently_matched(
 def list_applied_media_by_style(
     style: str,
     type: Optional[str] = Query(
-        None, description="Filter by asset type: movie, show, season"
+        None, description="Filter by asset type: movie, show, season, artist, album"
     ),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
