@@ -396,6 +396,7 @@ describe('MediaManagePage Nestarr issues', () => {
     const nested = {
         id: 'n1',
         type: 'movie_in_movie',
+        name: 'Child',
         instance: 'radarr',
         suggested_action: 'move',
         suggested_path: '/films/Child (2001)',
@@ -409,7 +410,7 @@ describe('MediaManagePage Nestarr issues', () => {
         },
         parent: { title: 'Parent', year: 1999 },
     };
-    const card = text => screen.getByText(text).closest('section');
+    const tableOf = text => screen.getByText(text).closest('section');
 
     beforeEach(() => {
         media.fetchDuplicates.mockResolvedValue({ data: { duplicates: [] } });
@@ -451,15 +452,15 @@ describe('MediaManagePage Nestarr issues', () => {
             f: 'Missing Files',
         };
         for (const [name, label] of Object.entries(labels)) {
-            expect(within(card(name)).getByText(label)).toBeInTheDocument();
+            expect(within(tableOf(name)).getByText(label)).toBeInTheDocument();
         }
-        expect(within(card('/tv/g')).getByText('Odd Case')).toBeInTheDocument();
-        expect(within(card('Child')).getByText('Nested Folder')).toBeInTheDocument();
-        expect(within(card('b')).getByText('TV Shows')).toBeInTheDocument();
+        expect(within(tableOf('/tv/g')).getByText('Odd Case')).toBeInTheDocument();
+        expect(within(tableOf('Child')).getByText('Nested Folder')).toBeInTheDocument();
+        expect(within(tableOf('b')).getByText('TV Shows')).toBeInTheDocument();
         expect(screen.getByText('Not recorded by sonarr: e2.mkv')).toBeInTheDocument();
         expect(screen.getByText('Recorded but not on disk: f1.mkv')).toBeInTheDocument();
         expect(screen.getAllByRole('button', { name: 'Fix' })).toHaveLength(1);
-        expect(within(card('Child')).getByRole('button', { name: 'Fix' })).toBeInTheDocument();
+        expect(within(tableOf('Child')).getByRole('button', { name: 'Fix' })).toBeInTheDocument();
     });
 
     const openFix = async () => {
@@ -468,7 +469,7 @@ describe('MediaManagePage Nestarr issues', () => {
         return screen.findByRole('dialog');
     };
 
-    it('moves a nested item and drops its card', async () => {
+    it('moves a nested item and drops its row', async () => {
         nestarr.preview.mockResolvedValue({
             data: {
                 title: 'Child',
@@ -512,7 +513,7 @@ describe('MediaManagePage Nestarr issues', () => {
         expect(screen.queryByText('Nested Folder')).not.toBeInTheDocument();
     });
 
-    it('keeps the card and the dialog when the move fails', async () => {
+    it('keeps the row and the dialog when the move fails', async () => {
         nestarr.preview.mockResolvedValue({ data: { title: 'Child', rename_preview: [] } });
         nestarr.fix.mockRejectedValue(new Error('Target folder already exists'));
         const dialog = await openFix();
