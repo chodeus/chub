@@ -114,9 +114,12 @@ export const tableTexts = text => {
     return texts.filter(part => part.trim());
 };
 
+/** The table titled `title`; a chip above the tables can show the same text. */
+export const tableOf = title => screen.getByText(title, { selector: 'h3 span' }).closest('section');
+
 /** The names in the table titled `title`, top to bottom. */
 export const namesIn = title =>
-    within(screen.getByText(title).closest('section'))
+    within(tableOf(title))
         .getAllByRole('row')
         .slice(1)
         .map(row => row.cells[0].querySelector('span').textContent);

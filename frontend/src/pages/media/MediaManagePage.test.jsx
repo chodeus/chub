@@ -245,6 +245,29 @@ describe('MediaManagePage Refresh cache', () => {
     });
 });
 
+describe('MediaManagePage duplicate filter', () => {
+    it('keeps the duplicate groups whose title holds the text typed, in any case', async () => {
+        media.fetchCollections.mockResolvedValue({ data: { collections: [] } });
+        media.fetchDuplicates.mockResolvedValue({
+            data: {
+                duplicates: [
+                    { normalized_title: 'samefilm', title: 'Same Film', count: 2, ids: '1,2' },
+                    { normalized_title: 'otherfilm', title: 'Other Film', count: 2, ids: '3,4' },
+                ],
+            },
+        });
+        render(<MediaManagePage />);
+        await screen.findByRole('button', { name: /Same Film/ });
+
+        fireEvent.change(screen.getByRole('textbox', { name: 'Filter duplicates by title' }), {
+            target: { value: ' OTHER ' },
+        });
+
+        expect(screen.queryByRole('button', { name: /Same Film/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Other Film/ })).toBeVisible();
+    });
+});
+
 describe('MediaManagePage Collections', () => {
     beforeEach(() => {
         media.fetchDuplicates.mockResolvedValue({ data: { duplicates: [] } });

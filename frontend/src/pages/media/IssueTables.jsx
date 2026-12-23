@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Button, SortHeader } from '../../components/ui/index.js';
 import { nextSort, sortRows } from '../../utils/tableSort.js';
+import { ALL_TYPES, IssueFilter } from './IssueFilter.jsx';
 import { MATCH_IN_PLEX, MatchAction, RefreshAction, SCAN_LOCK } from './PlexIssueActions.jsx';
 
 const WARNING = { color: 'text-warning', bg: 'bg-warning/10' };
@@ -8,11 +9,13 @@ const ERROR = { color: 'text-error', bg: 'bg-error/10' };
 const INFO = { color: 'text-info', bg: 'bg-info/10' };
 // Plex's match search is offered for these only
 const MATCHABLE = new Set(['movie', 'show']);
-// A table with no button and more rows than this starts closed
+// A table with no button and more rows to show than this starts closed
 const OPEN_ROWS = 10;
 // A table narrower than @4xl stacks each row as a block; from @4xl its columns line up
 const CELL = 'px-4 @4xl:table-cell @4xl:py-2.5 @4xl:align-middle';
 const TABLE = 'block @4xl:table @4xl:table-fixed w-full text-sm border-t border-border';
+const ROW =
+    'block @4xl:table-row @max-4xl:py-2.5 border-b border-border-light last:border-0 hover:bg-row-hover transition-colors';
 // Two open tables share a row once each half is 64rem wide, unless one needs more for its longest path (wholePathWidth)
 const OPEN_WIDTH =
     '@min-[129rem]:basis-[calc(50%-0.375rem)] min-w-[min(100%,var(--whole-path))] grow basis-full';
@@ -137,13 +140,13 @@ const wholePathWidth = (rows, columns) => {
     return Math.ceil(((INSTANCE + COLUMN * columns + PATH_CHAR * longest) / 0.74) * 10) / 10;
 };
 
-const IssueRow = ({ issue, group, withLibrary, locked, handlers }) => {
+const IssueRow = ({ issue, group, withLibrary, hidden, locked, handlers }) => {
     // `detail` is a line under the name, `files` one under the path
     const { Action, detail, files } = group;
     // A nesting keeps the year of the item to move in `nested`
     const year = issue.nested ? issue.nested.year : issue.year;
     return (
-        <tr className="block @4xl:table-row @max-4xl:py-2.5 border-b border-border-light last:border-0 hover:bg-row-hover transition-colors">
+        <tr hidden={hidden} className={hidden ? undefined : ROW}>
             <td className={`${CELL} block`}>
                 <div className="flex items-baseline gap-2">
                     <span className="font-semibold text-sm text-fg break-words min-w-0">
@@ -183,10 +186,13 @@ const IssueRow = ({ issue, group, withLibrary, locked, handlers }) => {
     );
 };
 
-/** One table: its title, count and hint once, then a row per issue while open, sorted by the column header clicked. */
-const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
+/** One table: its title, count and hint once, then while open a row per issue that `named` keeps, sorted by the column header clicked. */
+const IssueTable = ({ group, named, hidden, open, onToggle, locked, handlers }) => {
     const [sort, setSort] = useState({ key: null, dir: 'asc' });
-    const rows = useMemo(() => sortRows(group.rows, sort, SORT_BY), [group.rows, sort]);
+    const sorted = useMemo(() => sortRows(group.rows, sort, SORT_BY), [group.rows, sort]);
+    const kept = sorted.filter(named);
+    // Filtered out, a row stays mounted like a closed table's; ahead of the others, so `last:` lands on a row that shows
+    const rows = [...sorted.filter(issue => !named(issue)), ...kept];
     const withLibrary = group.rows.some(issue => issue.library_name);
     const columns = [withLibrary, group.Action].filter(Boolean).length;
     const wholePath = `${wholePathWidth(group.rows, columns)}rem`;
@@ -202,6 +208,7 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
     );
     return (
         <section
+            hidden={hidden}
             style={{ '--whole-path': wholePath }}
             className={`@container ${open ? OPEN_WIDTH : CLOSED_WIDTH} bg-surface border border-border rounded-xl overflow-hidden`}
         >
@@ -225,7 +232,9 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
                     <span
                         className={`font-mono text-meta font-semibold px-2.5 py-0.5 rounded-full ${group.bg} ${group.color}`}
                     >
-                        {group.rows.length}
+                        {kept.length === rows.length
+                            ? rows.length
+                            : `${kept.length} of ${rows.length}`}
                     </span>
                 </button>
             </h3>
@@ -250,6 +259,7 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
                             issue={issue}
                             group={group}
                             withLibrary={withLibrary}
+                            hidden={!named(issue)}
                             locked={locked}
                             handlers={handlers}
                         />
@@ -260,20 +270,58 @@ const IssueTable = ({ group, open, onToggle, locked, handlers }) => {
     );
 };
 
-/** The scan's issues as one table per kind, two side by side where they fit; a table with no button and many rows starts closed. */
+/** The scan's issues as one table per kind under a filter, two side by side where they fit; a table with no button and many rows starts closed. */
 export const IssueTables = ({ issues, locked, handlers }) => {
     const [toggled, setToggled] = useState({});
+    const [pickedType, setPickedType] = useState(ALL_TYPES);
+    const [query, setQuery] = useState('');
     const groups = useMemo(() => groupIssues(issues), [issues]);
+    const needle = query.trim().toLowerCase();
+    const named = issue => (issue.name ?? '').toLowerCase().includes(needle);
+    // A picked table whose last row left the list shows every table again; a later scan does not pick it back
+    if (pickedType !== ALL_TYPES && !groups.some(group => group.key === pickedType)) {
+        setPickedType(ALL_TYPES);
+    }
+    const tables = groups.map(group => {
+        const count = group.rows.filter(named).length;
+        const hidden = count === 0 || (pickedType !== ALL_TYPES && pickedType !== group.key);
+        return { group, count, hidden };
+    });
+    const clear = () => {
+        setPickedType(ALL_TYPES);
+        setQuery('');
+    };
     return (
         <div className="@container">
+            <IssueFilter
+                types={tables.map(({ group, count }) => ({
+                    value: group.key,
+                    label: group.title,
+                    count,
+                }))}
+                type={pickedType}
+                onType={setPickedType}
+                query={query}
+                onQuery={setQuery}
+            />
+            {tables.every(table => table.hidden) && (
+                <p className="flex flex-wrap items-center gap-3 text-sm text-fg-muted">
+                    No issue matches the filter.
+                    <Button variant="surface" size="small" onClick={clear}>
+                        Clear filter
+                    </Button>
+                </p>
+            )}
             <div className="flex flex-wrap items-start gap-3">
-                {groups.map(group => {
-                    const startsOpen = Boolean(group.Action) || group.rows.length <= OPEN_ROWS;
+                {tables.map(({ group, count, hidden }) => {
+                    const startsOpen = Boolean(group.Action) || count <= OPEN_ROWS;
                     const open = toggled[group.key] ?? startsOpen;
                     return (
                         <IssueTable
                             key={group.key}
                             group={group}
+                            named={named}
+                            hidden={hidden}
                             open={open}
                             onToggle={() => setToggled(prev => ({ ...prev, [group.key]: !open }))}
                             locked={locked}

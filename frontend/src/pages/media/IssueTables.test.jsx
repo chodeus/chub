@@ -10,6 +10,7 @@ import {
     plexUnmatched,
     FILM_PATH,
     tableTexts,
+    tableOf,
     namesIn,
     tables,
     PLEX_VIDEO,
@@ -266,7 +267,7 @@ describe('The issue tables through the real API client', () => {
             ]);
 
             expect(path).toHaveLength(length);
-            const table = screen.getByText(title).closest('section');
+            const table = tableOf(title);
             expect(table.style.getPropertyValue('--whole-path')).toBe(`${width}rem`);
         }
     );
@@ -283,7 +284,7 @@ describe('The issue tables through the real API client', () => {
         });
         await mount([row]);
 
-        const table = screen.getByText('Not in ARR').closest('section');
+        const table = tableOf('Not in ARR');
         expect(table.style.getPropertyValue('--whole-path')).toBe('28.4rem');
     });
 
@@ -318,7 +319,7 @@ describe('The issue tables through the real API client', () => {
             { ...VA, id: 'plex_incomplete_plex_main_8', name: 'Abe' },
         ]);
         expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 2', 'Artist 10', 'Artist 1']);
-        const artists = within(screen.getByText(PLEX_ARTIST).closest('section'));
+        const artists = within(tableOf(PLEX_ARTIST));
 
         fireEvent.click(artists.getByRole('button', { name: 'Sort by Name' }));
         expect(namesIn(PLEX_ARTIST)).toEqual(['Artist 1', 'Artist 2', 'Artist 10']);
@@ -351,7 +352,7 @@ describe('The issue tables through the real API client', () => {
             { ...VA, id: 'plex_incomplete_plex_main_7', plex_id: '7', name: 'Moe' },
         ]);
         const title = 'Match Incomplete in Plex';
-        const table = within(screen.getByText(title).closest('section'));
+        const table = within(tableOf(title));
         fireEvent.click(table.getByRole('button', { name: 'Sort by Name' }));
         expect(namesIn(title)).toEqual(['Abe', 'Moe', 'Zed']);
 
@@ -378,7 +379,7 @@ describe('The issue tables through the real API client', () => {
                 path: null,
             });
         await mount([row('Bee', ''), row('Ay', 'Films'), row('Dee', ''), row('Cee', 'Anime')]);
-        const table = within(screen.getByText('Not in ARR').closest('section'));
+        const table = within(tableOf('Not in ARR'));
 
         fireEvent.click(table.getByRole('button', { name: 'Sort by Library' }));
         expect(namesIn('Not in ARR')).toEqual(['Cee', 'Ay', 'Bee', 'Dee']);
@@ -390,7 +391,7 @@ describe('The issue tables through the real API client', () => {
     it('sets the widths of the Name, Instance, Library and Action columns on their header cells', async () => {
         await mount([VA]);
 
-        const widths = within(screen.getByText('Match Incomplete in Plex').closest('section'))
+        const widths = within(tableOf('Match Incomplete in Plex'))
             .getAllByRole('columnheader')
             .map(th => [
                 th.textContent,
@@ -413,7 +414,7 @@ describe('The issue tables through the real API client', () => {
             { ...VA, id: 'plex_incomplete_plex_main_7', plex_id: '7', name: 'Moe' },
         ]);
         const title = 'Match Incomplete in Plex';
-        const table = within(screen.getByText(title).closest('section'));
+        const table = within(tableOf(title));
         fireEvent.click(table.getAllByRole('button', { name: 'Refresh' })[0]);
         await screen.findByText('Refreshing...');
 

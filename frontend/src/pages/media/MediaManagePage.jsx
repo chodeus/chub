@@ -5,7 +5,7 @@ import { useLatestRef } from '../../hooks/useLatestRef.js';
 import { mediaAPI } from '../../utils/api/media.js';
 import { apiCore } from '../../utils/api/core.js';
 import { Modal } from '../../components/modals/Modal';
-import { Button, LoadingButton } from '../../components/ui/index.js';
+import { Button, FilterBox, LoadingButton } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { LibraryMaintenance } from '../../components/maintenance/LibraryMaintenance.jsx';
@@ -279,21 +279,13 @@ const DuplicatesSection = ({ duplicates, onResolve, onRefresh }) => {
                 countClass="bg-warning/15 text-warning"
             >
                 {duplicates.length > 0 && (
-                    <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-lg bg-surface border border-border focus-within:border-primary w-full sm:w-auto sm:flex-[0_1_280px]">
-                        <span
-                            className="material-symbols-outlined text-base text-fg-subtle"
-                            aria-hidden="true"
-                        >
-                            search
-                        </span>
-                        <input
-                            type="text"
-                            value={filter}
-                            onChange={e => setFilter(e.target.value)}
-                            placeholder="Filter duplicates…"
-                            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-dense text-fg placeholder:text-fg-subtle"
-                        />
-                    </div>
+                    <FilterBox
+                        className="ml-auto w-full sm:w-auto sm:flex-[0_1_280px]"
+                        value={filter}
+                        onChange={setFilter}
+                        placeholder="Filter duplicates…"
+                        ariaLabel="Filter duplicates by title"
+                    />
                 )}
             </ManageSectionHeader>
 
