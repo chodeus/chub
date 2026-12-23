@@ -1957,7 +1957,7 @@ def _sampled(db, count):
 
 
 def test_the_preview_shows_an_album_and_keeps_the_series_their_slots(tmp_path):
-    """Thirty albums cached before the first show used to take every series slot."""
+    """Albums cached ahead of the shows leave the series its two slots."""
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         _matched(db, "album", [f"Album {i}" for i in range(30)])
         _matched(db, "artist", ["Queen"])

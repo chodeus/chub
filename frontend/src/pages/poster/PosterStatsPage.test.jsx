@@ -64,6 +64,7 @@ describe('PosterStatsPage', () => {
         expect(screen.getByText('Queen')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Copy poster request/ })).toBeNull();
         expect(screen.queryByRole('radio', { name: 'Albums' })).toBeNull();
+        expect(screen.getByText(/^Pick movies or shows to request/)).toBeInTheDocument();
     });
 
     it('offers no music filter to a library without music posters', async () => {

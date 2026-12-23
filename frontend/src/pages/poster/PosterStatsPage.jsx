@@ -83,9 +83,8 @@ const APPLIED_TYPE_FILTERS = [
 const MUSIC_TYPES = ['artist', 'album'];
 const APPLIED_PAGE_SIZE = 50;
 
-/** Drill-down table of media using a given poster variant, with a per-row
- * "copy request" button (same Discord block as Unmatched Assets), but not for
- * music: a request links to TMDb or TVDb. */
+/** Media using a given poster variant. Each row but music has a "copy request"
+ * button (same Discord block as Unmatched Assets): it links to TMDb or TVDb. */
 const AppliedVariantTable = ({ style, countByType = {} }) => {
     const toast = useToast();
     const [typeKey, setTypeKey] = useState('all');
@@ -508,7 +507,7 @@ const PosterStatsPage = () => {
                         <div className="mt-4">
                             <div className="flex items-center justify-between gap-2 mb-2">
                                 <p className="text-sm text-fg-muted">
-                                    Pick titles to request the other variant
+                                    Pick movies or shows to request the other variant
                                 </p>
                                 <IconButton
                                     icon="close"

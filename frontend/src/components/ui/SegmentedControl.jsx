@@ -12,7 +12,8 @@ const SegmentedControl = ({
     fullWidth = false,
     ariaLabel,
 }) => {
-    const wrapH = size === 'sm' ? 'min-h-9' : 'min-h-11';
+    // gap-y puts wrapped rows 44px apart, so their touch-expand boxes meet but don't overlap.
+    const wrapH = size === 'sm' ? 'min-h-9 gap-y-4' : 'min-h-11 gap-y-2';
     // min-w-11 pins touch-expand's 44px box to the segment's own width, so a
     // one-character schema label can't reach across gap-0.5 into its neighbour.
     const segH = size === 'sm' ? 'h-7 min-w-11 px-3 text-xs' : 'h-9 min-w-11 px-3.5 text-dense';
@@ -45,7 +46,7 @@ const SegmentedControl = ({
 
     return (
         <div
-            className={`${wrapLayout} flex-wrap items-center ${wrapH} px-1 py-[3px] gap-x-0.5 gap-y-2 rounded-[10px] bg-surface-inset border border-border ${className}`}
+            className={`${wrapLayout} flex-wrap items-center ${wrapH} px-1 py-[3px] gap-x-0.5 rounded-[10px] bg-surface-inset border border-border ${className}`}
             // radiogroup, not tablist: these pick a value, and no segment controls a tabpanel.
             role="radiogroup"
             aria-label={ariaLabel}
