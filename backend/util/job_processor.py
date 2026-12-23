@@ -1333,6 +1333,29 @@ def _process_kometa_assets_scan_job(
     }
 
 
+def _cache_refresh_map(
+    payload: Dict[str, Any], cfg: Any, left_out: Dict[str, str], log: Any
+) -> Dict[str, Any]:
+    """instance_map of a cache refresh: the instances it names, less each Lidarr in left_out; with none named, build_sync_instance_map's."""
+    from backend.util.connector import build_sync_instance_map
+
+    named = payload.get("arr_instances", [])
+    arrs = [name for name in named if name not in left_out]
+    plex = payload.get("plex_instances", [])
+    if not named and not plex:
+        found = build_sync_instance_map(cfg, log)
+        arrs, plex = found["arrs"], list(found["plex"])
+    # Expected format: {'arrs': ['Radarr Test'], 'plex': {'plex_1': ['Test Movies']}}
+    instance_map: Dict[str, Any] = {}
+    if arrs:
+        instance_map["arrs"] = arrs
+    if plex:
+        # No library named: every library of the instance.
+        libraries = payload.get("libraries", []) or []
+        instance_map["plex"] = {name: libraries for name in plex}
+    return instance_map
+
+
 def _process_cache_refresh_job(
     payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
 ) -> Dict[str, Any]:
@@ -1351,7 +1374,9 @@ def _process_cache_refresh_job(
     log.info(f"[JOB:{job_id}] Starting cache refresh")
 
     try:
+        from backend.util.config import load_config
         from backend.util.connector import Connector
+        from backend.util.lidarr_cache_scope import uncached_lidarr
 
         # Extract refresh configuration from payload
         arr_instances = payload.get("arr_instances", [])
@@ -1363,45 +1388,24 @@ def _process_cache_refresh_job(
             f"[JOB:{job_id}] Refresh config - ARR: {len(arr_instances)}, Plex: {len(plex_instances)}, Libraries: {len(libraries)}"
         )
 
-        # Construct instance_map from payload data for Connector
-        # Expected format: {'arrs': ['Radarr Test'], 'plex': {'plex_1': ['Test Movies']}}
-        instance_map = {}
-
-        # When both are empty, auto-discover all configured instances
-        if not arr_instances and not plex_instances:
-            from backend.util.config import load_config
-
-            cfg = load_config()
-            for svc_type in ("radarr", "sonarr", "lidarr"):
-                svc_instances = getattr(cfg.instances, svc_type, {})
-                for name, detail in svc_instances.items():
-                    if detail.enabled:
-                        instance_map.setdefault("arrs", []).append(name)
-            plex_instances_cfg = getattr(cfg.instances, "plex", {})
-            if plex_instances_cfg:
-                plex_map = {}
-                for name, detail in plex_instances_cfg.items():
-                    # Skip instances fully opted out of the library allow-list.
-                    if (
-                        detail.enabled
-                        and getattr(detail, "enabled_libraries", None) != []
-                    ):
-                        plex_map[name] = libraries if libraries else []
-                if plex_map:
-                    instance_map["plex"] = plex_map
-            log.info(f"[JOB:{job_id}] Auto-discovered instances: {instance_map}")
-        else:
-            # Add ARR instances to map
-            if arr_instances:
-                instance_map["arrs"] = arr_instances
-
-            # Add Plex instances with libraries to map
-            if plex_instances:
-                plex_map = {}
-                for plex_instance in plex_instances:
-                    # Use libraries if specified, otherwise use empty list (all libraries)
-                    plex_map[plex_instance] = libraries if libraries else []
-                instance_map["plex"] = plex_map
+        cfg = load_config()
+        left_out = uncached_lidarr(cfg)
+        refused = [
+            f"{name}: {left_out[name]}" for name in arr_instances if name in left_out
+        ]
+        for reason in refused:
+            log.warning(f"[JOB:{job_id}] {reason}")
+        instance_map = _cache_refresh_map(payload, cfg, left_out, log)
+        log.info(f"[JOB:{job_id}] Instances to sync: {instance_map}")
+        if refused and not instance_map:
+            return {
+                "status": 409,
+                "success": False,
+                "message": " ".join(refused),
+                "error_code": "INSTANCE_NOT_CACHED",
+                # The same config gives the same answer.
+                "retryable": False,
+            }
 
         # Initialize connector with proper instance_map and database
         with ChubDB(logger=logger) as db:
@@ -1435,7 +1439,15 @@ def _process_cache_refresh_job(
                 )
                 total_successful = arr_success + plex_success + collections_success
 
-                success = total_successful == total_attempted and total_attempted > 0
+                # Only a full refresh ends with an empty map: it has not failed.
+                nothing_to_sync = not instance_map
+                success = nothing_to_sync or (
+                    total_successful == total_attempted and total_attempted > 0
+                )
+                message = f"Cache refresh completed: {total_successful}/{total_attempted} instances successful"
+                if nothing_to_sync:
+                    reasons = [f"{name}: {why}" for name, why in left_out.items()]
+                    message = " ".join(["Cache refresh: no instance to sync.", *reasons])
 
                 # Convert SyncResult objects to dictionaries for JSON serialization
                 serializable_results = {}
@@ -1459,7 +1471,7 @@ def _process_cache_refresh_job(
                 return {
                     "status": 200,
                     "success": success,
-                    "message": f"Cache refresh completed: {total_successful}/{total_attempted} instances successful",
+                    "message": message,
                     "data": {
                         "arr_synced": len(arr_results),
                         "plex_synced": len(plex_results),

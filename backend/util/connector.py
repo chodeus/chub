@@ -18,6 +18,7 @@ from backend.util.config import (
 )
 from backend.util.database import ChubDB
 from backend.util.helper import as_list
+from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
 from backend.util.plex_index import warn_title_only
@@ -1487,13 +1488,18 @@ def build_instance_map(config: Any) -> Dict[str, Any]:
 
 
 def build_sync_instance_map(config: ChubConfig, logger: Any = None) -> Dict[str, Any]:
-    """instance_map of every enabled, configured instance in the FULL config; Plex gets all opted-in libraries."""
+    """instance_map of the enabled, configured instances the caches hold; Plex gets all opted-in libraries."""
     instances = config.instances
     arrs: List[str] = []
     plex: Dict[str, list] = {}
+    left_out = uncached_lidarr(config)
     for kind in ("radarr", "sonarr", "lidarr", "plex"):
         for name, detail in (getattr(instances, kind, {}) or {}).items():
             if not getattr(detail, "enabled", True):
+                continue
+            if kind == "lidarr" and name in left_out:
+                if logger:
+                    logger.debug(f"Skipping lidarr '{name}': no module reads its cached music")
                 continue
             if not detail.url or not detail.api:
                 # InstanceParser raises on these, which would abort the whole sync

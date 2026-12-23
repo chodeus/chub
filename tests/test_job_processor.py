@@ -213,7 +213,7 @@ def test_media_sync_skips_plex_refresh_when_none_configured(monkeypatch):
 
 
 def test_media_sync_syncs_every_configured_instance(monkeypatch):
-    """The job hands the connector every enabled, configured instance from the full config."""
+    """Of the instances the caches hold, the connector gets each that is on and has a URL and a key."""
     maps = []
 
     class _Conn(_media_sync_conn([])):
@@ -231,6 +231,8 @@ def test_media_sync_syncs_every_configured_instance(monkeypatch):
         url="http://sonarr:8989", api="key", enabled=False
     )
     cfg.instances.lidarr["lidarr_nokey"] = InstanceDetail(url="http://lidarr:8686", api="")
+    # Read by a module, so only its missing key keeps it out.
+    cfg.poster_renamerr.instances.append("lidarr_nokey")
     cfg.instances.plex["plex_main"] = InstanceDetail(url="http://plex:32400", api="token")
     cfg.instances.plex["plex_optout"] = InstanceDetail(
         url="http://plex2:32400", api="token", enabled_libraries=[]

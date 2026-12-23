@@ -38,6 +38,7 @@ from backend.util import plex_library_cache
 from backend.util.database import ChubDB
 from backend.util.arr import arr_api_version
 from backend.util.instance_names import name_taken
+from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 
 
@@ -1812,6 +1813,9 @@ def refresh_instance(
                 code="INSTANCE_NOT_FOUND",
                 status_code=404,
             )
+        not_cached = uncached_lidarr(config).get(instance_id)
+        if not_cached:
+            return error(not_cached, code="INSTANCE_NOT_CACHED", status_code=409)
         result = db.worker.enqueue_job("jobs", payload, job_type="cache_refresh")
         if result.get("success"):
             job_id = result.get("data", {}).get("job_id")
@@ -1873,6 +1877,9 @@ def sync_instance(
                 code="INSTANCE_NOT_FOUND",
                 status_code=404,
             )
+        not_cached = uncached_lidarr(config).get(instance_id)
+        if not_cached:
+            return error(not_cached, code="INSTANCE_NOT_CACHED", status_code=409)
         result = db.worker.enqueue_job("jobs", payload, job_type="cache_refresh")
         if result.get("success"):
             job_id = result.get("data", {}).get("job_id")
