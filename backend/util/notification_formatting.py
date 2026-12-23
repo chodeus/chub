@@ -467,6 +467,7 @@ def format_for_discord(
             "arr_not_in_plex": "In ARR, Not in Plex",
             "plex_not_in_arr": "In Plex, Not in ARR",
             "unmatched_in_plex": "Unmatched in Plex",
+            "plex_match_incomplete": "Match Incomplete in Plex",
             "stray_folder": "Stray Folder",
             "stray_file": "Stray File",
             "extra_video_in_folder": "Extra Video Files",

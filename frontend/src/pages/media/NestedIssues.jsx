@@ -5,6 +5,8 @@ import { Button, LoadingButton, ScanWarnings } from '../../components/ui/index.j
 import { formatDateTime } from '../../utils/datetime.js';
 import { ManageSectionHeader } from './ManageSectionHeader.jsx';
 import { FixNestedModal } from './FixNestedModal.jsx';
+import { MATCH_IN_PLEX, MatchAction, RefreshAction, SCAN_LOCK } from './PlexIssueActions.jsx';
+import { PlexMatchModal } from './PlexMatchModal.jsx';
 
 const WARNING = { color: 'text-warning', bg: 'bg-warning/10' };
 const ERROR = { color: 'text-error', bg: 'bg-error/10' };
@@ -13,22 +15,33 @@ const ISSUE_BADGES = {
     arr_not_in_plex: { label: 'Not in Plex', ...WARNING },
     plex_not_in_arr: { label: 'Not in ARR', color: 'text-info', bg: 'bg-info/10' },
     unmatched_in_plex: { label: 'Unmatched in Plex', ...ERROR },
+    plex_match_incomplete: { label: 'Match Incomplete in Plex', ...WARNING },
     stray_folder: { label: 'Stray Folder', ...ERROR },
     stray_file: { label: 'Stray File', ...ERROR },
     extra_video_in_folder: { label: 'Extra Video Files', ...ERROR },
     missing_file: { label: 'Missing Files', ...ERROR },
 };
 const UNMATCHED = new Set(['arr_not_in_plex', 'plex_not_in_arr']);
+// Plex's match search is offered for these only
+const MATCHABLE = new Set(['movie', 'show']);
 const FILESYSTEM = new Set(['stray_folder', 'stray_file', 'extra_video_in_folder', 'missing_file']);
-// Menu names as Plex Web shows them
-const MATCH_IN_PLEX = 'choose Match… from its ⋯ menu in Plex';
-const PLEX_VIDEO_HINT = `Plex found no match: ${MATCH_IN_PLEX}. An id such as tmdb-12345 works as the title under Search Options.`;
+const PLEX_VIDEO_HINT =
+    'Plex found no match. Match searches Plex by the id in this path, or by title if that finds nothing.';
 const PLEX_ARTIST_HINT = `Plex found no artist of this name: check the album artist tag on the files in this folder, or ${MATCH_IN_PLEX}.`;
+const SCAN_TITLE =
+    'Compare ARR media against Plex, list the films, shows and artists Plex could not match, and detect nested paths';
+const REFRESH_LOCK = 'Wait for Plex to answer the refresh';
+const PLEX_INCOMPLETE_HINT =
+    'Plex holds this artist under its MusicBrainz id only, and lists it as unmatched. Refresh asks Plex to complete the match.';
 
 /** An issue's kind (unmatched, filesystem, nested or other) and its badge. */
 const describeIssue = issue => {
     if (issue.type === 'unmatched_in_plex') {
-        return { kind: 'plexUnmatched', badge: ISSUE_BADGES[issue.type] };
+        const kind = MATCHABLE.has(issue.media_type) ? 'plexVideo' : 'plexArtist';
+        return { kind, badge: ISSUE_BADGES[issue.type] };
+    }
+    if (issue.type === 'plex_match_incomplete') {
+        return { kind: 'plexIncomplete', badge: ISSUE_BADGES[issue.type] };
     }
     if (UNMATCHED.has(issue.type)) return { kind: 'unmatched', badge: ISSUE_BADGES[issue.type] };
     if (FILESYSTEM.has(issue.type)) return { kind: 'filesystem', badge: ISSUE_BADGES[issue.type] };
@@ -57,13 +70,19 @@ const UnmatchedBody = ({ issue }) => (
     </>
 );
 
-const PlexUnmatchedBody = ({ issue }) => (
+const PlexHintBody = ({ issue, hint, tone = 'text-error/80' }) => (
     <>
         <UnmatchedBody issue={issue} />
-        <div className="mt-1.5 font-mono text-xs leading-relaxed text-error/80 break-words">
-            {issue.media_type === 'artist' ? PLEX_ARTIST_HINT : PLEX_VIDEO_HINT}
-        </div>
+        <div className={`mt-1.5 font-mono text-xs leading-relaxed break-words ${tone}`}>{hint}</div>
     </>
+);
+
+const PlexVideoBody = ({ issue }) => <PlexHintBody issue={issue} hint={PLEX_VIDEO_HINT} />;
+
+const PlexArtistBody = ({ issue }) => <PlexHintBody issue={issue} hint={PLEX_ARTIST_HINT} />;
+
+const PlexIncompleteBody = ({ issue }) => (
+    <PlexHintBody issue={issue} hint={PLEX_INCOMPLETE_HINT} tone="text-warning/80" />
 );
 
 const FilesystemBody = ({ issue }) => (
@@ -99,13 +118,32 @@ const NestedBody = ({ issue }) => (
 
 const BODIES = {
     unmatched: UnmatchedBody,
-    plexUnmatched: PlexUnmatchedBody,
+    plexVideo: PlexVideoBody,
+    plexArtist: PlexArtistBody,
+    plexIncomplete: PlexIncompleteBody,
     filesystem: FilesystemBody,
 };
 
-const NestedIssueCard = ({ issue, onFix }) => {
+const FixAction = ({ issue, locked, onFix }) => (
+    <Button
+        variant="surface"
+        size="small"
+        icon="drive_file_move"
+        disabled={locked}
+        title={locked ? SCAN_LOCK : undefined}
+        onClick={() => onFix(issue)}
+    >
+        Fix
+    </Button>
+);
+
+// The button a card of each kind carries; the other kinds have none
+const ACTIONS = { nested: FixAction, plexVideo: MatchAction, plexIncomplete: RefreshAction };
+
+const NestedIssueCard = ({ issue, locked, handlers }) => {
     const { kind, badge } = describeIssue(issue);
     const Body = BODIES[kind] || NestedBody;
+    const Action = ACTIONS[kind];
     return (
         <section className="rounded-xl bg-surface border border-border p-[15px] transition-colors hover:border-border-light">
             <div className="flex items-center flex-wrap gap-2.5 mb-2.5">
@@ -118,18 +156,9 @@ const NestedIssueCard = ({ issue, onFix }) => {
                 {issue.library_name && (
                     <span className="font-mono text-meta text-fg-subtle">{issue.library_name}</span>
                 )}
-                {kind === 'nested' && (
+                {Action && (
                     <div className="ml-auto flex gap-1.5">
-                        <Button
-                            variant="surface"
-                            size="small"
-                            icon="drive_file_move"
-                            disabled={!onFix}
-                            title={onFix ? undefined : 'Wait for the scan to finish'}
-                            onClick={() => onFix(issue)}
-                        >
-                            Fix
-                        </Button>
+                        <Action issue={issue} locked={locked} {...handlers} />
                     </div>
                 )}
             </div>
@@ -138,13 +167,15 @@ const NestedIssueCard = ({ issue, onFix }) => {
     );
 };
 
-/** Nestarr's last scan: unmatched, stray and nested media, with a Scan button and a Fix on each nested folder it can move. */
+/** Nestarr's last scan: unmatched, stray and nested media, with a Scan button and, per card, the Fix, Match or Refresh it can do. */
 export const NestedIssues = () => {
     const [nestedIssues, setNestedIssues] = useState([]);
     const [lastScanTime, setLastScanTime] = useState(null);
     const [unmatchedEnabled, setUnmatchedEnabled] = useState(true);
     const [scanWarnings, setScanWarnings] = useState([]);
     const [fixTarget, setFixTarget] = useState(null);
+    const [matchTarget, setMatchTarget] = useState(null);
+    const [plexWrites, setPlexWrites] = useState(0);
 
     const { execute: runNestedScan, isLoading: isNestScanning } = useApiMutation(
         async () => {
@@ -177,9 +208,20 @@ export const NestedIssues = () => {
         return () => request.abort();
     }, []);
 
+    const dropIssue = issueId => setNestedIssues(prev => prev.filter(i => i.id !== issueId));
     const handleFixed = issueId => {
         setFixTarget(null);
-        setNestedIssues(prev => prev.filter(i => i.id !== issueId));
+        dropIssue(issueId);
+    };
+    const handleMatched = issueId => {
+        setMatchTarget(null);
+        dropIssue(issueId);
+    };
+    const handlers = {
+        onFix: setFixTarget,
+        onMatch: setMatchTarget,
+        onGone: dropIssue,
+        onWriting: delta => setPlexWrites(count => count + delta),
     };
 
     return (
@@ -201,7 +243,8 @@ export const NestedIssues = () => {
                     size="small"
                     icon="radar"
                     onClick={() => runNestedScan()}
-                    title="Compare ARR media against Plex, list the films, shows and artists Plex could not match, and detect nested paths"
+                    disabled={plexWrites > 0}
+                    title={plexWrites > 0 ? REFRESH_LOCK : SCAN_TITLE}
                 >
                     Scan
                 </LoadingButton>
@@ -231,8 +274,8 @@ export const NestedIssues = () => {
                         <NestedIssueCard
                             key={issue.id}
                             issue={issue}
-                            // A scan's answer replaces the list: a move made meanwhile would come back
-                            onFix={isNestScanning ? null : setFixTarget}
+                            locked={isNestScanning}
+                            handlers={handlers}
                         />
                     ))}
                 </div>
@@ -248,6 +291,14 @@ export const NestedIssues = () => {
                     issue={fixTarget}
                     onClose={() => setFixTarget(null)}
                     onFixed={() => handleFixed(fixTarget.id)}
+                />
+            )}
+            {matchTarget && (
+                <PlexMatchModal
+                    key={matchTarget.id}
+                    issue={matchTarget}
+                    onClose={() => setMatchTarget(null)}
+                    onGone={() => handleMatched(matchTarget.id)}
                 />
             )}
         </section>
