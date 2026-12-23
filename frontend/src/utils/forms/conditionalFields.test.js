@@ -102,3 +102,61 @@ describe('resolveCheckWritable', () => {
         expect(resolveCheckWritable(field('asset_renamerr', 'tmdb_language'), form)).toBe(false);
     });
 });
+
+describe('instance_type_selected condition', () => {
+    const instances = { radarr: { Films: {} }, lidarr: { Music: {} } };
+    const field = {
+        key: 'music_dirs',
+        conditional: {
+            field: 'instances',
+            condition: 'instance_type_selected',
+            value: 'lidarr',
+            api_lookup: 'instances',
+        },
+    };
+    const shown = (formData, f = field) => shouldShowField(f, formData, { instances });
+
+    it('shows when one of the selected instances is of that type', () => {
+        expect(shown({ instances: ['Films', 'Music'] })).toBe(true);
+    });
+
+    it('hides when an instance of that type exists but is not selected', () => {
+        expect(shown({ instances: ['Films'] })).toBe(false);
+    });
+
+    it.each([undefined, null, [], 'Music'])('hides when the selection is %j', selection => {
+        expect(shown({ instances: selection })).toBe(false);
+    });
+
+    it('hides a selected name that no instance carries any more', () => {
+        expect(shown({ instances: ['Gone'] })).toBe(false);
+    });
+
+    it('shows for a name that an instance of that type shares with another service', () => {
+        const shared = { radarr: { Main: {} }, lidarr: { Main: {} } };
+        expect(shouldShowField(field, { instances: ['Main'] }, { instances: shared })).toBe(true);
+    });
+
+    it('hides before the instances have loaded', () => {
+        expect(shouldShowField(field, { instances: ['Music'] }, {})).toBe(false);
+    });
+
+    describe('with show_when_set', () => {
+        const kept = { ...field, conditional: { ...field.conditional, show_when_set: true } };
+
+        it.each([[['/art']], ['/art'], [true]])('keeps a field whose own value is %j', value => {
+            expect(shown({ instances: ['Films'], music_dirs: value }, kept)).toBe(true);
+        });
+
+        it.each([[[]], [''], [false], [null], [undefined]])(
+            'hides a field whose own value is %j',
+            value => {
+                expect(shown({ instances: ['Films'], music_dirs: value }, kept)).toBe(false);
+            }
+        );
+
+        it('changes nothing for a field without the flag', () => {
+            expect(shown({ instances: ['Films'], music_dirs: ['/art'] })).toBe(false);
+        });
+    });
+});

@@ -136,6 +136,9 @@ export const InstanceCard = ({
     // Statistics page, not here.
     const metaBits = [];
     if (ping != null) metaBits.push(`${ping} ms`);
+    // The backend's reason why this Lidarr is left out of the media cache, if it is.
+    const notSynced = instanceStats?.not_cached || null;
+    if (notSynced) metaBits.push('not synced');
 
     const libraries = instanceStats?.libraries || {};
     const libEntries = Object.entries(libraries);
@@ -268,6 +271,7 @@ export const InstanceCard = ({
                             </span>
                         )}
                     </div>
+                    {notSynced && <p className="text-fg-muted">{notSynced}</p>}
 
                     {/* Plex per-library breakdown */}
                     {isPlex && libEntries.length > 0 && (

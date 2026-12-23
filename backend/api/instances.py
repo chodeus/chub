@@ -1740,12 +1740,15 @@ def get_instance_stats(
             # No live wanted/missing here — the Instances page doesn't show it,
             # and Library Statistics is the place for library-health counts. The
             # live per-instance *arr call was removed to keep this page light.
+            not_cached = uncached_lidarr(load_config()).get(instance_id)
             return ok(
                 f"Stats for instance '{instance_id}'",
                 {
                     "instance": instance_id,
                     "total_media": total,
-                    "snapshot_age_seconds": snapshot_age,
+                    # A Lidarr the cache leaves out has no snapshot to age.
+                    "snapshot_age_seconds": None if not_cached else snapshot_age,
+                    "not_cached": not_cached,
                 },
             )
     except Exception as e:

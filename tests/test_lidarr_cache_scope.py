@@ -401,3 +401,27 @@ def test_a_cache_refresh_of_named_instances_drops_nothing(
 
     assert sync_maps == [{"arrs": ["Films"]}]
     assert "Purple Rain" in _titles(default_db)
+
+
+def test_the_stats_of_that_lidarr_say_why_it_is_not_synced(config, db):
+    """Its last sync is not shown as a snapshot age: the cache no longer takes it."""
+    db.sync_state.mark_synced("lidarr", "Music")
+
+    _status, body = _body(
+        instances_api.get_instance_stats("Music", "lidarr", StubLogger(), db)
+    )
+
+    assert body["data"]["not_cached"] == NOT_READ
+    assert body["data"]["snapshot_age_seconds"] is None
+
+
+def test_the_stats_of_a_lidarr_a_module_reads_keep_their_snapshot_age(config, db):
+    config.poster_renamerr.instances.append("Music")
+    db.sync_state.mark_synced("lidarr", "Music")
+
+    _status, body = _body(
+        instances_api.get_instance_stats("Music", "lidarr", StubLogger(), db)
+    )
+
+    assert body["data"]["not_cached"] is None
+    assert body["data"]["snapshot_age_seconds"] is not None
