@@ -213,7 +213,7 @@ def test_media_sync_skips_plex_refresh_when_none_configured(monkeypatch):
 
 
 def test_media_sync_syncs_every_configured_instance(monkeypatch):
-    """The job hands the connector each enabled instance that has a URL and a key."""
+    """Of the instances the caches hold, the connector gets each that is on and has a URL and a key."""
     maps = []
 
     class _Conn(_media_sync_conn([])):

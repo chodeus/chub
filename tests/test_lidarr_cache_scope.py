@@ -39,10 +39,12 @@ READERS = {
     ),
     "nestarr": lambda cfg: _map_in_nestarr(cfg, "Music"),
 }
+LISTS = ("poster_renamerr", "asset_renamerr", "unmatched_assets", "poster_cleanarr")
+MAPPINGS = ("labelarr", "nestarr")
 NOT_READ = (
     "No module reads its music from the media cache, which Media > Search and Media > Statistics "
     "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr "
-    "or Unmatched Assets, or in a Labelarr or Nestarr mapping."
+    "or Unmatched Assets, or in an enabled Labelarr mapping or a Nestarr mapping."
 )
 
 
@@ -139,12 +141,28 @@ def test_a_lidarr_that_shares_its_name_with_a_radarr_is_left_alone(config):
     assert uncached_lidarr(config) == {}
 
 
-def test_one_lidarr_that_a_module_reads_keeps_the_others_cached(config):
+@pytest.mark.parametrize("reader", LISTS)
+def test_a_module_that_lists_one_lidarr_caches_that_one_only(config, reader):
+    config.instances.lidarr["Vinyl"] = InstanceDetail(url="http://vinyl.test", api="key")
+    READERS[reader](config)
+
+    assert uncached_lidarr(config) == {"Vinyl": NOT_READ}
+
+
+@pytest.mark.parametrize("reader", MAPPINGS)
+def test_a_mapping_that_names_one_lidarr_keeps_the_others_cached(config, reader):
     """Labelarr and Nestarr read the rows of every instance, not only of the one they name."""
     config.instances.lidarr["Vinyl"] = InstanceDetail(url="http://vinyl.test", api="key")
-    config.labelarr.mappings.append(LabelarrMapping(app_instance="Vinyl"))
+    READERS[reader](config)
 
     assert uncached_lidarr(config) == {}
+
+
+def test_a_labelarr_mapping_that_is_off_caches_no_lidarr(config):
+    """Labelarr skips a mapping that is off, so nothing reads the Lidarr it names."""
+    config.labelarr.mappings.append(LabelarrMapping(app_instance="Music", enabled=False))
+
+    assert uncached_lidarr(config) == {"Music": NOT_READ}
 
 
 def test_a_radarr_that_nestarr_maps_caches_no_lidarr(config):
