@@ -1,6 +1,6 @@
 """Nestarr's Plex actions: match an item Plex left unmatched, refresh one it holds under a MusicBrainz id only."""
 
-from typing import Any, Tuple
+from typing import Any, Callable, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -35,17 +35,30 @@ class PlexMatchRequest(PlexItemRequest):
 class _Refused(Exception):
     """A guard's or a step's refusal: the route answers with ``response``."""
 
-    def __init__(self, message: str, code: str, status_code: int = 400):
+    def __init__(
+        self, message: str, code: str, status_code: int = 400, stale_card: bool = False
+    ):
         super().__init__(message)
         self.response = error(message, code=code, status_code=status_code)
+        # True: the card no longer describes the item in Plex (STALE_CARD in the frontend's nestarr.js)
+        self.stale_card = stale_card
 
 
 def _already_matched() -> _Refused:
-    return _Refused("Plex has already matched this item", "PLEX_ALREADY_MATCHED", 409)
+    return _Refused(
+        "Plex has already matched this item", "PLEX_ALREADY_MATCHED", 409, True
+    )
 
 
 def _gone() -> _Refused:
-    return _Refused("Plex no longer has this item", "PLEX_ITEM_GONE", 404)
+    return _Refused("Plex no longer has this item", "PLEX_ITEM_GONE", 404, True)
+
+
+def _refusal(refused: _Refused, db: ChubDB, logger: Any) -> JSONResponse:
+    """The refusal's answer; a stale card also leaves the saved list, as the browser drops it."""
+    if refused.stale_card:
+        clear_scan_results(db, logger=logger)
+    return refused.response
 
 
 def _plex_failed(logger: Any, what: str, exc: Exception) -> JSONResponse:
@@ -79,6 +92,27 @@ def _plex_item(body: PlexItemRequest, logger: Any) -> Tuple[PlexClient, Any]:
     return client, item
 
 
+def _guid_after(
+    what: str,
+    title: str,
+    client: PlexClient,
+    plex_id: str,
+    settled: Callable[[str], bool],
+    logger: Any,
+) -> Optional[str]:
+    """``plex_match.settled_guid`` once Plex took a write; a failed re-read is refused as unconfirmed, not as a failed write."""
+    try:
+        return plex_match.settled_guid(client, plex_id, settled)
+    except Exception as e:
+        logger.error(f"Plex took the {what}; the re-read failed: {e}", exc_info=True)
+        raise _Refused(
+            f"Plex took the {what} for '{title}'. "
+            f"{failure_text('Reading the result back', e)}. Scan again to check.",
+            "PLEX_REREAD_FAILED",
+            502,
+        ) from e
+
+
 def _unmatched_item(body: PlexItemRequest, logger: Any) -> Tuple[PlexClient, Any]:
     """``_plex_item`` narrowed to a film or show Plex still holds unmatched."""
     client, item = _plex_item(body, logger)
@@ -90,7 +124,9 @@ def _unmatched_item(body: PlexItemRequest, logger: Any) -> Tuple[PlexClient, Any
 
 
 @router.post("/plex-match/candidates")
-def plex_match_candidates(request: Request, body: PlexItemRequest):
+def plex_match_candidates(
+    request: Request, body: PlexItemRequest, db: ChubDB = Depends(get_database)
+):
     """What Plex offers for an unmatched film or show: by the id in its path, else Plex's own search."""
     logger = get_module_logger(request, "nestarr")
     try:
@@ -104,7 +140,7 @@ def plex_match_candidates(request: Request, body: PlexItemRequest):
             },
         )
     except _Refused as refused:
-        return refused.response
+        return _refusal(refused, db, logger)
     except ConfigError:
         raise
     except Exception as e:
@@ -127,8 +163,13 @@ def plex_match_apply(
             )
         # Plex took the write: the saved list is stale whatever the re-read finds
         clear_scan_results(db, logger=logger)
-        guid = plex_match.settled_guid(
-            client, body.plex_id, lambda g: not g.startswith("local://")
+        guid = _guid_after(
+            "match",
+            item.title,
+            client,
+            body.plex_id,
+            lambda g: not g.startswith("local://"),
+            logger,
         )
         if guid is not None and guid.startswith("local://"):
             raise _Refused(
@@ -144,7 +185,7 @@ def plex_match_apply(
             f"Matched '{item.title}' in Plex", {"plex_id": body.plex_id, "guid": guid}
         )
     except _Refused as refused:
-        return refused.response
+        return _refusal(refused, db, logger)
     except ConfigError:
         raise
     except Exception as e:
@@ -167,8 +208,13 @@ def plex_refresh(
                 "NOT_REFRESHABLE",
             )
         item.refresh()
-        guid = plex_match.settled_guid(
-            client, body.plex_id, lambda g: g.startswith("plex://")
+        guid = _guid_after(
+            "refresh",
+            item.title,
+            client,
+            body.plex_id,
+            lambda g: g.startswith("plex://"),
+            logger,
         )
         if guid is None:
             raise _gone()
@@ -184,7 +230,7 @@ def plex_refresh(
         logger.info(f"{message} (item {body.plex_id} on {body.instance})")
         return ok(message, {"plex_id": body.plex_id, "resolved": resolved})
     except _Refused as refused:
-        return refused.response
+        return _refusal(refused, db, logger)
     except ConfigError:
         raise
     except Exception as e:

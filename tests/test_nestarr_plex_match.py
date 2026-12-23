@@ -1,4 +1,4 @@
-"""Nestarr's Match and Refresh routes, through the real PlexClient and plex_match: only plexapi's PlexServer, the config and the clock are fakes."""
+"""Nestarr's Match and Refresh routes, through the real PlexClient and plex_match, with a real database in tmp_path. Fakes: plexapi's PlexServer, the config read and save, the module logger, the clock."""
 
 import functools
 import json
@@ -36,8 +36,8 @@ MOTU_RESULT = _result(MOTU_GUID, "Masters of the Universe", "2026")
 
 
 def _item(key, kind, title, path, guid=None, library="Films", year=None, **more):
-    """A Plex item. results: search title -> matches() answer (None = Plex's own search); lands: (guid after a write or None = gone, seconds); write_error: what a write raises."""
-    spec = {"results": {}, "lands": None, "write_error": None, **more}
+    """A Plex item. results: search title -> matches() answer (None = Plex's own search); lands: (guid after a write or None = gone, seconds); write_error: what a write raises; reread_error: what each read after a write raises."""
+    spec = {"results": {}, "lands": None, "write_error": None, "reread_error": None, **more}
     return SimpleNamespace(
         ratingKey=key,
         type=kind,
@@ -80,6 +80,7 @@ class _Read:
         self._state.calls.append(call)
         if self._spec.write_error:
             raise self._spec.write_error
+        self._state.unreadable = self._spec.reread_error
         if self._spec.lands:
             outcome, seconds = self._spec.lands
             self._state.due[self.ratingKey] = (self._state.clock.now + seconds, outcome)
@@ -106,7 +107,13 @@ class _Clock:
 def plex(monkeypatch, stub_logger, tmp_path):
     """Plex server plex_main with Films and Music opted in, and a saved scan list of one card."""
     state = SimpleNamespace(
-        items={}, due={}, calls=[], down=False, clock=_Clock(), cfg=ChubConfig()
+        items={},
+        due={},
+        calls=[],
+        down=False,
+        unreadable=None,
+        clock=_Clock(),
+        cfg=ChubConfig(),
     )
     state.cfg.instances.plex["plex_main"] = InstanceDetail(
         url="http://127.0.0.1:32400", api="x", enabled_libraries=["Films", "Music"]
@@ -120,6 +127,8 @@ def plex(monkeypatch, stub_logger, tmp_path):
                 raise ConnectionError("Plex is down")
 
         def fetchItem(self, key):
+            if state.unreadable:
+                raise state.unreadable
             when, outcome = state.due.get(key, (None, None))
             if when is not None and state.clock.now >= when:
                 del state.due[key]
@@ -154,7 +163,7 @@ def _call(plex, route, plex_id="301", instance="plex_main", guid=MOTU_GUID):
     else:
         body = PlexItemRequest(instance=instance, plex_id=plex_id)
     args = (SimpleNamespace(), body)
-    response = route(*args) if route is plex_match_candidates else route(*args, plex.db)
+    response = route(*args, plex.db)
     payload = json.loads(response.body)
     return (
         response.status_code,
@@ -415,6 +424,47 @@ def test_refresh_of_an_item_plex_drops_meanwhile_says_it_is_gone(plex):
     answer = _call(plex, plex_refresh, plex_id="9")
 
     assert answer == (404, "PLEX_ITEM_GONE", "Plex no longer has this item", None)
+    assert _saved_cards(plex) is None
+
+
+@pytest.mark.parametrize(
+    "route, spec, message, saved",
+    [
+        (
+            plex_match_apply,
+            _motu(reread_error=ConnectionError("http://plex?X-Plex-Token=s3cret")),
+            "Plex took the match for 'Masters of the Universe'. Reading the result back "
+            "failed: could not connect — see the server log. Scan again to check.",
+            None,
+        ),
+        (
+            plex_refresh,
+            _item(
+                301,
+                "artist",
+                "VA",
+                "/data/music/VA",
+                "mbid://89ad4ac3",
+                reread_error=TimeoutError("http://plex?X-Plex-Token=s3cret"),
+            ),
+            "Plex took the refresh for 'VA'. Reading the result back failed: timed out "
+            "— see the server log. Scan again to check.",
+            KEPT,
+        ),
+    ],
+    ids=["match", "refresh"],
+)
+def test_a_write_plex_took_is_not_called_failed_when_the_read_back_fails(
+    plex, stub_logger, route, spec, message, saved
+):
+    _add(plex, spec)
+
+    answer = _call(plex, route)
+
+    assert answer == (502, "PLEX_REREAD_FAILED", message, None)
+    assert len(_writes(plex)) == 1
+    assert "s3cret" in stub_logger.messages["error"][-1]
+    assert _saved_cards(plex) == saved
 
 
 @pytest.mark.parametrize(
@@ -441,8 +491,12 @@ def test_refresh_leaves_alone_what_is_not_held_under_a_musicbrainz_id(
 ):
     _add(plex, _artist(guid))
 
-    assert _call(plex, plex_refresh, plex_id="9") == answer
+    got = _call(plex, plex_refresh, plex_id="9")
+
+    assert got == answer
     assert plex.calls == []
+    # a matched artist's card is stale: the saved list goes with it
+    assert _saved_cards(plex) == (None if answer[1] == "PLEX_ALREADY_MATCHED" else KEPT)
 
 
 @pytest.mark.parametrize("route", [plex_match_candidates, plex_match_apply])
@@ -465,8 +519,12 @@ def test_match_leaves_alone_what_is_not_an_unmatched_film_or_show(
 ):
     _add(plex, spec)
 
-    assert _call(plex, route, plex_id="9") == answer
+    got = _call(plex, route, plex_id="9")
+
+    assert got == answer
     assert plex.calls == []
+    # a matched film's card is stale: the saved list goes with it
+    assert _saved_cards(plex) == (None if answer[1] == "PLEX_ALREADY_MATCHED" else KEPT)
 
 
 def _unknown_instance(plex):
@@ -479,6 +537,10 @@ def _instance_off(plex):
 
 def _no_token(plex):
     plex.cfg.instances.plex["plex_main"].api = ""
+
+
+def _no_url(plex):
+    plex.cfg.instances.plex["plex_main"].url = ""
 
 
 def _server_down(plex):
@@ -515,6 +577,7 @@ LIBRARY_OFF = "Library 'Films' on Plex 'plex_main' is turned off in Settings →
         ),
         (_instance_off, (400, "INSTANCE_DISABLED", OFF, None)),
         (_no_token, (400, "INSTANCE_DISABLED", OFF, None)),
+        (_no_url, (400, "INSTANCE_DISABLED", OFF, None)),
         (
             _server_down,
             (502, "CONNECTION_FAILED", "Cannot connect to Plex 'plex_main'", None),
@@ -525,13 +588,16 @@ LIBRARY_OFF = "Library 'Films' on Plex 'plex_main' is turned off in Settings →
         (_every_library_off, (403, "LIBRARY_NOT_OPTED_IN", LIBRARY_OFF, None)),
     ],
 )
-def test_every_route_refuses_before_it_asks_plex_anything(plex, route, arrange, answer):
+def test_every_route_refuses_without_a_search_or_a_write(plex, route, arrange, answer):
     _add(plex, _motu(lands=(MOTU_GUID, 1)))
     overrides = arrange(plex) or {}
 
-    assert _call(plex, route, **overrides) == answer
+    got = _call(plex, route, **overrides)
+
+    assert got == answer
     assert plex.calls == []
-    assert _saved_cards(plex) == KEPT
+    # an item Plex no longer has leaves a stale card: the saved list goes with it
+    assert _saved_cards(plex) == (None if answer[1] == "PLEX_ITEM_GONE" else KEPT)
 
 
 @pytest.mark.parametrize(

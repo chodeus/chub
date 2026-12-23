@@ -532,5 +532,30 @@ describe('NestedIssues through the real API client', () => {
         expect(bodyOf(REFRESH)).toEqual({ instance: 'plex_main', plex_id: '9' });
         expect(screen.queryAllByText('Match Incomplete in Plex')).toHaveLength(kept ? 1 : 0);
         if (kept) expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /scan/i })).toBeEnabled();
+    });
+
+    it('holds Scan until Plex answers a Refresh', async () => {
+        const answerRefresh = reply(REFRESH);
+        await mount([VA]);
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+        await screen.findByText('Refreshing...');
+
+        const scan = screen.getByRole('button', { name: /scan/i });
+        expect(scan).toBeDisabled();
+        expect(scan).toHaveAttribute('title', 'Wait for Plex to answer the refresh');
+
+        await act(async () => {
+            answerRefresh(
+                json(200, {
+                    success: true,
+                    message: "Plex refreshed 'VA' and still holds it under its MusicBrainz id only",
+                    data: { plex_id: '9', resolved: false },
+                })
+            );
+        });
+        await screen.findByText(/still holds it under its MusicBrainz id only/);
+        expect(scan).toBeEnabled();
+        expect(scan).toHaveAttribute('title', expect.stringMatching(/^Compare ARR media/));
     });
 });

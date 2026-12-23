@@ -28,6 +28,9 @@ const FILESYSTEM = new Set(['stray_folder', 'stray_file', 'extra_video_in_folder
 const PLEX_VIDEO_HINT =
     'Plex found no match. Match searches Plex by the id in this path, or by title if that finds nothing.';
 const PLEX_ARTIST_HINT = `Plex found no artist of this name: check the album artist tag on the files in this folder, or ${MATCH_IN_PLEX}.`;
+const SCAN_TITLE =
+    'Compare ARR media against Plex, list the films, shows and artists Plex could not match, and detect nested paths';
+const REFRESH_LOCK = 'Wait for Plex to answer the refresh';
 const PLEX_INCOMPLETE_HINT =
     'Plex holds this artist under its MusicBrainz id only, and lists it as unmatched. Refresh asks Plex to complete the match.';
 
@@ -172,6 +175,7 @@ export const NestedIssues = () => {
     const [scanWarnings, setScanWarnings] = useState([]);
     const [fixTarget, setFixTarget] = useState(null);
     const [matchTarget, setMatchTarget] = useState(null);
+    const [plexWrites, setPlexWrites] = useState(0);
 
     const { execute: runNestedScan, isLoading: isNestScanning } = useApiMutation(
         async () => {
@@ -213,7 +217,12 @@ export const NestedIssues = () => {
         setMatchTarget(null);
         dropIssue(issueId);
     };
-    const handlers = { onFix: setFixTarget, onMatch: setMatchTarget, onGone: dropIssue };
+    const handlers = {
+        onFix: setFixTarget,
+        onMatch: setMatchTarget,
+        onGone: dropIssue,
+        onWriting: delta => setPlexWrites(count => count + delta),
+    };
 
     return (
         <section className="mt-9">
@@ -234,7 +243,8 @@ export const NestedIssues = () => {
                     size="small"
                     icon="radar"
                     onClick={() => runNestedScan()}
-                    title="Compare ARR media against Plex, list the films, shows and artists Plex could not match, and detect nested paths"
+                    disabled={plexWrites > 0}
+                    title={plexWrites > 0 ? REFRESH_LOCK : SCAN_TITLE}
                 >
                     Scan
                 </LoadingButton>

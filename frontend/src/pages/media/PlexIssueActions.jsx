@@ -23,11 +23,16 @@ export const MatchAction = ({ issue, locked, onMatch }) => (
 );
 
 /** Asks Plex to refresh an item it holds under a MusicBrainz id only; the card goes once that completes the match. */
-export const RefreshAction = ({ issue, locked, onGone }) => {
+export const RefreshAction = ({ issue, locked, onGone, onWriting }) => {
     const { execute, isLoading } = usePlexWrite(
         () => nestarrAPI.plexRefresh(plexItemOf(issue)),
         () => onGone(issue.id)
     );
+    // The page holds Scan meanwhile: its answer would bring a card completed here back
+    const refresh = () => {
+        onWriting(1);
+        execute().finally(() => onWriting(-1));
+    };
     return (
         <LoadingButton
             loading={isLoading}
@@ -37,7 +42,7 @@ export const RefreshAction = ({ issue, locked, onGone }) => {
             icon="refresh"
             disabled={locked}
             title={locked ? SCAN_LOCK : undefined}
-            onClick={() => execute()}
+            onClick={refresh}
         >
             Refresh
         </LoadingButton>
