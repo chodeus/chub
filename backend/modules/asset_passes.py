@@ -6,7 +6,7 @@ import re
 import stat
 import threading
 import time
-from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Set, Tuple
 
 from backend.util.config import ChubConfig
 from backend.util.confined_fs import ConfinedFS
@@ -23,9 +23,14 @@ from backend.util.constants import (
 )
 from backend.util.database import ChubDB
 from backend.util.file_ops import removing_takes
-from backend.util.helper import format_bytes
+from backend.util.helper import extract_mbid, format_bytes
+from backend.util.lidarr_cache_scope import art_placing_lidarr, music_only_names
 from backend.util.logger import Logger
-from backend.util.normalization import normalize_titles, parse_asset_filename
+from backend.util.normalization import (
+    album_file_name,
+    normalize_titles,
+    parse_asset_filename,
+)
 from backend.util.path_safety import resolve_confined
 
 ASSET_IMAGE_EXTS = ASSET_IMAGE_EXTENSIONS
@@ -124,6 +129,47 @@ def _first_int_id(regex, names: Tuple[str, ...]) -> Optional[int]:
             except (ValueError, TypeError):
                 return None
     return None
+
+
+def _id_in_library(
+    names: Tuple[str, str], tmdb_ids: Set[int], tvdb_ids: Set[int], mbids: Set[str]
+) -> bool:
+    """True when a tmdb, tvdb or mbid tag, read from the first of ``names`` with one, is in the library."""
+    mbid = extract_mbid(names[0]) or extract_mbid(names[1])
+    return (
+        _first_int_id(tmdb_id_regex, names) in tmdb_ids
+        or _first_int_id(tvdb_id_regex, names) in tvdb_ids
+        or mbid in mbids
+    )
+
+
+def _asset_title(fname: str) -> str:
+    """The title an asset file is named after, without an asset-type tag such as "_logo"."""
+    # The tag goes, so a flat "Title (Year)_logo.png" keys on the title, not "titlelogo"
+    return asset_type_regex.sub("", parse_asset_filename(fname)).strip(" -_")
+
+
+def _name_key(stem: str) -> str:
+    """The key of a file or folder name; the name itself when no key is left of it, as of "!!!" or "Specials"."""
+    title = _asset_title(f"{stem}.jpg")
+    return normalize_titles(title) or (title or stem).casefold()
+
+
+def _folder_keys(path: str) -> Set[str]:
+    """Keys of the folder ``path``: its name alone, and as an album's folder in its artist's."""
+    parent, name = os.path.split(path.rstrip(os.sep))
+    return {
+        normalize_titles(name),
+        _name_key(name),
+        _name_key(f"{os.path.basename(parent)}_{name}"),
+    }
+
+
+def _music_keys(row: dict) -> Set[str]:
+    """Keys of the names an artist's or an album's art goes by; an album's hold its artist."""
+    album = f"_{album_file_name(row.get('title'))}" if row.get("asset_type") == "album" else ""
+    artists = {row.get("folder"), row.get("parent_title")} - {None, ""}
+    return {_name_key(f"{artist}{album}") for artist in artists}
 
 
 def _live_id(
@@ -299,7 +345,7 @@ class AssetPasses:
         skip = self._orphan_pass_skip(mode, scope["asset_dirs"], self.logger)
         if skip:
             return skip
-        scope, _ = _with_collections(db, self.logger, scope, "the asset check")
+        scope, _ = _with_kept_art(db, self.logger, scope, "the asset check")
         if scope is None:
             skipped = {"count": 0, "total_size": 0, "mode": mode, "skipped": True}
             return {**skipped, "incomplete": True}
@@ -431,8 +477,12 @@ class AssetPasses:
         def _absorb(row: dict) -> None:
             if row.get("instance_name") not in wanted:
                 return
+            kind = row.get("asset_type")
+            if kind in ("artist", "album"):
+                titles.update(_music_keys(row))
             nt = row.get("normalized_title")
-            if nt:
+            # Never an album's title alone: it would keep the poster of a gone film of that name
+            if nt and kind != "album":
                 titles.add(nt)
             raw_alt = row.get("normalized_alternate_titles")
             if not raw_alt:
@@ -481,6 +531,16 @@ class AssetPasses:
             except (ValueError, TypeError):
                 pass  # non-numeric / malformed id — skip it
         return tmdb_ids, tvdb_ids
+
+    @staticmethod
+    def _library_mbids(db: ChubDB, instances: List[str]) -> Set[str]:
+        """MusicBrainz ids of the artists and albums in ``instances``."""
+        wanted = set(instances)
+        return {
+            str(row["musicbrainz_id"]).lower()
+            for row in db.media.get_all()
+            if row.get("instance_name") in wanted and row.get("musicbrainz_id")
+        }
 
     def _build_canonical_folder_map(
         self, db: ChubDB, instances: List[str]
@@ -670,7 +730,7 @@ class AssetPasses:
 
         if not instances:
             logger.error(
-                "Stale-duplicate cleanup enabled but no instances selected; "
+                "Stale-duplicate cleanup enabled but no Radarr or Sonarr instance selected; "
                 "cannot build a comparison set."
             )
             return {"count": 0, "total_size": 0, "mode": mode, "incomplete": True}
@@ -770,6 +830,7 @@ class AssetPasses:
             return None
 
         tmdb_ids, tvdb_ids = self._build_library_id_sets(db, instances)
+        mbids = self._library_mbids(db, instances)
         ignore_keys = {
             normalize_titles(t) for t in (ignore_titles or []) if t and t.strip()
         }
@@ -777,13 +838,13 @@ class AssetPasses:
 
         logger.info(
             f"Comparison set: {len(titles)} normalized titles, "
-            f"{len(tmdb_ids)} tmdb / {len(tvdb_ids)} tvdb ids across "
+            f"{len(tmdb_ids)} tmdb / {len(tvdb_ids)} tvdb / {len(mbids)} MusicBrainz ids across "
             f"{len(instances)} instance(s)."
             + (f" Ignoring {len(ignore_keys)} title(s)." if ignore_keys else "")
         )
 
         orphans = self._scan_orphan_assets(
-            valid_dirs, titles, tmdb_ids, tvdb_ids, ignore_keys
+            valid_dirs, titles, tmdb_ids, tvdb_ids, ignore_keys, mbids
         )
         total_size = sum(item["size"] for item in orphans)
         logger.info(f"Found {len(orphans)} orphan assets ({format_bytes(total_size)}).")
@@ -796,11 +857,11 @@ class AssetPasses:
         tmdb_ids: Optional[Set[int]] = None,
         tvdb_ids: Optional[Set[int]] = None,
         ignore_keys: Optional[Set[str]] = None,
+        mbids: Optional[Set[str]] = None,
     ) -> List[Dict[str, Any]]:
         """Images in ``asset_dirs`` that no check spares, and dead links unless the breaker trips."""
         # Check 0 flags a dead link first; checks 1-3 can only spare a file, never flag one
-        tmdb_ids = tmdb_ids or set()
-        tvdb_ids = tvdb_ids or set()
+        ids = (tmdb_ids or set(), tvdb_ids or set(), mbids or set())
         ignore_keys = ignore_keys or set()
         orphans: List[Dict[str, Any]] = []
         dead_links: List[Dict[str, Any]] = []
@@ -822,13 +883,11 @@ class AssetPasses:
                 # Parent-folder title — in Kometa asset_folders layouts the media
                 # title lives on the folder, not the bare asset filename.
                 folder_key = normalize_titles(folder_raw)
+                folder_known = not library_titles.isdisjoint(_folder_keys(root))
                 for fname in files:
                     if not fname.lower().endswith(ASSET_IMAGE_EXTS):
                         continue
-                    # Strip an asset-type tag (" - Logo", "_Background") so a flat
-                    # "Title (Year)_logo.png" keys on the title, not "titlelogo"
-                    parsed = asset_type_regex.sub("", parse_asset_filename(fname))
-                    parsed = parsed.strip(" -_")
+                    parsed = _asset_title(fname)
                     key = normalize_titles(parsed)
                     if not key and not folder_key:
                         continue
@@ -858,16 +917,11 @@ class AssetPasses:
 
                     # 2. ID match on the filename's id, else the folder's, read RAW before normalization
                     # strips it. A hit spares the file; a miss falls through to the title check.
-                    names = (fname, folder_raw)
-                    tmdb_id = _first_int_id(tmdb_id_regex, names)
-                    if tmdb_id is not None and tmdb_id in tmdb_ids:
-                        continue
-                    tvdb_id = _first_int_id(tvdb_id_regex, names)
-                    if tvdb_id is not None and tvdb_id in tvdb_ids:
+                    if _id_in_library((fname, folder_raw), *ids):
                         continue
 
                     # 3. Title — filename- or folder-derived.
-                    if key in library_titles or folder_key in library_titles:
+                    if folder_known or (key or _name_key(os.path.splitext(fname)[0])) in library_titles:
                         continue
 
                     orphans.append(
@@ -982,36 +1036,65 @@ def run_orphan_assets_pass(
 def _refresh_orphan_scope(
     db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
 ) -> Tuple[Optional[Dict[str, Any]], str]:
-    """`scope` with instances resolved and re-synced, or (None, why not)."""
+    """`scope` for the re-check of one listed file, or (None, why not)."""
     scope, why = _refresh_libraries(db, logger, scope, purpose)
     if scope is None:
         return None, why
-    return _with_collections(db, logger, scope, purpose)
+    # A large Lidarr takes minutes to sync, and the scan that listed the file has synced it already
+    synced = [n for n in scope["music"] if db.sync_state.age_seconds("lidarr", n) is not None]
+    return _with_kept_art(db, logger, scope, purpose, synced)
 
 
 def _refresh_libraries(
     db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str
 ) -> Tuple[Optional[Dict[str, Any]], str]:
-    """`scope` with its Library Instances resolved and re-synced, or (None, why not)."""
+    """`scope` with its Radarr and Sonarr re-synced and its Lidarrs under "music", or (None, why not)."""
+    from backend.util.config import load_config  # call-time lookup: tests patch it
+
     names, refusal = (
         resolve_instance_names(db, logger, scope["instances"], purpose)
         if scope["instances"]
         else (
             [],
             f"No Library Instances are selected for {purpose}: pick your "
-            "Radarr/Sonarr instances under Library Instances in the Poster "
+            "Radarr/Sonarr/Lidarr instances under Library Instances in the Poster "
             "Cleanarr settings.",
         )
     )
     if refusal:
         logger.error(refusal)
         return None, refusal
-    if not resync_media(db, logger, names, purpose=purpose):
+    config = load_config()
+    music = music_only_names(config)
+    # Music has no tmdb or tvdb id, so the stale pass must not wait for a Lidarr
+    arrs = [n for n in names if n not in music]
+    if not resync_media(db, logger, arrs, purpose=purpose):
         return None, (
-            f"Could not refresh {', '.join(names)} for {purpose}; check that each "
+            f"Could not refresh {', '.join(arrs)} for {purpose}; check that each "
             "instance is enabled and reachable."
         )
-    return {**scope, "instances": names}, ""
+    lidarrs = [n for n in names if n in music]
+    lidarrs += [n for n in art_placing_lidarr(config) if n not in names]
+    return {**scope, "instances": arrs, "music": lidarrs}, ""
+
+
+def _with_kept_art(
+    db: ChubDB, logger: Logger, scope: Dict[str, Any], purpose: str, synced: Iterable[str] = ()
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """`scope` plus its Lidarrs, re-synced but for the ``synced`` ones, and its collections, or (None, why)."""
+    scope = dict(scope)
+    music = scope.pop("music")
+    unsynced = [n for n in music if n not in synced]
+    if not resync_media(db, logger, unsynced, purpose=purpose):
+        why = (
+            f"Could not refresh {', '.join(unsynced)} for {purpose}; check that each is enabled, "
+            "reachable and has artists. The orphan check needs each Lidarr that is selected in "
+            "Poster Cleanarr, Poster Renamerr or Asset Renamerr."
+        )
+        logger.error(why)
+        return None, why
+    scope["instances"] = scope["instances"] + music
+    return _with_collections(db, logger, scope, purpose)
 
 
 def _with_collections(
@@ -1105,7 +1188,7 @@ def _scan_orphans(
     ca: AssetPasses, db: ChubDB, logger: Logger, scope: Dict[str, Any]
 ) -> Tuple[Optional[List[Dict[str, Any]]], str]:
     """The job's orphan set, which the UI deletes from, or (None, why) without it."""
-    scope, why = _with_collections(db, logger, scope, "the Kometa scan")
+    scope, why = _with_kept_art(db, logger, scope, "the Kometa scan")
     if scope is None:
         return None, why
     orphans = ca._find_orphans(db, logger=logger, **scope)

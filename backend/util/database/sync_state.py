@@ -27,6 +27,12 @@ class SyncState(DatabaseBase):
             (scope, instance_name),
         )
 
+    def forget(self, scope: str, instance_name: str) -> None:
+        """Drop the record of the last sync, for an instance whose cached rows are removed."""
+        self.execute_query(
+            "DELETE FROM sync_state WHERE scope=? AND instance_name=?", (scope, instance_name)
+        )
+
     def age_seconds(self, scope: str, instance_name: str) -> Optional[float]:
         """Seconds since the last completed sync for this instance, or None if
         it has never been recorded. Uses SQLite's clock so it can't drift from

@@ -771,7 +771,7 @@ class PosterCleanarrConfig(BaseModel):
     orphan_assets_enabled: bool = False
     orphan_assets_mode: str = "report"  # report | move | remove
     asset_dirs: List[str] = Field(default_factory=list)
-    # Radarr/Sonarr libraries both asset passes compare against (empty stops both);
+    # Libraries the asset passes compare against, a Lidarr in the orphan pass only (empty stops both);
     # the Plex `instances` supply the collections include_collections keeps.
     orphan_instances: List[str] = Field(default_factory=list)
     include_collections: bool = True

@@ -392,7 +392,7 @@ const CORE_SETTINGS_SCHEMA = [
                 conditional: KOMETA_ONLY,
                 description: 'Clean orphaned posters at the destination after renaming.',
                 helpText:
-                    "After renaming, scans the destination for orphan posters — files whose media no longer exists in your instances — and acts on them. A poster is kept if its {tmdb-N}/{tvdb-N} tag or its title still matches the library; it's flagged only when both miss. Source dirs are excluded (gdrive sources re-download on next sync; personal dirs aren't CHUB's to touch). The action (report / move / remove) follows Orphan Assets Mode in Poster Cleanarr.",
+                    "After renaming, scans the destination for orphan posters — files whose media no longer exists in your instances — and acts on them. A poster is kept if its {tmdb-N}/{tvdb-N}/{mbid-…} tag or its title still matches the library; it's flagged only when both miss. Source dirs are excluded (gdrive sources re-download on next sync; personal dirs aren't CHUB's to touch). The action (report / move / remove) follows Orphan Assets Mode in Poster Cleanarr.",
             },
             {
                 key: 'report_unmatched_assets',
@@ -1802,14 +1802,15 @@ const CORE_SETTINGS_SCHEMA = [
             },
             {
                 key: 'orphan_instances',
-                label: 'Library Instances (Radarr/Sonarr)',
+                label: 'Library Instances',
                 type: 'instances',
-                instance_types: ['radarr', 'sonarr'],
+                instance_types: ['radarr', 'sonarr', 'lidarr'],
                 valueFormat: 'string',
                 section: 'sources',
-                description: 'Radarr / Sonarr libraries that define which assets are legitimate.',
+                description:
+                    'Radarr / Sonarr / Lidarr libraries that define which assets are legitimate.',
                 helpText:
-                    "Radarr/Sonarr instances whose libraries define which assets are legitimate — used by BOTH passes below. Orphan flags an asset when it matches none of these libraries (by {tmdb-N}/{tvdb-N} id or title); Stale uses them to resolve each item's current folder names. Pick at least one: with none selected, an enabled pass stops with an error. Each run refreshes these libraries in CHUB's media cache before comparing.",
+                    "Radarr, Sonarr and Lidarr instances whose libraries define which assets are legitimate — used by BOTH passes below. Orphan flags an asset when it matches none of these libraries (by {tmdb-N}/{tvdb-N}/{mbid-…} id or title); Stale uses the Radarr and Sonarr ones to resolve each item's current folder names. Pick at least one: with none selected, an enabled pass stops with an error. Each run refreshes these libraries in CHUB's media cache before comparing. Orphan also counts each Lidarr picked in Poster Renamerr, picked here or not, and is skipped while one can't be read.",
             },
             {
                 key: 'orphan_assets_enabled',
@@ -1819,7 +1820,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'orphan',
                 description: 'Act on asset files whose title matches no configured library.',
                 helpText:
-                    "Act on poster files in the Asset Directories that have no parent media in the Library Instances — orphan = asset with no parent media. A file is kept if its {tmdb-N}/{tvdb-N} id tag matches the library OR its title matches; it's flagged only when both miss. Use Ignore Titles below to exempt specific posters. (Inverse direction of the Unmatched Assets module, which reports media missing a poster.)",
+                    "Act on poster files in the Asset Directories that have no parent media in the Library Instances — orphan = asset with no parent media. A file is kept if its {tmdb-N}/{tvdb-N}/{mbid-…} id tag matches the library OR its title matches; it's flagged only when both miss. Use Ignore Titles below to exempt specific posters. (Inverse direction of the Unmatched Assets module, which reports media missing a poster.)",
             },
             {
                 key: 'orphan_assets_mode',
