@@ -230,14 +230,7 @@ def _resolve_palette(
 
 
 def _sample_assets(db: ChubDB, count: int) -> list[dict]:
-    """Pick a mix of matched media + collections for the preview.
-
-    Default split is 2 movies + 2 series + 2 collections (when count=6),
-    scaled proportionally for other counts; music shares the collections'
-    slots: a collection, an album, an artist, in turn. If a kind is short, the
-    remaining slots are filled from the other kinds so we still hit the
-    requested total when possible.
-    """
+    """Up to ``count`` matched rows: films, series, then collections and music; the others fill in for a short kind."""
     # Bounded in SQL — the preview needs at most `count` (≤24) rows per kind,
     # never the whole table, which is 10k+ rows on large libraries. Each kind
     # gets its own bounded pool so one dominant type can't starve the others.

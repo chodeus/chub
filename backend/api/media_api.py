@@ -123,12 +123,8 @@ def search_media(
     """
     Search and filter media items with pagination.
 
-    Performs a full-text search against normalised and raw titles,
-    then applies optional filters for asset type, genres, year range,
-    rating range, instance, and matched status.
-
     Args:
-        query: Free-text search string matched against title fields
+        query: Free-text search string matched against title fields, an album's artist too
         type: Asset type filter (movie, show, artist, album, or all)
         genres: List of genre strings to match (OR logic)
         year_min: Minimum release year (inclusive)

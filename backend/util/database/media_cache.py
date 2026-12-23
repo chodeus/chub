@@ -394,11 +394,8 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         limit: int,
         asset_type: Optional[str] = None,
     ) -> list:
-        """Return up to `limit` matched rows that have a poster file,
-        optionally filtered to an asset_type.
-
-        Bounded in SQL so preview-style callers never materialize the whole
-        table for a handful of sample rows."""
+        """Up to `limit` matched rows that have a poster file, of `asset_type` when given."""
+        # The limit is in SQL, so a preview never loads the whole table for a few rows
         where = "matched=1 AND original_file IS NOT NULL AND original_file != ''"
         params: list = []
         if asset_type:
