@@ -234,9 +234,8 @@ const IncompleteMetadataCard = () => {
             return next;
         });
 
-    // Backend returns `missing` pre-filtered for fields that asset_type
-    // never populates (radarr has no tvdb_id, lidarr has no tmdb/tvdb/imdb,
-    // etc). Fall back to a client compute for older backends.
+    // `missing` arrives without the fields its asset_type never holds
+    // (movie: tvdb_id, show: tmdb_id); older backends get a client compute.
     const whatsMissing = row => {
         if (Array.isArray(row.missing)) return row.missing.join(', ');
         return [...fields].filter(f => !row[f] || row[f] === 0 || row[f] === '').join(', ');
@@ -249,7 +248,7 @@ const IncompleteMetadataCard = () => {
             iconClass="text-source-orphan"
             count={data ? `${items.length} items` : undefined}
             countClass="bg-source-orphan/15 text-source-orphan"
-            description="Items missing key fields. External IDs (TMDB/TVDB/IMDB) missing → Poster Renamerr and Border Replacerr can't match them. Fix in the origin ARR."
+            description="Movies and shows missing key fields. External IDs (TMDB/TVDB/IMDB) missing → Poster Renamerr and Border Replacerr can't match them. Fix in the origin ARR."
         >
             <ChipGroup
                 className="mb-3"

@@ -50,10 +50,12 @@ def _client(db):
     return TestClient(app, raise_server_exceptions=False)
 
 
-def _seed(db, title, asset_type="movie", instance_name="radarr", **fields):
+def _seed(
+    db, title, asset_type="movie", instance_name="radarr", source="radarr", **fields
+):
     """Upsert one media row and return its integer id."""
     item = {"title": title, "normalized_title": title.lower(), "year": 2021, **fields}
-    db.media.upsert(item, asset_type, "radarr", instance_name)
+    db.media.upsert(item, asset_type, source, instance_name)
     row = db.media.execute_query(
         "SELECT id FROM media_cache WHERE title=? AND instance_name=?",
         (title, instance_name),
@@ -101,14 +103,6 @@ def test_find_incomplete_metadata_skips_never_populated_fields(db):
     assert titles == {"Show"}
 
 
-def test_find_incomplete_metadata_catch_all_covers_unknown_types(db):
-    """An asset_type outside the known set is matched on the raw field list."""
-    _seed(db, "Album", asset_type="album", tvdb_id=None)
-
-    titles = {r["title"] for r in db.media.find_incomplete_metadata(["tvdb_id"])}
-    assert titles == {"Album"}
-
-
 def test_find_incomplete_metadata_rejects_fields_off_the_allow_list(db):
     """Field names reach SQL by interpolation — anything unknown is dropped."""
     _seed(db, "Movie")
@@ -150,6 +144,7 @@ def test_get_arr_linked_needs_both_arr_id_and_instance(db):
         "arr_id",
         "folder",
         "root_folder",
+        "parent_musicbrainz_id",
     }
 
 
@@ -359,6 +354,22 @@ def test_incomplete_metadata_route_annotates_missing_per_row(db):
     assert body["data"]["fields_checked"] == ["studio", "tvdb_id", "language"]
 
 
+def test_incomplete_metadata_route_lists_no_music(db):
+    """The card's default fields list the film missing its ids, no album and no artist."""
+    _seed(db, "Film")
+    for title, asset_type in (("Record", "album"), ("Band", "artist")):
+        _seed(db, title, asset_type, "lidarr", source="lidarr", year=None)
+
+    body = (
+        _client(db)
+        .get("/api/media/incomplete-metadata?fields=tmdb_id,tvdb_id,imdb_id,year")
+        .json()
+    )
+    assert [(i["title"], i["missing"]) for i in body["data"]["items"]] == [
+        ("Film", ["tmdb_id", "imdb_id"])
+    ]
+
+
 def test_orphaned_route_reports_rows_missing_from_their_arr(db, monkeypatch):
     """A cached arr_id the live instance no longer lists is orphaned."""
     import backend.api.media_api as media_api
@@ -366,9 +377,8 @@ def test_orphaned_route_reports_rows_missing_from_their_arr(db, monkeypatch):
     _seed(db, "Gone", arr_id=9)
     _seed(db, "Present", arr_id=5)
     monkeypatch.setattr(media_api, "load_config", ChubConfig)
-    monkeypatch.setattr(
-        media_api, "_live_arr_ids_by_instance", lambda *_a: {"radarr": {5}}
-    )
+    live = {"radarr": media_api._LiveLibrary({5}, set())}
+    monkeypatch.setattr(media_api, "_live_arr_ids_by_instance", lambda *_a: live)
 
     body = _client(db).get("/api/media/orphaned").json()
     assert [i["title"] for i in body["data"]["items"]] == ["Gone"]
@@ -418,6 +428,38 @@ def test_an_instance_the_check_could_not_read_orphans_none_of_its_rows(db, monke
         ["radarr"],
         ["radarr_4k", "radarr_down", "radarr_hd", "radarr_key"],
     )
+
+
+def test_an_album_is_orphaned_with_its_artist_not_by_its_own_id(db, monkeypatch):
+    """Lidarr lists artists: an album is listed when the artist it names is not one of them."""
+    import backend.api.media_api as media_api
+    from backend.util.arr import LidarrClient
+    from backend.util.config import InstanceDetail, InstancesConfig
+    from tests.test_arr_library_read import library_client
+
+    def seed(title, asset_type, arr_id, mbid, artist=None):
+        ids = {"musicbrainz_id": mbid, "parent_musicbrainz_id": artist}
+        _seed(db, title, asset_type, "lidarr", source="lidarr", arr_id=arr_id, **ids)
+
+    seed("Kept", "artist", 3, "mb-kept")
+    seed("Kept Album", "album", 9000, "rg-kept", artist="mb-kept")
+    seed("Gone", "artist", 7, "mb-gone")
+    seed("Gone Album", "album", 3, "rg-gone", artist="mb-gone")  # 3 = the live artist's id
+    seed("Left Album", "album", 9001, "rg-left", artist="mb-purged")  # artist row purged
+    seed("Nameless Album", "album", 9002, "rg-nameless")  # names no artist: not judged
+    artist = {"id": 3, "artistName": "Kept", "foreignArtistId": "mb-kept", "path": "/m/Kept"}
+    client = library_client(
+        monkeypatch, LidarrClient, {"artist": (200, [artist]), "tag": (200, [])}
+    )
+    client.connect_status = True
+    lidarr = {"lidarr": InstanceDetail(url="http://lidarr", api="k")}
+    config = ChubConfig(instances=InstancesConfig(lidarr=lidarr))
+    monkeypatch.setattr(media_api, "load_config", lambda: config)
+    monkeypatch.setattr(media_api, "create_arr_client", lambda *_a: client)
+
+    items = _client(db).get("/api/media/orphaned").json()["data"]["items"]
+
+    assert sorted(i["title"] for i in items) == ["Gone", "Gone Album", "Left Album"]
 
 
 def test_orphaned_purge_route_deletes_and_guards_empty_ids(db):

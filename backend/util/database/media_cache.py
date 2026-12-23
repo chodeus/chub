@@ -1283,7 +1283,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         return (
             self.execute_query(
                 "SELECT id, title, asset_type, instance_name, arr_id, folder, "
-                "root_folder FROM media_cache "
+                "root_folder, parent_musicbrainz_id FROM media_cache "
                 "WHERE arr_id IS NOT NULL AND instance_name IS NOT NULL",
                 fetch_all=True,
             )
