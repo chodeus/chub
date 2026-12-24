@@ -437,6 +437,7 @@ def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, r
         "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"]
     }
     assert "allows upgrades" not in out.warning
+    assert run(fel_profile="FEL").sent == []
 
 
 def test_a_movie_goes_back_to_its_own_profile_when_the_layer_is_gone(radarr, reads, run):
@@ -481,11 +482,37 @@ def test_a_profile_the_user_chose_is_not_undone(radarr, reads, run):
     run(fel_profile="FEL")
     changed["qualityProfileId"] = 3
 
+    out = run()
+
+    assert (_profiles(already_there, changed), out.sent) == ([2, 3], [])
+    assert "stays in" not in out.warning
+
+
+@pytest.mark.parametrize("chosen", [1, 3], ids=["put back by CHUB", "moved out by the user"])
+def test_a_movie_chub_is_done_with_can_be_put_in_the_profile_by_hand(radarr, reads, run, chosen):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    if chosen == 3:
+        film["qualityProfileId"] = 3
     run()
-    changed["qualityProfileId"] = 2
+    assert _profiles(film) == [chosen]
+    film["qualityProfileId"] = 2
+
     run()
 
-    assert _profiles(already_there, changed) == [2, 2]
+    assert _profiles(film) == [2]
+
+
+def test_a_protected_movie_the_user_moves_goes_back_to_that_newer_profile(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    film["qualityProfileId"] = 3
+
+    run(fel_profile="FEL")
+    assert _profiles(film) == [2]
+    run()
+
+    assert _profiles(film) == [3]
 
 
 def test_protection_works_with_the_layer_tags_off(radarr, reads, run):
@@ -504,6 +531,7 @@ def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(rad
     out = run(fel_profile="Typo", error=TagarrIncomplete)
 
     assert "Films has no quality profile named Typo" in out.error
+    assert "was not tagged" not in out.error
     assert (_profiles(film), radarr.tags_of(film)) == ([1], ["fel"])
 
 
@@ -591,6 +619,14 @@ def test_an_unread_profile_list_fails_the_run(radarr, reads, run):
     film = radarr.film("Film", "7 (FEL)")
     radarr.down = {("GET", "qualityprofile")}
 
-    run(fel_profile="FEL", error=TagarrIncomplete)
+    out = run(fel_profile="FEL", error=TagarrIncomplete)
 
     assert _profiles(film) == [1]
+    assert "was not tagged" not in out.error
+
+
+def test_the_profile_list_is_not_read_when_no_movie_needs_it(radarr, reads, run):
+    radarr.film("Film", "8")
+    radarr.down = {("GET", "qualityprofile")}
+
+    run(fel_profile="FEL")
