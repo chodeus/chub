@@ -8,7 +8,14 @@ from backend.util.base_module import ChubModule
 from backend.util.constants import counted, plural
 from backend.util.database import ChubDB
 from backend.util.dovi import FEL, MEL, NONE, DoviError, DoviToolMissing, read_layer
-from backend.util.file_values import file_values, group_value, shared_values, tag_label
+from backend.util.file_values import (
+    file_values,
+    group_value,
+    is_analysed,
+    needs_media_info,
+    shared_values,
+    tag_label,
+)
 from backend.util.helper import create_table, print_settings
 from backend.util.notification import NotificationManager
 from backend.util.path_map import translate_path
@@ -119,30 +126,35 @@ class Tagarr(ChubModule):
 
     def _item_values(
         self, target: _Target, items: List[Dict[str, Any]]
-    ) -> Tuple[Dict[int, Set[str]], bool]:
-        """What each item's files share, by item id, and whether every file list was read."""
+    ) -> Tuple[Dict[int, Set[str]], Set[int], bool]:
+        """What each item's files share by item id, the ids analysed in full, and whether all were read."""
         if target.kind == "radarr":
             files = {m["id"]: [m.get("movieFile") or {}] if m.get("hasFile") else [] for m in items}
         else:
             files = target.app.get_files_by_item([item["id"] for item in items])
         values: Dict[int, Set[str]] = {}
+        analysed: Set[int] = set()
         seen: Set[str] = set()
         for item_id, records in files.items():
-            found = [file_values(record) for record in records or []]
-            if records is None or None in found:
+            if records is None:
                 continue
+            found = [file_values(record) for record in records]
             values[item_id] = shared_values(found)
             seen.update(*found)
+            if all(map(is_analysed, records)):
+                analysed.add(item_id)
         if target.kind != "lidarr":
             for group in self.config.release_groups:
                 if group_value(group) not in seen:
-                    self.logger.info(f"{target.name}: no file CHUB could read is from release group {group}")
-        failed = sum(records is None for records in files.values())
+                    self.logger.info(
+                        f"{target.name}: no file CHUB could read is from release group {group}"
+                    )
+        failed = len(files) - len(values)
         if failed:
             self.logger.error(
                 f"{target.name}: the files of {counted(failed, target.kind)} could not be read"
             )
-        return values, not failed
+        return values, analysed, not failed
 
     def _rules(
         self, target: _Target, items: List[Dict[str, Any]]
@@ -159,15 +171,24 @@ class Tagarr(ChubModule):
                 rules.append(_Rule(tag, {i for i in layers if layers[i] == tag}, set(layers)))
         picked = self._picked_tags(target.kind)
         values: Dict[int, Set[str]] = {}
+        analysed: Set[int] = set()
         if picked:
-            values, complete = self._item_values(target, items)
-            judged = judged & values.keys()
+            values, analysed, complete = self._item_values(target, items)
+        blank = values.keys() - analysed
+        if blank and any(map(needs_media_info, picked.values())):
+            titles = ", ".join(_title(item) for item in items if item["id"] in blank)
+            self.logger.info(
+                f"{target.name}: {target.app.instance_type} has no media info yet for a file of {titles}"
+            )
         added = target.db.tagarr_tags.for_instance(target.kind, target.name)
         # fel and mel follow the layer alone, whatever a release group is called
         for tag in sorted((picked.keys() | added.keys()) - {FEL, MEL}):
-            wanted = {i for i, found in values.items() if found & picked.get(tag, set())}
-            # A tag no longer picked comes off every item CHUB put it on
-            known = values.keys() if tag in picked else ids
+            earned_by = picked.get(tag, set())
+            known = ids  # a tag no longer picked comes off every item CHUB put it on
+            if tag in picked:
+                known = analysed if needs_media_info(earned_by) else values.keys()
+            judged = judged & known
+            wanted = {i for i in known if values.get(i, set()) & earned_by}
             rules.append(_Rule(tag, wanted, added.get(tag, set()) & known))
         return rules, len(ids - judged), complete
 
@@ -204,6 +225,8 @@ class Tagarr(ChubModule):
         where = (target.kind, target.name, rule.tag)
         changes = []
         complete = True
+        # Taken off by the user: if it comes back, it is theirs
+        gone = rule.removable - rule.wanted - tagged
         if add:
             if not self.config.dry_run:
                 # Before the edit: a tag CHUB added but didn't record would never come off
@@ -215,9 +238,11 @@ class Tagarr(ChubModule):
                 target.app.remove_tags_by_name, target, remove, rule.tag, _REMOVED
             )
             changes.append(change)
-            if removed and not self.config.dry_run:
-                stored.disown(*where, [item["id"] for item in remove])
+            if removed:
+                gone |= {item["id"] for item in remove}
             complete = complete and removed
+        if gone and not self.config.dry_run:
+            stored.disown(*where, gone)
         return changes, complete
 
     def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:
@@ -239,6 +264,8 @@ class Tagarr(ChubModule):
                 if items is None:
                     return result, False
         rules, result["unread"], all_read = self._rules(target, items)
+        if self.is_cancelled():
+            return result, True
         tags = app.get_all_tags()
         if tags is None:
             return result, False

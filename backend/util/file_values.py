@@ -1,7 +1,7 @@
 """Words for what a media file holds, from what its *arr already read out of it."""
 
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Set
 
 _RANGES = {"DV": "dolby-vision", "HDR10PLUS": "hdr10plus", "HDR10": "hdr10", "HLG": "hlg"}
 # The *arrs name a codec after the encoder when they know it
@@ -54,28 +54,39 @@ def group_value(name: str) -> str:
     return f"group:{tag_label(name)}"
 
 
-def file_values(file: Dict[str, Any]) -> Optional[Set[str]]:
-    """Every value that holds for one file; None while the *arr has not analysed it."""
+def needs_media_info(values: Set[str]) -> bool:
+    """Whether any of the values can only be known from an analysed file."""
+    return any(not value.startswith("group:") for value in values)
+
+
+def is_analysed(file: Dict[str, Any]) -> bool:
+    """Whether the *arr could read the file; Lidarr calls the codec of one it could not Unknown."""
     info = file.get("mediaInfo")
-    if not info:
-        return None
+    return bool(info) and info.get("audioCodec") != "Unknown"
+
+
+def file_values(file: Dict[str, Any]) -> Set[str]:
+    """Every value known to hold for one file."""
     values: Set[str] = set()
+    if file.get("releaseGroup"):
+        values.add(group_value(file["releaseGroup"]))
+    if not is_analysed(file):
+        return values
+    info = file["mediaInfo"]
     audio = (info.get("audioCodec") or "").upper()
     values.update(_AUDIO_CODECS.get(audio, ()))
-    # A codec the *arr can't name is neither
+    # A codec listed in neither gets neither value
     if audio in _LOSSLESS_CODECS:
         values.add("lossless")
     if audio in _LOSSY_CODECS:
         values.add("lossy")
     ranges = (info.get("videoDynamicRangeType") or "").upper().split()
     values.update(_RANGES[r] for r in ranges if r in _RANGES)
-    codec = (info.get("videoCodec") or "").upper()
-    if codec and not ranges:
+    if not ranges:
         values.add("sdr")
+    codec = (info.get("videoCodec") or "").upper()
     if codec in _VIDEO_CODECS:
         values.add(_VIDEO_CODECS[codec])
-    if file.get("releaseGroup"):
-        values.add(group_value(file["releaseGroup"]))
     return values
 
 

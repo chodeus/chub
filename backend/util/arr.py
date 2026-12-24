@@ -580,15 +580,22 @@ class BaseARRClient:
     ) -> Dict[int, Optional[List[Dict[str, Any]]]]:
         """Each item's full file records, read in parallel; None marks a failed read."""
         endpoint, field = self.FILE_RECORDS
+        failed_in_a_row: List[int] = []
 
         def read(media_id: int) -> Optional[List[Dict[str, Any]]]:
+            if len(failed_in_a_row) >= 3:  # the *arr is down: don't retry for every item
+                return None
             records = self._read_or_none(
                 f"{self.api_base}/{endpoint}",
                 params={field: media_id},
                 threadsafe=True,
                 missing=[],
             )
-            return records if isinstance(records, list) else None
+            if not isinstance(records, list):
+                failed_in_a_row.append(media_id)
+                return None
+            failed_in_a_row.clear()
+            return records
 
         with ThreadPoolExecutor(max_workers=ARR_READ_THREADS) as pool:
             return dict(zip(media_ids, pool.map(read, media_ids)))

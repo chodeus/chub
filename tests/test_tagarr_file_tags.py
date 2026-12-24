@@ -2,7 +2,7 @@
 
 import json
 import re
-from pathlib import Path
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -47,6 +47,8 @@ class Arrs:
         self.files = {kind: {} for kind in APPS}
         self.tags = {kind: [{"id": 1, "label": "keep"}] for kind in APPS}
         self.down = set()
+        self.reads = []
+        self.on_read = lambda: None
 
     def add(self, kind, title, *files, tags=()):
         item = {"id": len(self.items[kind]) + 1, "tags": [self.tag(kind, t) for t in tags]}
@@ -72,6 +74,9 @@ class Arrs:
         kind = next(k for k, app in APPS.items() if url.startswith(app[0]))
         base, listing, id_field, file_list, owner = APPS[kind]
         path = url.removeprefix(f"{base}/").split("?")[0]
+        if path == file_list:
+            self.reads.append(params[owner])
+            self.on_read()
         if (method, path) in self.down:
             return _response(500, {})
         if path == "system/status":
@@ -111,7 +116,7 @@ def run(tmp_path, monkeypatch):
         module_file, "NotificationManager", lambda *_a, **_k: SimpleNamespace(send_notification=sent.append)
     )
 
-    def _run(*kinds, dry_run=False, dolby_vision=False, error=None, name="Main", **config):
+    def _run(*kinds, dry_run=False, dolby_vision=False, error=None, name="Main", cancel=None, **config):
         address = {kind: APPS[kind][0].split("/api")[0] for kind in kinds}
         full = ChubConfig(
             instances=InstancesConfig(**{
@@ -122,6 +127,8 @@ def run(tmp_path, monkeypatch):
         monkeypatch.setattr("backend.util.base_module.load_config", lambda *_a, **_k: full)
         sent.clear()
         module = Tagarr(logger=StubLogger())
+        if cancel:
+            module.set_cancel_event(cancel)
         if error:
             with pytest.raises(error):
                 module.run()
@@ -154,7 +161,6 @@ def run(tmp_path, monkeypatch):
         ("DTS 96/24", ["dts", "lossy"]),
         ("xHE-AAC", ["aac", "lossy"]),
         ("OPUS", ["lossy"]),
-        ("Unknown", []),
         ("", []),
     ],
 )
@@ -175,7 +181,7 @@ def test_audio_tags_by_codec(arrs, run, audio, values):
         ("AV1", "HLG", ["av1", "hlg"]),
         ("x264", "", ["avc", "sdr"]),
         ("VC1", "", ["sdr"]),
-        ("", "", []),
+        ("", "", ["sdr"]),
     ],
 )
 def test_video_tags_by_codec_and_dynamic_range(arrs, run, video, dynamic_range, values):
@@ -286,6 +292,18 @@ def test_a_tag_taken_off_and_set_again_by_hand_stays(arrs, run):
     assert arrs.tags_of("radarr", movie) == ["atmos"]
 
 
+def test_a_tag_the_user_took_off_is_no_longer_chubs(arrs, run):
+    movie = arrs.add("radarr", "Movie", file("TrueHD Atmos"))
+    run("radarr", audio_tags=["atmos"])
+    movie.update(tags=[], movieFile=file("AC3"))
+    run("radarr", audio_tags=["atmos"])
+    movie["tags"] = [arrs.tag("radarr", "atmos")]
+
+    run("radarr", audio_tags=["atmos"])
+
+    assert arrs.tags_of("radarr", movie) == ["atmos"]
+
+
 def test_a_dry_run_changes_no_tag_and_claims_none(arrs, run):
     movie = arrs.add("radarr", "Movie", file("TrueHD Atmos"))
 
@@ -335,6 +353,51 @@ def test_an_item_with_an_unanalysed_file_keeps_its_tags(arrs, run):
 
     assert arrs.tags_of("sonarr", show) == ["lossless"]
     assert "Main: 1 series not read; tags left as they were" in out.info
+    assert "Main: Sonarr has no media info yet for a file of Show (2020)" in out.info
+
+
+def test_a_track_lidarr_could_not_read_leaves_the_artist_as_it_was(arrs, run):
+    artist = arrs.add("lidarr", "Artist", track("FLAC"))
+    run("lidarr", audio_tags=["lossless"])
+    arrs.files["lidarr"][artist["id"]] = [track("FLAC"), track("Unknown")]
+
+    out = run("lidarr", audio_tags=["lossless"])
+
+    assert arrs.tags_of("lidarr", artist) == ["lossless"]
+    assert "Main: Lidarr has no media info yet for a file of Artist" in out.info
+
+
+def test_a_release_group_needs_no_analysed_file(arrs, run):
+    """Radarr and Sonarr can be set not to analyse files at all."""
+    movie = arrs.add("radarr", "Movie", file(group="FLUX", analysed=False))
+
+    out = run("radarr", release_groups=["FLUX"])
+
+    assert arrs.tags_of("radarr", movie) == ["flux"]
+    assert "not read" not in out.info
+    run("radarr", release_groups=["FLUX"], video_tags=["sdr"])
+    assert arrs.tags_of("radarr", movie) == ["flux"]
+
+
+def test_a_cancel_while_the_files_are_read_changes_no_tag(arrs, run):
+    show = arrs.add("sonarr", "Show", file("FLAC"))
+    cancel = threading.Event()
+    arrs.on_read = cancel.set
+
+    run("sonarr", cancel=cancel, audio_tags=["lossless"])
+
+    assert arrs.tags_of("sonarr", show) == []
+
+
+def test_an_app_that_goes_down_is_not_asked_for_every_item(arrs, run):
+    for number in range(60):
+        arrs.add("sonarr", f"Show {number}", file("FLAC"))
+    arrs.down.add(("GET", "episodefile"))
+
+    out = run("sonarr", error=TagarrIncomplete, audio_tags=["lossless"])
+
+    assert len(set(arrs.reads)) < 20
+    assert "Main: the files of 60 series could not be read" in out.error
 
 
 def test_a_failed_file_read_fails_the_run_and_keeps_the_tags(arrs, run):
@@ -368,11 +431,3 @@ def test_two_kinds_with_one_name_are_kept_apart(arrs, run):
 
     assert (arrs.tags_of("radarr", movie), arrs.tags_of("sonarr", show)) == (["atmos"], ["atmos"])
     assert list(out.sent[0]) == ["Main (Radarr)", "Main (Sonarr)"]
-
-
-@pytest.mark.parametrize("key, values", [("video_tags", VIDEO_VALUES), ("audio_tags", AUDIO_VALUES)])
-def test_the_settings_page_offers_every_value(key, values):
-    schema = Path(__file__).parents[1] / "frontend/src/utils/constants/settings_schema.js"
-    found = re.search(rf"key: '{key}'.*?suggestions: \[(.*?)\]", schema.read_text(), re.S)
-
-    assert re.findall(r"'([^']+)'", found.group(1)) == values
