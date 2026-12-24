@@ -2,11 +2,14 @@ import hashlib
 import json
 import os
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Dict, Generator, Iterable, List, Optional, Set, Tuple
 
 from backend.util.config import load_config
+from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.file_ops import copy_into_place, source_mtime
 from backend.util.helper import progress, YEAR_MATCH_TOLERANCE
@@ -29,6 +32,22 @@ from backend.util.plex_identity import (
     rematch_note,
 )
 from backend.util.plex import PlexClient
+
+
+HIDDEN = "only in a Plex library that is not enabled in CHUB"
+
+
+def _failed(reason: str) -> Dict[str, Any]:
+    return {"success": False, "action": "failed", "reason": reason}
+
+
+def hidden_only(result: Optional[Dict[str, Any]]) -> str:
+    """The libraries (see HIDDEN) that kept every poster of an upload out of Plex, or ""."""
+    payload = (result or {}).get("payload") or {}
+    hidden = payload.get("hidden") or {}
+    # Any other skip is a poster Plex already has.
+    in_plex = payload.get("updated", 0) + payload.get("skipped", 0) - sum(hidden.values())
+    return "" if in_plex else ", ".join(hidden)
 
 
 def upload_skip_reason(result: Optional[Dict[str, Any]]) -> str:
@@ -98,7 +117,7 @@ class UploadResult:
     asset_title: str
     asset_type: str
     success: bool
-    action: str  # 'updated', 'skipped', 'failed'
+    action: str  # 'updated', 'skipped', 'hidden' (see _live_fallback_targets), 'failed'
     reason: str
     library_name: Optional[str] = None
     match_type: Optional[str] = None
@@ -403,7 +422,6 @@ class PosterUploader:
         asset_title = asset.get("title", "Unknown")
         asset_type = asset.get("asset_type", "unknown")
         season_number = asset.get("season_number")
-        is_collection = asset_type == "collection"
         poster_path = asset.get("renamed_file")
         if not poster_path:
             # Nullable for a matched row whose poster was never staged. The
@@ -418,24 +436,11 @@ class PosterUploader:
 
         try:
             matched_entries, match_type = index.resolve_row(asset)
-            unread: List[str] = []
             if not matched_entries:
-                matched_entries, unread = self._live_fallback_targets(plex_client, asset)
-                if matched_entries:
-                    match_type = "LIVE"
-
-            if not matched_entries:
-                return UploadResult(
-                    asset_title=asset_title,
-                    asset_type=asset_type,
-                    success=False,
-                    action="failed",
-                    reason=(
-                        f"Could not search Plex library {', '.join(unread)}"
-                        if unread
-                        else "No matching Plex entry found"
-                    ),
-                )
+                matched_entries, miss = self._live_fallback_targets(plex_client, asset)
+                if not matched_entries:
+                    return UploadResult(asset_title, asset_type, **miss)
+                match_type = "LIVE"
 
             # Every Plex copy gets the poster: each library (HD and 4K), each copy.
             targets = distinct_copies(matched_entries)
@@ -462,7 +467,7 @@ class PosterUploader:
                 )
             if poster.on_record and not self.force:
                 upload_targets = self._owed_targets(
-                    plex_client, targets, owed, season_number, is_collection
+                    plex_client, asset, targets, owed
                 )
                 if not upload_targets:
                     return UploadResult(
@@ -488,10 +493,13 @@ class PosterUploader:
             uploaded_libs: List[str] = []
             reached: Set[str] = set()
             refused: Set[str] = set()
+            errors = False
             for entry in upload_targets:
                 key = library_key(entry, server)
-                if not self._push(plex_client, asset, entry, poster_path, dry_run):
+                sent = self._push(plex_client, asset, entry, poster_path, dry_run)
+                if not sent:
                     refused.add(key)
+                    errors |= sent is False
                     continue
                 uploaded_libs.append(str(entry.get("library_name")))
                 reached.add(key)
@@ -530,11 +538,7 @@ class PosterUploader:
                     asset_type=asset_type,
                     success=False,
                     action="failed",
-                    reason=(
-                        "Season not found in Plex yet"
-                        if season_number is not None
-                        else "Upload to Plex failed"
-                    ),
+                    reason=self._unsent_reason(errors, season_number),
                     library_name=lib_label,
                     match_type=match_type,
                 )
@@ -548,6 +552,15 @@ class PosterUploader:
                 action="failed",
                 reason=failure_text("Processing", e),
             )
+
+    @staticmethod
+    def _unsent_reason(errors: bool, season_number: Optional[int]) -> str:
+        """Why no Plex item took a poster whose item is known."""
+        if errors:
+            return "Upload to Plex failed"
+        if season_number is not None:
+            return "Season not found in Plex yet"
+        return "No matching Plex entry found"
 
     def _poster_file(
         self, asset: Dict, poster_path: str, dry_run: bool
@@ -605,8 +618,8 @@ class PosterUploader:
         entry: Dict,
         poster_path: str,
         dry_run: bool,
-    ) -> bool:
-        """Upload to one target, then the steps that apply; False if Plex refused."""
+    ) -> Optional[bool]:
+        """Upload to one target, then the steps that apply; see PlexClient._upload_artwork."""
         asset_type = asset.get("asset_type")
         ok = plex_client.upload_poster(
             library_name=entry["library_name"],
@@ -620,7 +633,7 @@ class PosterUploader:
             row=asset,
         )
         if not ok:
-            return False
+            return ok
         # Plex's music agent reverts an artist's image to album art on refresh:
         # lock thumb/art when opted in (artists only; albums keep theirs).
         if asset_type == "artist" and getattr(
@@ -677,8 +690,8 @@ class PosterUploader:
 
     def _live_fallback_targets(
         self, plex_client: PlexClient, asset: Dict
-    ) -> Tuple[List[Dict], List[str]]:
-        """PlexClient.find_live for an import newer than the cached snapshot."""
+    ) -> Tuple[List[Dict], Dict[str, Any]]:
+        """An import newer than the snapshot: its entries in Plex now, else its UploadResult fields."""
         asset_type = asset.get("asset_type")
         plex_types = (
             collection_sections(asset.get("library_type"))
@@ -687,44 +700,47 @@ class PosterUploader:
         )
         # Per Plex server: the asset's instance_name is its *arr instance.
         cache_key = str(getattr(plex_client, "url", None) or id(plex_client))
-        libs = self._live_libraries_of_types(plex_client, cache_key, plex_types)
-        return plex_client.find_live(libs, asset)
-
-    @staticmethod
-    def _library_types(
-        plex_client: PlexClient,
-    ) -> Tuple[Dict[str, Optional[str]], bool]:
-        """Each library's Plex type, and whether every read worked."""
         try:
-            names = plex_client.get_libraries()
-        except Exception:
-            return {}, False
-        types: Dict[str, Optional[str]] = {}
-        for name in names:
-            try:
-                types[name] = plex_client.section_type(name)
-            except Exception:
-                types[name] = None
-        return types, None not in types.values()
+            libs = self._live_libraries_of_types(plex_client, cache_key, plex_types)
+        except Exception:  # get_libraries logged it
+            return [], _failed("Could not read the list of Plex libraries")
+        found, unread = plex_client.find_live(libs, asset)
+        opted_in = partial(
+            Connector.library_opted_in,
+            self.full_config.instances.plex.get(self._server),
+        )
+        entries = [e for e in found if opted_in(e["library_name"])]
+        unread = [lib for lib in unread if opted_in(lib)]
+        if unread:
+            return entries, _failed(f"Could not search Plex library {', '.join(unread)}")
+        if found and not entries:
+            # Not a failure: the settings leave its library out.
+            return [], {
+                "success": True,
+                "action": "hidden",
+                "reason": HIDDEN,
+                "library_name": ", ".join(dict.fromkeys(e["library_name"] for e in found)),
+            }
+        return entries, _failed("No matching Plex entry found")
 
     def _live_libraries_of_types(
         self, plex_client: PlexClient, cache_key: str, plex_types: Tuple[str, ...]
     ) -> List[str]:
-        """Instance libraries of ``plex_types``; the map is kept once all reads work."""
+        """Instance libraries of ``plex_types``, or of a type Plex could not say."""
         type_map = self._live_lib_types.get(cache_key)
         if type_map is None:
-            type_map, complete = self._library_types(plex_client)
-            if complete:  # a failed read is retried by the next asset
+            names = plex_client.get_libraries()
+            type_map = {name: plex_client.section_type(name) for name in names}
+            if None not in type_map.values():  # else the next asset reads them again
                 self._live_lib_types[cache_key] = type_map
-        return [name for name, typ in type_map.items() if typ in plex_types]
+        return [name for name, typ in type_map.items() if typ in (None, *plex_types)]
 
     def _owed_targets(
         self,
         plex_client: PlexClient,
+        asset: Dict,
         targets: List[Dict],
         owed_keys: Set[str],
-        season_number: Optional[int],
-        is_collection: bool,
     ) -> List[Dict]:
         """Targets an unchanged poster still owes: ``owed_keys`` libraries, plus (verify_skips) copies showing no upload."""
         owed = [t for t in targets if library_key(t, self._server) in owed_keys]
@@ -737,9 +753,10 @@ class PosterUploader:
                 t["library_name"],
                 t["title"],
                 year=t.get("year"),
-                is_collection=is_collection,
-                season_number=season_number,
+                is_collection=asset.get("asset_type") == "collection",
+                season_number=asset.get("season_number"),
                 plex_id=t.get("plex_id"),
+                row=asset,
             )
             for rating_key in missing or []:
                 self.logger.info(
@@ -875,7 +892,7 @@ class PosterUploader:
                 ]
                 updated = len(updated_results)
                 skipped = len(
-                    [r for r in instance_result.uploads if r.action == "skipped"]
+                    [r for r in instance_result.uploads if r.action in ("skipped", "hidden")]
                 )
                 failed = len(
                     [r for r in instance_result.uploads if r.action == "failed"]
@@ -921,18 +938,18 @@ class PosterUploader:
                 )
             )
 
-        # Log detailed failures only if there are failures
-        if total_failed > 0:
-            failed_details = []
-            for instance_result in instance_results:
-                for upload in instance_result.uploads:
-                    if upload.action == "failed":
-                        failed_details.append(f"{upload.asset_title}: {upload.reason}")
-            if failed_details:
-                self.logger.info(
-                    "Failed uploads:\n"
-                    + "\n".join(f"  • {detail}" for detail in failed_details)
-                )
+        uploads = [u for r in instance_results for u in r.uploads]
+        failed_details = [
+            f"  • {u.asset_title}: {u.reason}" for u in uploads if u.action == "failed"
+        ]
+        if failed_details:
+            self.logger.info("Failed uploads:\n" + "\n".join(failed_details))
+        hidden = Counter(u.library_name for u in uploads if u.action == "hidden")
+        if hidden:
+            self.logger.info(
+                f"Not uploaded, {HIDDEN}:\n"
+                + "\n".join(f"  • {lib}: {count}" for lib, count in hidden.items())
+            )
 
         # Determine overall success
         overall_success = total_failed == 0 and successful_instances > 0
@@ -945,6 +962,7 @@ class PosterUploader:
                 "updated": total_updated,
                 "skipped": total_skipped,
                 "failed": total_failed,
+                "hidden": dict(hidden),
                 "uploaded": uploaded_records,
                 "year_discrepancies": list(self._year_discrepancies),
                 "instances_processed": successful_instances,

@@ -68,6 +68,11 @@ def pytest_sessionfinish(session):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
+def plex_config(**servers):
+    """The part of ChubConfig that holds the Plex instances."""
+    return SimpleNamespace(instances=SimpleNamespace(plex=servers))
+
+
 class StubLogger:
     """Minimal logger that satisfies the interface used across modules."""
 

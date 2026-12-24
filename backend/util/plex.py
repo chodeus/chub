@@ -209,6 +209,11 @@ def plex_row(
     }
 
 
+def _seasons_numbered(show: Any, season_number: Any) -> list:
+    """``show``'s seasons of this number; a failed read raises, it is not a missing season."""
+    return [s for s in show.seasons() if s.index == int(season_number)]
+
+
 class PlexClient:
     def __init__(self, url: str, api_token: str, logger: Any):
         """
@@ -617,14 +622,8 @@ class PlexClient:
         if item is None:
             return None
         if season_number is not None and getattr(item, "TYPE", None) == "show":
-            try:
-                seasons = [
-                    s for s in item.seasons() if int(s.index) == int(season_number)
-                ]
-            except Exception:
-                seasons = []
             # The show is known: a title search could only find a different show.
-            return seasons
+            return _seasons_numbered(item, season_number)
         return [item]
 
     def find_live(
@@ -790,7 +789,8 @@ class PlexClient:
 
         # TV Shows / Movies
         titled = partial(_search_exact, section, item_title)
-        items = titled(year=year)
+        # plexapi rejects year=None.
+        items = titled() if year is None else titled(year=year)
         if not items and year is not None:
             # Year drift: Plex's year can differ from *arr/TMDB by a year
             # (production vs. release year), so a strict year= search misses an
@@ -876,16 +876,9 @@ class PlexClient:
 
         if season_number is not None:
             # Narrow to the matching season on every target show.
-            seasons_out = []
-            for tgt in targets:
-                try:
-                    seasons_out.extend(
-                        s
-                        for s in tgt.seasons()
-                        if int(s.index) == int(season_number)
-                    )
-                except Exception:
-                    continue
+            seasons_out = [
+                s for tgt in targets for s in _seasons_numbered(tgt, season_number)
+            ]
             if not seasons_out:
                 # Debug, not error: the show may simply not have this season in
                 # this library (e.g. a missing Season 0 / specials), or it lives
@@ -913,8 +906,8 @@ class PlexClient:
         dry_run: bool = False,
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
-    ) -> bool:
-        """Call the plexapi ``method_name`` on each target, with a ``filepath`` or a ``url``."""
+    ) -> Optional[bool]:
+        """Upload to each target; False: Plex failed, None: the library lacks the item."""
         try:
             targets = self._locate_targets(
                 library_name,
@@ -927,7 +920,7 @@ class PlexClient:
                 row=row,
             )
             if not targets:
-                return False
+                return None
             if not dry_run:
                 for tgt in targets:
                     method = getattr(tgt, method_name)
@@ -951,6 +944,7 @@ class PlexClient:
         is_collection: bool = False,
         season_number: Any = None,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> Optional[List[str]]:
         """ratingKeys of the target copies with no uploaded poster selected; None when Plex can't say."""
         try:
@@ -961,6 +955,7 @@ class PlexClient:
                 is_collection=is_collection,
                 season_number=season_number,
                 plex_id=plex_id,
+                row=row,
             )
             if not targets:
                 return None
@@ -1052,7 +1047,7 @@ class PlexClient:
         dry_run: bool = False,
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
-    ) -> bool:
+    ) -> Optional[bool]:
         """
         Upload a poster to Plex using plexapi's built-in methods.
         Supports uploading to a series season if season_number is given,
@@ -1088,7 +1083,7 @@ class PlexClient:
         dry_run: bool = False,
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
-    ) -> bool:
+    ) -> Optional[bool]:
         """Upload a logo (plexapi uploadLogo). Accepts a local filepath or
         a remote url (e.g. a TMDB image URL)."""
         return self._upload_artwork(
@@ -1121,7 +1116,7 @@ class PlexClient:
         dry_run: bool = False,
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
-    ) -> bool:
+    ) -> Optional[bool]:
         """Upload background/fanart (plexapi uploadArt). Local filepath or url."""
         return self._upload_artwork(
             "uploadArt",
@@ -1153,7 +1148,7 @@ class PlexClient:
         dry_run: bool = False,
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
-    ) -> bool:
+    ) -> Optional[bool]:
         """Upload square art (plexapi uploadSquareArt). Local filepath or url."""
         return self._upload_artwork(
             "uploadSquareArt",

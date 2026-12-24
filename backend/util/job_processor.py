@@ -745,13 +745,7 @@ def _handle_post_rename_actions(
                     refresh_plex=refresh_plex,
                     verify_skips=True,
                 ).run()
-            if upload_result and not upload_result.get("success"):
-                log.warning(
-                    f"[JOB:{job_id}] Plex upload failed: {upload_result.get('message')}"
-                )
-            else:
-                log.info(f"[JOB:{job_id}] Plex upload completed")
-                landed = True
+            landed = _upload_landed(upload_result, log, job_id)
         else:
             log.info(
                 f"[JOB:{job_id}] Plex upload not enabled or no manifest - task complete"
@@ -780,6 +774,21 @@ def _handle_post_rename_actions(
             # The poster is in place; a lost notification must not fail the job.
             log.warning(f"[JOB:{job_id}] Notification failed: {e}")
     return upload_result
+
+
+def _upload_landed(result: Optional[Dict[str, Any]], log: Any, job_id: int) -> bool:
+    """Whether the posters are in Plex after an upload; logs its outcome."""
+    from backend.util.upload_posters import HIDDEN, hidden_only
+
+    if result and not result.get("success"):
+        log.warning(f"[JOB:{job_id}] Plex upload failed: {result.get('message')}")
+        return False
+    libraries = hidden_only(result)
+    if libraries:
+        log.info(f"[JOB:{job_id}] Nothing uploaded, {HIDDEN}: {libraries}")
+        return False
+    log.info(f"[JOB:{job_id}] Plex upload completed")
+    return True
 
 
 def _apply_failure(up: Dict[str, Any]) -> Tuple[str, str, str]:

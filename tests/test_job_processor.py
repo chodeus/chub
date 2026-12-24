@@ -14,6 +14,7 @@ import pytest
 
 import backend.util.job_processor as jp
 from backend.util.config import ChubConfig, InstanceDetail
+from tests.conftest import StubLogger
 
 
 def _logger():
@@ -408,6 +409,44 @@ def test_adhoc_rename_notifies_on_upload_success_not_failure(monkeypatch):
     )
     jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 2)
     assert len(notes) == 1  # still 1
+
+
+@pytest.mark.parametrize(
+    "updated, unchanged, notified", [(0, 0, 0), (1, 0, 1), (0, 1, 1)]
+)
+def test_a_poster_kept_out_of_plex_by_the_settings_is_not_notified(
+    updated, unchanged, notified, tmp_path, monkeypatch
+):
+    """The uploader's own result: one film only in a hidden library, and maybe one Plex has."""
+    from backend.util.upload_posters import (
+        HIDDEN,
+        InstanceResult,
+        PosterUploader,
+        UploadResult,
+    )
+
+    uploads = [UploadResult("Alien", "movie", True, "hidden", HIDDEN, "Movies 4K")]
+    uploads += [UploadResult("Dune", "movie", True, "updated", "", "Movies")] * updated
+    uploads += [UploadResult("Dune", "movie", True, "skipped", "", "Movies")] * unchanged
+    uploader = object.__new__(PosterUploader)
+    uploader.logger, uploader.manifest = StubLogger(), {}
+    uploader._year_discrepancies = []
+    result = uploader._compile_final_result([InstanceResult("plex1", True, True, uploads)])
+    notes = []
+    monkeypatch.setattr(
+        "backend.util.notification.NotificationManager", _outcome_notifier(notes)
+    )
+    monkeypatch.setattr(jp, "_check_plex_upload_enabled", lambda cfg: True)
+    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(
+        "backend.util.upload_posters.PosterUploader", _uploader_returning(result)
+    )
+
+    jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
+
+    assert (result["success"], len(notes)) == (True, notified)
+    said = "\n".join(uploader.logger.messages["info"])
+    assert f"Not uploaded, {HIDDEN}:\n  • Movies 4K: 1" in said
 
 
 def test_adhoc_rename_kometa_notifies_on_write(monkeypatch):

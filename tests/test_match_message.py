@@ -3,7 +3,7 @@
 import pytest
 from PIL import Image
 
-from backend.util.config import PlexScope
+from backend.util.config import InstanceDetail, PlexScope
 from backend.util.database import ChubDB
 from tests.conftest import StubLogger
 from tests.test_poster_renamerr import (
@@ -11,6 +11,9 @@ from tests.test_poster_renamerr import (
     _dune_also_in,
     _poster_run_with_chained_assets,
 )
+from tests.test_poster_plex_identity import _refresh
+from tests.test_right_plex_item import _client, _Item, _Section
+from tests.test_upload_kinds import _item as _plex_item
 
 NEXT_RUN = "it will be applied on the next poster_renamerr run"
 
@@ -92,6 +95,43 @@ def test_a_match_for_plex_says_to_turn_uploads_on(module, tmp_path, kind):
 
     assert not reply["data"]["applied"]
     assert "Upload posters on, in its settings" in reply["message"]
+
+
+@pytest.fixture
+def plex_path(module, tmp_path, monkeypatch):
+    """Poster Renamerr uploading to plex1, whose library "Movies" alone is enabled; serves a client."""
+    module.config.run_border_replacerr = False
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        _refresh(db, "Movies", _plex_item("1", "Movies", "movie", "Alien", {"tmdb": "348"}))
+    cfg = module.full_config
+    cfg.poster_renamerr.apply_method = "plex"
+    cfg.poster_renamerr.plex_scope = [PlexScope(instance="plex1", add_posters=True)]
+    cfg.instances.plex["plex1"] = InstanceDetail(
+        url="http://plex", api="t", enabled_libraries=["Movies"]
+    )
+    monkeypatch.setattr("backend.util.upload_posters.load_config", lambda: cfg)
+    return lambda client: monkeypatch.setattr(
+        "backend.util.upload_posters.PlexClient", lambda *a: client
+    )
+
+
+@pytest.mark.parametrize("library", ["Movies", "Movies 4K"])
+def test_a_match_says_applied_only_when_plex_took_the_poster(plex_path, library, tmp_path):
+    film = _Item(8, "Dune", year=2021, tmdb="438631")
+    libraries = {name: _Section(name, "movie", []) for name in ("Movies", "Movies 4K")}
+    libraries[library].items.append(film)
+    plex_path(_client(*libraries.values()))
+
+    _picked, reply = _apply_dune_pick(tmp_path)
+
+    in_plex = library == "Movies"
+    assert (reply["data"]["applied"], bool(film.uploads)) == (in_plex, in_plex)
+    assert reply["message"] == (
+        "Poster applied to Plex"
+        if in_plex
+        else "Match saved and locked, but nothing was uploaded: only in a Plex library "
+        "that is not enabled in CHUB (Movies 4K)"
+    )
 
 
 SCOPES = {

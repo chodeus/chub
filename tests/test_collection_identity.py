@@ -169,7 +169,7 @@ def test_a_live_search_for_a_collection_stays_in_its_kind_of_library(
 ):
     collection = {"asset_type": "collection", "library_type": library_type, "title": "Dune"}
 
-    targets, _ = _uploader(db, [])._live_fallback_targets(_Libraries(), collection)
+    targets, *_ = _uploader(db, [])._live_fallback_targets(_Libraries(), collection)
 
     assert [t["library_name"] for t in targets] == searched
 
