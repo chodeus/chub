@@ -5,7 +5,7 @@ import sys
 import time
 import uuid
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import plexapi
 import plexapi.utils as plexutils
@@ -627,8 +627,24 @@ class PlexClient:
             return seasons
         return [item]
 
-    def find_live(self, library_name: str, row: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """``row``'s entries in the library as Plex is now, picked as the index does."""
+    def find_live(
+        self, libraries: Iterable[str], row: Dict[str, Any]
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """``row``'s entries in the libraries as Plex is now, and the libraries it could not read."""
+        entries: List[Dict[str, Any]] = []
+        unread: List[str] = []
+        for library in libraries:
+            try:
+                entries += self._find_in(library, row)
+            except Exception as e:
+                self.logger.warning(
+                    f"Could not search Plex library '{library}' for '{row.get('title')}': {e}"
+                )
+                unread.append(library)
+        return entries, unread
+
+    def _find_in(self, library_name: str, row: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """``row``'s entries in one library, picked as the index does."""
         kind, title = media_kind(row), row.get("title")
         if not kind or not title:
             return []
@@ -638,11 +654,7 @@ class PlexClient:
             self._live_rows: Dict[tuple, List[Dict[str, Any]]] = {}
         key = (library_name, libtype, title)
         if key not in self._live_rows:
-            section = self.plex.library.section(library_name)
-            self._live_rows[key] = [
-                plex_row(item, section, libtype)
-                for item in section.search(title=title, libtype=libtype)
-            ]
+            self._live_rows[key] = self._search_rows(*key)
         # The search finds every title that holds these words: the index picks.
         entries, _ = PlexMediaIndex(self._live_rows[key]).resolve(
             row, media_type=libtype
@@ -650,6 +662,42 @@ class PlexClient:
         if kind == "season":
             return [{**entry, "plex_guid": None} for entry in entries]
         return entries
+
+    def _search_rows(
+        self, library_name: str, libtype: str, title: str
+    ) -> List[Dict[str, Any]]:
+        """What Plex finds for ``title`` now, as index rows."""
+        section = self.plex.library.section(library_name)
+        found = section.search(title=title, libtype=libtype)
+        rows = [plex_row(item, section, libtype) for item in found]
+        # A search leaves out a show's or artist's folder, which tells namesakes apart.
+        for row in rows if libtype in ("show", "artist") else ():
+            if stored_title_key(row["title"]) == stored_title_key(title):
+                item = self.plex.fetchItem(int(row["plex_id"]))
+                row["file_paths"] = list(item.locations or [])
+        return rows
+
+    def _locate_known(
+        self,
+        library_name: str,
+        plex_id: Any,
+        season_number: Any,
+        row: Optional[Dict[str, Any]],
+    ) -> Optional[list]:
+        """The items of a ratingKey, or of ``row`` once Plex lacks the key; None = search by title."""
+        if plex_id is None:
+            return None
+        located = self._fetch_by_rating_key(plex_id, season_number)
+        if located is not None:
+            return located
+        self.logger.debug(f"ratingKey {plex_id} is no longer in '{library_name}'")
+        if row is None:
+            return None
+        return [
+            item
+            for entry in self._find_in(library_name, row)
+            for item in self._fetch_by_rating_key(entry["plex_id"], season_number) or []
+        ]
 
     def _locate_targets(
         self,
@@ -660,6 +708,7 @@ class PlexClient:
         season_number: Any = None,
         edition: Any = None,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> list:
         """Cached front for :meth:`_locate_targets_uncached`.
 
@@ -692,6 +741,7 @@ class PlexClient:
                 season_number=season_number,
                 edition=edition,
                 plex_id=plex_id,
+                row=row,
             )
         return self._locate_cache[key]
 
@@ -704,6 +754,7 @@ class PlexClient:
         season_number: Any = None,
         edition: Any = None,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> list:
         """Return the plexapi objects artwork should be uploaded to.
 
@@ -711,8 +762,8 @@ class PlexClient:
         Plex ratingKey from a guid-matched index hit), fetch that exact item —
         no title search, no same-title ambiguity, and it works even when the
         *arr title differs from Plex's. If the ratingKey is stale (item deleted
-        + re-added since the cache snapshot, so fetchItem fails), we fall
-        through to the live title+year search below, which self-heals the miss.
+        + re-added since the cache snapshot), ``row`` finds it again by its ids
+        and title; without a row, the live title+year search below does.
 
         Without a ``plex_id`` (lazy/fresh items, collections) the shared
         title-based rules apply: collections by title; movies/shows by
@@ -720,15 +771,9 @@ class PlexClient:
         across the target shows when season_number is given. Returns [] (and
         logs) when nothing matches.
         """
-        if plex_id is not None:
-            located = self._fetch_by_rating_key(plex_id, season_number)
-            if located is not None:
-                return located
-            # Stale ratingKey → fall through to the live title+year search.
-            self.logger.debug(
-                f"ratingKey {plex_id} for '{item_title}' not fetchable in "
-                f"'{library_name}'; falling back to title+year search"
-            )
+        located = self._locate_known(library_name, plex_id, season_number, row)
+        if located is not None:
+            return located
 
         section = self.plex.library.section(library_name)
 
@@ -876,6 +921,7 @@ class PlexClient:
         edition: Any = None,
         dry_run: bool = False,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """Locate the target(s) and invoke a plexapi upload method on each.
 
@@ -884,6 +930,7 @@ class PlexClient:
         Provide exactly one of ``filepath`` (local file) or ``url`` (remote).
         ``plex_id`` (optional) is the cached ratingKey for a guid-matched item;
         when present the target is fetched by ratingKey instead of searched.
+        ``row`` (optional) is the media row that finds it once Plex lacks the key.
         """
         try:
             targets = self._locate_targets(
@@ -894,6 +941,7 @@ class PlexClient:
                 season_number=season_number,
                 edition=edition,
                 plex_id=plex_id,
+                row=row,
             )
             if not targets:
                 return False
@@ -1020,6 +1068,7 @@ class PlexClient:
         edition: Any = None,
         dry_run: bool = False,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """
         Upload a poster to Plex using plexapi's built-in methods.
@@ -1039,6 +1088,7 @@ class PlexClient:
             edition=edition,
             dry_run=dry_run,
             plex_id=plex_id,
+            row=row,
         )
 
     def upload_logo(
@@ -1054,6 +1104,7 @@ class PlexClient:
         edition: Any = None,
         dry_run: bool = False,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """Upload a logo (plexapi uploadLogo). Accepts a local filepath or
         a remote url (e.g. a TMDB image URL)."""
@@ -1070,6 +1121,7 @@ class PlexClient:
             edition=edition,
             dry_run=dry_run,
             plex_id=plex_id,
+            row=row,
         )
 
     def upload_art(
@@ -1085,6 +1137,7 @@ class PlexClient:
         edition: Any = None,
         dry_run: bool = False,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """Upload background/fanart (plexapi uploadArt). Local filepath or url."""
         return self._upload_artwork(
@@ -1100,6 +1153,7 @@ class PlexClient:
             edition=edition,
             dry_run=dry_run,
             plex_id=plex_id,
+            row=row,
         )
 
     def upload_square_art(
@@ -1115,6 +1169,7 @@ class PlexClient:
         edition: Any = None,
         dry_run: bool = False,
         plex_id: Any = None,
+        row: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """Upload square art (plexapi uploadSquareArt). Local filepath or url."""
         return self._upload_artwork(
@@ -1130,6 +1185,7 @@ class PlexClient:
             edition=edition,
             dry_run=dry_run,
             plex_id=plex_id,
+            row=row,
         )
 
     def lock_field(

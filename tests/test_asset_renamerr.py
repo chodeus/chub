@@ -59,8 +59,8 @@ def _empty_index_db(rows=None):
 def _found_in(*libraries):
     """A fake's ``PlexClient.find_live``: only ``libraries`` hold the item."""
 
-    def find_live(_self, library, _row):
-        return [{"library_name": library}] if library in libraries else []
+    def find_live(_self, searched, _row):
+        return [{"library_name": lib} for lib in searched if lib in libraries], []
 
     return find_live
 

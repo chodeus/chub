@@ -418,8 +418,9 @@ class PosterUploader:
 
         try:
             matched_entries, match_type = index.resolve_row(asset)
+            unread: List[str] = []
             if not matched_entries:
-                matched_entries = self._live_fallback_targets(plex_client, asset)
+                matched_entries, unread = self._live_fallback_targets(plex_client, asset)
                 if matched_entries:
                     match_type = "LIVE"
 
@@ -429,7 +430,11 @@ class PosterUploader:
                     asset_type=asset_type,
                     success=False,
                     action="failed",
-                    reason="No matching Plex entry found",
+                    reason=(
+                        f"Could not search Plex library {', '.join(unread)}"
+                        if unread
+                        else "No matching Plex entry found"
+                    ),
                 )
 
             # Every Plex copy gets the poster: each library (HD and 4K), each copy.
@@ -612,6 +617,7 @@ class PosterUploader:
             season_number=asset.get("season_number"),
             dry_run=dry_run,
             plex_id=entry.get("plex_id"),
+            row=asset,
         )
         if not ok:
             return False
@@ -669,8 +675,10 @@ class PosterUploader:
         "album": ("artist",),
     }
 
-    def _live_fallback_targets(self, plex_client: PlexClient, asset: Dict) -> List[Dict]:
-        """The asset's entries in Plex now, for an import newer than the cached snapshot."""
+    def _live_fallback_targets(
+        self, plex_client: PlexClient, asset: Dict
+    ) -> Tuple[List[Dict], List[str]]:
+        """PlexClient.find_live for an import newer than the cached snapshot."""
         asset_type = asset.get("asset_type")
         plex_types = (
             collection_sections(asset.get("library_type"))
@@ -680,7 +688,7 @@ class PosterUploader:
         # Per Plex server: the asset's instance_name is its *arr instance.
         cache_key = str(getattr(plex_client, "url", None) or id(plex_client))
         libs = self._live_libraries_of_types(plex_client, cache_key, plex_types)
-        return [entry for lib in libs for entry in plex_client.find_live(lib, asset)]
+        return plex_client.find_live(libs, asset)
 
     @staticmethod
     def _library_types(

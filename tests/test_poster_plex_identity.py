@@ -86,8 +86,8 @@ class _Plex:
     def section_type(self, name):
         return "movie"
 
-    def find_live(self, library_name, row):
-        return [{"library_name": library_name, "title": row["title"]}]
+    def find_live(self, libraries, row):
+        return [{"library_name": lib, "title": row["title"]} for lib in libraries], []
 
     def upload_poster(self, *, library_name, plex_id=None, **kw):
         self.calls.append((library_name, plex_id))
@@ -464,15 +464,15 @@ def test_live_search_libraries_are_read_per_plex_server():
             url=url,
             get_libraries=lambda: list(sections),
             section_type=lambda name: sections[name].type,
-            find_live=lambda name, row: [{"library_name": name}],
+            find_live=lambda names, row: ([{"library_name": n} for n in names], []),
         )
 
     up = object.__new__(PosterUploader)
     up._live_lib_types = {}
     asset = {"asset_type": "movie", "title": "Dune", "instance_name": "radarr_main"}
 
-    first = up._live_fallback_targets(client("http://a", "Films"), asset)
-    second = up._live_fallback_targets(client("http://b", "Movies"), asset)
+    first, _ = up._live_fallback_targets(client("http://a", "Films"), asset)
+    second, _ = up._live_fallback_targets(client("http://b", "Movies"), asset)
 
     assert [t["library_name"] for t in first] == ["Films"]
     assert [t["library_name"] for t in second] == ["Movies"]

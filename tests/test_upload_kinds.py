@@ -238,15 +238,8 @@ class _Show(_Item):
         return [self.season]
 
 
-class _Labels:
+class _Labels(PlexClient):
     """PlexClient's own upload and label path over a fake plexapi server."""
-
-    upload_poster = PlexClient.upload_poster
-    remove_label = PlexClient.remove_label
-    _upload_artwork = PlexClient._upload_artwork
-    _locate_targets = PlexClient._locate_targets
-    _locate_targets_uncached = PlexClient._locate_targets_uncached
-    _fetch_by_rating_key = PlexClient._fetch_by_rating_key
 
     def __init__(self, *items):
         noop = lambda *a, **k: None  # noqa: E731
@@ -259,7 +252,7 @@ class _Labels:
             return self.items[str(key)]
 
         section = SimpleNamespace(
-            title="Movies", search=lambda **kw: list(self.items.values())
+            title="Movies", type="movie", search=lambda **kw: list(self.items.values())
         )
         self.plex = SimpleNamespace(
             fetchItem=fetch, library=SimpleNamespace(section=lambda name: section)
