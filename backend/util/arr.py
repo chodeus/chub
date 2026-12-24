@@ -1867,20 +1867,6 @@ class SonarrClient(BaseARRClient):
         self.logger.debug(f"Refresh queue payload: {payload}")
         return self.make_post_request(endpoint, json=payload)
 
-    def remove_item_from_queue(self, queue_ids: Union[int, List[int]]) -> Any:
-        """
-        Remove an item or items from the queue.
-        Args:
-            queue_ids (Union[int, List[int]]): Queue item IDs.
-        Returns:
-            Any: API response.
-        """
-        if isinstance(queue_ids, int):
-            queue_ids = [queue_ids]
-        payload = {"ids": queue_ids}
-        endpoint = f"{self.api_base}/queue/bulk?removeFromClient=false&blocklist=false&skipRedownload=false&changeCategory=false"
-        return self.make_delete_request(endpoint, payload)
-
 
 class LidarrClient(BaseARRClient):
     """Client for interacting with Lidarr API (uses API v1)."""

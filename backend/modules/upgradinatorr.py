@@ -18,6 +18,12 @@ from backend.util.arr import (
     classify_queue_row,
     create_arr_client,
 )
+from backend.util.arr_queue import (
+    parse_arr_datetime,
+    queue_row_age_hours,
+    queue_status_messages,
+    read_queue,
+)
 from backend.util.base_module import ChubModule
 from backend.util.constants import (
     QUEUE_REPORT_SECTIONS,
@@ -66,8 +72,6 @@ SEARCH_COMMAND_NAMES = (
     "ArtistSearch",
     "MissingAlbumSearch",
 )
-# Bound on queue paging so a mispaginating *arr can't spin the run forever.
-QUEUE_MAX_PAGES = 50
 # Mirrors UpgradinatorrInstance.queue_block_hours.
 QUEUE_BLOCK_HOURS_DEFAULT = 72
 # How long a grab stays pending an import outcome. Also bounds the history
@@ -405,46 +409,6 @@ class Upgradinatorr(ChubModule):
         return []
 
     @staticmethod
-    def _queue_status_messages(record: Dict[str, Any]) -> List[str]:
-        """The *arr's own reasons for a queue row, flattened to plain strings."""
-        out: List[str] = []
-        for entry in as_list(record.get("statusMessages")):
-            if not isinstance(entry, dict):
-                continue
-            messages = [str(m).strip() for m in as_list(entry.get("messages")) if m]
-            if messages:
-                out.extend(messages)
-            elif entry.get("title"):
-                out.append(str(entry["title"]).strip())
-        # Every track in a release repeats the same rejection, so collapse them.
-        return list(dict.fromkeys(out))
-
-    @staticmethod
-    def _parse_arr_datetime(value: Any) -> Optional[datetime]:
-        """Parse an *arr UTC timestamp. Returns None when it isn't parseable —
-        callers must treat that as "unknown", never as "old"."""
-        if not value:
-            return None
-        text = str(value).strip().replace("Z", "+00:00")
-        try:
-            parsed = datetime.fromisoformat(text)
-        except ValueError:
-            return None
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed
-
-    @classmethod
-    def _queue_row_age_hours(
-        cls, record: Dict[str, Any], now: Optional[datetime] = None
-    ) -> Optional[float]:
-        added = cls._parse_arr_datetime(record.get("added"))
-        if added is None:
-            return None
-        reference = now or datetime.now(timezone.utc)
-        return (reference - added).total_seconds() / 3600.0
-
-    @staticmethod
     def _download_key(download: Dict[str, Any]) -> Tuple[str, str]:
         return (
             str(download.get("download_id") or ""),
@@ -657,7 +621,7 @@ class Upgradinatorr(ChubModule):
     def _history_lookback(pending: List[Dict[str, Any]]) -> str:
         """Oldest pending grab, as a UTC stamp every *arr parses."""
         stamps = [row.get("grabbed_at") for row in pending if row.get("grabbed_at")]
-        oldest = Upgradinatorr._parse_arr_datetime(min(stamps)) if stamps else None
+        oldest = parse_arr_datetime(min(stamps)) if stamps else None
         if oldest is None:
             oldest = datetime.now(timezone.utc) - timedelta(days=GRAB_RETENTION_DAYS)
         return oldest.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -665,7 +629,7 @@ class Upgradinatorr(ChubModule):
     @staticmethod
     def _grab_stamp(date: Any, run_started: datetime) -> str:
         """A grab's lookback floor: its history date if earlier than the run's start."""
-        when = Upgradinatorr._parse_arr_datetime(date) or run_started
+        when = parse_arr_datetime(date) or run_started
         return min(when, run_started).astimezone(timezone.utc).isoformat()
 
     def _collect_completed_imports(
@@ -705,7 +669,7 @@ class Upgradinatorr(ChubModule):
                 continue
             reason = str((record.get("data") or {}).get("reason") or "").strip().lower()
             key = record.get(pair_field)
-            when = self._parse_arr_datetime(record.get("date"))
+            when = parse_arr_datetime(record.get("date"))
             if reason == "upgrade" and key is not None and when is not None:
                 replaced.setdefault(key, []).append((when, record))
 
@@ -796,7 +760,7 @@ class Upgradinatorr(ChubModule):
             if download_id in imported:
                 continue
             reason = reasons.get(download_id)
-            grabbed = self._parse_arr_datetime(grab.get("grabbed_at"))
+            grabbed = parse_arr_datetime(grab.get("grabbed_at"))
             if reason is None and grabbed is not None and grabbed < cutoff:
                 reason = f"not imported after {GRAB_RETENTION_DAYS} days"
             if reason is None:
@@ -903,7 +867,7 @@ class Upgradinatorr(ChubModule):
         """
         candidates: List[Tuple[float, int, Any, int]] = []
         for index, record in enumerate(records):
-            when = cls._parse_arr_datetime(record.get("date"))
+            when = parse_arr_datetime(record.get("date"))
             key = record.get(pair_field)
             if when is None or key is None:
                 continue
@@ -1321,7 +1285,7 @@ class Upgradinatorr(ChubModule):
                     "torrent_custom_format_score": item.get("customFormatScore"),
                     "state": classify_queue_row(item),
                     "added": item.get("added"),
-                    "messages": self._queue_status_messages(item),
+                    "messages": queue_status_messages(item),
                 }
             )
         return queue_dict
@@ -1350,47 +1314,6 @@ class Upgradinatorr(ChubModule):
             return [("season", series_id, season) for season in as_list(seasons)]
         return []
 
-    def _fetch_queue_records(self, app: BaseARRClient) -> Optional[List[Dict[str, Any]]]:
-        """Every queue row across all pages, or None when the queue can't be
-        read. A single page would leave later rows unsuppressed and re-searched."""
-        page_size = 200
-        out: List[Dict[str, Any]] = []
-        for page in range(1, QUEUE_MAX_PAGES + 1):
-            try:
-                queue = app.get_queue(page=page, page_size=page_size)
-            except Exception as e:
-                self.logger.warning(
-                    f"Could not read the {app.instance_name} queue ({e})."
-                )
-                return None
-            # None/""/[] is a failed page, not the end of the queue — breaking
-            # here would suppress from a partial read.
-            if not isinstance(queue, dict):
-                self.logger.warning(
-                    f"{app.instance_name} returned a {type(queue).__name__} for "
-                    "its queue, not the expected object."
-                )
-                return None
-            records = queue.get("records")
-            if records is not None and not isinstance(records, list):
-                self.logger.warning(
-                    f"{app.instance_name} returned a non-list queue 'records' field."
-                )
-                return None
-            page_rows = as_list(records)
-            out.extend(r for r in page_rows if isinstance(r, dict))
-            # A short page is the end of the queue and doesn't depend on
-            # totalRecords, which the *arrs report stale.
-            if len(page_rows) < page_size:
-                return out
-        # Same rule as a failed page: a partial snapshot would suppress only the
-        # rows we happened to read and re-search the rest.
-        self.logger.warning(
-            f"Stopped reading the {app.instance_name} queue at "
-            f"{QUEUE_MAX_PAGES} pages; searching without the guard."
-        )
-        return None
-
     def _queue_blocked_downloads(
         self, app: BaseARRClient, instance_type: str, block_hours: int
     ) -> Tuple[Dict[Tuple[Any, ...], str], Dict[int, List[Dict[str, Any]]]]:
@@ -1400,7 +1323,7 @@ class Upgradinatorr(ChubModule):
         rows: Dict[int, List[Dict[str, Any]]] = {}
         if not block_hours or block_hours <= 0:
             return blocked, rows
-        records = self._fetch_queue_records(app)
+        records = read_queue(app, self.logger)
         if records is None:
             self.logger.warning(
                 f"Searching {app.instance_name} without the in-flight-download guard."
@@ -1412,7 +1335,7 @@ class Upgradinatorr(ChubModule):
             state = classify_queue_row(record)
             if state == "done":
                 continue
-            age = self._queue_row_age_hours(record, now)
+            age = queue_row_age_hours(record, now)
             if age is None or age > block_hours:
                 continue
             keys = self._queue_record_keys(record, instance_type)
@@ -1430,7 +1353,7 @@ class Upgradinatorr(ChubModule):
                     "download": record.get("title"),
                     "torrent_custom_format_score": record.get("customFormatScore"),
                     "age_hours": age,
-                    "messages": self._queue_status_messages(record),
+                    "messages": queue_status_messages(record),
                 }
             )
         return blocked, rows
@@ -1734,7 +1657,7 @@ class Upgradinatorr(ChubModule):
             album_ids = body.get("albumIds") or []
             child = album_ids[0] if album_ids else None
         # Queued time, not now: the grabs it made while this run waited count too.
-        queued = self._parse_arr_datetime(search_response.get("queued"))
+        queued = parse_arr_datetime(search_response.get("queued"))
         self._deferred_store()[app.instance_name] = {
             "media_id": media_id,
             "child_id": None if child is None else str(child),
@@ -1762,7 +1685,7 @@ class Upgradinatorr(ChubModule):
             return "failed"
         # Running, unreadable or gone (*arrs keep an ended command a day):
         # wait, then give up.
-        started = self._parse_arr_datetime(row.get("started_at"))
+        started = parse_arr_datetime(row.get("started_at"))
         age = datetime.now(timezone.utc) - started if started else None
         if age is not None and age > timedelta(hours=INFLIGHT_GIVE_UP_HOURS):
             return "done"
@@ -1787,7 +1710,7 @@ class Upgradinatorr(ChubModule):
             scope["season_number"] = int(child)
         elif child is not None and instance_type == "lidarr":
             scope["album_id"] = int(child)
-        start = self._parse_arr_datetime(row.get("started_at"))
+        start = parse_arr_datetime(row.get("started_at"))
         if start is None:
             return []
         downloads = self._get_grabbed_downloads(
@@ -1795,7 +1718,7 @@ class Upgradinatorr(ChubModule):
         )
         kept = []
         for download in downloads or []:
-            when = self._parse_arr_datetime(download.get("date"))
+            when = parse_arr_datetime(download.get("date"))
             if when is not None and when >= start:
                 kept.append(download)
         return kept
@@ -2283,7 +2206,7 @@ class Upgradinatorr(ChubModule):
             )
             searched_ids = [item["media_id"] for item in searched_items]
             # An unreadable queue must not discard searches already completed.
-            records = self._fetch_queue_records(app) or []
+            records = read_queue(app, self.logger) or []
             self.logger.debug(f"Queue item count: {len(records)}")
             queue_dict: List[Dict[str, Any]] = self.process_queue(
                 {"records": records}, instance_type, searched_ids
@@ -2310,7 +2233,7 @@ class Upgradinatorr(ChubModule):
                 for q in queue_map.get(item["media_id"], []):
                     if q["state"] == "done" or str(q["download_id"]) in by_download_id:
                         continue
-                    added = self._parse_arr_datetime(q.get("added"))
+                    added = parse_arr_datetime(q.get("added"))
                     if added is None or added >= run_started:
                         # Undated rows report as grabs: that arm is the only grab
                         # signal for *arrs with unscoped grab history.
@@ -2326,7 +2249,7 @@ class Upgradinatorr(ChubModule):
                             "torrent_custom_format_score": q[
                                 "torrent_custom_format_score"
                             ],
-                            "age_hours": self._queue_row_age_hours(q, run_started),
+                            "age_hours": queue_row_age_hours(q, run_started),
                             "messages": q.get("messages") or [],
                         }
                     )
