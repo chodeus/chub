@@ -1020,8 +1020,10 @@ def test_a_failed_library_read_is_retried_by_the_next_asset(fails):
         with pytest.raises(RuntimeError):
             ask()
     else:
-        assert ask() == ["Movies"]  # of an unknown type: searched all the same
+        unknown_type = ask()
+        assert unknown_type == ["Movies"]  # searched all the same
     assert uploader._live_lib_types == {}
 
-    assert ask() == ["Movies"]
+    names = ask()
+    assert names == ["Movies"]
     assert uploader._live_lib_types == {"plex:main": {"Movies": "movie"}}
