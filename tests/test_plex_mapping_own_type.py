@@ -288,25 +288,27 @@ def test_two_albums_with_one_title_key_map_by_year(db, titles):
 
 
 @pytest.mark.parametrize(
-    "released, years, best",
+    "released, years, stored, best",
     [
-        ("2001", ("1994", ""), 1),
-        ("2001", ("2003", ""), 1),
-        ("2001", ("", "2001"), 1),
-        ("2001", ("2002", "2001"), 1),
-        ("0001", ("1994", ""), 0),
+        ("2001", ("1994", ""), 0, 1),
+        ("2001", ("2003", ""), 0, 1),
+        ("2001", ("", "2001"), 0, 1),
+        ("2001", ("2002", "2001"), 0, 1),
+        ("0001", ("1994", ""), 0, 0),
+        ("0001", ("1994", ""), 1, 1),
     ],
-    ids=["none-over-wrong", "none-over-near", "right", "exact", "undated-first"],
+    ids=["none-over-wrong", "none-over-near", "right", "exact", "undated", "undated-2"],
 )
-def test_an_album_takes_the_nearest_year_then_no_year(db, released, years, best):
-    """Lidarr gives an album without a date the year 0001."""
+def test_an_album_takes_the_nearest_year(db, released, years, stored, best):
+    """Lidarr dates an undated album 0001: only its stored mapping can decide."""
     rows = [
         _plex(db, "Weezer", "album", "Music", year=year, artist="W", mbid=f"r-{year}")
         for year in years
     ]
     album = _media(
-        db, "Weezer", "album", "lidarr", year=None, parent_title="W",
-        musicbrainz_id="g-1", release_date=f"{released}-01-01T00:00:00Z",
+        db, "Weezer", "album", "lidarr", mapped=rows[stored], year=None,
+        parent_title="W", musicbrainz_id="g-1",
+        release_date=f"{released}-01-01T00:00:00Z",
     )
 
     _stats, mapped = _remap(db)
@@ -326,6 +328,20 @@ def test_an_album_goes_to_the_artist_with_its_id_not_to_a_namesake(db):
     _stats, mapped = _remap(db)
 
     assert mapped[album] == own
+
+
+def test_an_album_nothing_tells_from_a_namesakes_keeps_its_stored_mapping(db):
+    """Two Plex artists of one name, each with an album of this title and year."""
+    for mbid in ("us", "uk"):
+        _plex(db, "Nirvana", "artist", "Music", mbid=mbid)
+        last = _plex(db, "Hits", "album", "Music", artist="Nirvana", mbid=f"r-{mbid}")
+    album = _album(
+        db, "Nirvana", "group-1", mapped=last, title="Hits", parent_musicbrainz_id="uk"
+    )
+
+    stats, mapped = _remap(db)
+
+    assert (mapped[album], stats["updated"]) == (last, 0)
 
 
 @pytest.mark.parametrize("ids", [("uk", "us"), ("us", "uk")])

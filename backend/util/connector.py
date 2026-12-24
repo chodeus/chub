@@ -1290,7 +1290,7 @@ class Connector:
     def _title_rank(
         self, media: Dict[str, Any], media_item: Dict[str, Any]
     ) -> Callable[[Dict], tuple]:
-        """A sort key for title hits: the artist's id first, then the nearest year."""
+        """A sort key for title hits: artist's id, nearest year, stored mapping."""
         from backend.util.helper import YEAR_MATCH_TOLERANCE
 
         # An album row has no year of its own, only its release date.
@@ -1298,12 +1298,13 @@ class Connector:
         year = self._clean_year(media_item.get("year")) or self._clean_year(released)
 
         def rank(entry: Dict[str, Any]) -> tuple:
-            other_artist = media["artist_id"] not in entry["artist_ids"]
-            if year is None or entry["year"] is None:
-                return other_artist, 1, 0
-            gap = abs(year - entry["year"])
+            known = year is not None and entry["year"] is not None
+            gap = abs(year - entry["year"]) if known else 0
             # An unknown year beats a wrong one.
-            return other_artist, 0 if gap <= YEAR_MATCH_TOLERANCE else 2, gap
+            tier = (0 if gap <= YEAR_MATCH_TOLERANCE else 2) if known else 1
+            other_artist = media["artist_id"] not in entry["artist_ids"]
+            other_row = entry["item"].get("id") != media_item.get("plex_mapping_id")
+            return other_artist, tier, gap, other_row
 
         return rank
 
