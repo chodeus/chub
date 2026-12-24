@@ -1157,11 +1157,7 @@ class Connector:
         }
 
     def _prepare_plex_index(self, plex_items, artists=()):
-        """Precompute normalized fields for every Plex row once, plus id and
-        title indices, so _find_plex_match examines only plausible candidates
-        (O(candidates)) instead of re-parsing/normalizing every row per media
-        item (O(N×M)). ``artists``: the Plex artist rows, for an index of albums.
-        Returns (prepared, id_index, title_index)."""
+        """(entries, by id, by title) of Plex rows; ``artists`` serves the album rows."""
         from backend.util.normalization import stored_title_key
 
         artist_ids = self._artist_ids(artists)
@@ -1195,11 +1191,7 @@ class Connector:
         return prepared, id_index, title_index
 
     def _find_plex_match(self, media_item, plex_items, prepared_index=None):
-        """Direct table-to-table matching: media_cache → plex_media_cache.
-
-        The Plex row holding the ARR row's own folder wins (1080p + 4K copies
-        share their GUIDs), then one an id agrees with, then a title match.
-        """
+        """The Plex row id by own folder, then id, then title; None when none fits."""
         from backend.util.helper import YEAR_MATCH_TOLERANCE
         from backend.util.normalization import stored_title_key
 
