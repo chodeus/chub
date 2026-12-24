@@ -336,7 +336,7 @@ def test_a_refused_removal_is_reported_and_fails_the_run(radarr, reads, run):
     out = run(error=TagarrIncomplete)
 
     tally = out.sent[0][1]["Films"]["changes"][0]["tally"]
-    assert tally == "1 movie still tagged fel: Radarr didn't confirm the removal"
+    assert tally == "1 movie may still be tagged fel: Radarr didn't confirm it"
 
 
 @pytest.mark.parametrize("down", [("PUT", "movie/editor"), ("POST", "tag")])
@@ -346,7 +346,7 @@ def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, 
 
     out = run(error=TagarrIncomplete)
 
-    assert out.sent[0][1]["Films"]["changes"] == [{"tally": "1 movie could not be tagged fel", "titles": ["Film (2001)"]}]
+    assert out.sent[0][1]["Films"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"]}]
 
 
 def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run, monkeypatch):

@@ -13,9 +13,9 @@ from backend.util.notification import NotificationManager
 from backend.util.path_map import translate_path
 from backend.util.public_error import PublicError, log_failure
 
-# Per tag change: what the movies did, would do in a dry run, or failed to do
-_ADDED = ("tagged {}", "would be tagged {}", "could not be tagged {}")
-_REMOVED = ("no longer tagged {}", "would no longer be tagged {}", "still tagged {}: Radarr didn't confirm the removal")
+# Per tag change: done, planned in a dry run, or unconfirmed, as an edit that timed out may have worked
+_ADDED = ("tagged {}", "would be tagged {}", "may not be tagged {}: Radarr didn't confirm it")
+_REMOVED = ("no longer tagged {}", "would no longer be tagged {}", "may still be tagged {}: Radarr didn't confirm it")
 
 
 class TagarrIncomplete(PublicError):
