@@ -437,7 +437,8 @@ def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, r
         "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"]
     }
     assert "allows upgrades" not in out.warning
-    assert run(fel_profile="FEL").sent == []
+    again = run(fel_profile="FEL")
+    assert again.sent == []
 
 
 def test_a_movie_goes_back_to_its_own_profile_when_the_layer_is_gone(radarr, reads, run):
@@ -525,7 +526,8 @@ def test_protection_works_with_the_layer_tags_off(radarr, reads, run):
 
 def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(radarr, reads, run):
     film = radarr.film("Film", "8")
-    assert "quality profile" not in run(fel_profile="Typo").error
+    unneeded = run(fel_profile="Typo")
+    assert "quality profile" not in unneeded.error
 
     _replace_file(film, "7 (FEL)")
     out = run(fel_profile="Typo", error=TagarrIncomplete)
@@ -538,7 +540,9 @@ def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(rad
 def test_a_profile_that_allows_upgrades_is_named_in_a_warning(radarr, reads, run):
     radarr.film("Film", "7 (FEL)")
 
-    assert "quality profile Other allows upgrades" in run(fel_profile="Other").warning
+    out = run(fel_profile="Other")
+
+    assert "quality profile Other allows upgrades" in out.warning
 
 
 def test_a_dry_run_moves_no_movie_and_remembers_none(radarr, reads, run):
@@ -628,8 +632,9 @@ def test_a_movie_the_user_put_back_is_left_there(radarr, reads, run):
     run(fel_profile="FEL")
     film["qualityProfileId"] = 1
 
-    assert run().sent == []
-    assert _profiles(film) == [1]
+    out = run()
+
+    assert (out.sent, _profiles(film)) == ([], [1])
 
 
 def test_a_protected_movie_that_left_radarr_is_not_looked_for(radarr, reads, run):
@@ -647,8 +652,11 @@ def test_a_movie_whose_old_profile_was_deleted_stays_and_is_named_once(radarr, r
     run(fel_profile="FEL")
     radarr.profiles.pop(0)
 
-    assert "Film (2001) stays in quality profile FEL" in run().warning
-    assert "stays in" not in run().warning
+    first = run()
+    second = run()
+
+    assert "Film (2001) stays in quality profile FEL" in first.warning
+    assert "stays in" not in second.warning
     assert _profiles(film) == [2]
 
 
