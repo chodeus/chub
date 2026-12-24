@@ -1,5 +1,8 @@
 """Deleting an instance drops its cached library, but not the orphan check's guard."""
 
+import contextlib
+from functools import partial
+
 import pytest
 
 pytest.importorskip("httpx")
@@ -9,7 +12,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.api import instances as inst  # noqa: E402
 from backend.modules import asset_passes  # noqa: E402
-from backend.util.config import ChubConfig, InstanceDetail  # noqa: E402
+from backend.util.config import ChubConfig, InstanceDetail, load_config  # noqa: E402
+from backend.util.connector import Connector  # noqa: E402
 from backend.util.database import ChubDB  # noqa: E402
 from tests.conftest import StubLogger  # noqa: E402
 
@@ -37,10 +41,13 @@ def config(monkeypatch):
     """Radarr 'Films' and Plex 'Main', as every load returns them; saves are kept in memory."""
     cfg = ChubConfig()
     cfg.instances.radarr["Films"] = InstanceDetail(url="http://r:7878", api="k")
-    cfg.instances.plex["Main"] = InstanceDetail(url="http://p:32400", api="k")
+    cfg.instances.plex["Main"] = InstanceDetail(
+        url="http://p:32400", api="k", enabled_libraries=["Films"]
+    )
     monkeypatch.setattr(inst, "load_config", lambda: cfg)
     monkeypatch.setattr(inst, "save_config", lambda c: None)
-    monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
+    monkeypatch.setattr("backend.util.config.load_config", lambda *_a: cfg)
+    monkeypatch.setattr("backend.util.connector.load_config", lambda: cfg)
     return cfg
 
 
@@ -66,10 +73,10 @@ def _cached(db):
 
 
 def _seed(db):
-    """A film of Films, locked, and one of a Sonarr that an old config gave the same name."""
+    """A film of Films, locked, and one of another Radarr."""
     db.media.upsert(FILM, "movie", "radarr", "Films")
     db.media.set_user_confirmed(1, True)
-    db.media.upsert({**FILM, "title": "Show"}, "show", "sonarr", "Films")
+    db.media.upsert(FILM, "movie", "radarr", "Other")
     db.plex.execute_query(
         "INSERT INTO plex_media_cache (plex_id, instance_name, title) VALUES ('1','Main','Dune')"
     )
@@ -85,10 +92,9 @@ def test_deleting_a_radarr_drops_its_media_only(db, client):
     assert resp.json()["data"] == {"name": "Films", "cache_cleared": True}
     assert _cached(db) == [
         ("collections_cache", "Main"),
-        ("media_cache", "Films"),
+        ("media_cache", "Other"),
         ("plex_media_cache", "Main"),
     ]
-    assert db.media.get_by_instance("Films")[0]["source"] == "sonarr"
 
 
 def test_deleting_a_plex_drops_its_items_and_collections_only(db, client):
@@ -97,24 +103,38 @@ def test_deleting_a_plex_drops_its_items_and_collections_only(db, client):
     resp = client.delete("/api/instances/Main?service=plex")
 
     assert resp.json()["data"]["cache_cleared"] is True
-    assert _cached(db) == [("media_cache", "Films"), ("media_cache", "Films")]
+    assert _cached(db) == [("media_cache", "Films"), ("media_cache", "Other")]
 
 
-def test_media_cached_with_a_capital_source_goes_too(db, client):
+@pytest.mark.parametrize("other", ["Films", "films"])
+def test_media_stays_while_another_instance_has_the_name(db, client, config, other):
+    """The orphan check goes by name: it would take the deleted Radarr's posters for unused."""
+    config.instances.sonarr[other] = InstanceDetail(url="http://s:8989", api="k")
     _seed(db)
-    db.media.execute_query("UPDATE media_cache SET source='Radarr' WHERE source='radarr'")
 
-    client.delete("/api/instances/Films?service=radarr")
+    body = client.delete("/api/instances/Films?service=radarr").json()
 
-    assert [r["source"] for r in db.media.get_by_instance("Films")] == ["sonarr"]
+    assert "Films" not in config.instances.radarr
+    assert body["data"] == {"name": "Films", "cache_cleared": False}
+    assert "still lists its media: another instance has the same name" in body["message"]
+    assert ("media_cache", "Films") in _cached(db)
 
 
-def test_the_orphan_check_still_refuses_the_deleted_instance(db, client, config):
+@pytest.mark.parametrize("synced", [True, False], ids=["synced", "never-stamped"])
+@pytest.mark.parametrize("added_again", [False, True], ids=["deleted", "added-and-deleted"])
+def test_the_orphan_check_still_refuses_the_deleted_instance(
+    db, client, config, synced, added_again
+):
     """Its posters are in use until the user takes it off Poster Cleanarr's list."""
     config.instances.radarr["Other"] = InstanceDetail(url="http://o:7878", api="k")
     scope = {"instances": ["Films", "Other"], "asset_dirs": [], "include_collections": False}
     _seed(db)
+    if not synced:
+        db.media.execute_query("DELETE FROM sync_state")
     client.delete("/api/instances/Films?service=radarr")
+    if added_again:
+        assert client.post("/api/instances", json=RADARR).status_code == 200
+        client.delete("/api/instances/Films?service=radarr")
 
     refreshed, why = asset_passes._refresh_libraries(db, StubLogger(), scope, "the asset check")
 
@@ -131,6 +151,97 @@ def test_an_instance_added_again_has_never_been_synced(db, client):
 
     assert resp.status_code == 200, resp.text
     assert db.sync_state.age_seconds("radarr", "Films") is None
+
+
+def test_an_instance_renamed_to_a_deleted_ones_name_has_never_been_synced(db, client, config):
+    config.instances.radarr["New"] = InstanceDetail(url="http://n:7878", api="k")
+    _seed(db)
+    client.delete("/api/instances/Films?service=radarr")
+
+    resp = client.put("/api/instances/New", json=RADARR)
+
+    assert resp.status_code == 200, resp.text
+    assert db.sync_state.age_seconds("radarr", "Films") is None
+
+
+class _ChangedWhileRead:
+    """A server that calls ``while_read`` as CHUB reads its library."""
+
+    def __init__(self, kind, while_read):
+        self.instance_type, self._while_read = kind, while_read
+
+    def is_connected(self):
+        return True
+
+    def get_all_media(self, include_episode=False):
+        self._while_read()
+        return [dict(FILM, seasons=[])]
+
+    def get_libraries(self):
+        return ["Films"]
+
+    def get_collections(self, library_name, include_smart):
+        self._while_read()
+        return [{"title": "Saga", "library_name": library_name}]
+
+
+@pytest.mark.parametrize(
+    "name, kind, arrs, plex, sync",
+    [
+        ("Films", "radarr", ["Films"], {}, "update_arr_database"),
+        ("Main", "plex", [], {"Main": ["Films"]}, "update_collections_database"),
+    ],
+    ids=["arr", "collections"],
+)
+def test_an_instance_deleted_while_it_syncs_stays_out_of_the_cache(
+    db, client, monkeypatch, name, kind, arrs, plex, sync
+):
+    """The sync writes the library after the delete dropped it."""
+    answers = []
+    server = _ChangedWhileRead(
+        kind.capitalize(),
+        lambda: answers.append(client.delete(f"/api/instances/{name}?service={kind}").json()),
+    )
+    connector = Connector(
+        db=db, logger=StubLogger(), instance_map={"arrs": arrs, "plex": plex}
+    )
+    for getter in ("get_arr_client", "get_plex_client"):
+        monkeypatch.setattr(
+            connector.connection_manager, getter, lambda _i: contextlib.nullcontext(server)
+        )
+
+    [result] = getattr(connector, sync)()
+
+    assert result.success and result.items_processed == 1
+    assert answers[0]["data"]["cache_cleared"] is True
+    assert _cached(db) == []
+
+
+@pytest.mark.parametrize("file_gone", [False, True], ids=["configured", "no-config-file"])
+def test_a_sync_keeps_what_it_read_for_an_instance_nobody_deleted(
+    db, config, monkeypatch, tmp_path, file_gone
+):
+    """Without its file, load_config() lists no instance."""
+    without_file = partial(load_config, str(tmp_path / "config.yml"))
+
+    def while_read():
+        if file_gone:
+            monkeypatch.setattr("backend.util.connector.load_config", without_file)
+
+    connector = Connector(
+        db=db, logger=StubLogger(), instance_map={"arrs": ["Films"], "plex": {}}
+    )
+    server = _ChangedWhileRead("Radarr", while_read)
+    monkeypatch.setattr(
+        connector.connection_manager,
+        "get_arr_client",
+        lambda _i: contextlib.nullcontext(server),
+    )
+
+    [result] = connector.update_arr_database()
+
+    assert result.success and result.items_processed == 1
+    assert _cached(db) == [("media_cache", "Films")]
 
 
 def test_a_cache_that_cannot_be_cleared_is_said(db, client, config, monkeypatch):

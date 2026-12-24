@@ -13,11 +13,13 @@ from backend.util.arr import (
 )
 from backend.util.config import (
     ChubConfig,
+    has_config_file,
     load_config,
     seed_plex_enabled_libraries,
 )
 from backend.util.database import ChubDB
 from backend.util.helper import as_list, json_list
+from backend.util.instance_names import name_taken
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
@@ -677,6 +679,22 @@ class Connector:
         except Exception as exc:
             if self.logger:
                 self.logger.warning(f"sync_state update skipped: {exc}")
+        self._drop_deleted(results)
+
+    def _drop_deleted(self, results: List[SyncResult]) -> None:
+        """Remove what this sync wrote for instances that were deleted while it ran."""
+        try:
+            config = load_config()
+            # Without its file the config lists no instance, as if each was deleted.
+            if not has_config_file(config):
+                return
+            for r in results:
+                kind = "plex" if r.instance_type == "plex_collections" else r.instance_type
+                if not name_taken(config.instances, r.instance_name, kind):
+                    self.db.drop_instance(r.instance_name, kind)
+        except Exception as exc:
+            if self.logger:
+                self.logger.warning(f"Could not check for instances deleted since: {exc}")
 
     def _sync_single_plex_instance(
         self, instance_config: InstanceConfig, logger
@@ -807,6 +825,7 @@ class Connector:
             sys.stdout.write("\r" + " " * 80 + "\r")
         if logger:
             logger.info(f"Collections sync complete. ({len(results)} instances)")
+        self._drop_deleted(results)
         return results
 
     def _sync_single_plex_collections(

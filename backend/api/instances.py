@@ -1091,9 +1091,7 @@ def test_instance(
 )
 @config_write
 def create_instance(
-    data: CreateInstanceRequest,
-    logger: Any = Depends(get_logger),
-    db: ChubDB = Depends(get_database),
+    data: CreateInstanceRequest, logger: Any = Depends(get_logger)
 ) -> JSONResponse:
     """
     Create a new service instance in configuration.
@@ -1171,11 +1169,6 @@ def create_instance(
         # Save updated configuration
         save_config(config)
         plex_library_cache.invalidate()
-        try:
-            # A removed instance of this name leaves the time of its last sync.
-            db.sync_state.forget(service, name)
-        except Exception as e:
-            logger.error(f"Could not clear the last sync time of '{name}': {e}")
 
         logger.info(f"Successfully created {service} instance: {name}")
         return ok(
@@ -1369,6 +1362,27 @@ def update_instance(
         )
 
 
+def _drop_cached_library(
+    db: ChubDB, config: ChubConfig, name: str, service: str, logger: Any
+) -> Optional[str]:
+    """Remove a deleted instance's cached library; why it stays, or None."""
+    if name_taken(config.instances, name, service):
+        return (
+            "another instance has the same name, and without that media the poster "
+            "cleanup would count its posters as unused"
+        )
+    try:
+        dropped = db.drop_instance(name, service)
+    except Exception as e:
+        logger.error(f"Could not remove the cached library of '{name}': {e}")
+        return (
+            f"{public_reason(e)}. To clear it, add an instance with the same name "
+            "and delete it again"
+        )
+    logger.info(f"Removed {dropped} cached row(s) of '{name}'")
+    return None
+
+
 @router.delete(
     "/instances/{instance_id}",
     summary="Delete service instance",
@@ -1437,21 +1451,14 @@ def delete_instance(
         logger.info(f"Successfully deleted {service} instance: {instance_id}")
         # Nestarr's saved list can hold cards from the removed instance
         clear_scan_results(db, logger=logger)
-        try:
-            dropped = db.drop_instance(instance_id, service)
-        except Exception as e:
-            logger.error(f"Could not remove the cached library of '{instance_id}': {e}")
-            return ok(
+        kept = _drop_cached_library(db, config, instance_id, service, logger)
+        message = f"Instance '{instance_id}' deleted successfully"
+        if kept:
+            message = (
                 f"Instance '{instance_id}' deleted, but the Library still lists its "
-                f"media: {public_reason(e)}. To clear it, add an instance with the "
-                "same name and delete it again.",
-                {"name": instance_id, "cache_cleared": False},
+                f"media: {kept}."
             )
-        logger.info(f"Removed {dropped} cached row(s) of '{instance_id}'")
-        return ok(
-            f"Instance '{instance_id}' deleted successfully",
-            {"name": instance_id, "cache_cleared": True},
-        )
+        return ok(message, {"name": instance_id, "cache_cleared": not kept})
 
     except ConfigError:
         raise

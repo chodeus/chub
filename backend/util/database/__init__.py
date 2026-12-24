@@ -443,19 +443,14 @@ class ChubDB:
         return total
 
     def drop_instance(self, name: str, service: str) -> int:
-        """Delete a removed instance's cached library; connector._leftover_refusal needs its sync_state row."""
+        """Delete every cached library row under ``name``, which no configured instance has."""
         self._ensure_initialized()
-        if service == "plex":
-            # Table names are fixed literals.
-            where, params = "instance_name=?", (name,)
-            tables = ("plex_media_cache", "collections_cache")
-        else:
-            # LOWER: as in rename_instance
-            where, params = "instance_name=? AND LOWER(source)=?", (name, service)
-            tables = ("media_cache",)
+        # First: the orphan check refuses a listed name by this record once the rows are gone.
+        self.sync_state.forget(service, name)
+        # Table names are fixed literals.
         return sum(
-            self.media.execute_query(f"DELETE FROM {table} WHERE {where}", params) or 0  # noqa: S608
-            for table in tables
+            self.media.execute_query(f"DELETE FROM {table} WHERE instance_name=?", (name,)) or 0  # noqa: S608
+            for table in ("media_cache", "plex_media_cache", "collections_cache")
         )
 
     def records_placed_path(self, path: str, own: Optional[Tuple[str, int, str]] = None) -> bool:

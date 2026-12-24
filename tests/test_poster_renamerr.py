@@ -12,6 +12,7 @@ import pytest
 
 from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_renamerr import PosterRenamerr
+from backend.util.config import InstanceDetail
 from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
 from backend.util.upload_posters import file_sha256
@@ -3403,6 +3404,7 @@ def _orphan_run(tmp_path, monkeypatch, mode):
     m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
     m.config.clean_orphan_assets = True
     m.full_config.poster_cleanarr.orphan_assets_mode = mode
+    m.full_config.instances.radarr["radarr1"] = InstanceDetail(url="http://r", api="k")
     # The orphan pass re-reads config from disk and logs to its own file.
     monkeypatch.setattr("backend.util.config.load_config", lambda *a, **k: m.full_config)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
@@ -3448,6 +3450,28 @@ def test_abort_after_the_orphan_scan_keeps_the_orphans_it_found(
     m.run()
     kept_now = (posters / "Gone Movie (1999).jpg").exists()
     assert (found, kept_now) == (["Gone Movie (1999).jpg"], kept)
+
+
+def test_an_instance_deleted_during_the_run_keeps_its_posters(tmp_path, monkeypatch):
+    """Its films left the cache with it, so the orphan pass has nothing to know them by."""
+    m, posters = _orphan_run(tmp_path, monkeypatch, "remove")
+    radarrs = m.full_config.instances.radarr
+    radarrs["radarr2"] = InstanceDetail(url="http://b", api="k")
+    m.config.instances = ["radarr1", "radarr2"]
+    alien = posters / "Alien (1979) {tmdb-348}.jpg"
+    alien.write_bytes(b"in use")
+    settle = m._settle_episode_cards
+
+    def settle_then_delete(db):
+        settle(db)
+        del radarrs["radarr2"]
+        db.drop_instance("radarr2", "radarr")
+
+    monkeypatch.setattr(m, "_settle_episode_cards", settle_then_delete)
+    m.run()
+
+    assert alien.exists()
+    assert "Orphan cleanup   : ❌ skipped, see the cleanarr log" in _run_summary(m)
 
 
 def test_an_orphan_pass_that_could_not_run_says_skipped(tmp_path, monkeypatch):
@@ -3497,7 +3521,6 @@ def test_a_drive_sync_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
 
 
 def test_an_arr_instance_it_could_not_reach_fails_the_line(tmp_path, monkeypatch):
-    from backend.util.config import InstanceDetail
     from backend.util.connector import Connector
 
     m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)

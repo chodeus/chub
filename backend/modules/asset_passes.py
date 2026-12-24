@@ -831,6 +831,11 @@ class AssetPasses:
 
         tmdb_ids, tvdb_ids = self._build_library_id_sets(db, instances)
         mbids = self._library_mbids(db, instances)
+        # After the reads: an instance deleted before them has no rows to protect its posters.
+        _, refusal = resolve_instance_names(db, logger, instances, "the orphan check")
+        if refusal:
+            logger.error(refusal)
+            return None
         ignore_keys = {
             normalize_titles(t) for t in (ignore_titles or []) if t and t.strip()
         }
