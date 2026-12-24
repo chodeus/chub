@@ -274,3 +274,5 @@ def test_a_new_show_is_listed_once_in_recently_added(db):
         "Innuendo", "Jazz", "Queen", "Test Show",
     ]
     assert (recent["last_7d"], recent["last_30d"]) == (4, 4)
+    # The system digest's media_added counts the same rows.
+    assert db.media.count_added_since("2020-01-01T00:00:00+00:00") == 4
