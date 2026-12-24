@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Set, 
 from backend.util.config import ChubConfig
 from backend.util.confined_fs import ConfinedFS
 from backend.util.connector import (
+    ARR_KINDS,
     plex_collections,
     resolve_instance_names,
     resync_media,
@@ -22,6 +23,7 @@ from backend.util.constants import (
     tvdb_id_regex,
 )
 from backend.util.database import ChubDB
+from backend.util.database.sync_state import COLLECTIONS_SCOPE
 from backend.util.file_ops import removing_takes
 from backend.util.helper import extract_mbid, format_bytes
 from backend.util.lidarr_cache_scope import art_placing_lidarr, music_only_names
@@ -831,6 +833,16 @@ class AssetPasses:
 
         tmdb_ids, tvdb_ids = self._build_library_id_sets(db, instances)
         mbids = self._library_mbids(db, instances)
+        # After the reads: an instance deleted before them has no rows to protect its posters.
+        names, refusal = resolve_instance_names(
+            db, logger, instances, "the orphan check"
+        )
+        refusal = refusal or _unread_refusal(
+            db, names, with_collections=include_collections and collections is None
+        )
+        if refusal:
+            logger.error(refusal)
+            return None
         ignore_keys = {
             normalize_titles(t) for t in (ignore_titles or []) if t and t.strip()
         }
@@ -1008,6 +1020,37 @@ class AssetPasses:
             "found": len(orphans),
             "incomplete": incomplete,
         }
+
+
+def _unread_refusal(
+    db: ChubDB, names: List[str], with_collections: bool
+) -> Optional[str]:
+    """Why ``names`` cannot be compared: a library not read yet. None when all are."""
+    from backend.util.config import load_config  # call-time lookup: tests patch it
+
+    config = load_config().instances
+    reads = [(kind, kind, db.media) for kind in ARR_KINDS]
+    if with_collections:
+        reads.append(("plex", COLLECTIONS_SCOPE, db.collection))
+    unread = []
+    for kind, scope, table in reads:
+        cached, configured = table.instance_names(), getattr(config, kind, None) or {}
+        for name in (n for n in names if n in configured):
+            # Nothing reads an instance that is off: only removed rows count against it.
+            detail = configured[name]
+            off = not detail.enabled or detail.enabled_libraries == []
+            has_rows = off or name in cached
+            if not db.sync_state.is_read(scope, name, has_rows):
+                unread.append(name)
+    if not unread:
+        return None
+    return (
+        f"CHUB has not read the whole library of {', '.join(unread)} yet, so the "
+        "orphan check cannot tell which posters are in use. Sync it on the Instances "
+        "page. If that does not help, check that it is enabled, reachable and not "
+        "empty, and that a Plex has its libraries enabled, or take it off the "
+        "instance list."
+    )
 
 
 def run_orphan_assets_pass(

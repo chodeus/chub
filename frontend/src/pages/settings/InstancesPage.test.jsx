@@ -13,6 +13,22 @@ const json = (body, status = 200) =>
         headers: { 'content-type': 'application/json' },
     });
 
+const instanceList = ({ musicStats, failingService }) => {
+    const list = { plex: { Chodeus: { url: 'http://plex:32400', api: '***' } } };
+    if (musicStats) list.lidarr = { Music: { url: 'http://lidarr:8686', api: '***' } };
+    if (failingService) list[failingService] = { Chodeus: { url: 'http://s:8989', api: '***' } };
+    return list;
+};
+
+const healthReply = (server, url) => {
+    if (server.healthDown) return json({ success: false, message: 'down' }, 500);
+    // Like the backend: without a service, the first match (Plex) answers.
+    const service = new URL(url, 'http://chub').searchParams.get('service') || 'plex';
+    const works = server.tokenWorks && service !== server.failingService;
+    const status = works ? 'healthy' : 'unhealthy';
+    return json({ success: true, data: { service, status, response_time_ms: server.ping } });
+};
+
 // Only HTTP and toasts are faked; the page, the card and apiCore are real.
 const stubServer = server => {
     vi.stubGlobal(
@@ -26,30 +42,20 @@ const stubServer = server => {
                     : json({ success: false, message: 'Invalid credentials' }, 401);
             }
             if (/\/instances\/(Chodeus|Music)\/health$/.test(path)) {
-                if (server.healthDown) return json({ success: false, message: 'down' }, 500);
-                // Like the backend: without a service, the first match (Plex) answers.
-                const service = new URL(url, 'http://chub').searchParams.get('service') || 'plex';
-                const works = server.tokenWorks && service !== server.failingService;
-                const status = works ? 'healthy' : 'unhealthy';
-                const response_time_ms = server.ping;
-                return json({ success: true, data: { service, status, response_time_ms } });
+                return healthReply(server, url);
             }
             if (/\/instances\/(Chodeus|Music)$/.test(path) && init.method === 'PUT') {
                 server.saved = JSON.parse(init.body);
                 return json({ success: true, message: 'updated' });
             }
+            if (/\/instances\/Chodeus$/.test(path) && init.method === 'DELETE') {
+                return json({ success: true, ...server.deleted });
+            }
             if (path.endsWith('/instances/Music/stats')) {
                 return json({ success: true, data: server.musicStats });
             }
             if (path.endsWith('/instances')) {
-                const data = { plex: { Chodeus: { url: 'http://plex:32400', api: '***' } } };
-                if (server.musicStats) {
-                    data.lidarr = { Music: { url: 'http://lidarr:8686', api: '***' } };
-                }
-                if (server.failingService) {
-                    data[server.failingService] = { Chodeus: { url: 'http://s:8989', api: '***' } };
-                }
-                return json({ success: true, data });
+                return json({ success: true, data: instanceList(server) });
             }
             return json({ success: true, data: {} });
         })
@@ -223,5 +229,39 @@ describe('InstancesPage Lidarr sync state', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /Save Changes/ }));
 
         expect(await (await musicCard()).findByText('not synced')).toBeInTheDocument();
+    });
+});
+
+describe('InstancesPage delete', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.unstubAllGlobals());
+
+    const deleteChodeus = async deleted => {
+        stubServer({ tokenWorks: true, deleted });
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Delete instance' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('also removes the library it read from this instance');
+        expect(dialog).toHaveTextContent('unless another instance has the same name');
+        fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
+    };
+
+    it('reads the media lists again afterwards', async () => {
+        apiCore.cache.set('/media/statistics', { data: 'old', expiry: Date.now() + 60000 });
+
+        await deleteChodeus({ message: 'deleted', data: { cache_cleared: true } });
+
+        await waitFor(() => expect(toast.success).toHaveBeenCalled());
+        expect(apiCore.cache.has('/media/statistics')).toBe(false);
+        expect(toast.warning).not.toHaveBeenCalled();
+    });
+
+    it('says when the cached library could not be removed', async () => {
+        const message = 'deleted, but the Library still lists its media';
+
+        await deleteChodeus({ message, data: { cache_cleared: false } });
+
+        await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(message));
+        expect(toast.success).not.toHaveBeenCalled();
     });
 });

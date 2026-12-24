@@ -13,11 +13,15 @@ from backend.util.arr import (
 )
 from backend.util.config import (
     ChubConfig,
+    config_write_lock,
+    has_config_file,
     load_config,
     seed_plex_enabled_libraries,
 )
 from backend.util.database import ChubDB
+from backend.util.database.sync_state import COLLECTIONS_SCOPE
 from backend.util.helper import as_list, json_list
+from backend.util.instance_names import name_taken
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
@@ -69,6 +73,7 @@ class SyncResult:
     error_message: Optional[str] = None
     duration: float = 0.0
     libraries_read: List[str] = field(default_factory=list)  # Plex: read in full
+    complete: bool = True  # False: a Plex library, or every one, was not read
 
 
 @dataclass
@@ -672,11 +677,31 @@ class Connector:
             return
         try:
             for r in results:
-                if r.success:
+                if r.success and r.complete:
                     db.sync_state.mark_synced(r.instance_type, r.instance_name)
         except Exception as exc:
             if self.logger:
                 self.logger.warning(f"sync_state update skipped: {exc}")
+        self._drop_deleted(results)
+
+    def _drop_deleted(self, results: List[SyncResult]) -> None:
+        """Remove what this sync wrote for instances that were deleted while it ran."""
+        try:
+            # The lock: a rename saves the config before it moves the rows.
+            with config_write_lock():
+                config = load_config()
+                # Without its file the config lists no instance, as if each was deleted.
+                if not has_config_file(config):
+                    return
+                for r in results:
+                    kind = r.instance_type
+                    if kind == COLLECTIONS_SCOPE:
+                        kind = "plex"
+                    if not name_taken(config.instances, r.instance_name, kind):
+                        self.db.drop_instance(r.instance_name, kind)
+        except Exception as exc:
+            if self.logger:
+                self.logger.warning(f"Could not check for instances deleted since: {exc}")
 
     def _sync_single_plex_instance(
         self, instance_config: InstanceConfig, logger
@@ -807,6 +832,7 @@ class Connector:
             sys.stdout.write("\r" + " " * 80 + "\r")
         if logger:
             logger.info(f"Collections sync complete. ({len(results)} instances)")
+        self._record_sync_completion(results)
         return results
 
     def _sync_single_plex_collections(
@@ -829,12 +855,15 @@ class Connector:
                     allowed_libraries, instance_config.libraries
                 )
 
+                # A Plex added again has no library on yet, so 0 of 0 is not a read.
+                complete = 0 < len(allowed_libraries) == len(target_libraries)
                 for library_name in target_libraries:
                     try:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
                         if collections is None:
+                            complete = False
                             continue  # gone since listed: its rows stay
                         # Even empty: a deleted last collection leaves the cache.
                         self.db.collection.sync_collections_cache(
@@ -843,22 +872,24 @@ class Connector:
                         total_collections += len(collections)
 
                     except Exception as e:
+                        complete = False
                         logger.warning(
                             f"Failed to sync collections for library '{library_name}': {e}"
                         )
 
                 return SyncResult(
                     instance_name=instance_config.name,
-                    instance_type="plex_collections",
+                    instance_type=COLLECTIONS_SCOPE,
                     success=True,
                     items_processed=total_collections,
                     duration=time.time() - start_time,
+                    complete=complete,
                 )
 
         except Exception as e:
             return self._failed_sync(
                 instance_config.name,
-                "plex_collections",
+                COLLECTIONS_SCOPE,
                 start_time,
                 e,
                 logger,
@@ -1000,12 +1031,7 @@ class Connector:
                 )
             return list(all_libraries)
 
-        allowed_norm = {self._normalize_library_name(lib) for lib in enabled}
-        allowed = [
-            lib
-            for lib in all_libraries
-            if self._normalize_library_name(lib) in allowed_norm
-        ]
+        allowed = [lib for lib in all_libraries if self.library_opted_in(detail, lib)]
         if not allowed and logger:
             logger.debug(
                 "Plex '%s' has no opted-in libraries — skipping", instance_name
@@ -1606,6 +1632,8 @@ def _leftover_refusal(
         )
     try:
         cached = db.media.instance_names() + db.collection.instance_names()
+        # Removing an instance drops its rows, but its posters can still be in use.
+        cached += db.sync_state.instance_names()
     except Exception as e:
         logger.error(f"Cannot read the cached instance names: {e}")
         return (
@@ -1625,8 +1653,8 @@ def _leftover_refusal(
         return None
     return (
         f"{', '.join(removed)} in the instance list for {purpose} is not a "
-        "configured instance, but CHUB still has media or collections cached "
-        "for it. Remove it from that list in Settings, or add the instance back."
+        "configured instance, but CHUB has a record of it, so its posters can still "
+        "be in use. Remove it from that list in Settings, or add the instance back."
     )
 
 

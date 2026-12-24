@@ -613,6 +613,28 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             (instance_name, asset_type),
         )
 
+    def rekey_instance(self, instance_name: str) -> None:
+        """Give rows that a rename left with the old name in their identity key the new one."""
+        new_key = (
+            "instance_name || "
+            "substr(identity_key, instr(identity_key, '|' || asset_type || '|'))"
+        )
+        left = (
+            "WHERE instance_name=? "
+            "AND instr(identity_key, instance_name || '|' || asset_type || '|') <> 1 "
+            "AND instr(identity_key, '|' || asset_type || '|') > 0"
+        )
+        # A pick on the row that already has the new key is the later one: it stays.
+        self.execute_query(
+            f"DELETE FROM media_cache {left} AND {new_key} IN "
+            f"(SELECT identity_key FROM media_cache WHERE NOT ({_NOT_CURATED}))",
+            (instance_name,),
+        )
+        self.execute_query(
+            f"UPDATE OR REPLACE media_cache SET identity_key = {new_key} {left}",
+            (instance_name,),
+        )
+
     def delete_uncurated(self, kind: str, instance_name: str) -> int:
         """Delete the rows of one instance of *arr type ``kind`` that the user neither ignored nor locked; returns rows deleted."""
         # LOWER: rows written before upsert lowercased it carry "Lidarr".
@@ -1345,6 +1367,8 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         Syncs the media_cache table for a specific instance and asset_type to match fresh_media.
         Adds/updates as needed, deletes stale records not present in fresh_media.
         """
+        # A rename by an older CHUB left the old keys: the sync would delete the fresh rows.
+        self.rekey_instance(instance_name)
         db_rows = (
             self.execute_query(
                 "SELECT * FROM media_cache WHERE instance_name=? AND asset_type=?",

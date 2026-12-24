@@ -96,6 +96,100 @@ def test_rename_noop_when_names_equal(db):
     assert db.rename_instance("main", "main", "radarr") == 0
 
 
+def _library(db):
+    """What the Library lists: title, instance, status and lock of each row."""
+    rows = db.media.execute_query(
+        "SELECT * FROM media_cache ORDER BY title", fetch_all=True
+    )
+    return [
+        (r["title"], r["instance_name"], r["status"], r["user_confirmed"]) for r in rows
+    ]
+
+
+def test_the_sync_after_a_rename_updates_and_removes_the_media(db):
+    films = [
+        _item("Movie A", tmdb_id=5, status="announced"),
+        _item("Movie B", tmdb_id=6, status="announced"),
+    ]
+    db.media.sync_for_instance("main", "radarr", "movie", films)
+    row = db.media.get_by_title_year_instance("Movie A", 2026, "main")[0]
+    db.media.set_user_confirmed(row["id"], True)
+
+    db.rename_instance("main", "Main", "radarr")
+    # Movie B is gone from Radarr; Movie A came out.
+    fresh = [_item("Movie A", tmdb_id=5, status="released")]
+    db.media.sync_for_instance("Main", "radarr", "movie", fresh)
+
+    assert _library(db) == [("Movie A", "Main", "released", 1)]
+
+
+def test_a_webhook_after_a_rename_updates_the_film_it_names(db):
+    db.media.upsert(
+        _item("Movie A", tmdb_id=5, status="announced"), "movie", "radarr", "main"
+    )
+    db.rename_instance("main", "Main", "radarr")
+
+    db.media.upsert(
+        _item("Movie A", tmdb_id=5, status="released"), "movie", "radarr", "Main"
+    )
+
+    assert _library(db) == [("Movie A", "Main", "released", 0)]
+
+
+def test_a_sync_repairs_the_media_an_earlier_rename_left_behind(db):
+    """A rename by an older CHUB changed the instance name only, not the identity key."""
+    db.media.sync_for_instance(
+        "main", "radarr", "movie", [_item("Movie A", tmdb_id=5, status="announced")]
+    )
+    db.media.set_user_confirmed(1, True)
+    db.media.execute_query("UPDATE media_cache SET instance_name='Main'")
+    fresh = _item("Movie A", tmdb_id=5, status="released")
+    db.media.upsert(fresh, "movie", "radarr", "Main")  # a webhook's second row for it
+
+    db.media.sync_for_instance("Main", "radarr", "movie", [fresh])
+
+    assert _library(db) == [("Movie A", "Main", "released", 1)]
+
+
+@pytest.mark.parametrize("locked", [(0, 1), (1, 0), (1, 1)])
+def test_a_repair_keeps_the_locked_match_the_newer_when_both_are(db, locked):
+    old_locked, new_locked = locked
+    film = _item("Movie A", tmdb_id=5, status="released")
+    db.media.upsert(film, "movie", "radarr", "main")
+    db.media.execute_query("UPDATE media_cache SET instance_name='Main'")
+    db.media.upsert(film, "movie", "radarr", "Main")  # a webhook's second row for it
+    for row_id, lock in ((1, old_locked), (2, new_locked)):
+        db.media.set_user_confirmed(row_id, bool(lock))
+
+    db.media.sync_for_instance("Main", "radarr", "movie", [film])
+    rows = db.media.execute_query(
+        "SELECT id, user_confirmed FROM media_cache", fetch_all=True
+    )
+
+    kept = 2 if new_locked else 1
+    assert rows == [{"id": kept, "user_confirmed": 1}]
+
+
+def test_a_rename_to_a_removed_instance_s_name_moves_every_row(db):
+    db.sync_state.forget("plex", "Old")  # what removing "Old" leaves
+    for name in ("Old", "New"):  # and rows, when an older CHUB removed it
+        db.plex.execute_query(
+            "INSERT INTO plex_media_cache (plex_id, instance_name, title) VALUES (?,?,?)",
+            ("1", name, f"Movie of {name}"),
+        )
+    db.sync_state.mark_synced("plex", "New")
+    db.sync_state.mark_synced("plex_collections", "New")
+    db.collection.upsert({"title": "Saga", "library_name": "Films"}, "New")
+
+    db.rename_instance("New", "Old", "plex")
+    collections_age = db.sync_state.age_seconds("plex_collections", "Old")
+
+    assert [r["title"] for r in db.plex.get_by_instance("Old")] == ["Movie of New"]
+    assert db.collection.instance_names() == ["Old"]
+    assert db.sync_state.instance_names() == ["Old"]
+    assert collections_age is not None
+
+
 def test_config_refs_rewritten_for_arr_rename():
     cfg = ChubConfig()
     cfg.upgradinatorr.instances_list = [

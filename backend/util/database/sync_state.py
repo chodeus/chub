@@ -1,6 +1,8 @@
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from .db_base import DatabaseBase
+
+COLLECTIONS_SCOPE = "plex_collections"
 
 
 class SyncState(DatabaseBase):
@@ -15,6 +17,11 @@ class SyncState(DatabaseBase):
     instance names are namespaced per service.
     """
 
+    @staticmethod
+    def scopes(service: str) -> Tuple[str, ...]:
+        """The scopes of a ``service``: Plex collections have a sync of their own."""
+        return ("plex", COLLECTIONS_SCOPE) if service == "plex" else (service,)
+
     def mark_synced(self, scope: str, instance_name: str) -> None:
         """Record that `(scope, instance_name)` just finished syncing."""
         self.execute_query(
@@ -27,16 +34,35 @@ class SyncState(DatabaseBase):
             (scope, instance_name),
         )
 
-    def forget(self, scope: str, instance_name: str) -> None:
-        """Drop the record of the last sync, for an instance whose cached rows are removed."""
-        self.execute_query(
-            "DELETE FROM sync_state WHERE scope=? AND instance_name=?", (scope, instance_name)
+    def forget(self, service: str, instance_name: str) -> None:
+        """Keep a record of the instance, without a time: its cached rows are removed."""
+        for scope in self.scopes(service):
+            self.execute_query(
+                "INSERT INTO sync_state (scope, instance_name, synced_at) "
+                "VALUES (?, ?, NULL) "
+                "ON CONFLICT(scope, instance_name) DO UPDATE SET synced_at = NULL",
+                (scope, instance_name),
+            )
+
+    def is_read(self, scope: str, instance_name: str, has_rows: bool) -> bool:
+        """True when a sync completed since a removal; no record: ``has_rows``."""
+        row = self.execute_query(
+            "SELECT synced_at FROM sync_state WHERE scope=? AND instance_name=?",
+            (scope, instance_name),
+            fetch_one=True,
         )
+        return row["synced_at"] is not None if row else has_rows
+
+    def instance_names(self) -> List[str]:
+        """Every instance name CHUB has a record of, removed instances included."""
+        rows = self.execute_query(
+            "SELECT DISTINCT instance_name FROM sync_state", fetch_all=True
+        )
+        return [row["instance_name"] for row in rows or []]
 
     def age_seconds(self, scope: str, instance_name: str) -> Optional[float]:
-        """Seconds since the last completed sync for this instance, or None if
-        it has never been recorded. Uses SQLite's clock so it can't drift from
-        the CURRENT_TIMESTAMP values written on mark_synced."""
+        """Seconds since the last completed sync; None when no time is recorded."""
+        # SQLite's clock, the one mark_synced writes with.
         row = self.execute_query(
             "SELECT CAST(strftime('%s','now') - strftime('%s', synced_at) AS REAL) AS age "
             "FROM sync_state WHERE scope=? AND instance_name=?",

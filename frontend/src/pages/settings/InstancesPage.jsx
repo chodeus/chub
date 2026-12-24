@@ -522,9 +522,10 @@ export const InstancesPage = () => {
 
         try {
             // Call actual delete endpoint
-            await instancesAPI.deleteInstance(modalInstanceData.name, modalServiceType);
+            const res = await instancesAPI.deleteInstance(modalInstanceData.name, modalServiceType);
 
-            toast.success(`Instance deleted successfully: ${modalInstanceData.name}`);
+            if (res?.data?.cache_cleared === false) toast.warning(res.message);
+            else toast.success(`Instance deleted successfully: ${modalInstanceData.name}`);
             setIsSaving(false);
             setDeleteModalOpen(false);
             refreshInstances({ useCache: false });
@@ -872,6 +873,11 @@ export const InstancesPage = () => {
                                 </div>
                             </div>
                         </div>
+                        <p className="text-sm">
+                            CHUB also removes the library it read from this instance, with your
+                            locked matches and ignored items, unless another instance has the same
+                            name.
+                        </p>
                         <p className="text-sm text-warning">⚠️ This action cannot be undone.</p>
                     </div>
                 </Modal.Body>

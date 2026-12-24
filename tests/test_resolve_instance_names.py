@@ -87,6 +87,16 @@ def test_a_removed_instance_with_cached_media_is_refused_by_name(db, configured)
     assert "oldradarr" in refusal and "Remove it from that list in Settings" in refusal
 
 
+def test_a_removed_instance_that_was_synced_is_refused_with_nothing_cached(db, configured):
+    """Removing an instance drops its rows; the orphan check must still not take its posters."""
+    db.sync_state.mark_synced("radarr", "oldradarr")
+
+    names, refusal = resolve_instance_names(db, _logger(), ["Radarr", "OldRadarr"], "the scan")
+
+    assert names == []
+    assert "OldRadarr" in refusal and "Remove it from that list in Settings" in refusal
+
+
 def test_a_removed_instance_with_cached_collections_is_refused(db, configured):
     db.collection.upsert({"title": "Some Saga", "library_name": "Films"}, "oldplex")
 

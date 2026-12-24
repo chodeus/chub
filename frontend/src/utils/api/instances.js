@@ -29,8 +29,10 @@ export const instancesAPI = {
     },
 
     /** Delete an instance. Takes the exact stored name, not a humanized label. */
-    deleteInstance: (instanceId, serviceType) => {
-        return apiCore.delete(`/instances/${instanceId}?service=${serviceType}`);
+    deleteInstance: async (instanceId, serviceType) => {
+        const res = await apiCore.delete(`/instances/${instanceId}?service=${serviceType}`);
+        apiCore.clearCache(); // Library, statistics and Unmatched Assets listed its media
+        return res;
     },
 
     /** Test a configuration without saving it. */

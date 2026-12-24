@@ -600,6 +600,26 @@ def get_match_candidates(
         )
 
 
+def _not_covered_message(row: dict, kind: str, uploads: bool) -> str:
+    """What to select in Poster Renamerr for a match its runs leave out."""
+    saved = "Match saved and locked, but Poster Renamerr does not cover this"
+    where = "in its settings and run it to apply the poster."
+    if kind == "collection":
+        switches = "Match collections" + (" and Upload posters" if uploads else "")
+        return (
+            f"{saved} collection. Select {row.get('library_name')} of "
+            f"{row.get('instance_name')} under Plex Libraries, with {switches} "
+            f"on, {where}"
+        )
+    select = f"Select {row.get('instance_name')} under Instances"
+    if uploads:
+        select += (
+            ", and the Plex library it is in under Plex Libraries with "
+            "Upload posters on,"
+        )
+    return f"{saved} item. {select} {where}"
+
+
 @router.post(
     "/match/{media_id}/apply",
     summary="Manually apply a chosen poster to a media row",
@@ -680,8 +700,8 @@ def apply_match(
         # it to the Kometa destination (rename_file → renamed_file) AND push it
         # to Plex for just this row (single-item manifest, force=True). Reuse the
         # cached Plex snapshot (refresh_plex=False) so the click stays fast. The
-        # match is already saved + locked above, so if neither leg succeeds the
-        # poster still applies (without reverting) on the next poster_renamerr run.
+        # match is already saved + locked above, so if neither leg succeeds the poster
+        # still applies on the next poster_renamerr run, if that covers the row.
         copied = False
         plex_ok = False
         item = dict(row)
@@ -695,7 +715,7 @@ def apply_match(
         # the poster into the destination dir; "plex" stages it (apply_staging)
         # and uploads straight to Plex for opted-in instances, keeping nothing
         # on disk. The match is already saved + locked above, so if the chosen
-        # leg fails the poster still applies on the next poster_renamerr run.
+        # leg fails the poster still applies on the next run that covers the row.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         manifest = (
             {"collections_cache": [media_id]}
@@ -735,11 +755,13 @@ def apply_match(
             message = "Poster applied to Plex"
         elif copied:
             message = "Poster copied to assets directory (Kometa will apply)"
-        else:
+        elif renamer.covers(item, kind):
             message = (
                 "Match saved and locked — it will be applied on the next "
                 "poster_renamerr run"
             )
+        else:
+            message = _not_covered_message(row, kind, uploads=apply_method == "plex")
 
         return ok(
             message,

@@ -135,6 +135,7 @@ def test_orphan_pass_works_via_the_shim_shape_with_a_live_config(db, tmp_path, m
 
     live = ChubConfig()
     live.poster_renamerr.destination_dir = str(tmp_path)
+    live.instances.radarr["radarr1"] = InstanceDetail(url="http://r", api="k")
     monkeypatch.setattr("backend.util.config.load_config", lambda: live)
 
     _seed_media(db, "k1", "radarr1", normalize_titles("Keeper (2020)"))
