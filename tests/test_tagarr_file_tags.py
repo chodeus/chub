@@ -49,6 +49,7 @@ class Arrs:
         self.down = set()
         self.reads = []
         self.on_read = lambda: None
+        self.unreadable = set()
 
     def add(self, kind, title, *files, tags=()):
         item = {"id": len(self.items[kind]) + 1, "tags": [self.tag(kind, t) for t in tags]}
@@ -77,6 +78,8 @@ class Arrs:
         if path == file_list:
             self.reads.append(params[owner])
             self.on_read()
+            if params[owner] in self.unreadable:
+                return _response(500, {})
         if (method, path) in self.down:
             return _response(500, {})
         if path == "system/status":
@@ -292,6 +295,18 @@ def test_a_tag_taken_off_and_set_again_by_hand_stays(arrs, run):
     assert arrs.tags_of("radarr", movie) == ["atmos"]
 
 
+def test_a_tag_chub_puts_back_is_still_chubs(arrs, run):
+    movie = arrs.add("radarr", "Movie", file("TrueHD Atmos"))
+    run("radarr", audio_tags=["atmos"])
+    movie["tags"] = []
+    run("radarr", audio_tags=["atmos"])
+    assert arrs.tags_of("radarr", movie) == ["atmos"]
+
+    run("radarr")
+
+    assert arrs.tags_of("radarr", movie) == []
+
+
 def test_a_tag_the_user_took_off_is_no_longer_chubs(arrs, run):
     movie = arrs.add("radarr", "Movie", file("TrueHD Atmos"))
     run("radarr", audio_tags=["atmos"])
@@ -374,7 +389,7 @@ def test_a_release_group_needs_no_analysed_file(arrs, run):
     out = run("radarr", release_groups=["FLUX"])
 
     assert arrs.tags_of("radarr", movie) == ["flux"]
-    assert "not read" not in out.info
+    assert "not read" not in out.info and "media info" not in out.info
     run("radarr", release_groups=["FLUX"], video_tags=["sdr"])
     assert arrs.tags_of("radarr", movie) == ["flux"]
 
@@ -431,3 +446,13 @@ def test_two_kinds_with_one_name_are_kept_apart(arrs, run):
 
     assert (arrs.tags_of("radarr", movie), arrs.tags_of("sonarr", show)) == (["atmos"], ["atmos"])
     assert list(out.sent[0]) == ["Main (Radarr)", "Main (Sonarr)"]
+
+
+def test_a_few_unreadable_series_do_not_stop_the_others(arrs, run):
+    shows = [arrs.add("sonarr", f"Show {number}", file("FLAC")) for number in range(100)]
+    arrs.unreadable = {10, 35, 60, 85}
+
+    out = run("sonarr", error=TagarrIncomplete, audio_tags=["lossless"])
+
+    assert sum(arrs.tags_of("sonarr", show) == ["lossless"] for show in shows) == 96
+    assert "Main: the files of 4 series could not be read" in out.error
