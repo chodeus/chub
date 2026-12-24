@@ -1653,8 +1653,8 @@ def _leftover_refusal(
         return None
     return (
         f"{', '.join(removed)} in the instance list for {purpose} is not a "
-        "configured instance, but CHUB has read media or collections from it. "
-        "Remove it from that list in Settings, or add the instance back."
+        "configured instance, but CHUB has a record of it, so its posters can still "
+        "be in use. Remove it from that list in Settings, or add the instance back."
     )
 
 

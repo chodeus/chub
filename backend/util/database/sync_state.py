@@ -35,7 +35,7 @@ class SyncState(DatabaseBase):
         )
 
     def forget(self, service: str, instance_name: str) -> None:
-        """Record that the instance was read, but clear when: its cached rows are removed."""
+        """Keep a record of the instance, without a time: its cached rows are removed."""
         for scope in self.scopes(service):
             self.execute_query(
                 "INSERT INTO sync_state (scope, instance_name, synced_at) "
