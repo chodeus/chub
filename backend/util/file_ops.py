@@ -10,6 +10,14 @@ from typing import Any, Callable, Optional
 from backend.util.path_safety import resolve_folder
 
 
+def source_mtime(path: Optional[str]) -> Optional[float]:
+    """``path``'s mtime, None when it cannot be read."""
+    try:
+        return os.path.getmtime(path) if path else None
+    except OSError:
+        return None
+
+
 def _into_place(dest: str, make: Callable[[str], None]) -> None:
     # Short per-thread temp beside dest, never dest: a failed op leaves dest whole, a copy
     # chmods only its own file, and "xb" never follows a path already at tmp.

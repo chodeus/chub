@@ -204,3 +204,91 @@ def test_a_source_replaced_while_plex_uploads_is_staged_again(
 
     assert recorded == hashlib.sha256(b"source").hexdigest()
     assert staged == [row_id]
+
+
+def _staged_from(db, row_id, source):
+    """Record that the staged poster was made from ``source`` as it is now."""
+    db.media.update(
+        asset_type="movie",
+        title="Dune",
+        year="2021",
+        instance_name="radarr_main",
+        id=row_id,
+        staged_source=source,
+        staged_source_mtime=os.path.getmtime(source),
+    )
+
+
+def _replace(source, content):
+    Path(source).write_bytes(content)
+    os.utime(source, (9, 9))
+
+
+def test_a_source_replaced_between_staging_and_upload_is_staged_again(
+    db, tmp_path, no_plex_refresh
+):
+    source, plex = _source(tmp_path), _Plex()
+    row_id = _dune(db, tmp_path, original_file=source)
+    _staged_from(db, row_id, source)
+    _refresh(db, "Movies", _plex_row())
+    _replace(source, b"source-v2")
+
+    uploaded = _sync(db, row_id, plex, [])
+    staged = _staged_ids(_renamerr(), db)
+
+    assert (uploaded.action, plex.calls) == ("updated", [("Movies", "7")])
+    assert staged == [row_id]
+
+
+def test_a_source_replaced_before_a_same_bytes_skip_is_staged_again(
+    db, tmp_path, no_plex_refresh
+):
+    source = _source(tmp_path)
+    row_id = _dune(db, tmp_path, original_file=source)
+    _staged_from(db, row_id, source)
+    _refresh(db, "Movies", _plex_row())
+    _sync(db, row_id, _Plex(), [])
+    _touch(db, row_id)
+    _replace(source, b"source-v2")
+
+    skip = _sync(db, row_id, _Plex(), [])
+    staged = _staged_ids(_renamerr(), db)
+
+    assert skip.reason == "File unchanged"
+    assert staged == [row_id]
+
+
+def test_the_earlier_poster_picked_again_during_an_upload_is_staged(
+    db, tmp_path, no_plex_refresh
+):
+    earlier, newer = _source(tmp_path), tmp_path / "newer.jpg"
+    row_id = _dune(db, tmp_path, original_file=earlier)
+    _staged_from(db, row_id, earlier)
+    _refresh(db, "Movies", _plex_row())
+    _sync(db, row_id, _Plex(), [])
+    newer.write_bytes(b"newer")
+    os.utime(newer, (9, 9))
+    os.utime(earlier, (9, 9))
+    # The run staged the newer poster, then the user picked the earlier one again.
+    _staged_from(db, row_id, str(newer))
+    Path(db.media.get_by_id(row_id)["renamed_file"]).write_bytes(b"newer")
+
+    uploaded = _sync(db, row_id, _Plex(), [])
+    staged = _staged_ids(_renamerr(), db)
+
+    assert uploaded.action == "updated"
+    assert staged == [row_id]
+
+
+def test_an_unchanged_source_stages_nothing_after_its_upload(
+    db, tmp_path, no_plex_refresh
+):
+    source = _source(tmp_path)
+    row_id = _dune(db, tmp_path, original_file=source)
+    _staged_from(db, row_id, source)
+    _refresh(db, "Movies", _plex_row())
+
+    _sync(db, row_id, _Plex(), [])
+    staged = _staged_ids(_renamerr(), db)
+
+    assert staged == []

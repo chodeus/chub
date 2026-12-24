@@ -4,7 +4,7 @@ import os
 import sqlite3
 import threading
 from contextlib import contextmanager
-from typing import Any, Dict, Generator, List, Optional, Tuple, Union
+from typing import Any, Dict, Generator, Iterable, List, Optional, Tuple, Union
 
 from backend.util.logger import Logger
 
@@ -182,6 +182,19 @@ class DatabaseBase:
             for sql, params in operations:
                 conn.execute(sql, params)
             conn.commit()
+
+    def _write_in_chunks(self, statements: Iterable, chunk_size: int = 500) -> None:
+        """Run (sql, params) pairs as one transaction per chunk."""
+        # Consumed lazily so a full library walk never materialises every
+        # operation at once; chunking bounds WAL growth and lock hold time.
+        buffer: list = []
+        for statement in statements:
+            buffer.append(statement)
+            if len(buffer) >= chunk_size:
+                self.execute_transaction(buffer)
+                buffer = []
+        if buffer:
+            self.execute_transaction(buffer)
 
     @staticmethod
     def init_schema(db_path: str, force: bool = False) -> None:

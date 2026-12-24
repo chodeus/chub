@@ -119,6 +119,65 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
 
         return f"{instance_name}|{asset_type}|{id_tag}{season_seg}"
 
+    _UPSERT_SQL = """
+            INSERT INTO media_cache
+                (identity_key, asset_type, title, normalized_title,
+                alternate_titles, normalized_alternate_titles,
+                year, tmdb_id, tvdb_id, imdb_id, musicbrainz_id,
+                parent_musicbrainz_id, parent_title,
+                folder, root_folder, media_file, tags,
+                season_number, matched, instance_name, source, poster_url, arr_id,
+                status, rating, studio, edition, runtime, language, monitored, has_content,
+                release_date, episode_files, aired_episodes, total_episodes,
+                artist_monitored, genre,
+                created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                CURRENT_TIMESTAMP)
+            ON CONFLICT(identity_key)
+            DO UPDATE SET
+                title=excluded.title,
+                year=excluded.year,
+                parent_musicbrainz_id=excluded.parent_musicbrainz_id,
+                parent_title=excluded.parent_title,
+                -- Refresh secondary IDs too: when the row is keyed on one id
+                -- (e.g. imdb) and a *different* id changes on the *arr's side
+                -- (TVDb in particular re-issues ids), the stale value would
+                -- otherwise persist and break id-based matching / request
+                -- links. The key id itself is unchanged here by definition.
+                tmdb_id=excluded.tmdb_id,
+                tvdb_id=excluded.tvdb_id,
+                imdb_id=excluded.imdb_id,
+                normalized_title=excluded.normalized_title,
+                alternate_titles=excluded.alternate_titles,
+                normalized_alternate_titles=excluded.normalized_alternate_titles,
+                folder=excluded.folder,
+                root_folder=excluded.root_folder,
+                media_file=excluded.media_file,
+                tags=excluded.tags,
+                source=excluded.source,
+                poster_url=excluded.poster_url,
+                arr_id=excluded.arr_id,
+                musicbrainz_id=excluded.musicbrainz_id,
+                status=excluded.status,
+                rating=excluded.rating,
+                studio=excluded.studio,
+                edition=excluded.edition,
+                runtime=excluded.runtime,
+                language=excluded.language,
+                monitored=excluded.monitored,
+                has_content=excluded.has_content,
+                release_date=excluded.release_date,
+                episode_files=excluded.episode_files,
+                aired_episodes=excluded.aired_episodes,
+                total_episodes=excluded.total_episodes,
+                artist_monitored=excluded.artist_monitored,
+                genre=excluded.genre
+                -- Preserve: matched, original_file, renamed_file, file_hash, plex_mapping_id,
+                -- created_at (stamped once on first insert = first-seen time; re-syncs
+                -- are UPDATEs and must not reset it, so "recently added" stays truthful)
+                -- These fields should only be updated by specific operations, not ARR sync
+            """
+
     def upsert(
         self,
         item: dict,
@@ -126,9 +185,16 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         instance_type: str,
         instance_name: str,
     ) -> None:
-        """
-        Insert or update a single media record for a given instance/asset_type.
-        """
+        """Insert or update a single media record for a given instance/asset_type."""
+        self.execute_query(
+            self._UPSERT_SQL,
+            self._prepare_upsert(item, asset_type, instance_type, instance_name),
+        )
+
+    def _prepare_upsert(
+        self, item: dict, asset_type: str, instance_type: str, instance_name: str
+    ) -> tuple:
+        """An *arr item as _UPSERT_SQL's parameters."""
         required_keys = [
             "title",
             "normalized_title",
@@ -213,104 +279,44 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
 
         identity_key = self._identity_key(record, asset_type, instance_name)
 
-        self.execute_query(
-            """
-            INSERT INTO media_cache
-                (identity_key, asset_type, title, normalized_title,
-                alternate_titles, normalized_alternate_titles,
-                year, tmdb_id, tvdb_id, imdb_id, musicbrainz_id,
-                parent_musicbrainz_id, parent_title,
-                folder, root_folder, media_file, tags,
-                season_number, matched, instance_name, source, poster_url, arr_id,
-                status, rating, studio, edition, runtime, language, monitored, has_content,
-                release_date, episode_files, aired_episodes, total_episodes,
-                artist_monitored, genre,
-                created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                CURRENT_TIMESTAMP)
-            ON CONFLICT(identity_key)
-            DO UPDATE SET
-                title=excluded.title,
-                year=excluded.year,
-                parent_musicbrainz_id=excluded.parent_musicbrainz_id,
-                parent_title=excluded.parent_title,
-                -- Refresh secondary IDs too: when the row is keyed on one id
-                -- (e.g. imdb) and a *different* id changes on the *arr's side
-                -- (TVDb in particular re-issues ids), the stale value would
-                -- otherwise persist and break id-based matching / request
-                -- links. The key id itself is unchanged here by definition.
-                tmdb_id=excluded.tmdb_id,
-                tvdb_id=excluded.tvdb_id,
-                imdb_id=excluded.imdb_id,
-                normalized_title=excluded.normalized_title,
-                alternate_titles=excluded.alternate_titles,
-                normalized_alternate_titles=excluded.normalized_alternate_titles,
-                folder=excluded.folder,
-                root_folder=excluded.root_folder,
-                media_file=excluded.media_file,
-                tags=excluded.tags,
-                source=excluded.source,
-                poster_url=excluded.poster_url,
-                arr_id=excluded.arr_id,
-                musicbrainz_id=excluded.musicbrainz_id,
-                status=excluded.status,
-                rating=excluded.rating,
-                studio=excluded.studio,
-                edition=excluded.edition,
-                runtime=excluded.runtime,
-                language=excluded.language,
-                monitored=excluded.monitored,
-                has_content=excluded.has_content,
-                release_date=excluded.release_date,
-                episode_files=excluded.episode_files,
-                aired_episodes=excluded.aired_episodes,
-                total_episodes=excluded.total_episodes,
-                artist_monitored=excluded.artist_monitored,
-                genre=excluded.genre
-                -- Preserve: matched, original_file, renamed_file, file_hash, plex_mapping_id,
-                -- created_at (stamped once on first insert = first-seen time; re-syncs
-                -- are UPDATEs and must not reset it, so "recently added" stays truthful)
-                -- These fields should only be updated by specific operations, not ARR sync
-            """,
-            (
-                identity_key,
-                record["asset_type"],
-                record["title"],
-                record["normalized_title"],
-                record["alternate_titles"],
-                record["normalized_alternate_titles"],
-                record["year"],
-                record["tmdb_id"],
-                record["tvdb_id"],
-                record["imdb_id"],
-                record.get("musicbrainz_id") or None,
-                record.get("parent_musicbrainz_id") or None,
-                record.get("parent_title") or None,
-                record["folder"],
-                record.get("root_folder") or None,
-                record.get("media_file") or None,
-                record["tags"],
-                record["season_number"],
-                0,
-                instance_name,
-                record["source"],
-                record.get("poster_url") or None,
-                record.get("arr_id") or None,
-                record.get("status") or None,
-                record.get("rating") or None,
-                record.get("studio") or None,
-                record.get("edition") or None,
-                record.get("runtime") or None,
-                record.get("language") or None,
-                record.get("monitored", True),  # Default to True if not specified
-                int(bool(record.get("has_content", True))),
-                record.get("release_date") or None,
-                record.get("episode_files"),
-                record.get("aired_episodes"),
-                record.get("total_episodes"),
-                record.get("artist_monitored"),
-                record.get("genre") or None,
-            ),
+        return (
+            identity_key,
+            record["asset_type"],
+            record["title"],
+            record["normalized_title"],
+            record["alternate_titles"],
+            record["normalized_alternate_titles"],
+            record["year"],
+            record["tmdb_id"],
+            record["tvdb_id"],
+            record["imdb_id"],
+            record.get("musicbrainz_id") or None,
+            record.get("parent_musicbrainz_id") or None,
+            record.get("parent_title") or None,
+            record["folder"],
+            record.get("root_folder") or None,
+            record.get("media_file") or None,
+            record["tags"],
+            record["season_number"],
+            0,
+            instance_name,
+            record["source"],
+            record.get("poster_url") or None,
+            record.get("arr_id") or None,
+            record.get("status") or None,
+            record.get("rating") or None,
+            record.get("studio") or None,
+            record.get("edition") or None,
+            record.get("runtime") or None,
+            record.get("language") or None,
+            record.get("monitored", True),  # Default to True if not specified
+            int(bool(record.get("has_content", True))),
+            record.get("release_date") or None,
+            record.get("episode_files"),
+            record.get("aired_episodes"),
+            record.get("total_episodes"),
+            record.get("artist_monitored"),
+            record.get("genre") or None,
         )
 
     @staticmethod
@@ -646,38 +652,6 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             )
             or 0
         )
-
-    def delete(
-        self,
-        item: dict,
-        instance_name: str,
-        asset_type: str,
-        logger: Optional[Any] = None,
-    ) -> None:
-        """Delete a single record by its identity key.
-
-        Called from sync_for_instance to drop rows that the *arr no longer
-        reports (e.g. a Sonarr series whose unreleased season vanished from
-        the API response, an unmonitored show pruned from the library, a
-        deleted movie). Used to be gated on `renamed_file` while the
-        pending_deletions ledger was in play — that ledger was ripped out in
-        the cleanarr rewrite but the guard accidentally stayed, which left
-        stale rows lingering forever. In particular, rows that pre-dated
-        the has_content column kept the backfill-migration's NULL value and
-        slipped past the unmatched_assets has_content gate even though the
-        *arr no longer tracks them. Always delete now.
-        """
-        identity_key = self._identity_key(item, asset_type, instance_name)
-        self.execute_query(
-            "DELETE FROM media_cache WHERE identity_key = ?",
-            (identity_key,),
-        )
-        if logger:
-            season = item.get("season_number")
-            season_str = f" Season: {season}," if season is not None else ""
-            logger.debug(
-                f"[DELETE] Title: {item.get('title')} ({item.get('year')}) ({asset_type}),{season_str} from {instance_name}"
-            )
 
     def get_by_title_year_instance(
         self, title: str, year: int = None, instance_name: str = None
@@ -1363,10 +1337,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         fresh_media: list,
         logger: Optional[Any] = None,
     ) -> None:
-        """
-        Syncs the media_cache table for a specific instance and asset_type to match fresh_media.
-        Adds/updates as needed, deletes stale records not present in fresh_media.
-        """
+        """Make one instance's rows of ``asset_type`` match ``fresh_media``."""
         # A rename by an older CHUB left the old keys: the sync would delete the fresh rows.
         self.rekey_instance(instance_name)
         db_rows = (
@@ -1378,32 +1349,36 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             or []
         )
 
-        def row_identity(row):
-            return row["identity_key"]
-
-        db_map = {row_identity(row): row for row in db_rows}
+        db_map = {row["identity_key"]: row for row in db_rows}
         fresh_map = {
             self._identity_key(item, asset_type, instance_name): item
             for item in fresh_media
         }
 
-        # Add/update items that are present in fresh_media
-        for key, item in fresh_map.items():
-            # Use standard upsert (now includes genre and cast as simple fields)
-            self.upsert(item, asset_type, instance_type, instance_name)
+        # In chunks: a commit per row takes minutes on a library of many albums.
+        self._write_in_chunks(
+            (
+                self._UPSERT_SQL,
+                self._prepare_upsert(item, asset_type, instance_type, instance_name),
+            )
+            for item in fresh_map.values()
+        )
+        gone = [row for key, row in db_map.items() if key not in fresh_map]
+        self._write_in_chunks(
+            ("DELETE FROM media_cache WHERE identity_key = ?", (row["identity_key"],))
+            for row in gone
+        )
 
-            if key not in db_map and logger:
-                season = item.get("season_number")
-                season_str = f" Season: {season}," if season is not None else ""
-                logger.debug(
-                    f"[ADD] Title: {item.get('title')} ({item.get('year')}) ({asset_type}),{season_str} from {instance_name}"
-                )
-
-        # Remove items that are no longer present
-        keys_to_remove = set(db_map.keys()) - set(fresh_map.keys())
-        for key in keys_to_remove:
-            row = db_map[key]
-            self.delete(row, instance_name, asset_type, logger)
+        if logger:
+            added = [item for key, item in fresh_map.items() if key not in db_map]
+            for verb, items in (("ADD", added), ("DELETE", gone)):
+                for item in items:
+                    season = item.get("season_number")
+                    season_str = f" Season: {season}," if season is not None else ""
+                    logger.debug(
+                        f"[{verb}] Title: {item.get('title')} ({item.get('year')}) "
+                        f"({asset_type}),{season_str} from {instance_name}"
+                    )
 
         if logger:
             logger.info(
