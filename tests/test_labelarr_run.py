@@ -1,7 +1,4 @@
-"""A full Labelarr run on a real database and the real mapping step.
-
-Fakes: the *arr and Plex refreshes, and PlexClient, whose label writes are recorded.
-"""
+"""Full Labelarr runs on a real database; the refreshes and PlexClient are faked."""
 
 import contextlib
 from types import SimpleNamespace

@@ -113,8 +113,11 @@ def test_a_library_whose_tags_could_not_be_read_is_none(
     client = library_client(monkeypatch, cls, answers)
     get_one = {"movie": "get_movie", "series": "get_show", "artist": "get_artist"}
 
-    assert client.get_all_media() is None
-    assert getattr(client, get_one[resource])(5) is None
+    library = client.get_all_media()
+    one = getattr(client, get_one[resource])(5)
+
+    assert library is None
+    assert one is None
     assert client.logger.messages["error"], "a job says that the log names why"
 
 

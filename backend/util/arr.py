@@ -997,10 +997,15 @@ class BaseARRClient:
 
     def get_all_tags(self) -> Optional[List[Dict[str, Any]]]:
         """Every tag; None on a failed read, which must not pass for "no tags"."""
-        tags = self.make_get_request(f"{self.api_base}/tag")
-        if tags is None or isinstance(tags, list):
-            return tags
-        self.logger.error(f"The tag list of {self.api_base} is not a list")
+        return self._get_list(f"{self.api_base}/tag")
+
+    def _get_list(self, endpoint: str) -> Optional[List[Dict[str, Any]]]:
+        """The list at ``endpoint``; None on a failed read or any other answer."""
+        answer = self.make_get_request(endpoint)
+        if answer is None or isinstance(answer, list):
+            return answer
+        # A login page answers 200 with text.
+        self.logger.error(f"{endpoint} answered with something other than a list")
         return None
 
     def get_all_media(
@@ -1008,7 +1013,7 @@ class BaseARRClient:
     ) -> Optional[List[Dict[str, Any]]]:
         """Every item, normalized; None on a failed read; a refused read raises."""
         items = self.get_media()
-        if not isinstance(items, list):
+        if items is None:
             return None
         # Read only after the items: one outage, one ERROR.
         tags = self.get_all_tags() if items else []
@@ -1129,7 +1134,7 @@ class RadarrClient(BaseARRClient):
         """
         # Use includeImages=false to reduce payload size while keeping metadata
         endpoint = f"{self.api_base}/movie?includeImages=false"
-        return self.make_get_request(endpoint)
+        return self._get_list(endpoint)
 
     def get_movie(self, media_id: int) -> Any:
         return self._get_one("movie", media_id, "radarr")
@@ -1423,7 +1428,7 @@ class SonarrClient(BaseARRClient):
         """
         # Use includeSeasonImages=false to reduce payload size while keeping metadata
         endpoint = f"{self.api_base}/series?includeSeasonImages=false"
-        return self.make_get_request(endpoint)
+        return self._get_list(endpoint)
 
     def get_show(self, media_id: int) -> Any:
         return self._get_one("series", media_id, "sonarr")
@@ -1902,7 +1907,7 @@ class LidarrClient(BaseARRClient):
     def get_media(self) -> Optional[List[Dict[str, Any]]]:
         """Get all artists from Lidarr."""
         endpoint = f"{self.api_base}/artist"
-        return self.make_get_request(endpoint)
+        return self._get_list(endpoint)
 
     def get_artist(self, media_id: int) -> Any:
         """Get a single artist by ID."""

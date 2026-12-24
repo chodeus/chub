@@ -210,8 +210,6 @@ def test_upsert_normalizes_source_to_lowercase(db):
     assert all(r["source"] == r["source"].lower() for r in by_inst)
 
 
-# --- Breakdowns: one count per film, show or artist ---
-
 _BREAKDOWNS = {
     "by_status": [{"status": "ended", "count": 1}],
     "by_language": [{"language": "English", "count": 1}],

@@ -26,13 +26,15 @@ class _Response:
     def __init__(self, status, body=None):
         self.status_code = status
         self.headers = {}
-        self.text = ""
+        self.text = body if isinstance(body, str) else ""
         self._body = body
 
     def raise_for_status(self):
         return None
 
     def json(self):
+        if isinstance(self._body, str):
+            raise ValueError("not JSON")
         return self._body
 
 
@@ -537,6 +539,26 @@ def test_a_rename_is_reported_when_only_the_tags_fail_afterwards(sonarr):
     assert report["Show 1"]["file_info"] == {"Season 01/a.mkv": "Season 01/b.mkv"}
     assert report["Show 1"]["problems"] == []
     assert stopped is None
+
+
+def test_a_login_page_after_a_rename_is_reported_as_unread(sonarr):
+    fake, client = sonarr
+    fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
+    original = fake._get
+
+    def then_logged_out(path, query):
+        if path == "/series" and fake.commands:
+            return "<html>login</html>"
+        return original(path, query)
+
+    fake._get = then_logged_out
+
+    report, stopped = _run(client)
+
+    assert fake.disk["/tv/Show (2011)"] == {"Season 01/b.mkv"}
+    problems = report["Show 1"]["problems"]
+    assert problems == ["its files couldn't be read after the change"]
+    assert stopped == "some renamed items' files need checking (see their problems)"
 
 
 @pytest.mark.parametrize(
