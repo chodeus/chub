@@ -1664,7 +1664,7 @@ const CORE_SETTINGS_SCHEMA = [
                 allowCustom: false,
                 placeholder: 'Add an audio tag…',
                 description:
-                    'Movies, series and artists, by the audio format the app shows for the file. A series or artist gets a tag only when all its files have it, but lossy when even one file is.',
+                    'Movies, series and artists, by the audio format the app shows for the file. A series or artist gets a tag only when all the files its app lists have it, but lossy when even one is.',
             },
             {
                 key: 'release_groups',
@@ -1673,7 +1673,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'Tags',
                 placeholder: 'Add a release group…',
                 description:
-                    'Movies and series whose files are all from one of these groups get its name as a tag. The log names a group that no file is from.',
+                    'Movies and series whose files are all from one of these groups get its name as a tag. The log names a group that CHUB found no file from.',
             },
             {
                 key: 'tag_prefix',

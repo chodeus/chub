@@ -151,6 +151,10 @@ def run(tmp_path, monkeypatch):
         ("FLAC", ["flac", "lossless"]),
         ("PCM", ["lossless"]),
         ("MP3", ["lossy"]),
+        ("DTS 96/24", ["dts", "lossy"]),
+        ("xHE-AAC", ["aac", "lossy"]),
+        ("OPUS", ["lossy"]),
+        ("Unknown", []),
         ("", []),
     ],
 )
@@ -311,7 +315,7 @@ def test_release_groups_become_labels_the_arrs_accept(arrs, run):
 
     assert arrs.tags_of("sonarr", show) == ["group-anime-time"]
     assert "字幕组 can't be a tag" in out.warning
-    assert "Main: no file is from release group NoSuch" in out.info
+    assert "Main: no file CHUB could read is from release group NoSuch" in out.info
 
 
 def test_a_release_group_called_fel_does_not_touch_the_layer_tags(arrs, run):

@@ -136,7 +136,7 @@ class Tagarr(ChubModule):
         if target.kind != "lidarr":
             for group in self.config.release_groups:
                 if group_value(group) not in seen:
-                    self.logger.info(f"{target.name}: no file is from release group {group}")
+                    self.logger.info(f"{target.name}: no file CHUB could read is from release group {group}")
         failed = sum(records is None for records in files.values())
         if failed:
             self.logger.error(

@@ -21,16 +21,23 @@ _AUDIO_CODECS = {
     "DTS-HD MA": ("dts-hd-ma",),
     "DTS-HD HRA": ("dts",),
     "DTS-ES": ("dts",),
+    "DTS EXPRESS": ("dts",),
+    "DTS 96/24": ("dts",),
     "DTS": ("dts",),
     "EAC3 ATMOS": ("dd-plus", "atmos"),
     "EAC3": ("dd-plus",),
     "AC3": ("dd",),
     "AAC": ("aac",),
     "HE-AAC": ("aac",),
+    "XHE-AAC": ("aac",),
     "FLAC": ("flac",),
 }
 _LOSSLESS_CODECS = {
     "TRUEHD ATMOS", "TRUEHD", "DTS-X", "DTS-HD MA", "FLAC", "ALAC", "PCM", "APE", "WAVPACK",
+}  # fmt: skip
+_LOSSY_CODECS = {
+    "DTS-HD HRA", "DTS-ES", "DTS EXPRESS", "DTS 96/24", "DTS", "EAC3 ATMOS", "EAC3", "AC3",
+    "AAC", "HE-AAC", "XHE-AAC", "MP1", "MP2", "MP3", "OPUS", "OGG", "VORBIS", "WMA",
 }  # fmt: skip
 
 VIDEO_VALUES = [*_RANGES.values(), "sdr", *dict.fromkeys(_VIDEO_CODECS.values())]
@@ -54,9 +61,12 @@ def file_values(file: Dict[str, Any]) -> Optional[Set[str]]:
         return None
     values: Set[str] = set()
     audio = (info.get("audioCodec") or "").upper()
-    if audio:
-        values.update(_AUDIO_CODECS.get(audio, ()))
-        values.add("lossless" if audio in _LOSSLESS_CODECS else "lossy")
+    values.update(_AUDIO_CODECS.get(audio, ()))
+    # A codec the *arr can't name is neither
+    if audio in _LOSSLESS_CODECS:
+        values.add("lossless")
+    if audio in _LOSSY_CODECS:
+        values.add("lossy")
     ranges = (info.get("videoDynamicRangeType") or "").upper().split()
     values.update(_RANGES[r] for r in ranges if r in _RANGES)
     codec = (info.get("videoCodec") or "").upper()
