@@ -1,10 +1,11 @@
 import itertools
+import math
 import sys
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from backend.util.arr import (
     ARRAuthenticationError,
@@ -1041,7 +1042,7 @@ class Connector:
 
             if not media_items:
                 if self.logger:
-                    self.logger.info("No media items need plex mapping")
+                    self.logger.info("No cached media to map to Plex")
                 return stats
 
             if self.logger and plex_items:
@@ -1087,7 +1088,11 @@ class Connector:
         for plex_item in plex_items:
             by_type.setdefault(plex_item.get("asset_type"), []).append(plex_item)
         # One index per type: a row is matched only against Plex rows of its own type.
-        indexes = {kind: self._prepare_plex_index(rows) for kind, rows in by_type.items()}
+        artists = by_type.get("artist", [])
+        indexes = {
+            kind: self._prepare_plex_index(rows, artists)
+            for kind, rows in by_type.items()
+        }
         entries = {
             kind: {entry["item"].get("id"): entry for entry in index[0]}
             for kind, index in indexes.items()
@@ -1113,15 +1118,22 @@ class Connector:
 
     def _media_identity(self, media_item: Dict[str, Any]) -> Dict[str, Any]:
         """A media row's ids by Plex guid kind, and the artist of an album row."""
-        from backend.util.normalization import normalize_titles
+        from backend.util.normalization import stored_title_key
 
         return {
             "ids": {
                 kind: self._get_clean_id(media_item.get(column))
                 for kind, column in _GUID_COLUMNS.items()
             },
-            "artist": normalize_titles(media_item.get("parent_title") or ""),
+            "artist": stored_title_key(media_item.get("parent_title")),
+            "artist_id": self._get_clean_id(media_item.get("parent_musicbrainz_id")),
         }
+
+    @staticmethod
+    def _same_artist(media: Dict[str, Any], entry: Dict[str, Any]) -> bool:
+        """Whether an album's artist agrees, by id or by name."""
+        by_id = media["artist_id"] and media["artist_id"] == entry["artist_id"]
+        return bool(by_id) or media["artist"] == entry["artist"]
 
     @staticmethod
     def _same_item(media: Dict[str, Any], entry: Dict[str, Any]) -> Optional[bool]:
@@ -1129,19 +1141,30 @@ class Connector:
         shared = [k for k, value in media["ids"].items() if value and entry["ids"][k]]
         if any(media["ids"][k] == entry["ids"][k] for k in shared):
             return True
-        # A differing mbid proves nothing: for an album Plex has the release's,
-        # Lidarr the release group's.
-        if media["artist"] != entry["artist"] or any(k != "mbid" for k in shared):
+        if not Connector._same_artist(media, entry):
             return False
-        return None
+        # An album's mbids always differ: Plex has the release's, Lidarr the group's.
+        if entry["item"].get("asset_type") == "album":
+            return None
+        return False if shared else None
 
-    def _prepare_plex_index(self, plex_items):
+    def _artist_ids(self, artists: List[Dict[str, Any]]) -> Dict[tuple, Optional[str]]:
+        """Each Plex artist's MusicBrainz id by (instance, library, name)."""
+        return {
+            (row.get("instance_name"), row.get("library_name"), row.get("title")):
+            self._get_clean_id(self._parse_plex_guids(row.get("guids", "")).get("mbid"))
+            for row in artists
+        }
+
+    def _prepare_plex_index(self, plex_items, artists=()):
         """Precompute normalized fields for every Plex row once, plus id and
         title indices, so _find_plex_match examines only plausible candidates
         (O(candidates)) instead of re-parsing/normalizing every row per media
-        item (O(N×M)). Returns (prepared, id_index, title_index)."""
-        from backend.util.normalization import normalize_titles
+        item (O(N×M)). ``artists``: the Plex artist rows, for an index of albums.
+        Returns (prepared, id_index, title_index)."""
+        from backend.util.normalization import stored_title_key
 
+        artist_ids = self._artist_ids(artists)
         prepared = []
         id_index = {}
         title_index = {}
@@ -1150,9 +1173,16 @@ class Connector:
             entry = {
                 "item": plex_item,
                 "ids": {k: self._get_clean_id(guids.get(k)) for k in _GUID_COLUMNS},
-                "artist": plex_item.get("parent_normalized_title") or "",
+                "artist": stored_title_key(plex_item.get("parent_title")),
+                "artist_id": artist_ids.get(
+                    (
+                        plex_item.get("instance_name"),
+                        plex_item.get("library_name"),
+                        plex_item.get("parent_title"),
+                    )
+                ),
                 "season": plex_item.get("season_number"),
-                "title": normalize_titles(plex_item.get("title")),
+                "title": stored_title_key(plex_item.get("title")),
                 "year": self._clean_year(plex_item.get("year")),
             }
             prepared.append(entry)
@@ -1171,12 +1201,12 @@ class Connector:
         share their GUIDs), then one an id agrees with, then a title match.
         """
         from backend.util.helper import YEAR_MATCH_TOLERANCE
-        from backend.util.normalization import normalize_titles
+        from backend.util.normalization import stored_title_key
 
         # Extract media item data
         media = self._media_identity(media_item)
         media_season = media_item.get("season_number")
-        media_title = normalize_titles(media_item.get("title"))
+        media_title = stored_title_key(media_item.get("title"))
         media_year = self._clean_year(media_item.get("year"))
 
         # Build (or reuse) the normalized index, then examine only plausible
@@ -1217,11 +1247,16 @@ class Connector:
             if not season_match:
                 continue
             if same:
-                by_id.append(entry["item"])
+                by_id.append(entry)
             elif media_title == entry["title"] and year_match:
-                (by_title if same is None else others).append(entry["item"])
+                (by_title if same is None else others).append(entry)
 
+        by_title.sort(key=self._year_gap(media_item))
         ranked = by_id + by_title
+        # A Specials row takes the show's own row only when Plex lists no Specials.
+        ranked.sort(key=lambda entry: entry["season"] != media_season)
+        ranked = [entry["item"] for entry in ranked]
+        others = [entry["item"] for entry in others]
         marker = self._folder_marker(media_item)
         chosen = next(
             (row for row in ranked + others if self._holds_folder(row, marker)), None
@@ -1239,6 +1274,12 @@ class Connector:
                     f"Falling back to first candidate."
                 )
         if chosen is None:
+            # Plex may mount the root under another name: the item's own folder decides.
+            folder = self._folder_marker(media_item, with_root=False)
+            chosen = next(
+                (row for row in others if self._holds_folder(row, folder)), None
+            )
+        if chosen is None:
             if self.logger:
                 # DEBUG: an ARR row with no Plex counterpart is normal (announced,
                 # upcoming, not downloaded), so a WARNING would fire for each one.
@@ -1249,15 +1290,27 @@ class Connector:
             return None
         return self._get_plex_rowid(chosen)
 
+    def _year_gap(self, media_item: Dict[str, Any]) -> Callable[[Dict], float]:
+        """A sort key: how far a Plex entry's year is from the media row's."""
+        # An album row has no year of its own, only its release date.
+        released = str(media_item.get("release_date") or "")[:4]
+        year = self._clean_year(media_item.get("year")) or self._clean_year(released)
+
+        def gap(entry: Dict[str, Any]) -> float:
+            known = year is not None and entry["year"] is not None
+            return abs(year - entry["year"]) if known else math.inf
+
+        return gap
+
     @staticmethod
-    def _folder_marker(media_item: Dict[str, Any]) -> str:
+    def _folder_marker(media_item: Dict[str, Any], with_root: bool = True) -> str:
         """The "/root name/item folder/" its own Plex copy's path holds, or ""."""
         folder = media_item.get("folder")
         if not folder:
             return ""
         # The root's name tells a 1080p copy from a 4K one, whatever Plex's own mount.
         root_name = (media_item.get("root_folder") or "").rstrip("/").rsplit("/", 1)[-1]
-        return f"/{root_name}/{folder}/" if root_name else f"/{folder}/"
+        return f"/{root_name}/{folder}/" if root_name and with_root else f"/{folder}/"
 
     @staticmethod
     def _holds_folder(plex_item: Dict[str, Any], marker: str) -> bool:
@@ -1338,7 +1391,7 @@ class Connector:
     def _get_clean_id(self, val):
         """An id as a comparable string, None when unknown (an *arr sends 0)."""
         unknown = (None, "null", "", "None", 0, "0")
-        return str(val).strip() if val not in unknown else None
+        return str(val).strip().lower() if val not in unknown else None
 
     @staticmethod
     def _clean_year(val):

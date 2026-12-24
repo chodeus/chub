@@ -1169,7 +1169,7 @@ def _lidarr_scan(phase1, stub_logger, artists):
 
 
 def _lidarr_artist(arr_id, name, path):
-    """An artist as Lidarr's API lists it: the name is in artistName, and there is no title."""
+    """An artist as Lidarr's API lists it: named in artistName, with no title."""
     return {
         "id": arr_id,
         "artistName": name,

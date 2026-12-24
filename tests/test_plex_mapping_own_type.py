@@ -1,9 +1,11 @@
-"""update_media_plex_mappings: a cached row maps only to its own item's Plex row, of its own asset_type."""
+"""update_media_plex_mappings: which Plex row, if any, each cached row maps to."""
 
 import pytest
+from unidecode import unidecode
 
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
+from backend.util.normalization import normalize_titles
 from tests.conftest import StubLogger
 
 
@@ -14,12 +16,15 @@ def db(tmp_path):
         yield database
 
 
-def _plex(db, title, asset_type, library, year="2021", paths=(), artist=None, **guids):
+def _plex(
+    db, title, asset_type, library,
+    year="2021", paths=(), artist=None, season=None, **guids,
+):
     """Add one Plex row and return its integer id."""
     row = {
-        "plex_id": f"{library}-{artist}-{title}-{guids}",
+        "plex_id": f"{library}-{artist}-{title}-{season}-{guids}",
         "parent_title": artist,
-        "parent_normalized_title": artist and artist.lower(),
+        "parent_normalized_title": artist and normalize_titles(artist),
         "instance_name": "plex",
         "asset_type": asset_type,
         "library_name": library,
@@ -28,7 +33,7 @@ def _plex(db, title, asset_type, library, year="2021", paths=(), artist=None, **
         "year": year,
         "guids": guids,
         "labels": [],
-        "season_number": None,
+        "season_number": season,
         "file_paths": list(paths),
     }
     db.plex.upsert(row)
@@ -136,7 +141,7 @@ def test_an_empty_plex_cache_clears_nothing(db):
 
 @pytest.mark.parametrize("namesake", [{"tmdb": "1"}, {}])
 def test_a_film_maps_to_the_plex_row_with_its_id_not_to_a_namesake(db, namesake):
-    """The id decides, also against a film of that name Plex listed first or left unmatched."""
+    """The id decides, also against a film of that name that Plex listed first."""
     _plex(db, "The Guilty", "movie", "Films", year="2021", **namesake)
     own = _plex(db, "The Guilty", "movie", "Films", year="2022", tmdb="2")
     film = _media(db, "The Guilty", "movie", "radarr", tmdb_id=2, year=2022)
@@ -148,7 +153,7 @@ def test_a_film_maps_to_the_plex_row_with_its_id_not_to_a_namesake(db, namesake)
 
 @pytest.mark.parametrize("stored", [False, True])
 def test_a_film_plex_does_not_have_is_not_mapped_to_its_namesake(db, stored):
-    """Plex holds only the other film of that name: no mapping, and a stored one is cleared."""
+    """Plex holds only the other film: no mapping, and a stored one is cleared."""
     other = _plex(db, "The Guilty", "movie", "Films", year="2021", tmdb="1")
     film = _media(
         db, "The Guilty", "movie", "radarr", mapped=other if stored else None,
@@ -161,10 +166,11 @@ def test_a_film_plex_does_not_have_is_not_mapped_to_its_namesake(db, stored):
     assert stats == {"updated": 0, "no_match": 1, "cleared": int(stored)}
 
 
-def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(db):
+@pytest.mark.parametrize("mount", ["/films", "/data/cinema"])
+def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(db, mount):
     """Plex gave the film's own file another film's id: the folder still maps it."""
-    path = "/films/The Guilty (2022)/The Guilty.mkv"
-    misread = _plex(db, "The Guilty", "movie", "Films", year="2021", paths=[path], tmdb="1")
+    path = f"{mount}/The Guilty (2022)/The Guilty.mkv"
+    misread = _plex(db, "The Guilty", "movie", "Films", paths=[path], tmdb="1")
     film = _media(
         db, "The Guilty", "movie", "radarr",
         tmdb_id=2, year=2022, folder="The Guilty (2022)", root_folder="/data/films",
@@ -189,27 +195,42 @@ def test_each_copy_of_a_show_maps_to_the_library_that_holds_its_folder(db):
     """Plex lists a show's folder with no trailing slash."""
     folder = "Severance (2022)"
     hd = _plex(db, "Severance", "show", "TV", paths=[f"/tv/{folder}"], tvdb="371980")
-    uhd = _plex(db, "Severance", "show", "TV 4K", paths=[f"/tv4k/{folder}"], tvdb="371980")
+    uhd = _plex(db, "Severance", "show", "4K", paths=[f"/tv4k/{folder}"], tvdb="371980")
     ids = {"tvdb_id": 371980, "folder": folder}
     first = _media(db, "Severance", "show", "sonarr", root_folder="/data/tv", **ids)
-    second = _media(db, "Severance", "show", "sonarr4k", root_folder="/data/tv4k", **ids)
+    second = _media(db, "Severance", "show", "sonarr4k", root_folder="/tv4k", **ids)
 
     _stats, mapped = _remap(db)
 
     assert (mapped[first], mapped[second]) == (hd, uhd)
 
 
-def _album(db, artist, group, mapped=None):
+@pytest.mark.parametrize("folder, kept", [("Nirvana", True), ("Nirvana (UK)", False)])
+def test_an_artist_with_another_id_maps_only_by_its_folder(db, folder, kept):
+    """Plex has one Nirvana, under the other one's id: its folder says whose it is."""
+    row = _plex(db, "Nirvana", "artist", "Music", paths=["/music/Nirvana"], mbid="us")
+    artist = _media(
+        db, "Nirvana", "artist", "lidarr", mapped=row, year=None,
+        musicbrainz_id="uk", folder=folder, root_folder="/data/music",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[artist] == (row if kept else None)
+
+
+def _album(db, artist, group, mapped=None, **fields):
     """The media row of ``artist``'s "Greatest Hits", as a Lidarr sync writes it."""
     return _media(
-        db, "Greatest Hits", "album", "lidarr", mapped=mapped, year=None,
-        parent_title=artist, musicbrainz_id=group, folder=artist, root_folder="/data/music",
+        db, "Greatest Hits", "album", "lidarr", mapped=mapped, year=None, folder=artist,
+        parent_title=unidecode(artist), musicbrainz_id=group, root_folder="/data/music",
+        **fields,
     )
 
 
 def test_albums_that_share_a_title_map_to_their_own_artists_album(db):
-    """Plex's album id is a release's and Lidarr's a release group's, so they never agree."""
-    queen = _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="release-1")
+    """Plex's album id is a release's, Lidarr's a release group's: they never agree."""
+    queen = _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="r-1")
     abba = _plex(db, "Greatest Hits", "album", "Music", artist="ABBA", mbid="release-2")
     queens = _album(db, "Queen", "group-1")
     # Stored by an older version: ABBA's album mapped to Queen's.
@@ -222,12 +243,79 @@ def test_albums_that_share_a_title_map_to_their_own_artists_album(db):
 
 def test_an_album_is_not_left_on_another_artists_album(db):
     """Plex has only Queen's "Greatest Hits": ABBA's loses its stored mapping."""
-    queen = _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="release-1")
+    queen = _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="r-1")
     abbas = _album(db, "ABBA", "group-2", mapped=queen)
 
     _stats, mapped = _remap(db)
 
     assert mapped[abbas] is None
+
+
+@pytest.mark.parametrize("titles", [("Weezer", "Weezer"), ("÷", "=")])
+def test_two_albums_with_one_title_key_map_by_year(db, titles):
+    """A title of symbols has an empty key; an album row has a date, not a year."""
+    plex, rows = [], []
+    for title, year in zip(titles, ("1994", "2001"), strict=True):
+        ids = {"artist": "W", "mbid": year}
+        plex.append(_plex(db, title, "album", "Music", year=year, **ids))
+    for title, year in zip(titles[::-1], ("2001", "1994"), strict=True):
+        rows.append(
+            _media(
+                db, title, "album", "lidarr", year=None, parent_title="W",
+                musicbrainz_id=f"g-{year}", release_date=f"{year}-05-10T00:00:00Z",
+            )
+        )
+
+    _stats, mapped = _remap(db)
+
+    assert [mapped[row] for row in rows] == plex[::-1]
+
+
+def test_a_specials_row_maps_to_plexs_specials(db):
+    """Without Specials in Plex it takes the show's own row."""
+    own = {"tvdb_id": 9, "folder": "Bluey", "root_folder": "/data/tv"}
+    show = _plex(db, "Bluey", "show", "TV", paths=["/tv/Bluey"], tvdb="9")
+    specials = _media(db, "Bluey", "show", "sonarr", season_number=0, **own)
+    assert _remap(db)[1][specials] == show
+
+    row = _plex(db, "Bluey", "show", "TV", paths=["/tv/Bluey"], season=0, tvdb="9")
+
+    assert _remap(db)[1][specials] == row
+
+
+def test_an_album_maps_when_plex_spells_its_artist_otherwise(db):
+    """The two artist rows share a MusicBrainz id, in Plex written in capitals."""
+    _plex(db, "Sheena Ringo", "artist", "Music", mbid="ARTIST-1")
+    _plex(db, "Queen", "artist", "Music", mbid="ARTIST-2")
+    _plex(db, "Greatest Hits", "album", "Music", artist="Queen", mbid="release-2")
+    name = "Sheena Ringo"
+    own = _plex(db, "Greatest Hits", "album", "Music", artist=name, mbid="r-1")
+    album = _album(db, "椎名林檎", "group-1", parent_musicbrainz_id="artist-1")
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[album] == own
+
+
+@pytest.mark.parametrize("artist", ["スピッツ", "Алёна Швец", "Sigur Rós"])
+def test_an_album_maps_whatever_letters_its_artist_is_written_in(db, artist):
+    """A Lidarr sync stores the artist's name in ASCII; Plex keeps the letters."""
+    own = _plex(db, "Greatest Hits", "album", "Music", artist=artist, mbid="release-1")
+    album = _album(db, artist, "group-1", mapped=own)
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[album] == own
+
+
+def test_a_film_with_no_shared_id_maps_whatever_letters_its_title_is_in(db):
+    """A Radarr sync stores the title in ASCII too."""
+    own = _plex(db, "ガールズ", "movie", "Films")
+    film = _media(db, unidecode("ガールズ"), "movie", "radarr", tmdb_id=1)
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[film] == own
 
 
 def test_a_mapping_that_is_already_right_is_not_counted_as_updated(db):
