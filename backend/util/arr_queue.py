@@ -176,6 +176,28 @@ def _library_files(
     return library
 
 
+def _current_profile(
+    app: BaseARRClient, shape: _Shape, row: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """The quality profile the row's movie, series or artist has now; None when a read fails."""
+    # Not the row's own copy: Sonarr and Lidarr can keep the one they first tracked the download with
+    owner_id = row.get(f"{shape.owner}Id")
+    owner = app.make_get_request(f"{app.api_base}/{shape.owner}/{owner_id}")
+    if not isinstance(owner, dict):
+        return None
+    profile_id = owner.get("qualityProfileId")
+    profile = app.make_get_request(f"{app.api_base}/qualityprofile/{profile_id}")
+    return profile if isinstance(profile, dict) else None
+
+
+def _score(profile: Dict[str, Any], formats: Any) -> Optional[int]:
+    """The custom format score the profile gives; None when the *arr lists no formats field."""
+    if not isinstance(formats, list):
+        return None
+    ids = {f["id"] for f in formats}
+    return sum(i["score"] for i in profile["formatItems"] if i["format"] in ids)
+
+
 def _standing(
     profile: Dict[str, Any], record: Dict[str, Any]
 ) -> Optional[Tuple[int, Tuple[int, int]]]:
@@ -189,7 +211,7 @@ def _standing(
     for place, item in enumerate(as_list(profile.get("items"))):
         members = item.get("items") or [item]
         if any((m.get("quality") or {}).get("id") == quality_id for m in members):
-            return place, (revision.get("real") or 0, revision.get("version") or 1)
+            return place, (revision.get("real", 0), revision.get("version", 1))
     return None
 
 
@@ -275,13 +297,15 @@ def _judge(app: BaseARRClient, rows: List[Dict[str, Any]]) -> Tuple[str, str]:
     library = _library_files(app, shape, scopes)
     if library is None:
         return FAILED, f"the {arr} library couldn't be read"
-    profile_id = (row.get(shape.owner) or {}).get("qualityProfileId")
-    profile = app.make_get_request(f"{app.api_base}/qualityprofile/{profile_id}")
-    if not isinstance(profile, dict):
+    profile = _current_profile(app, shape, row)
+    if profile is None:
         return FAILED, f"its {arr} quality profile couldn't be read"
 
-    # Lidarr's preview carries no score, so its row's stands in
-    offers = [{"customFormatScore": row.get("customFormatScore"), **o} for o in offers]
+    # Lidarr's preview lists no formats, so its row's stand in
+    offers = [
+        {**o, "customFormatScore": _score(profile, o.get("customFormats", row.get("customFormats")))}
+        for o in offers
+    ]
     reason = _why_not_covered(
         arr, shape, profile, library, covered if shape.part else set(library), offers
     )

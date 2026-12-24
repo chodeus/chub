@@ -22,6 +22,7 @@ MOVE_FLAGS = {
 }
 UNKNOWN, SD, WEB_1080P, WEBRIP_1080P, REMUX_1080P = 0, 1, 3, 15, 30
 FLAC, MP3 = 6, 4
+FORMAT, OTHER_FORMAT = 21, 22
 APPS = {
     "radarr": ("http://r:7878", "Radarr", "v3"),
     "sonarr": ("http://s:8989", "Sonarr", "v3"),
@@ -52,7 +53,14 @@ PROFILE = {
         _single(REMUX_1080P),
         _single(FLAC),
     ],
+    "formatItems": [{"format": FORMAT, "score": 100}, {"format": OTHER_FORMAT, "score": 7}],
 }
+
+
+def _scoring(score, **changes):
+    """The profile when it gives a download's one format ``score``."""
+    items = [{"format": FORMAT, "score": score}, {"format": OTHER_FORMAT, "score": 7}]
+    return {**PROFILE, "formatItems": items, **changes}
 
 
 def _response(status, body):
@@ -132,11 +140,13 @@ def _movie(arr, have, offer, have_score=100, offer_score=100, **row):
     arr.answer("radarr", "queue", {"records": [
         _row(850431386, "HASH1", "Some Movie 1990", movieId=5, movie={"id": 5, "qualityProfileId": 7}, **row)
     ]})
-    arr.answer("radarr", "movie/5", {"id": 5, "movieFileId": 9 if have else 0})
+    arr.answer("radarr", "movie/5", {"id": 5, "movieFileId": 9 if have else 0, "qualityProfileId": 7})
+    arr.answer("radarr", "qualityprofile/7", _scoring(offer_score))
     files = [{"id": 9, "movieId": 5, "quality": have, "customFormatScore": have_score}] if have else []
     arr.answer("radarr", "moviefile?movieId=5", files)
     arr.answer("radarr", "manualimport/HASH1", [
-        {"relativePath": "movie.mkv", "movie": {"id": 5}, "quality": offer, "customFormatScore": offer_score}
+        {"relativePath": "movie.mkv", "movie": {"id": 5}, "quality": offer,
+         "customFormats": [{"id": FORMAT}], "customFormatScore": offer_score}
     ])
 
 
@@ -146,29 +156,33 @@ def _season(arr, files, rows=(1, 2, 3), offered=(1, 2, 3)):
         _row(101 + i, "PACK", "Show S05", seriesId=3, episodeId=ep, series={"id": 3, "qualityProfileId": 7})
         for i, ep in enumerate(rows)
     ]})
+    arr.answer("sonarr", "series/3", {"id": 3, "qualityProfileId": 7})
     arr.answer("sonarr", "episode?seriesId=3", [{"id": ep, "episodeFileId": f} for ep, f in files.items()])
     arr.answer("sonarr", "episodefile?seriesId=3", [
         {"id": f, "seriesId": 3, "quality": _quality(WEB_1080P), "customFormatScore": 100}
         for f in sorted(set(files.values()) - {0})
     ])
     arr.answer("sonarr", "manualimport/PACK", [
-        {"relativePath": f"e{ep}.mkv", "episodes": [{"id": ep}], "quality": _quality(WEB_1080P), "customFormatScore": 100}
+        {"relativePath": f"e{ep}.mkv", "episodes": [{"id": ep}], "quality": _quality(WEB_1080P),
+         "customFormats": [{"id": FORMAT}], "customFormatScore": 100}
         for ep in offered
     ])
 
 
 def _album(arr, track_files, offered_quality=MP3, have_quality=FLAC, row_score=0, **row):
     """A stuck album: ``track_files`` maps a track id to its library file id (0: none)."""
-    row = {"protocol": "TorrentDownloadProtocol", "customFormatScore": row_score, **row}
+    row = {"protocol": "TorrentDownloadProtocol", "customFormats": [{"id": FORMAT}], "customFormatScore": row_score, **row}
     arr.answer("lidarr", "queue", {"records": [
         _row(77, "ALBUM", "Artist - Album", albumId=4, artistId=2, artist={"id": 2, "qualityProfileId": 7}, **row)
     ]})
+    arr.answer("lidarr", "artist/2", {"id": 2, "qualityProfileId": 7})
+    arr.answer("lidarr", "qualityprofile/7", _scoring(row_score))
     arr.answer("lidarr", "track?albumId=4", [{"id": t, "trackFileId": f} for t, f in track_files.items()])
     arr.answer("lidarr", "trackfile?albumId=4", [
         {"id": f, "albumId": 4, "quality": _quality(have_quality), "customFormatScore": 0}
         for f in sorted(set(track_files.values()) - {0})
     ])
-    # Lidarr's preview has no customFormatScore
+    # Lidarr's preview has no customFormats and no customFormatScore
     arr.answer("lidarr", "manualimport/ALBUM", [
         {"name": f"track {t}", "tracks": [{"id": t}], "quality": _quality(offered_quality)} for t in track_files
     ])
@@ -244,12 +258,13 @@ def test_dry_run_is_the_default_and_changes_nothing(arr, run):
         (_quality(WEB_1080P), _quality(WEB_1080P), (99, 100), False),
         (_quality(WEB_1080P), _quality(WEB_1080P, version=2), (100, 100), False),
         (_quality(WEB_1080P, version=2), _quality(WEB_1080P, real=1), (100, 100), False),
+        (_quality(WEB_1080P, version=0), _quality(WEB_1080P), (100, 100), False),
         (_quality(99), _quality(WEB_1080P), (100, 100), False),
         (_quality(WEB_1080P), _quality(99), (100, 100), False),
         (_quality(WEB_1080P), _quality(UNKNOWN), (100, 0), False),
     ],
     ids=["better quality", "worse quality", "same group", "lower score", "older revision",
-         "real beats version", "library quality unlisted", "offered quality unlisted", "offered quality unknown"],
+         "real beats version", "v0 is below v1", "library quality unlisted", "offered quality unlisted", "offered quality unknown"],
 )
 def test_the_library_file_must_be_as_good(arr, run, have, offer, scores, moved):
     _movie(arr, have, offer, have_score=scores[0], offer_score=scores[1])
@@ -314,6 +329,8 @@ def test_a_movie_without_a_file_needs_you(arr, run):
         ("movie/5", 500, "FAILED", "the Radarr library couldn't be read"),
         ("moviefile?movieId=5", 500, "FAILED", "the Radarr library couldn't be read"),
         ("qualityprofile/7", 500, "FAILED", "its Radarr quality profile couldn't be read"),
+        ("manualimport/HASH1", [{"relativePath": "x.mkv", "movie": {"id": 5}, "quality": _quality(REMUX_1080P)}],
+         "NEEDS YOU", "x.mkv (Q30, score None) may beat your file (Q30, score 100)"),
         ("manualimport/HASH1", [{"relativePath": "x.mkv", "quality": _quality(SD)}], "NEEDS YOU", "x.mkv matches no movie in the library"),
     ],
 )
@@ -416,7 +433,7 @@ def test_a_pack_with_a_double_episode_file_is_one_move(arr, run):
     _season(arr, {1: 11, 2: 11, 3: 12})
     arr.answer("sonarr", "manualimport/PACK", [
         {"relativePath": f"e{ids}.mkv", "episodes": [{"id": i} for i in ids],
-         "quality": _quality(WEB_1080P), "customFormatScore": 100}
+         "quality": _quality(WEB_1080P), "customFormats": [{"id": FORMAT}], "customFormatScore": 100}
         for ids in ([1, 2], [3])
     ])
 
@@ -440,6 +457,67 @@ def test_a_download_of_two_albums_needs_a_file_for_both(arr, run, second_album_f
     run("lidarr")
 
     assert arr.writes == (_moved(arr, "lidarr", 77) if moved else [])
+
+
+def _new_profile(arr, kind, owner, profile):
+    """Give the owner profile 8 while the *arr's queue row still carries profile 7."""
+    owner_id = owner.split("/")[1]
+    was = arr.answers.get(f"{arr.base(kind)}/{owner}", {})
+    arr.answer(kind, owner, {**was, "id": int(owner_id), "qualityProfileId": 8})
+    arr.answer(kind, "qualityprofile/8", {**profile, "id": 8})
+
+
+@pytest.mark.parametrize("kind, owner", [("radarr", "movie/5"), ("sonarr", "series/3"), ("lidarr", "artist/2")])
+@pytest.mark.parametrize("score, moved", [(100, True), (101, False)])
+def test_the_score_is_the_one_the_current_profile_gives(arr, run, kind, owner, score, moved):
+    """Sonarr and Lidarr don't refresh a stuck download's profile, or its scores, when the profile changes."""
+    if kind == "radarr":
+        _movie(arr, _quality(WEB_1080P), _quality(WEB_1080P))
+        queue_id = 850431386
+    elif kind == "sonarr":
+        _season(arr, {1: 11, 2: 12, 3: 13})
+        queue_id = 101
+    else:
+        _album(arr, {1: 21}, offered_quality=FLAC)
+        arr.answers[f"{arr.base(kind)}/trackfile?albumId=4"][0]["customFormatScore"] = 100
+        queue_id = 77
+    _new_profile(arr, kind, owner, _scoring(score))
+
+    run(kind)
+
+    assert arr.writes == (_moved(arr, kind, queue_id) if moved else [])
+
+
+@pytest.mark.parametrize(
+    "path, answer",
+    [
+        ("series/3", 500),
+        ("series/3", {"id": 3}),
+        ("qualityprofile/7", {k: v for k, v in PROFILE.items() if k != "formatItems"}),
+    ],
+    ids=["series unread", "series without a profile", "profile without scores"],
+)
+def test_a_pack_whose_current_profile_is_not_readable_is_failed(arr, run, path, answer):
+    _season(arr, {1: 11, 2: 12, 3: 13})
+    arr.answer("sonarr", path, answer)
+
+    out = run("sonarr")
+
+    assert arr.writes == []
+    assert "[FAILED] Show S05" in out.log
+
+
+def test_the_quality_order_is_the_current_profile_s(arr, run):
+    _season(arr, {1: 11, 2: 12, 3: 13})
+    for offer in arr.answers[f"{arr.base('sonarr')}/manualimport/PACK"]:
+        offer["quality"] = _quality(SD)
+    sd_above_web = [PROFILE["items"][i] for i in (0, 2, 3, 1, 4, 5)]
+    _new_profile(arr, "sonarr", "series/3", _scoring(100, items=sd_above_web))
+
+    out = run("sonarr")
+
+    assert arr.writes == []
+    assert "may beat your file" in out.log
 
 
 @pytest.mark.parametrize("path", ["manualimport/HASH1", "movie/5", "moviefile?movieId=5", "qualityprofile/7"])

@@ -398,7 +398,7 @@ def format_for_discord(
         return fields
 
     def fmt_queue_cleanarr(o: Any) -> List[Dict[str, Any]]:
-        """Queue Cleanarr's moves, listed per instance; downloads left in a queue are a count."""
+        """Queue Cleanarr's moves and failures per instance; downloads that need the user are a count."""
         verbs = {
             "moved": "moved to the post-import category",
             "would_move": "would be moved to the post-import category",
