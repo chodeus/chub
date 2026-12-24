@@ -455,7 +455,9 @@ def test_failed_later_page_discards_the_partial_queue_read(page2):
     module = make_upgradinatorr(dry_run=False)
     app = _FlakyPagedQueueARR([[upgradinatorr_media_item([])]], page2)
 
-    assert read_queue(app, module.logger) is None
+    records = read_queue(app, module.logger)
+
+    assert records is None
 
 
 def test_genuine_empty_later_page_ends_pagination():
@@ -482,7 +484,9 @@ def test_a_queue_that_fills_its_last_page_is_read_once(total):
 
     app = SimpleNamespace(instance_name="Radarr", get_queue=get_queue)
 
-    assert read_queue(app, StubLogger()) == rows
+    records = read_queue(app, StubLogger())
+
+    assert records == rows
 
 
 @pytest.mark.parametrize(
@@ -540,7 +544,9 @@ def test_page_cap_discards_the_partial_queue_read():
             }
 
     app = _EndlessQueueARR()
-    assert read_queue(app, module.logger) is None
+    records = read_queue(app, module.logger)
+
+    assert records is None
     assert app.pages == QUEUE_MAX_PAGES
 
 
