@@ -358,7 +358,7 @@ def test_a_logo_whose_search_failed_leaves_the_namesake_plex_then_finds(tmp_path
     client = _client(_Down("Lib", "movie", [namesake], failures=1))
     row = {"asset_type": "movie", "title": "The Guilty", "year": 2022, "tmdb_id": 2}
 
-    (applied, detail, _libraries), _owed = _apply_logo(
+    (applied, detail, _libraries), _ = _apply_logo(
         client, tmp_path, libraries=["Lib"], **row
     )
 
@@ -371,7 +371,7 @@ def test_a_logo_reaches_a_library_the_settings_name_in_another_case(tmp_path):
     client = _client(_Section("Lib", "movie", [film]))
     row = {"asset_type": "movie", "title": "Dune", "year": 2021, "tmdb_id": 1}
 
-    (applied, _detail, _libraries), _owed = _apply_logo(
+    (applied, _detail, _libraries), _ = _apply_logo(
         client, tmp_path, libraries=["lib"], **row
     )
 
