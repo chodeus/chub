@@ -1,0 +1,139 @@
+import os
+import shutil
+import stat
+from pathlib import Path
+
+import pytest
+
+from backend.util import dovi
+from backend.util.public_error import public_reason
+
+SAMPLES = Path(__file__).parent / "fixtures" / "dolby_vision"
+# As dovi_tool 2.3.4 prints it.
+SUMMARY = """Parsing RPU file...
+Summary:
+  Frames: 240
+  Profile: {profile}
+  DM version: 1 (CM v2.9)
+  Scene/shot count: 2
+"""
+
+
+@pytest.fixture
+def film(tmp_path):
+    path = tmp_path / "Film (2020).mkv"
+    path.write_bytes(b"film")
+    return str(path)
+
+
+@pytest.fixture
+def tool(tmp_path, monkeypatch):
+    """Put a stand-in dovi_tool on PATH; each call's arguments land in `calls`."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    calls = tmp_path / "calls"
+
+    def install(extract="printf rpu > \"$7\"", info=":"):
+        script = folder / "dovi_tool"
+        script.write_text(
+            "#!/bin/sh\n"
+            f'echo "$*" >> "{calls}"\n'
+            f'if [ "$1" = extract-rpu ]; then\n{extract}\nelse\n{info}\nfi\n'
+        )
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+        return calls
+
+    return install
+
+
+def _prints(profile):
+    return f"cat <<'EOF'\n{SUMMARY.format(profile=profile)}EOF"
+
+
+@pytest.mark.parametrize(
+    "profile, layer",
+    [
+        ("7 (FEL)", dovi.FEL),
+        ("7 (MEL)", dovi.MEL),
+        ("7 (FEL, MEL)", dovi.FEL),
+        ("8", dovi.NONE),
+        ("5", dovi.NONE),
+    ],
+)
+def test_the_layer_comes_from_the_profile_line(tool, film, profile, layer):
+    tool(info=_prints(profile))
+
+    assert dovi.read_layer(film) == layer
+
+
+def test_two_profiles_in_one_file_still_name_the_layer(tool, film):
+    tool(info=_prints("7 (FEL), 8").replace("Profile:", "Profiles:"))
+
+    assert dovi.read_layer(film) == dovi.FEL
+
+
+def test_the_film_is_sampled_and_nothing_is_left_behind(tool, film):
+    calls = tool(info=_prints("8"))
+
+    dovi.read_layer(film)
+
+    extract, info = calls.read_text().splitlines()
+    rpu = extract.rsplit(" -o ", 1)[1]
+    assert extract == f"extract-rpu -i {film} -l 240 -o {rpu}"
+    assert info == f"info -i {rpu} -s"
+    assert not os.path.exists(os.path.dirname(rpu))
+
+
+@pytest.mark.parametrize(
+    "extract, info, reason",
+    [
+        ("echo 'Error: Invalid PPS index' >&2; exit 1", ":", "Error: Invalid PPS index"),
+        ("exit 3", ":", "dovi_tool exit code 3"),
+        ("true", "echo 'Error: bad RPU' >&2; exit 1", "Error: bad RPU"),
+        ("true", "echo 'Summary:'", "no profile line"),
+        ("true", "echo '  Profile: 7 ()'", "7 ()"),
+    ],
+)
+def test_a_failed_read_is_an_error_never_none(tool, film, extract, info, reason):
+    tool(extract=extract, info=info)
+
+    with pytest.raises(dovi.DoviError) as error:
+        dovi.read_layer(film)
+
+    assert reason in str(error.value)
+    assert not isinstance(error.value, dovi.DoviToolMissing)
+
+
+def test_a_tool_that_hangs_is_stopped(tool, film, monkeypatch):
+    tool(extract="exec sleep 30")
+    monkeypatch.setattr(dovi, "TIMEOUT_SECONDS", 0.2)
+
+    with pytest.raises(dovi.DoviError, match="took over 0.2 seconds"):
+        dovi.read_layer(film)
+
+
+def test_a_film_chub_cannot_see_is_named(tool, tmp_path):
+    calls = tool(info=_prints("8"))
+    missing = str(tmp_path / "gone.mkv")
+
+    with pytest.raises(dovi.DoviError, match="cannot see a file at .*gone.mkv"):
+        dovi.read_layer(missing)
+
+    assert not calls.exists()
+
+
+def test_a_missing_tool_is_told_apart_from_a_bad_film(film, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(dovi.DoviToolMissing) as error:
+        dovi.read_layer(film)
+
+    assert public_reason(error.value) == "dovi_tool did not start"
+
+
+# The image's smoke test reads the same samples with the tool it ships.
+@pytest.mark.skipif(not shutil.which("dovi_tool"), reason="dovi_tool is not installed")
+@pytest.mark.parametrize("sample, layer", [("fel", "fel"), ("mel", "mel"), ("p8", "none")])
+def test_real_samples(sample, layer):
+    assert dovi.read_layer(str(SAMPLES / f"{sample}.mkv")) == layer

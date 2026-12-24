@@ -1,0 +1,71 @@
+"""Which Dolby Vision layer a film file carries, read with dovi_tool."""
+
+import os
+import re
+import subprocess
+import tempfile
+
+from backend.util.public_error import PublicError
+
+FEL = "fel"
+MEL = "mel"
+NONE = "none"
+
+# About ten seconds of film. Finding the video takes most of the time, not reading it.
+SAMPLE_FRAMES = 240
+TIMEOUT_SECONDS = 300
+
+_PROFILE_RE = re.compile(r"^\s*Profiles?: (.+)$", re.MULTILINE)
+
+
+class DoviError(PublicError):
+    """This file's Dolby Vision layer could not be read."""
+
+    public = "the Dolby Vision layer could not be read"
+
+
+class DoviToolMissing(DoviError):
+    """dovi_tool did not start, so no file can be read."""
+
+    public = "dovi_tool did not start"
+
+
+def _run(*args: str) -> str:
+    try:
+        result = subprocess.run(
+            ["dovi_tool", *args],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise DoviError(f"dovi_tool took over {TIMEOUT_SECONDS} seconds") from exc
+    except OSError as exc:
+        # from None: public_reason would name the cause, "not found", as if the film were gone.
+        raise DoviToolMissing(f"dovi_tool did not start: {exc}") from None
+    if result.returncode != 0:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        raise DoviError(lines[-1] if lines else f"dovi_tool exit code {result.returncode}")
+    return result.stdout
+
+
+def read_layer(path: str) -> str:
+    """``fel``, ``mel``, or ``none`` for Dolby Vision without an enhancement layer."""
+    # dovi_tool fails the same way on a file without Dolby Vision, so never read that as ``none``.
+    if not os.path.isfile(path):
+        raise DoviError(f"CHUB cannot see a file at {path}")
+    with tempfile.TemporaryDirectory(prefix="chub-dovi-") as folder:
+        rpu = os.path.join(folder, "rpu.bin")
+        _run("extract-rpu", "-i", path, "-l", str(SAMPLE_FRAMES), "-o", rpu)
+        summary = _run("info", "-i", rpu, "-s")
+    match = _PROFILE_RE.search(summary)
+    profile = match.group(1) if match else ""
+    if "FEL" in profile:
+        return FEL
+    if "MEL" in profile:
+        return MEL
+    if not profile or "7" in profile:
+        raise DoviError(f"dovi_tool named no layer: {profile or 'no profile line'}")
+    return NONE

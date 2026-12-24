@@ -16,6 +16,7 @@ from backend.util.database import ChubDB
 from backend.util.helper import create_table, print_settings, progress
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
+from backend.util.path_map import translate_path
 from backend.util.plex_refresh import walk_plex_libraries
 
 SCAN_TYPE = "nestarr"
@@ -792,45 +793,7 @@ class _NestScanner:
     # ------------------------------------------------------------------
 
     def _translate_path(self, path: str) -> str:
-        """Apply path_mapping prefix replacements (ARR path → CHUB-accessible path)."""
-        candidates = []
-        for mapping in self.path_mapping:
-            arr_prefix = (
-                mapping.get("arr_path", "")
-                if isinstance(mapping, dict)
-                else getattr(mapping, "arr_path", "")
-            )
-            local_prefix = (
-                mapping.get("local_path", "")
-                if isinstance(mapping, dict)
-                else getattr(mapping, "local_path", "")
-            )
-            if not arr_prefix or not local_prefix:
-                continue
-            arr_prefix = os.path.normpath(arr_prefix)
-            local_prefix = os.path.normpath(local_prefix)
-            if self._is_same_or_child_path(path, arr_prefix):
-                candidates.append((arr_prefix, local_prefix))
-        if candidates:
-            arr_prefix, local_prefix = max(candidates, key=lambda item: len(item[0]))
-            remainder = os.path.relpath(os.path.normpath(path), arr_prefix)
-            return (
-                local_prefix
-                if remainder == "."
-                else os.path.join(local_prefix, remainder)
-            )
-        return path
-
-    @staticmethod
-    def _is_same_or_child_path(path: str, prefix: str) -> bool:
-        path_norm = os.path.normpath(path)
-        prefix_norm = os.path.normpath(prefix)
-        if path_norm == prefix_norm:
-            return True
-        try:
-            return os.path.commonpath([path_norm, prefix_norm]) == prefix_norm
-        except ValueError:
-            return False
+        return translate_path(path, self.path_mapping)
 
     def _is_video_file(self, filename: str) -> bool:
         return os.path.splitext(filename)[1].lower() in self.VIDEO_EXTS
