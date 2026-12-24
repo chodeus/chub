@@ -605,6 +605,43 @@ def test_another_chosen_profile_keeps_the_first_one_as_the_way_back(radarr, read
     assert _profiles(film) == [1]
 
 
+@pytest.mark.parametrize("applied", [False, True], ids=["refused", "applied but answered late"])
+@pytest.mark.parametrize("retried", [False, True], ids=["then emptied", "then tried again"])
+def test_an_unconfirmed_move_to_another_chosen_profile_keeps_the_way_back(radarr, reads, run, applied, retried):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    radarr.answers_late = applied
+    radarr.down = set() if applied else {("PUT", "movie/editor")}
+    run(fel_profile="Other", error=TagarrIncomplete)
+    radarr.answers_late, radarr.down = False, set()
+
+    if retried:
+        run(fel_profile="Other")
+        assert _profiles(film) == [3]
+    run()
+
+    assert _profiles(film) == [1]
+
+
+def test_a_movie_the_user_put_back_is_left_there(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    film["qualityProfileId"] = 1
+
+    assert run().sent == []
+    assert _profiles(film) == [1]
+
+
+def test_a_protected_movie_that_left_radarr_is_not_looked_for(radarr, reads, run):
+    radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    radarr.films.clear()
+    radarr.film("New", "8", id=77)
+    radarr.down = {("GET", "qualityprofile")}
+
+    run()
+
+
 def test_a_movie_whose_old_profile_was_deleted_stays_and_is_named_once(radarr, reads, run):
     film = radarr.film("Film", "7 (FEL)")
     run(fel_profile="FEL")

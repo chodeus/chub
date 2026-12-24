@@ -48,10 +48,10 @@ class _Rule(NamedTuple):
 
 
 class _Moves(NamedTuple):
-    """Movies by the profile id they go to, the old profile ids to record, and the rows to forget."""
+    """Movies by the profile id they go to, the (own, current) profile ids to record, and the rows to forget."""
 
     moves: Dict[int, List[Dict[str, Any]]]
-    old_profiles: Dict[int, int]
+    old_profiles: Dict[int, Tuple[int, int]]
     settled: List[int]
 
 
@@ -289,10 +289,16 @@ class Tagarr(ChubModule):
         for movie in movies:
             movie_id, current = movie["id"], movie["qualityProfileId"]
             row = moved.get(movie_id)
-            by_chub = row and current == row["fel_profile_id"]
+            # An unconfirmed move leaves it in the profile it came from, which can be CHUB's too
+            by_chub = (
+                row
+                and current != row["old_profile_id"]
+                and current in (row["moved_from_id"], row["fel_profile_id"])
+            )
             if chosen and layers.get(movie_id) == FEL:
                 if fel_profile_id not in (None, current):
-                    plan.old_profiles[movie_id] = row["old_profile_id"] if by_chub else current
+                    own = row["old_profile_id"] if by_chub else current
+                    plan.old_profiles[movie_id] = (own, current)
                     plan.moves.setdefault(fel_profile_id, []).append(movie)
             elif not row or (chosen and movie_id not in layers):
                 continue
@@ -313,7 +319,8 @@ class Tagarr(ChubModule):
         """Keep movies with a full layer in the FEL profile, the others out: changes, and success."""
         table = target.db.tagarr_profiles
         where = (target.kind, target.name)
-        moved = table.for_instance(*where)
+        listed = {movie["id"] for movie in movies}
+        moved = {i: row for i, row in table.for_instance(*where).items() if i in listed}
         needed = bool(self.config.fel_profile.strip()) and FEL in layers.values()
         if not moved and not needed:
             return [], True

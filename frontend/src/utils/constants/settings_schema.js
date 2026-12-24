@@ -1613,7 +1613,7 @@ const CORE_SETTINGS_SCHEMA = [
                 key: 'dry_run',
                 label: 'Dry Run',
                 type: 'check_box',
-                description: 'List the tag changes without making them.',
+                description: 'List the changes without making them.',
             },
             {
                 key: 'dolby_vision',
@@ -1691,7 +1691,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'Protection',
                 placeholder: 'Off',
                 description:
-                    'Radarr only. The name of a quality profile with Upgrades Allowed turned off. CHUB puts every movie with a full layer in it, so Radarr keeps that file, and puts the movie back in its old profile when the file is gone or you empty this field. Radarr can still take a PROPER or REPACK, unless Propers and Repacks is set to Do Not Prefer.',
+                    'Radarr only. The name of a quality profile with Upgrades Allowed turned off. CHUB puts every movie with a full layer in it, so Radarr keeps that file, and puts the movie back in its old profile when the file is gone. Nohl leaves these movies alone too. To turn this off, empty this field and run Tagarr once more, with the instance still picked: that puts the movies back. Radarr can still take a PROPER or REPACK, unless Propers and Repacks is set to Do Not Prefer.',
             },
             { ...PATH_MAPPING_FIELD, section: 'Files' },
             {

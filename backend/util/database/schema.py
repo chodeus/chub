@@ -828,6 +828,7 @@ class SchemaManager:
                 ColumnDefinition("instance_name", "TEXT", nullable=False),
                 ColumnDefinition("media_id", "INTEGER", nullable=False),
                 ColumnDefinition("old_profile_id", "INTEGER", nullable=False),
+                ColumnDefinition("moved_from_id", "INTEGER", nullable=False),
                 ColumnDefinition("fel_profile_id", "INTEGER", nullable=False),
             ],
             constraints=[

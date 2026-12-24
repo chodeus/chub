@@ -99,7 +99,7 @@ def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
     db.tagarr_tags.own("radarr", "main", "atmos", [1, 2])
     db.tagarr_tags.own("radarr", "Main", "atmos", [2, 3])
 
-    db.tagarr_profiles.record("radarr", "main", {1: 4}, 9)
+    db.tagarr_profiles.record("radarr", "main", {1: (4, 4)}, 9)
 
     db.rename_instance("main", "Main", "radarr")
 

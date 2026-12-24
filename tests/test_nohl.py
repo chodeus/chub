@@ -4,13 +4,27 @@ import pytest
 
 from backend.modules.nohl import Nohl
 from backend.util.arr import RadarrClient
-from backend.util.config import NohlConfig, NohlSourceDir
+from backend.util.config import (
+    ChubConfig,
+    InstanceDetail,
+    InstancesConfig,
+    NohlConfig,
+    NohlSourceDir,
+    TagarrConfig,
+)
+from backend.util.database import ChubDB
 from backend.util.helper import normalize_titles
 
 
 class CapturingLogger:
     def __init__(self):
         self.records = []
+
+    def get_adapter(self, _name):
+        return self
+
+    def log_outro(self):
+        pass
 
     def debug(self, message, *args, **kwargs):
         self.records.append(("debug", str(message)))
@@ -355,3 +369,70 @@ def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch)
         logger.records
     )
     assert not [m for _, m in logger.records if m.startswith("No media found")]
+
+
+def _nohl_on_films(monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", **settings):
+    """A dry run on ``films``, none hardlinked: what it would delete, and its log. Film 1 has file 1, and so on."""
+    monkeypatch.setattr("backend.util.database.get_db_path", lambda: str(tmp_path / "chub.db"))
+    logger = CapturingLogger()
+    with ChubDB(logger=logger) as db:
+        db.tagarr_profiles.record("radarr", "films", {i: (1, 1) for i in moved}, 2)
+        for media_id, (file_id, layer) in (layers or {}).items():
+            db.tagarr_files.record("radarr", "films", media_id, file_id, 1000, layer)
+    root = tmp_path / "movies"
+    media = []
+    for i, title in enumerate(films, 1):
+        touch(root / f"{title} (2024)" / f"{title} (2024).mkv")
+        media.append({**media_item(title, root_folder=str(root)), "media_id": i, "file_id": i})
+    app = SimpleNamespace(
+        connect_status=True,
+        get_instance_name=lambda: "Films",
+        get_all_media=lambda: media,
+        get_quality_profile_names=lambda: profiles,
+    )
+    monkeypatch.setattr("backend.modules.nohl.create_arr_client", lambda *_a: app)
+    full = ChubConfig(
+        instances=InstancesConfig(radarr={"films": InstanceDetail(url="http://films", api="k")}),
+        nohl=NohlConfig(
+            instances=["films"], dry_run=True, source_dirs=[NohlSourceDir(path=str(root), mode="resolve")], **settings
+        ),
+        tagarr=TagarrConfig(fel_profile=fel_profile),
+    )
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda *_a, **_k: full)
+    results = []
+    monkeypatch.setattr(Nohl, "handle_messages", lambda _self, output, *_a, **_k: results.append(output["resolved"]))
+    monkeypatch.setattr(
+        "backend.modules.nohl.NotificationManager",
+        lambda *_a, **_k: SimpleNamespace(send_notification=lambda _output: None),
+    )
+    Nohl(logger=logger).run()
+    deleted = [item["title"] for result in results[0].values() for item in result["data"]["search_media"]]
+    return deleted, logger.records
+
+
+FILMS = ["Moved", "Read Not Moved", "New File Since", "Web"]
+LAYERS = {2: (2, "fel"), 3: (30, "fel"), 4: (4, "none")}
+
+
+@pytest.mark.parametrize(
+    "fel_profile, spared",
+    [("FEL", {"Moved", "Read Not Moved"}), (" ", {"Moved"})],
+    ids=["protection on", "just turned off"],
+)
+def test_a_movie_kept_for_its_full_layer_is_not_deleted(monkeypatch, tmp_path, fel_profile, spared):
+    deleted, _log = _nohl_on_films(
+        monkeypatch, tmp_path, FILMS, {"Main": 1}, moved=[1], layers=LAYERS, fel_profile=fel_profile
+    )
+
+    assert set(deleted) == set(FILMS) - spared
+
+
+@pytest.mark.parametrize("exclude_profiles, deleted", [(["Main"], []), ([], ["Film"])])
+def test_profiles_that_cannot_be_read_stop_only_a_run_that_excludes_some(
+    monkeypatch, tmp_path, exclude_profiles, deleted
+):
+    result, log = _nohl_on_films(monkeypatch, tmp_path, ["Film"], None, exclude_profiles=exclude_profiles)
+
+    assert result == deleted
+    error = ("error", "Skipped Films: its quality profiles couldn't be read, so none can be excluded")
+    assert (error in log) == (not deleted)

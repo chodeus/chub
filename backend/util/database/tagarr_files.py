@@ -1,4 +1,4 @@
-from typing import Any, Dict, Iterable, Set
+from typing import Any, Dict, Iterable, Set, Tuple
 
 from .db_base import DatabaseBase
 
@@ -70,19 +70,24 @@ class TagarrProfiles(_RowPerItem):
     TABLE = "tagarr_profiles"
 
     def record(
-        self, arr_type: str, instance_name: str, old_profiles: Dict[int, int], fel_profile_id: int
+        self,
+        arr_type: str,
+        instance_name: str,
+        profiles: Dict[int, Tuple[int, int]],
+        fel_profile_id: int,
     ) -> None:
-        """Remember the old profile id of each media id moved to ``fel_profile_id``."""
+        """Remember, per media id moved to ``fel_profile_id``, its own profile id and the one it left."""
         sql = """
             INSERT INTO tagarr_profiles
-                (arr_type, instance_name, media_id, old_profile_id, fel_profile_id)
-            VALUES (?, ?, ?, ?, ?)
+                (arr_type, instance_name, media_id, old_profile_id, moved_from_id, fel_profile_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(arr_type, instance_name, media_id) DO UPDATE SET
                 old_profile_id = excluded.old_profile_id,
+                moved_from_id = excluded.moved_from_id,
                 fel_profile_id = excluded.fel_profile_id
         """
         self.execute_transaction(
-            [(sql, (arr_type, instance_name, m, old, fel_profile_id)) for m, old in old_profiles.items()]
+            [(sql, (arr_type, instance_name, m, *ids, fel_profile_id)) for m, ids in profiles.items()]
         )
 
     def forget(self, arr_type: str, instance_name: str, media_ids: Iterable[int]) -> None:
