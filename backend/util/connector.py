@@ -13,6 +13,7 @@ from backend.util.arr import (
 )
 from backend.util.config import (
     ChubConfig,
+    config_write_lock,
     has_config_file,
     load_config,
     seed_plex_enabled_libraries,
@@ -684,14 +685,16 @@ class Connector:
     def _drop_deleted(self, results: List[SyncResult]) -> None:
         """Remove what this sync wrote for instances that were deleted while it ran."""
         try:
-            config = load_config()
-            # Without its file the config lists no instance, as if each was deleted.
-            if not has_config_file(config):
-                return
-            for r in results:
-                kind = "plex" if r.instance_type == "plex_collections" else r.instance_type
-                if not name_taken(config.instances, r.instance_name, kind):
-                    self.db.drop_instance(r.instance_name, kind)
+            # The lock: a rename saves the config before it moves the rows.
+            with config_write_lock():
+                config = load_config()
+                # Without its file the config lists no instance, as if each was deleted.
+                if not has_config_file(config):
+                    return
+                for r in results:
+                    kind = "plex" if r.instance_type == "plex_collections" else r.instance_type
+                    if not name_taken(config.instances, r.instance_name, kind):
+                        self.db.drop_instance(r.instance_name, kind)
         except Exception as exc:
             if self.logger:
                 self.logger.warning(f"Could not check for instances deleted since: {exc}")

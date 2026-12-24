@@ -1,6 +1,7 @@
 """Deleting an instance drops its cached library, but not the orphan check's guard."""
 
 import contextlib
+import threading
 from functools import partial
 
 import pytest
@@ -242,6 +243,51 @@ def test_a_sync_keeps_what_it_read_for_an_instance_nobody_deleted(
 
     assert result.success and result.items_processed == 1
     assert _cached(db) == [("media_cache", "Films")]
+
+
+def test_a_sync_that_ends_during_a_rename_keeps_the_locked_match(
+    db, client, monkeypatch
+):
+    """The rename saves the config first, then moves the rows to the new name."""
+    _seed(db)
+    config_saved, sync_ended = threading.Event(), threading.Event()
+    move_rows = ChubDB.rename_instance
+
+    def move_rows_late(*args):
+        config_saved.set()
+        sync_ended.wait(0.5)
+        return move_rows(*args)
+
+    monkeypatch.setattr(ChubDB, "rename_instance", move_rows_late)
+    renamed = dict(RADARR, name="Cinema")
+    rename = threading.Thread(
+        target=client.put, args=("/api/instances/Films",), kwargs={"json": renamed}
+    )
+
+    def while_read():
+        rename.start()
+        assert config_saved.wait(5)
+
+    connector = Connector(
+        db=db, logger=StubLogger(), instance_map={"arrs": ["Films"], "plex": {}}
+    )
+    server = _ChangedWhileRead("Radarr", while_read)
+    monkeypatch.setattr(
+        connector.connection_manager,
+        "get_arr_client",
+        lambda _i: contextlib.nullcontext(server),
+    )
+
+    connector.update_arr_database()
+    sync_ended.set()
+    rename.join(5)
+
+    rows = db.media.execute_query(
+        "SELECT instance_name, user_confirmed FROM media_cache WHERE title='Dune'",
+        fetch_all=True,
+    )
+    assert {(r["instance_name"], r["user_confirmed"]) for r in rows} >= {("Cinema", 1)}
+    assert "Films" not in {r["instance_name"] for r in rows}
 
 
 def test_a_cache_that_cannot_be_cleared_is_said(db, client, config, monkeypatch):
