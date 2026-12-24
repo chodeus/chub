@@ -181,6 +181,22 @@ def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(db, mount):
     assert mapped[film] == misread
 
 
+@pytest.mark.parametrize("plex_id", ["1", "2"])
+def test_a_film_in_its_own_folder_wins_over_a_row_with_its_id_elsewhere(db, plex_id):
+    """Plex mounts the root under another name; "2" is a namesake's id."""
+    _plex(db, "The Guilty", "movie", "Old", paths=["/old/Guilty/a.mkv"], tmdb="1")
+    path = "/cinema/The Guilty (2021)/film.mkv"
+    own = _plex(db, "The Guilty", "movie", "Films", paths=[path], tmdb=plex_id)
+    film = _media(
+        db, "The Guilty", "movie", "radarr", mapped=own, tmdb_id=1,
+        folder="The Guilty (2021)", root_folder="/data/films",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[film] == own
+
+
 def test_an_id_the_arr_does_not_know_does_not_block_the_title(db):
     """Sonarr sends tmdbId 0 for a show it has no TMDB number for."""
     row = _plex(db, "Bluey", "show", "TV", tmdb="82728")
@@ -219,10 +235,10 @@ def test_an_artist_with_another_id_maps_only_by_its_folder(db, folder, kept):
     assert mapped[artist] == (row if kept else None)
 
 
-def _album(db, artist, group, mapped=None, **fields):
+def _album(db, artist, group, mapped=None, title="Greatest Hits", **fields):
     """The media row of ``artist``'s "Greatest Hits", as a Lidarr sync writes it."""
     return _media(
-        db, "Greatest Hits", "album", "lidarr", mapped=mapped, year=None, folder=artist,
+        db, title, "album", "lidarr", mapped=mapped, year=None, folder=artist,
         parent_title=unidecode(artist), musicbrainz_id=group, root_folder="/data/music",
         **fields,
     )
@@ -271,16 +287,72 @@ def test_two_albums_with_one_title_key_map_by_year(db, titles):
     assert [mapped[row] for row in rows] == plex[::-1]
 
 
+@pytest.mark.parametrize(
+    "released, years, best",
+    [
+        ("2001", ("1994", ""), 1),
+        ("2001", ("2003", ""), 1),
+        ("2001", ("", "2001"), 1),
+        ("2001", ("2002", "2001"), 1),
+        ("0001", ("1994", ""), 0),
+    ],
+    ids=["none-over-wrong", "none-over-near", "right", "exact", "undated-first"],
+)
+def test_an_album_takes_the_nearest_year_then_no_year(db, released, years, best):
+    """Lidarr gives an album without a date the year 0001."""
+    rows = [
+        _plex(db, "Weezer", "album", "Music", year=year, artist="W", mbid=f"r-{year}")
+        for year in years
+    ]
+    album = _media(
+        db, "Weezer", "album", "lidarr", year=None, parent_title="W",
+        musicbrainz_id="g-1", release_date=f"{released}-01-01T00:00:00Z",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[album] == rows[best]
+
+
+def test_an_album_goes_to_the_artist_with_its_id_not_to_a_namesake(db):
+    """Plex names the artist "Nirvana (UK)", and has another "Nirvana"."""
+    _plex(db, "Nirvana", "artist", "Music", mbid="us")
+    _plex(db, "Nirvana (UK)", "artist", "Music", mbid="uk")
+    _plex(db, "Greatest Hits", "album", "Music", artist="Nirvana", mbid="r-1")
+    uk = "Nirvana (UK)"
+    own = _plex(db, "Greatest Hits", "album", "Music", artist=uk, mbid="r-2")
+    album = _album(db, "Nirvana", "group-1", parent_musicbrainz_id="uk")
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[album] == own
+
+
+@pytest.mark.parametrize("ids", [("uk", "us"), ("us", "uk")])
+def test_an_album_maps_when_plex_has_two_artists_of_one_name(db, ids):
+    for mbid in ids:
+        _plex(db, "Nirvana", "artist", "Music", mbid=mbid)
+    own = _plex(db, "Rainbow Chaser", "album", "Music", artist="Nirvana", mbid="r-1")
+    album = _album(
+        db, "Nirvana UK", "group-1", title="Rainbow Chaser", parent_musicbrainz_id="uk"
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[album] == own
+
+
 def test_a_specials_row_maps_to_plexs_specials(db):
     """Without Specials in Plex it takes the show's own row."""
     own = {"tvdb_id": 9, "folder": "Bluey", "root_folder": "/data/tv"}
     show = _plex(db, "Bluey", "show", "TV", paths=["/tv/Bluey"], tvdb="9")
     specials = _media(db, "Bluey", "show", "sonarr", season_number=0, **own)
-    assert _remap(db)[1][specials] == show
+    _stats, before = _remap(db)
 
     row = _plex(db, "Bluey", "show", "TV", paths=["/tv/Bluey"], season=0, tvdb="9")
+    _stats, after = _remap(db)
 
-    assert _remap(db)[1][specials] == row
+    assert (before[specials], after[specials]) == (show, row)
 
 
 def test_an_album_maps_when_plex_spells_its_artist_otherwise(db):

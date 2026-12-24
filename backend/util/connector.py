@@ -1,11 +1,10 @@
 import itertools
-import math
 import sys
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from backend.util.arr import (
     ARRAuthenticationError,
@@ -1132,8 +1131,9 @@ class Connector:
     @staticmethod
     def _same_artist(media: Dict[str, Any], entry: Dict[str, Any]) -> bool:
         """Whether an album's artist agrees, by id or by name."""
-        by_id = media["artist_id"] and media["artist_id"] == entry["artist_id"]
-        return bool(by_id) or media["artist"] == entry["artist"]
+        by_id = media["artist_id"] in entry["artist_ids"]
+        # A name alone counts too: Plex can hold the right artist under another id.
+        return by_id or media["artist"] == entry["artist"]
 
     @staticmethod
     def _same_item(media: Dict[str, Any], entry: Dict[str, Any]) -> Optional[bool]:
@@ -1148,13 +1148,16 @@ class Connector:
             return None
         return False if shared else None
 
-    def _artist_ids(self, artists: List[Dict[str, Any]]) -> Dict[tuple, Optional[str]]:
-        """Each Plex artist's MusicBrainz id by (instance, library, name)."""
-        return {
-            (row.get("instance_name"), row.get("library_name"), row.get("title")):
-            self._get_clean_id(self._parse_plex_guids(row.get("guids", "")).get("mbid"))
-            for row in artists
-        }
+    def _artist_ids(self, artists: List[Dict[str, Any]]) -> Dict[tuple, Set[str]]:
+        """The MusicBrainz ids of the Plex artists by (instance, library, name)."""
+        ids: Dict[tuple, Set[str]] = {}
+        for row in artists:
+            guids = self._parse_plex_guids(row.get("guids", ""))
+            mbid = self._get_clean_id(guids.get("mbid"))
+            key = (row.get("instance_name"), row.get("library_name"), row.get("title"))
+            if mbid:
+                ids.setdefault(key, set()).add(mbid)
+        return ids
 
     def _prepare_plex_index(self, plex_items, artists=()):
         """(entries, by id, by title) of Plex rows; ``artists`` serves the album rows."""
@@ -1170,12 +1173,13 @@ class Connector:
                 "item": plex_item,
                 "ids": {k: self._get_clean_id(guids.get(k)) for k in _GUID_COLUMNS},
                 "artist": stored_title_key(plex_item.get("parent_title")),
-                "artist_id": artist_ids.get(
+                "artist_ids": artist_ids.get(
                     (
                         plex_item.get("instance_name"),
                         plex_item.get("library_name"),
                         plex_item.get("parent_title"),
-                    )
+                    ),
+                    (),
                 ),
                 "season": plex_item.get("season_number"),
                 "title": stored_title_key(plex_item.get("title")),
@@ -1243,15 +1247,22 @@ class Connector:
             elif media_title == entry["title"] and year_match:
                 (by_title if same is None else others).append(entry)
 
-        by_title.sort(key=self._year_gap(media_item))
+        by_title.sort(key=self._title_rank(media, media_item))
         ranked = by_id + by_title
         # A Specials row takes the show's own row only when Plex lists no Specials.
         ranked.sort(key=lambda entry: entry["season"] != media_season)
         ranked = [entry["item"] for entry in ranked]
         others = [entry["item"] for entry in others]
+        # Plex may mount the root under another name, so then the own folder alone.
         marker = self._folder_marker(media_item)
         chosen = next(
-            (row for row in ranked + others if self._holds_folder(row, marker)), None
+            (
+                row
+                for folder in (marker, self._folder_marker(media_item, with_root=False))
+                for row in ranked + others
+                if self._holds_folder(row, folder)
+            ),
+            None,
         )
         if chosen is None and ranked:
             chosen = ranked[0]
@@ -1266,12 +1277,6 @@ class Connector:
                     f"Falling back to first candidate."
                 )
         if chosen is None:
-            # Plex may mount the root under another name: the item's own folder decides.
-            folder = self._folder_marker(media_item, with_root=False)
-            chosen = next(
-                (row for row in others if self._holds_folder(row, folder)), None
-            )
-        if chosen is None:
             if self.logger:
                 # DEBUG: an ARR row with no Plex counterpart is normal (announced,
                 # upcoming, not downloaded), so a WARNING would fire for each one.
@@ -1282,17 +1287,25 @@ class Connector:
             return None
         return self._get_plex_rowid(chosen)
 
-    def _year_gap(self, media_item: Dict[str, Any]) -> Callable[[Dict], float]:
-        """A sort key: how far a Plex entry's year is from the media row's."""
+    def _title_rank(
+        self, media: Dict[str, Any], media_item: Dict[str, Any]
+    ) -> Callable[[Dict], tuple]:
+        """A sort key for title hits: the artist's id first, then the nearest year."""
+        from backend.util.helper import YEAR_MATCH_TOLERANCE
+
         # An album row has no year of its own, only its release date.
         released = str(media_item.get("release_date") or "")[:4]
         year = self._clean_year(media_item.get("year")) or self._clean_year(released)
 
-        def gap(entry: Dict[str, Any]) -> float:
-            known = year is not None and entry["year"] is not None
-            return abs(year - entry["year"]) if known else math.inf
+        def rank(entry: Dict[str, Any]) -> tuple:
+            other_artist = media["artist_id"] not in entry["artist_ids"]
+            if year is None or entry["year"] is None:
+                return other_artist, 1, 0
+            gap = abs(year - entry["year"])
+            # An unknown year beats a wrong one.
+            return other_artist, 0 if gap <= YEAR_MATCH_TOLERANCE else 2, gap
 
-        return gap
+        return rank
 
     @staticmethod
     def _folder_marker(media_item: Dict[str, Any], with_root: bool = True) -> str:
@@ -1387,12 +1400,9 @@ class Connector:
 
     @staticmethod
     def _clean_year(val):
-        """Parse a year into an int, or None when absent/unparseable.
-
-        None means "unknown" to the matcher and never blocks a title match,
-        rather than collapsing to "" and failing exact equality.
-        """
-        if val in (None, "", "None", 0, "0"):
+        """A year as an int, None when unknown, which never blocks a title match."""
+        # An *arr with no date sends 0001-01-01.
+        if val in (None, "", "None", 0, "0", "0001"):
             return None
         try:
             return int(val)
