@@ -29,6 +29,7 @@ from backend.api import (
     nestarr_plex as nestarr_plex_router,
     notifications as notifications_router,
     posters as posters_router,
+    queue as queue_router,
     schedule as schedule_router,
     setup as setup_router,
     system as system_router,
@@ -479,6 +480,7 @@ app = FastAPI(
         {"name": "Webhooks", "description": "Webhook processing and automation"},
         {"name": "Notifications", "description": "Notification testing and management"},
         {"name": "Labelarr", "description": "Tag synchronization between ARR and Plex"},
+        {"name": "Queue", "description": "Stuck downloads in the *arr queues"},
     ],
 )
 router = APIRouter()
@@ -598,6 +600,7 @@ app.include_router(posters_router.router)
 app.include_router(webhooks_router.router)
 app.include_router(nestarr_router.router)
 app.include_router(nestarr_plex_router.router)
+app.include_router(queue_router.router)
 app.include_router(notifications_router.router)
 app.include_router(labelarr_router.router)
 app.include_router(border_replacerr_router.router)

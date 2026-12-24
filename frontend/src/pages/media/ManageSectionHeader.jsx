@@ -7,7 +7,7 @@ export const ManageSectionHeader = ({ icon, iconClass, title, count, countClass,
         <span className={`material-symbols-outlined text-[18px] ${iconClass}`} aria-hidden="true">
             {icon}
         </span>
-        <h2 className="font-display text-heading font-semibold text-fg">{title}</h2>
+        <h2 className="font-display text-heading font-semibold text-fg m-0">{title}</h2>
         {count != null && (
             <span
                 className={`font-mono text-meta font-semibold px-2.5 py-0.5 rounded-full ${countClass}`}

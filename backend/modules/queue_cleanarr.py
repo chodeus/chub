@@ -1,6 +1,6 @@
 # modules/queue_cleanarr.py
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client
 from backend.util.arr_queue import (
@@ -43,14 +43,16 @@ class QueueUnread(PublicError):
 class QueueCleanarr(ChubModule):
     """Moves stuck torrents the library doesn't need to their post-import category."""
 
-    def _clean(self, app: BaseARRClient, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _clean(
+        self, app: BaseARRClient, rows: List[Dict[str, Any]], dry_run: bool
+    ) -> Dict[str, Any]:
         """Judge one stuck download and move it when it is redundant."""
         title = rows[0].get("title") or "Untitled"
         try:
             status, reason = review_download(app, rows, self.config.min_age_hours)
             if status == REDUNDANT:
                 status = WOULD_MOVE
-                if not self.config.dry_run:
+                if not dry_run:
                     moved = app.move_queue_item_to_category(rows[0]["id"])
                     status = MOVED if moved else FAILED
                     reason = reason if moved else f"{app.instance_name} didn't confirm the move"
@@ -58,11 +60,20 @@ class QueueCleanarr(ChubModule):
             log_failure(self.logger, f"{title} was not moved: {e}", e)
             status, reason = FAILED, public_reason(e)
         self.logger.info(f"{_LOG_LABELS[status]} {title}: {reason}")
-        for message in queue_status_messages(rows[0]):
+        messages = queue_status_messages(rows[0])
+        for message in messages:
             self.logger.info(f"    {app.instance_name} says: {message}")
-        return {"title": title, "status": status, "reason": reason}
+        return {
+            "id": rows[0]["id"],
+            "title": title,
+            "status": status,
+            "reason": reason,
+            "messages": messages,
+        }
 
-    def _clean_instance(self, name: str, info: Any) -> Optional[List[Dict[str, Any]]]:
+    def _clean_instance(
+        self, name: str, info: Any, dry_run: bool
+    ) -> Optional[List[Dict[str, Any]]]:
         """Every stuck download of one instance with its outcome; None when its queue can't be read."""
         app = create_arr_client(info.url, info.api, self.logger)
         if not app or not app.is_connected():
@@ -78,13 +89,14 @@ class QueueCleanarr(ChubModule):
             for rows in downloads:
                 if self.is_cancelled():
                     break
-                results.append(self._clean(app, rows))
+                results.append(self._clean(app, rows, dry_run))
             return results
         finally:
             app.session.close()
 
-    def _clean_selected(self, selected: Set[str]) -> Tuple[Dict[str, Any], List[str]]:
+    def clean(self, dry_run: bool) -> Tuple[Dict[str, Any], List[str]]:
         """Outcomes per selected instance, and the names of those whose queue went unread."""
+        selected = set(self.config.instances or [])
         results: Dict[str, List[Dict[str, Any]]] = {}
         unread: List[str] = []
         for kind in ("radarr", "sonarr", "lidarr"):
@@ -95,12 +107,22 @@ class QueueCleanarr(ChubModule):
                     self.logger.info(f"{name}: disabled; skipping.")
                     continue
                 label = f"{name} ({kind.capitalize()})"  # two kinds can share a name
-                found = self._clean_instance(name, info)
+                found = self._clean_instance(name, info, dry_run)
                 if found is None:
                     unread.append(label)
                 else:
                     results[label] = found
         return results, unread
+
+    def unusable_instances(self) -> List[str]:
+        """The picked instances that are disabled or no longer configured."""
+        usable = {
+            name
+            for kind in ("radarr", "sonarr", "lidarr")
+            for name, info in getattr(self.full_config.instances, kind).items()
+            if info.enabled
+        }
+        return [name for name in self.config.instances or [] if name not in usable]
 
     def run(self) -> None:
         """Move redundant stuck torrents in each selected instance, and list the rest."""
@@ -113,7 +135,7 @@ class QueueCleanarr(ChubModule):
                 self.logger.warning("No Queue Cleanarr instances configured. Skipping run.")
                 return
 
-            results, unread = self._clean_selected(set(self.config.instances))
+            results, unread = self.clean(self.config.dry_run)
             acted = {MOVED, WOULD_MOVE, FAILED}
             if any(r["status"] in acted for found in results.values() for r in found):
                 NotificationManager(

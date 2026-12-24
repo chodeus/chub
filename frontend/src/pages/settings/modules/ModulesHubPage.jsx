@@ -39,6 +39,7 @@ const MODULE_ICONS = {
     nestarr: 'move_to_inbox',
     labelarr: 'label',
     health_checkarr: 'health_and_safety',
+    queue_cleanarr: 'playlist_remove',
     jduparr: 'difference',
 };
 

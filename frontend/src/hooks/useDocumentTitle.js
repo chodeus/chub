@@ -11,6 +11,7 @@ const ROUTE_TITLES = {
     '/media/manage': 'Library Management',
     '/media/statistics': 'Library Statistics',
     '/media/labelarr': 'Label Sync',
+    '/media/queue': 'Stuck Downloads',
     '/poster/search/assets': 'Assets Search',
     '/poster/search/gdrive': 'GDrive Sources',
     '/poster/border-replacerr': 'Border Replacerr',
