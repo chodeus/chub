@@ -12,8 +12,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.upgradinatorr import QUEUE_MAX_PAGES, Upgradinatorr
+from backend.modules.upgradinatorr import Upgradinatorr
 from backend.util.arr import classify_queue_row
+from backend.util.arr_queue import (
+    QUEUE_MAX_PAGES,
+    queue_row_age_hours,
+    queue_status_messages,
+    read_queue,
+)
 from backend.util.notification_formatting import format_for_discord
 
 from tests.conftest import StubLogger
@@ -84,19 +90,19 @@ def test_status_messages_flatten_and_dedupe():
             {"title": "Bare title", "messages": []},
         ]
     )
-    assert Upgradinatorr._queue_status_messages(row) == [
+    assert queue_status_messages(row) == [
         "Has missing tracks",
         "Bare title",
     ]
 
 
 def test_unparseable_added_is_unknown_not_old():
-    assert Upgradinatorr._queue_row_age_hours({"added": "not-a-date"}, NOW) is None
-    assert Upgradinatorr._queue_row_age_hours({}, NOW) is None
+    assert queue_row_age_hours({"added": "not-a-date"}, NOW) is None
+    assert queue_row_age_hours({}, NOW) is None
 
 
 def test_age_is_computed_from_added():
-    age = Upgradinatorr._queue_row_age_hours(_queue_row(), NOW)
+    age = queue_row_age_hours(_queue_row(), NOW)
     assert age == 30.0
 
 
@@ -332,15 +338,15 @@ def test_notification_splits_upgraded_and_acquired_from_stuck():
 
 @pytest.mark.parametrize("bad", [1, "oops", {"a": 1}])
 def test_malformed_status_messages_do_not_raise(bad):
-    """_fetch_queue_records validates only the top-level records, so a junk
+    """read_queue validates only the top-level records, so a junk
     statusMessages value would otherwise abort the whole instance run."""
-    assert Upgradinatorr._queue_status_messages(_queue_row(statusMessages=bad)) == []
+    assert queue_status_messages(_queue_row(statusMessages=bad)) == []
 
 
 @pytest.mark.parametrize("bad", [1, "oops"])
 def test_malformed_inner_messages_do_not_raise(bad):
     row = _queue_row(statusMessages=[{"title": "a.flac", "messages": bad}])
-    assert Upgradinatorr._queue_status_messages(row) == ["a.flac"]
+    assert queue_status_messages(row) == ["a.flac"]
 
 
 def test_blocked_rows_are_deduplicated_by_download_title():
@@ -416,7 +422,7 @@ def test_queue_pagination_covers_rows_past_the_first_page():
     module = make_upgradinatorr(dry_run=False)
     app = _PagedQueueARR([[upgradinatorr_media_item([])]], total=250)
 
-    records = module._fetch_queue_records(app)
+    records = read_queue(app, module.logger)
 
     assert len(records) == 250
     assert app.pages_requested[:2] == [1, 2]
@@ -449,7 +455,7 @@ def test_failed_later_page_discards_the_partial_queue_read(page2):
     module = make_upgradinatorr(dry_run=False)
     app = _FlakyPagedQueueARR([[upgradinatorr_media_item([])]], page2)
 
-    assert module._fetch_queue_records(app) is None
+    assert read_queue(app, module.logger) is None
 
 
 def test_genuine_empty_later_page_ends_pagination():
@@ -458,8 +464,25 @@ def test_genuine_empty_later_page_ends_pagination():
     module = make_upgradinatorr(dry_run=False)
     app = _FlakyPagedQueueARR([[upgradinatorr_media_item([])]], {"records": []})
 
-    records = module._fetch_queue_records(app)
+    records = read_queue(app, module.logger)
     assert records is not None and len(records) == 200
+
+
+@pytest.mark.parametrize("total", [0, 199, 200, 201, 400])
+def test_a_queue_that_fills_its_last_page_is_read_once(total):
+    """Asked for a page past the end, the *arrs answer with the last one and its number."""
+    rows = [{"id": i} for i in range(total)]
+
+    def get_queue(page, page_size):
+        records = rows[(page - 1) * page_size : page * page_size]
+        if not records and page > 1:
+            page = max(total // page_size, 1)
+            records = rows[(page - 1) * page_size : page * page_size]
+        return {"page": page, "pageSize": page_size, "totalRecords": total, "records": records}
+
+    app = SimpleNamespace(instance_name="Radarr", get_queue=get_queue)
+
+    assert read_queue(app, StubLogger()) == rows
 
 
 @pytest.mark.parametrize(
@@ -517,7 +540,7 @@ def test_page_cap_discards_the_partial_queue_read():
             }
 
     app = _EndlessQueueARR()
-    assert module._fetch_queue_records(app) is None
+    assert read_queue(app, module.logger) is None
     assert app.pages == QUEUE_MAX_PAGES
 
 
