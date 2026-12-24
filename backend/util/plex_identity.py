@@ -1,7 +1,57 @@
-"""The Plex item an upload reached: a re-matched or re-added item no longer shows it."""
+"""Which Plex item a cached row is, and which one an upload reached."""
 
 import json
 from typing import Any, Dict, Iterable, List, Optional, Set
+
+from backend.util.helper import json_list
+
+# The media_cache column that holds each Plex guid kind's id.
+GUID_COLUMNS = {
+    "tmdb": "tmdb_id",
+    "tvdb": "tvdb_id",
+    "imdb": "imdb_id",
+    "mbid": "musicbrainz_id",
+}
+
+
+def clean_id(value: Any) -> Optional[str]:
+    """An id as a comparable string, None when unknown (an *arr sends 0)."""
+    unknown = (None, "null", "", "None", 0, "0")
+    return str(value).strip().lower() if value not in unknown else None
+
+
+def row_ids(row: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """A media row's id of each Plex guid kind."""
+    return {kind: clean_id(row.get(column)) for kind, column in GUID_COLUMNS.items()}
+
+
+def ids_agree(
+    mine: Dict[str, Optional[str]], theirs: Dict[str, Optional[str]]
+) -> Optional[bool]:
+    """True when an id agrees, False when each shared kind differs, None without one."""
+    shared = [kind for kind, value in mine.items() if value and theirs.get(kind)]
+    return any(mine[kind] == theirs[kind] for kind in shared) if shared else None
+
+
+def folder_marker(row: Dict[str, Any], with_root: bool = True) -> str:
+    """The "/root name/item folder/" its own Plex copy's path holds, or ""."""
+    folder = row.get("folder")
+    if not folder:
+        return ""
+    # The root's name tells a 1080p copy from a 4K one, whatever Plex's own mount.
+    root_name = (row.get("root_folder") or "").rstrip("/").rsplit("/", 1)[-1]
+    return f"/{root_name}/{folder}/" if root_name and with_root else f"/{folder}/"
+
+
+def holds_folder(entry: Dict[str, Any], marker: str) -> bool:
+    """Whether a path of the Plex row is, or is in, the folder ``marker`` names."""
+    if not marker:
+        return False
+    # A movie row lists files; a show or artist row its folder, with no "/" last.
+    return any(
+        isinstance(path, str) and marker in f"{path}/"
+        for path in json_list(entry.get("file_paths"))
+    )
 
 
 def item_identity(entry: Dict[str, Any]) -> Optional[str]:

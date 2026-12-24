@@ -306,7 +306,7 @@ def test_locate_targets_stale_rating_key_falls_back_to_search():
     counter = {"n": 0, "results": [found]}
     client = _client_with_fetchitem(NotFound("404 not found"), counter)
     targets = client._locate_targets(
-        "Films", "AVPR", year=2007, plex_id="999999"
+        "Films", "Thanks for Sharing", year=2007, plex_id="999999"
     )
     assert targets == [found]  # fell back to the live search
     assert counter["n"] >= 1
@@ -327,6 +327,8 @@ def test_locate_targets_non_numeric_rating_key_falls_back_to_search():
     counter = {"n": 0, "results": [found]}
     client = _client_with_fetchitem(AssertionError("must not fetch"), counter)
 
-    targets = client._locate_targets("Films", "AVPR", year=2007, plex_id="not-a-key")
+    targets = client._locate_targets(
+        "Films", "Thanks for Sharing", year=2007, plex_id="not-a-key"
+    )
 
     assert targets == [found]

@@ -762,6 +762,7 @@ class _Poster:
 
 class _PlexItem:
     TYPE = "movie"
+    title = "Dune"
 
     def __init__(self, *posters, index=None, seasons=(), rating_key=None):
         self.ratingKey = rating_key

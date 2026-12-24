@@ -209,6 +209,8 @@ def test_an_artist_plex_names_differently_is_found_by_its_musicbrainz_id(db, tmp
 class _Item:
     """A plexapi item: logs each poster and label it takes, refuses those named."""
 
+    title = "Dune"
+
     def __init__(self, rating_key, log, refuses=(), index=None):
         self.ratingKey, self.log, self.refuses, self.index = (
             rating_key,
