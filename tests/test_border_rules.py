@@ -435,7 +435,7 @@ def test_a_search_hit_is_read_as_plex_sent_it_without_asking_plex_again():
     from defusedxml import ElementTree
     from plexapi.video import Movie
 
-    from backend.util.border_rules import _hit_row
+    from backend.util.plex import plex_row
 
     def _refuse(*a, **k):
         raise AssertionError("asked Plex again")
@@ -449,7 +449,7 @@ def test_a_search_hit_is_read_as_plex_sent_it_without_asking_plex_again():
     )
     items = [Movie(server, video) for video in ElementTree.fromstring(xml)]
 
-    rows = [_hit_row("plex_main", _Section("Movies", "movie", []), item) for item in items]
+    rows = [plex_row(item, _Section("Movies", "movie", []), "movie") for item in items]
 
     assert [(r["plex_id"], r["title"], r["year"], r["guids"]) for r in rows] == [
         ("11", "Heat", "1995", {"imdb": "tt0113277", "tmdb": "949"}),

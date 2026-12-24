@@ -242,7 +242,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
         url = "http://plex:32400"
 
         def __init__(self):
-            self.uploads = []
+            self.uploads, self.searched = [], []
 
         def get_libraries(self):
             return ["Films", "Films 4K", "TV Programmes"]
@@ -250,13 +250,13 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
         def section_type(self, name):
             return "show" if name == "TV Programmes" else "movie"
 
+        def find_live(self, libraries, row):
+            self.searched += libraries
+            return [{"library_name": "Films", "title": row["title"]}], []
+
         def upload_poster(self, *, library_name, item_title, **kw):
-            # Only "Films" actually holds the movie; the live title+year search
-            # finds nothing in the others, so upload_poster returns False there.
-            if library_name == "Films":
-                self.uploads.append(library_name)
-                return True
-            return False
+            self.uploads.append(library_name)
+            return True
 
         def remove_label(self, *a, **k):
             pass
@@ -294,7 +294,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
     assert result.action == "updated"
     assert result.match_type == "LIVE"
     assert fake_plex.uploads == ["Films"]  # only the library that has it
-    assert "TV Programmes" not in fake_plex.uploads  # wrong type never targeted
+    assert fake_plex.searched == ["Films", "Films 4K"]  # never the show library
 
 
 def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
@@ -312,6 +312,9 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
 
         def section_type(self, name):
             return "movie"
+
+        def find_live(self, libraries, row):
+            return [], []
 
         def upload_poster(self, **kw):
             raise AssertionError("no target should have been resolved")
@@ -364,8 +367,11 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
         def section_type(self, name):
             return "movie"
 
+        def find_live(self, libraries, row):
+            return [{"library_name": lib, "title": row["title"]} for lib in libraries], []
+
         def upload_poster(self, **kw):
-            return False  # live search finds nothing in that library
+            return False  # Plex refuses it
 
         def remove_label(self, *a, **k):
             pass

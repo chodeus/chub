@@ -82,54 +82,55 @@ class DirectApply:
                             "year": media_year,
                             "plex_id": media.get("plex_id"),
                             "plex_guid": media.get("plex_guid"),
+                            "unread": False,
                         }
                     ],
                 )
             ]
 
-        expected = self._PLEX_SECTION_TYPE.get(media.get("asset_type"))
         out: List[Tuple[str, List[dict]]] = []
         for instance_name, opted_libs in self._enabled_plex_instances():
             resolved = self._index_resolved_targets(db, instance_name, media)
-            if not resolved:
-                # No snapshot, or the snapshot predates this item: live type-filtered search.
-                client = self._plex_client_for(instance_name)
-                getter = getattr(client, "section_type", None) if client else None
-                targets: List[dict] = []
-                for lib in opted_libs:
-                    if not lib:
-                        continue
-                    st = getter(lib) if (getter and expected) else None
-                    if st is None or st == expected:
-                        targets.append(
-                            {
-                                "library_name": lib,
-                                "title": media_title,
-                                "year": media_year,
-                                "plex_id": None,
-                            }
-                        )
+            opted = {lib for lib in opted_libs if lib}
+            if resolved:
+                resolved = [e for e in resolved if not opted or e.get("library_name") in opted]
             else:
-                # Plex's ratingKey and title/year: the *arr's can differ (Radarr 'Aliens vs Predator: Requiem', Plex 'AVPR: ...').
-                opted = {lib for lib in opted_libs if lib}
-                targets = [
-                    {
-                        "library_name": e.get("library_name"),
-                        "title": e.get("title") or media_title,
-                        "year": (
-                            e.get("year")
-                            if e.get("year") not in (None, "", "None")
-                            else media_year
-                        ),
-                        "plex_id": e.get("plex_id"),
-                        "plex_guid": e.get("plex_guid"),
-                    }
-                    for e in resolved
-                    if not opted or e.get("library_name") in opted
-                ]
+                # No snapshot, or the snapshot predates this item.
+                resolved = self._live_entries(instance_name, opted_libs, media)
+            # Plex's ratingKey and title/year: the *arr's can differ (Radarr 'Aliens vs Predator: Requiem', Plex 'AVPR: ...').
+            targets = [
+                {
+                    "library_name": e.get("library_name"),
+                    "title": e.get("title") or media_title,
+                    "year": (
+                        e.get("year")
+                        if e.get("year") not in (None, "", "None")
+                        else media_year
+                    ),
+                    "plex_id": e.get("plex_id"),
+                    "plex_guid": e.get("plex_guid"),
+                    "unread": e.get("unread", False),
+                }
+                for e in resolved
+            ]
             if targets:
                 out.append((instance_name, targets))
         return out
+
+    def _live_entries(
+        self, instance_name: str, libraries: List[str], media: dict
+    ) -> List[dict]:
+        """``media``'s entries in Plex now, and an ``unread`` one per failed library."""
+        client = self._plex_client_for(instance_name)
+        wanted = list(filter(None, libraries))
+        if not client:
+            entries, unread = [], wanted
+        else:
+            kinds = (None, self._PLEX_SECTION_TYPE.get(media.get("asset_type")))
+            entries, unread = client.find_live(
+                [lib for lib in wanted if client.section_type(lib) in kinds], media
+            )
+        return entries + [{"library_name": lib, "unread": True} for lib in unread]
 
     def _direct_targets(
         self, db: ChubDB, media: dict, is_collection: bool
@@ -264,7 +265,7 @@ class DirectApply:
             for tgt in lib_targets:
                 lib = tgt.get("library_name")
                 key = f"{instance_name}/{lib}"
-                if not lib or key in (skip_libs or ()):
+                if not lib or tgt["unread"] or key in (skip_libs or ()):
                     continue
                 ok = getattr(client, method_name)(
                     lib,
@@ -276,6 +277,7 @@ class DirectApply:
                     season_number=season_number,
                     dry_run=self.config.dry_run,
                     plex_id=tgt.get("plex_id"),
+                    row=media,
                 )
                 if ok:
                     applied_to.append(key)
@@ -285,4 +287,17 @@ class DirectApply:
             landed = list(dict.fromkeys(applied_to))
             # A library where a copy refused it stays off the record, so the next run tries it again.
             return True, ", ".join(landed), [k for k in landed if k not in refused]
-        return False, "not found in any configured Plex library", []
+        return False, self._miss(targets), []
+
+    @staticmethod
+    def _miss(targets: List[Tuple[str, List[dict]]]) -> str:
+        """Why no library took the image."""
+        unread = [
+            f"{name}/{target['library_name']}"
+            for name, found in targets
+            for target in found
+            if target["unread"]
+        ]
+        if unread:
+            return f"could not search {', '.join(unread)} in Plex"
+        return "not found in any configured Plex library"

@@ -238,35 +238,23 @@ class _Show(_Item):
         return [self.season]
 
 
-class _Labels:
+def _labels(*items):
     """PlexClient's own upload and label path over a fake plexapi server."""
+    client, by_key = object.__new__(PlexClient), {item.ratingKey: item for item in items}
+    client.logger = StubLogger()
 
-    upload_poster = PlexClient.upload_poster
-    remove_label = PlexClient.remove_label
-    _upload_artwork = PlexClient._upload_artwork
-    _locate_targets = PlexClient._locate_targets
-    _locate_targets_uncached = PlexClient._locate_targets_uncached
-    _fetch_by_rating_key = PlexClient._fetch_by_rating_key
+    def fetch(key):
+        if str(key) not in by_key:
+            raise NotFound(f"no item {key}")
+        return by_key[str(key)]
 
-    def __init__(self, *items):
-        noop = lambda *a, **k: None  # noqa: E731
-        self.logger = SimpleNamespace(info=noop, debug=noop, warning=noop, error=noop)
-        self.items = {item.ratingKey: item for item in items}
-
-        def fetch(key):
-            if str(key) not in self.items:
-                raise NotFound(f"no item {key}")
-            return self.items[str(key)]
-
-        section = SimpleNamespace(
-            title="Movies", search=lambda **kw: list(self.items.values())
-        )
-        self.plex = SimpleNamespace(
-            fetchItem=fetch, library=SimpleNamespace(section=lambda name: section)
-        )
-
-    def is_connected(self):
-        return True
+    section = SimpleNamespace(
+        title="Movies", type="movie", search=lambda **kw: list(by_key.values())
+    )
+    client.plex = SimpleNamespace(
+        fetchItem=fetch, library=SimpleNamespace(section=lambda name: section)
+    )
+    return client
 
 
 def _two_dune_copies(db):
@@ -278,7 +266,7 @@ def test_only_the_copy_that_took_the_poster_loses_its_overlay_label(db, tmp_path
     log, row_id = [], _dune(db, tmp_path)
     _two_dune_copies(db)
     # A title search would list copy 8, which refuses the poster, first.
-    plex = _Labels(_Item("8", log, refuses={"poster"}), _Item("7", log))
+    plex = _labels(_Item("8", log, refuses={"poster"}), _Item("7", log))
 
     _sync(db, row_id, plex, [])
 
@@ -289,7 +277,7 @@ def test_a_re_added_item_loses_its_overlay_label_where_the_poster_went(db, tmp_p
     log, row_id = [], _dune(db, tmp_path)
     _refresh(db, "Movies", _plex_row(labels=["Overlay"]))
 
-    _sync(db, row_id, _Labels(_Item("9", log)), [])
+    _sync(db, row_id, _labels(_Item("9", log)), [])
 
     assert log == [("9", "poster"), ("9", "Overlay")]
 
@@ -297,7 +285,7 @@ def test_a_re_added_item_loses_its_overlay_label_where_the_poster_went(db, tmp_p
 def test_a_copy_whose_label_removal_fails_leaves_the_others_unlabelled(db, tmp_path):
     log, row_id = [], _dune(db, tmp_path)
     _refresh(db, "Movies", _plex_row(labels=["Overlay"]))
-    plex = _Labels(_Item("9", log, refuses={"Overlay"}), _Item("11", log))
+    plex = _labels(_Item("9", log, refuses={"Overlay"}), _Item("11", log))
 
     _sync(db, row_id, plex, [])
 
@@ -318,7 +306,7 @@ def test_a_season_found_through_its_show_takes_the_poster_and_label_off_that_sea
     show = _Show("10", log)
     show.season = _Item("12", log, index=2)
 
-    _run(db, {"plex1": _Labels(show)}, {"media_cache": [season_id]})
+    _run(db, {"plex1": _labels(show)}, {"media_cache": [season_id]})
 
     assert log == [("12", "poster"), ("12", "Overlay")]
 

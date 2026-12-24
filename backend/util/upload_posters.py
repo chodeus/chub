@@ -418,18 +418,9 @@ class PosterUploader:
 
         try:
             matched_entries, match_type = index.resolve_row(asset)
+            unread: List[str] = []
             if not matched_entries:
-                # LIVE per-item fallback. The cached plex_media_cache snapshot
-                # doesn't have this item — the common case for a webhook fired on
-                # a BRAND-NEW import that Plex just scanned but the TTL-guarded
-                # cache hasn't picked up. Resolve against LIVE Plex instead:
-                # target every library of the matching type and let
-                # upload_poster's live title+year search find it (no-op in the
-                # libraries that don't hold it). Keeps the real-time path off the
-                # stale snapshot; mirrors asset_renamerr's live fallback.
-                matched_entries = self._live_fallback_targets(
-                    plex_client, asset, asset_type, asset_title
-                )
+                matched_entries, unread = self._live_fallback_targets(plex_client, asset)
                 if matched_entries:
                     match_type = "LIVE"
 
@@ -439,7 +430,11 @@ class PosterUploader:
                     asset_type=asset_type,
                     success=False,
                     action="failed",
-                    reason="No matching Plex entry found",
+                    reason=(
+                        f"Could not search Plex library {', '.join(unread)}"
+                        if unread
+                        else "No matching Plex entry found"
+                    ),
                 )
 
             # Every Plex copy gets the poster: each library (HD and 4K), each copy.
@@ -622,6 +617,7 @@ class PosterUploader:
             season_number=asset.get("season_number"),
             dry_run=dry_run,
             plex_id=entry.get("plex_id"),
+            row=asset,
         )
         if not ok:
             return False
@@ -680,35 +676,19 @@ class PosterUploader:
     }
 
     def _live_fallback_targets(
-        self,
-        plex_client: PlexClient,
-        asset: Dict,
-        asset_type: str,
-        asset_title: str,
-    ) -> List[Dict]:
-        """Resolve an item against LIVE Plex when the cached index misses.
-
-        Returns one synthetic target per instance library of the matching type,
-        each carrying the raw *arr title/year and NO plex_id — so upload_poster
-        does a live title+year search per library, pushing to the one(s) that
-        hold the item and no-opping the rest. This is the instant path a webhook
-        needs: a just-scanned import absent from the TTL-guarded plex_media_cache
-        is still found and pushed, with zero reliance on the snapshot."""
+        self, plex_client: PlexClient, asset: Dict
+    ) -> Tuple[List[Dict], List[str]]:
+        """PlexClient.find_live for an import newer than the cached snapshot."""
+        asset_type = asset.get("asset_type")
         plex_types = (
             collection_sections(asset.get("library_type"))
             if asset_type == "collection"
-            else self._PLEX_TYPE_FOR_ASSET.get(asset_type)
+            else self._PLEX_TYPE_FOR_ASSET.get(asset_type, ())
         )
-        if not plex_types or not asset_title:
-            return []
         # Per Plex server: the asset's instance_name is its *arr instance.
         cache_key = str(getattr(plex_client, "url", None) or id(plex_client))
         libs = self._live_libraries_of_types(plex_client, cache_key, plex_types)
-        year = asset.get("year")
-        return [
-            {"library_name": lib, "title": asset_title, "year": year, "plex_id": None}
-            for lib in libs
-        ]
+        return plex_client.find_live(libs, asset)
 
     @staticmethod
     def _library_types(
