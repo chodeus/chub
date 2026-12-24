@@ -405,7 +405,7 @@ _DUNE = {"asset_type": "movie", "title": "Dune", "year": 2021, "tmdb_id": 1}
     ids=["down", "refused", "removed"],
 )
 def test_a_logo_that_did_not_land_says_why(client, reason, tmp_path):
-    (applied, detail, _libraries), _owed = _apply_logo(
+    (applied, detail, _libraries), _ = _apply_logo(
         client, tmp_path, snapshot=[_KNOWN], libraries=["Lib"], **_DUNE
     )
 
@@ -516,7 +516,7 @@ def test_a_logo_with_no_library_ticked_is_searched_for_in_every_one(tmp_path):
     film = _Item(7, "Dune", year=2021, tmdb="1")
     client = _client(_Section("Music", "artist", []), _Section("Lib", "movie", [film]))
 
-    (applied, detail, _libraries), _owed = _apply_logo(client, tmp_path, libraries=[], **_DUNE)
+    (applied, detail, _libraries), _ = _apply_logo(client, tmp_path, libraries=[], **_DUNE)
 
     assert (applied, detail, film.uploads) == (True, "plex1/Lib", ["logo"])
 
@@ -527,7 +527,7 @@ def test_a_logo_with_no_library_ticked_says_when_plex_does_not_answer(why, tmp_p
     if client:
         client.plex.library.sections = _Down("Lib", "movie", []).search
 
-    (applied, detail, _libraries), _owed = _apply_logo(client, tmp_path, libraries=[], **_DUNE)
+    (applied, detail, _libraries), _ = _apply_logo(client, tmp_path, libraries=[], **_DUNE)
 
     assert (applied, detail) == (False, f"{why} plex1/all libraries")
 
@@ -607,7 +607,7 @@ def test_a_webhook_leaves_the_namesake_of_a_film_that_was_removed(added_again, t
     known = {**_entry("Pinocchio", year="2022", tmdb="2"), "plex_id": 1}
     row = {"asset_type": "movie", "title": "Pinocchio", "year": 2022, "tmdb_id": 2}
     before = _client(_Section("Lib", "movie", [film]))
-    _result, (record,) = _upload_poster(before, tmp_path, snapshot=[known], **row)
+    _, (record,) = _upload_poster(before, tmp_path, snapshot=[known], **row)
 
     now = _client(_Section("Lib", "movie", [namesake] + [again] * added_again))
     on_record = {k: record[k] for k in ("file_hash", "file_mtime", "uploaded_items")}
