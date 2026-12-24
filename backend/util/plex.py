@@ -761,21 +761,7 @@ class PlexClient:
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
     ) -> list:
-        """Return the plexapi objects artwork should be uploaded to.
-
-        Resolution is ratingKey-first: when ``plex_id`` is given (the cached
-        Plex ratingKey from a guid-matched index hit), fetch that exact item —
-        no title search, no same-title ambiguity, and it works even when the
-        *arr title differs from Plex's. If the ratingKey is stale (item deleted
-        + re-added since the cache snapshot), ``row`` finds it again by its ids
-        and title; without a row, the live title+year search below does.
-
-        Without a ``plex_id`` (lazy/fresh items, collections) the shared
-        title-based rules apply: collections by title; movies/shows by
-        title+year (all unmerged copies, or edition-narrowed); a specific Season
-        across the target shows when season_number is given. Returns [] (and
-        logs) when nothing matches.
-        """
+        """The Plex items to upload to: by ``plex_id``, then ``row``, then title and year."""
         located = self._locate_known(library_name, item_title, plex_id, season_number, row)
         if located is not None:
             return located
@@ -928,15 +914,7 @@ class PlexClient:
         plex_id: Any = None,
         row: Optional[Dict[str, Any]] = None,
     ) -> bool:
-        """Locate the target(s) and invoke a plexapi upload method on each.
-
-        ``method_name`` is the plexapi method to call (uploadPoster / uploadArt
-        / uploadLogo / uploadSquareArt); ``art_label`` is used only for logging.
-        Provide exactly one of ``filepath`` (local file) or ``url`` (remote).
-        ``plex_id`` (optional) is the cached ratingKey for a guid-matched item;
-        when present the target is fetched by ratingKey instead of searched.
-        ``row`` (optional) is the media row that finds it once Plex lacks the key.
-        """
+        """Call the plexapi ``method_name`` on each target, with a ``filepath`` or a ``url``."""
         try:
             targets = self._locate_targets(
                 library_name,
