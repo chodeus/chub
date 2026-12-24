@@ -426,6 +426,25 @@ def test_an_item_added_to_plex_again_since_the_snapshot_is_found_again(
     assert artist.uploads == []
 
 
+@BOTH
+@pytest.mark.parametrize(
+    "before, now",
+    [("AVPR", "AVPR"), ("千と千尋の神隠し", "Aliens vs Predator")],
+    ids=["another-title", "retitled"],
+)
+def test_an_item_added_again_is_found_by_either_title(send, before, now, tmp_path):
+    again = _Item(2, now, year=2007, tmdb="440")
+    client = _client(_Section("Lib", "movie", [again]), _Section("Lib 4K", "movie", []))
+    gone = {**_entry(before, year="2007", tmdb="440"), "plex_id": 1}
+
+    send(
+        client, tmp_path, snapshot=[gone], asset_type="movie",
+        title="Aliens vs Predator", year=2007, tmdb_id=440,
+    )
+
+    assert again.uploads == [_SENT[send]]
+
+
 @pytest.mark.parametrize("libtype, uploads", [("movie", 1), ("artist", 0)])
 def test_a_ratingkey_plex_no_longer_has_goes_to_the_exact_title(libtype, uploads):
     """In a music library it may be an album's, and a title search finds its artist."""

@@ -635,7 +635,7 @@ class PlexClient:
         unread: List[str] = []
         for library in libraries:
             try:
-                entries += self._find_in(library, row)
+                entries += self._find_in(library, row, row.get("title"))
             except Exception as e:
                 self.logger.warning(
                     f"Could not search Plex library '{library}' for '{row.get('title')}': {e}"
@@ -643,9 +643,11 @@ class PlexClient:
                 unread.append(library)
         return entries, unread
 
-    def _find_in(self, library_name: str, row: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """``row``'s entries in one library, picked as the index does."""
-        kind, title = media_kind(row), row.get("title")
+    def _find_in(
+        self, library_name: str, row: Dict[str, Any], title: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """``row``'s entries among what one library has for ``title``, picked as the index does."""
+        kind = media_kind(row)
         if not kind or not title:
             return []
         # A season is uploaded through its show, as in PlexMediaIndex.show_for_season.
@@ -680,6 +682,7 @@ class PlexClient:
     def _locate_known(
         self,
         library_name: str,
+        item_title: str,
         plex_id: Any,
         season_number: Any,
         row: Optional[Dict[str, Any]],
@@ -693,11 +696,13 @@ class PlexClient:
         self.logger.debug(f"ratingKey {plex_id} is no longer in '{library_name}'")
         if row is None:
             return None
-        return [
-            item
-            for entry in self._find_in(library_name, row)
-            for item in self._fetch_by_rating_key(entry["plex_id"], season_number) or []
-        ]
+        # Plex can title it differently than the *arr does.
+        for title in dict.fromkeys((item_title, row.get("title"))):
+            entries = self._find_in(library_name, row, title)
+            if entries:
+                found = (self._fetch_by_rating_key(e["plex_id"], season_number) for e in entries)
+                return [item for items in found for item in items or []]
+        return []
 
     def _locate_targets(
         self,
@@ -771,7 +776,7 @@ class PlexClient:
         across the target shows when season_number is given. Returns [] (and
         logs) when nothing matches.
         """
-        located = self._locate_known(library_name, plex_id, season_number, row)
+        located = self._locate_known(library_name, item_title, plex_id, season_number, row)
         if located is not None:
             return located
 
