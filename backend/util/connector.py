@@ -20,21 +20,21 @@ from backend.util.config import (
 )
 from backend.util.database import ChubDB
 from backend.util.database.sync_state import COLLECTIONS_SCOPE
-from backend.util.helper import as_list, json_list
+from backend.util.helper import as_list
 from backend.util.instance_names import name_taken
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
+from backend.util.plex_identity import (
+    GUID_COLUMNS,
+    clean_id,
+    folder_marker,
+    holds_folder,
+    ids_agree,
+    row_ids,
+)
 from backend.util.plex_index import warn_title_only
 from backend.util.public_error import PublicError, failure_text, public_reason
-
-# The media_cache column that holds each Plex guid kind's id.
-_GUID_COLUMNS = {
-    "tmdb": "tmdb_id",
-    "tvdb": "tvdb_id",
-    "imdb": "imdb_id",
-    "mbid": "musicbrainz_id",
-}
 
 
 # Custom exceptions
@@ -1142,21 +1142,18 @@ class Connector:
 
     def _may_stay_mapped(self, media_item: Dict[str, Any], entry: Dict[str, Any]) -> bool:
         """Whether a Plex row holds the item's own folder, or nothing says it is another item."""
-        folder = self._folder_marker(media_item, with_root=False)
+        folder = folder_marker(media_item, with_root=False)
         same = self._same_item(self._media_identity(media_item), entry)
-        return same is not False or self._holds_folder(entry["item"], folder)
+        return same is not False or holds_folder(entry["item"], folder)
 
     def _media_identity(self, media_item: Dict[str, Any]) -> Dict[str, Any]:
         """A media row's ids by Plex guid kind, and the artist of an album row."""
         from backend.util.normalization import stored_title_key
 
         return {
-            "ids": {
-                kind: self._get_clean_id(media_item.get(column))
-                for kind, column in _GUID_COLUMNS.items()
-            },
+            "ids": row_ids(media_item),
             "artist": stored_title_key(media_item.get("parent_title")),
-            "artist_id": self._get_clean_id(media_item.get("parent_musicbrainz_id")),
+            "artist_id": clean_id(media_item.get("parent_musicbrainz_id")),
         }
 
     @staticmethod
@@ -1169,22 +1166,22 @@ class Connector:
     @staticmethod
     def _same_item(media: Dict[str, Any], entry: Dict[str, Any]) -> Optional[bool]:
         """True when an id agrees, False when the artist or a non-album's ids differ, else None."""
-        shared = [k for k, value in media["ids"].items() if value and entry["ids"][k]]
-        if any(media["ids"][k] == entry["ids"][k] for k in shared):
+        agree = ids_agree(media["ids"], entry["ids"])
+        if agree:
             return True
         if not Connector._same_artist(media, entry):
             return False
         # An album's mbids always differ: Plex has the release's, Lidarr the group's.
         if entry["item"].get("asset_type") == "album":
             return None
-        return False if shared else None
+        return agree
 
     def _artist_ids(self, artists: List[Dict[str, Any]]) -> Dict[tuple, Set[str]]:
         """The MusicBrainz ids of the Plex artists by (instance, library, name)."""
         ids: Dict[tuple, Set[str]] = {}
         for row in artists:
             guids = self._parse_plex_guids(row.get("guids", ""))
-            mbid = self._get_clean_id(guids.get("mbid"))
+            mbid = clean_id(guids.get("mbid"))
             key = (row.get("instance_name"), row.get("library_name"), row.get("title"))
             if mbid:
                 ids.setdefault(key, set()).add(mbid)
@@ -1202,7 +1199,7 @@ class Connector:
             guids = self._parse_plex_guids(plex_item.get("guids", ""))
             entry = {
                 "item": plex_item,
-                "ids": {k: self._get_clean_id(guids.get(k)) for k in _GUID_COLUMNS},
+                "ids": {k: clean_id(guids.get(k)) for k in GUID_COLUMNS},
                 "artist": stored_title_key(plex_item.get("parent_title")),
                 "artist_ids": artist_ids.get(
                     (
@@ -1285,13 +1282,13 @@ class Connector:
         ranked = [entry["item"] for entry in ranked]
         others = [entry["item"] for entry in others]
         # Plex may mount the root under another name, so then the own folder alone.
-        marker = self._folder_marker(media_item)
+        marker = folder_marker(media_item)
         chosen = next(
             (
                 row
-                for folder in (marker, self._folder_marker(media_item, with_root=False))
+                for folder in (marker, folder_marker(media_item, with_root=False))
                 for row in ranked + others
-                if self._holds_folder(row, folder)
+                if holds_folder(row, folder)
             ),
             None,
         )
@@ -1338,27 +1335,6 @@ class Connector:
             return other_artist, tier, gap, other_row
 
         return rank
-
-    @staticmethod
-    def _folder_marker(media_item: Dict[str, Any], with_root: bool = True) -> str:
-        """The "/root name/item folder/" its own Plex copy's path holds, or ""."""
-        folder = media_item.get("folder")
-        if not folder:
-            return ""
-        # The root's name tells a 1080p copy from a 4K one, whatever Plex's own mount.
-        root_name = (media_item.get("root_folder") or "").rstrip("/").rsplit("/", 1)[-1]
-        return f"/{root_name}/{folder}/" if root_name and with_root else f"/{folder}/"
-
-    @staticmethod
-    def _holds_folder(plex_item: Dict[str, Any], marker: str) -> bool:
-        """Whether a path of the Plex row is, or is in, the folder ``marker`` names."""
-        if not marker:
-            return False
-        # A movie row lists files; a show or artist row its folder, with no "/" last.
-        return any(
-            isinstance(path, str) and marker in f"{path}/"
-            for path in json_list(plex_item.get("file_paths"))
-        )
 
     def _get_plex_rowid(self, plex_item):
         """Get the database ID for a plex item"""
@@ -1424,11 +1400,6 @@ class Connector:
             pass  # Return empty dict on parse error
 
         return guids
-
-    def _get_clean_id(self, val):
-        """An id as a comparable string, None when unknown (an *arr sends 0)."""
-        unknown = (None, "null", "", "None", 0, "0")
-        return str(val).strip().lower() if val not in unknown else None
 
     @staticmethod
     def _clean_year(val):

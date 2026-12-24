@@ -54,8 +54,11 @@ def test_what_plex_has_selected(posters, missing):
 
 
 def test_a_title_search_reports_only_the_copy_without_an_upload():
-    kept = SimpleNamespace(ratingKey=1, posters=lambda: [_poster("upload://posters/a")])
-    lost = SimpleNamespace(ratingKey=2, posters=lambda: [_poster("metadata://posters/b")])
+    shown = {1: "upload://posters/a", 2: "metadata://posters/b"}
+    kept, lost = (
+        SimpleNamespace(ratingKey=k, title="Dune", posters=lambda p=p: [_poster(p)])
+        for k, p in shown.items()
+    )
 
     found = _shown(_client(search=[kept, lost]), plex_id=None)
 

@@ -25,7 +25,15 @@ import json
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, TypeVar
 
 from backend.util.helper import YEAR_MATCH_TOLERANCE
-from backend.util.normalization import normalize_titles
+from backend.util.normalization import stored_title_key
+from backend.util.plex_identity import (
+    GUID_COLUMNS,
+    clean_id,
+    folder_marker,
+    holds_folder,
+    ids_agree,
+    row_ids,
+)
 
 # Priority order of match keys per media type (highest-confidence first). Guids
 # beat titles; tvdb leads for shows (Sonarr's native id), tmdb for movies.
@@ -117,6 +125,22 @@ def _coerce_guids(value: Any) -> Dict[str, Any]:
     return {}
 
 
+def _title_key(entry: Dict, title: str, stored: str) -> Optional[str]:
+    return stored_title_key(entry.get(title)) or entry.get(stored)
+
+
+def _another_item(asset: Dict, entry: Dict) -> bool:
+    """Whether a title hit has other ids than ``asset`` and is not in its folder."""
+    # An album's mbids always differ: Plex has the release's, Lidarr the group's.
+    if entry.get("asset_type") == "album":
+        return False
+    guids = _coerce_guids(entry.get("guids"))
+    theirs = {kind: clean_id(guids.get(kind)) for kind in GUID_COLUMNS}
+    if ids_agree(row_ids(asset), theirs) is not False:
+        return False
+    return not holds_folder(entry, folder_marker(asset, with_root=False))
+
+
 # The ids that find a film or a series without its title, from the key lists above.
 _ID_KEYS = {
     "movie": tuple(key for key in MOVIE_PRIORITY_KEYS if key != "title"),
@@ -186,7 +210,8 @@ class PlexMediaIndex:
         for entry in media_cache:
             try:
                 typ = entry.get("asset_type")
-                norm_title = entry.get("normalized_title")
+                # In ASCII, as *arr rows are stored: Plex keeps a name's own script.
+                norm_title = _title_key(entry, "title", "normalized_title")
                 guids = _coerce_guids(entry.get("guids", {}))
 
                 if typ == "movie":
@@ -251,7 +276,9 @@ class PlexMediaIndex:
                     # named albums ("Greatest Hits") across artists don't
                     # collide. Fall back to the bare album title only when the
                     # parent is unknown.
-                    parent_norm = entry.get("parent_normalized_title")
+                    parent_norm = _title_key(
+                        entry, "parent_title", "parent_normalized_title"
+                    )
                     if norm_title and parent_norm:
                         self._add(
                             self.albums,
@@ -313,22 +340,17 @@ class PlexMediaIndex:
 
     @staticmethod
     def _title_targets(entries: List[Dict], values: Dict[str, Any]) -> List[Dict]:
-        """A title hit's targets; collections skip the year check (minYear differs)."""
+        """A title hit's targets; a collection skips the id and year checks."""
         if any(e.get("asset_type") == "collection" for e in entries):
             return PlexMediaIndex._same_collection(entries, values.get("exact_title"))
+        entries = [e for e in entries if not _another_item(values["asset"], e)]
         return PlexMediaIndex._disambiguate_by_year(entries, values.get("year"))
 
     @staticmethod
     def _match(
         index: Dict[str, List[Dict]], priority_keys: List[str], values: Dict[str, Any]
     ) -> Tuple[List[Dict], Optional[str]]:
-        """Return (entries, matched_key_name) for the first priority key that
-        hits, or ([], None). Entries is the list of every library copy.
-
-        Guid hits (tmdb/imdb/tvdb) are exact and returned as-is. A TITLE hit is
-        narrowed by ``_title_targets`` (year for items, exact title for
-        collections); if that leaves no target the title key is treated as a
-        miss (([], None))."""
+        """(copies, key) for the first key with a target, or ([], None)."""
         for key in priority_keys:
             value = values.get(key)
             if value and f"{key}:{value}" in index:
@@ -355,9 +377,10 @@ class PlexMediaIndex:
             "tvdb": str(asset.get("tvdb_id")) if asset.get("tvdb_id") else None,
             "mbid": (str(asset.get("musicbrainz_id")).lower()
                      if asset.get("musicbrainz_id") else None),
-            "title": title_override or (normalize_titles(title) if title else None),
+            "title": title_override or (stored_title_key(title) if title else None),
             # Two collections whose titles normalize alike (see _same_collection).
             "exact_title": title,
+            "asset": asset,
             # Carried for title-match year-disambiguation (see _match). Inert for
             # guid hits; None when the row has no year, which keeps current
             # behavior.
@@ -400,8 +423,8 @@ class PlexMediaIndex:
         if media_type == "album":
             # Album titles are matched parent-scoped ("{artist}::{album}") to
             # avoid cross-artist collisions; MBID (when present) wins first.
-            album_norm = normalize_titles(asset.get("title") or "")
-            parent_norm = normalize_titles(asset.get("parent_title") or "")
+            album_norm = stored_title_key(asset.get("title"))
+            parent_norm = stored_title_key(asset.get("parent_title"))
             scoped = f"{parent_norm}::{album_norm}" if parent_norm else album_norm
             album_values = self._search_values(asset, title_override=scoped)
             return self._match(self.albums, ALBUM_PRIORITY_KEYS, album_values)

@@ -32,6 +32,7 @@ class _Show:
 
     TYPE = "show"
     ratingKey = 101
+    title = "The Agency"
 
     def __init__(self, *keys):
         self.shown = [

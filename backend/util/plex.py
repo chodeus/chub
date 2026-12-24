@@ -4,6 +4,7 @@ import re
 import sys
 import time
 import uuid
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import plexapi
@@ -18,7 +19,7 @@ from backend.util.helper import (
     collection_title_fields,
     progress,
 )
-from backend.util.normalization import normalize_titles
+from backend.util.normalization import normalize_titles, stored_title_key
 from backend.util.plex_index import pick_collection
 from backend.util.ssrf_guard import is_safe_url
 
@@ -158,6 +159,14 @@ def legacy_agent_ids(guid: Any) -> Dict[str, str]:
         source = _LEGACY_AGENT_SOURCE.get(agent)
     valid = value.startswith("tt") if source == "imdb" else value.isdigit()
     return {source: value} if source and valid else {}
+
+
+def _search_exact(section: Any, title: str, **filters: Any) -> list:
+    """The section's items whose stored title key is that of ``title``."""
+    # title= also matches substrings here.
+    wanted = stored_title_key(title)
+    found = section.search(title=title, **filters)
+    return [i for i in found if stored_title_key(i.title) == wanted]
 
 
 def item_guids(item: Any) -> Dict[str, str]:
@@ -693,7 +702,8 @@ class PlexClient:
             return items[:1]
 
         # TV Shows / Movies
-        items = section.search(title=item_title, year=year)
+        titled = partial(_search_exact, section, item_title)
+        items = titled(year=year)
         if not items and year is not None:
             # Year drift: Plex's year can differ from *arr/TMDB by a year
             # (production vs. release year), so a strict year= search misses an
@@ -701,7 +711,7 @@ class PlexClient:
             # confident match: an unambiguous single hit, or same-title hits
             # within ±1 year. The library is already type-correct, so this
             # won't pull a same-named item of the wrong kind.
-            candidates = section.search(title=item_title)
+            candidates = titled()
             if len(candidates) == 1:
                 # Reject a clear year mismatch; keep yearless candidates
                 # (metadata gap). Malformed non-empty years fail closed.
