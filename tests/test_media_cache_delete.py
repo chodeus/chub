@@ -1,16 +1,4 @@
-"""Regression test for media_cache.delete + sync_for_instance cleanup.
-
-The original delete() was gated on `item.get("renamed_file")` — a remnant
-from when the (now-removed) pending_deletions ledger fanned out deletions
-to disk. After the cleanarr rewrite ripped that ledger out, the guard
-stayed and quietly turned delete() into a no-op for any row without a
-renamed file. That left rows that the *arr no longer reported lingering
-forever in media_cache. Combined with the has_content backfill migration
-nulling out pre-schema rows, those stragglers slipped past the
-`has_content is not None and not has_content` gate in unmatched_assets —
-e.g. Heated Rivalry S2 stayed flagged as missing-poster after Sonarr had
-stopped returning it.
-"""
+"""A row Radarr, Sonarr or Lidarr stops reporting leaves media_cache at the next sync."""
 
 import os
 import sys

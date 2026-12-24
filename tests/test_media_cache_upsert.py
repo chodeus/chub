@@ -315,3 +315,61 @@ def test_a_row_without_its_arr_s_own_id_still_matches_by_imdb():
     identity = MediaCache.media_identity(row)
 
     assert identity == "|movie|imdb:tt1160419"
+
+
+def _albums(count):
+    return [
+        {
+            "title": f"Album {n}",
+            "normalized_title": f"album{n}",
+            "musicbrainz_id": f"group-{n}",
+            "parent_musicbrainz_id": "artist-1",
+            "parent_title": "Artist",
+        }
+        for n in range(count)
+    ]
+
+
+def _album_titles(db):
+    rows = db.media.get_by_instance("Music")
+    return {row["title"] for row in rows}
+
+
+def test_a_sync_of_many_albums_commits_in_batches(db, monkeypatch):
+    commits = []
+    run = db.media.execute_transaction
+    monkeypatch.setattr(
+        db.media,
+        "execute_transaction",
+        lambda ops: (commits.append(len(ops)), run(ops))[1],
+    )
+    monkeypatch.setattr(db.media, "upsert", None)  # a commit per album
+
+    db.media.sync_for_instance("Music", "Lidarr", "album", _albums(1100))
+    first, titles = list(commits), _album_titles(db)
+    commits.clear()
+    db.media.sync_for_instance("Music", "Lidarr", "album", _albums(50))
+
+    assert first == [500, 500, 100]
+    assert len(titles) == 1100
+    assert commits == [50, 500, 500, 50]
+    left, expected = _album_titles(db), {f"Album {n}" for n in range(50)}
+    assert left == expected
+
+
+def test_a_sync_logs_each_added_and_removed_item_once(db):
+    class Log(StubLogger):
+        lines = []
+
+        def debug(self, msg, *a, **k):
+            self.lines.append(msg)
+
+    db.media.sync_for_instance("Music", "Lidarr", "album", _albums(2), Log())
+    db.media.sync_for_instance("Music", "Lidarr", "album", _albums(1), Log())
+
+    lines = sorted(Log.lines)
+    assert lines == [
+        "[ADD] Title: Album 0 (None) (album), from Music",
+        "[ADD] Title: Album 1 (None) (album), from Music",
+        "[DELETE] Title: Album 1 (None) (album), from Music",
+    ]

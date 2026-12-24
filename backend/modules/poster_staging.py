@@ -6,6 +6,7 @@ from typing import Callable, Iterable, Optional, Sequence, Set, Tuple
 from backend.util.constants import parse_asset_type
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
+from backend.util.file_ops import source_mtime
 from backend.util.helper import is_id_match_reason, is_match
 from backend.util.plex_index import collection_sections
 
@@ -106,14 +107,6 @@ def _drive_of(path: str, drives: Drives) -> Optional[Tuple[int, str, bool]]:
         if real.startswith(os.path.realpath(root).rstrip(os.sep) + os.sep):
             found = (priority, root, music)
     return found
-
-
-def source_mtime(path: Optional[str]) -> Optional[float]:
-    """``path``'s mtime, None when it cannot be read."""
-    try:
-        return os.path.getmtime(path) if path else None
-    except OSError:
-        return None
 
 
 def source_updated(

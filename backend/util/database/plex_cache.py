@@ -1,5 +1,5 @@
 import json
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
 
 from .db_base import DatabaseBase
 
@@ -47,19 +47,6 @@ class PlexCache(DatabaseBase):
             DELETE FROM plex_media_cache
             WHERE plex_id=? AND instance_name=?
         """
-
-    def _write_in_chunks(self, statements: Iterable, chunk_size: int = 500) -> None:
-        """Run (sql, params) pairs as one transaction per chunk."""
-        # Consumed lazily so a full library walk never materialises every
-        # operation at once; chunking bounds WAL growth and lock hold time.
-        buffer: list = []
-        for statement in statements:
-            buffer.append(statement)
-            if len(buffer) >= chunk_size:
-                self.execute_transaction(buffer)
-                buffer = []
-        if buffer:
-            self.execute_transaction(buffer)
 
     @staticmethod
     def _prepare_upsert(item: dict) -> tuple:

@@ -8,7 +8,7 @@ from typing import Any, Dict, Generator, Iterable, List, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.database import ChubDB
-from backend.util.file_ops import copy_into_place
+from backend.util.file_ops import copy_into_place, source_mtime
 from backend.util.helper import progress, YEAR_MATCH_TOLERANCE
 from backend.util.logger import Logger
 from backend.util.public_error import PublicError, failure_text
@@ -655,9 +655,20 @@ class PosterUploader:
 
     @staticmethod
     def _source_file_hash(asset: Dict) -> Optional[str]:
-        """sha256 of ``original_file``, the source Poster Renamerr's skip compares."""
-        path = asset.get("original_file")
-        return file_sha256(path) if path else None
+        """sha256 of ``original_file`` for Poster Renamerr's skip; "" makes it stage again."""
+        path, staged_from = asset.get("original_file"), asset.get("staged_source")
+        if not path:
+            return None
+        source_hash = file_sha256(path)
+        staged_at = asset.get("staged_source_mtime")
+        if staged_at is None:
+            return source_hash
+        if staged_from != path:
+            # A gone poster kept over this match stays (staged_from_elsewhere ranked it).
+            kept = not asset.get("user_confirmed") and not os.path.lexists(staged_from or "")
+            return source_hash if kept else ""
+        # Read after the hash: a source replaced while it was read must stage again.
+        return source_hash if source_mtime(path) == staged_at else ""
 
     # Plex section type(s) an asset of each type can live in — targets the LIVE
     # fallback at only the right kind of library. A collection's: collection_sections.
@@ -837,6 +848,7 @@ class PosterUploader:
                     uploaded_libraries=uploaded_libraries,
                     uploaded_items=uploaded_items,
                     source_file_hash=source_file_hash,
+                    id=asset.get("id"),
                 )
             else:
                 self.db.media.update(
@@ -853,6 +865,7 @@ class PosterUploader:
                     uploaded_libraries=uploaded_libraries,
                     uploaded_items=uploaded_items,
                     source_file_hash=source_file_hash,
+                    id=asset.get("id"),
                 )
         except Exception as e:
             self.logger.error(
