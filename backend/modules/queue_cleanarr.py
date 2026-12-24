@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client
 from backend.util.arr_queue import (
+    FAILED,
     NEEDS_YOU,
     REDUNDANT,
     WAITING,
@@ -21,7 +22,6 @@ from backend.util.public_error import PublicError, log_failure, public_reason
 # What a run did with a download it found redundant
 MOVED = "moved"
 WOULD_MOVE = "would_move"
-FAILED = "failed"
 
 _LOG_LABELS = {
     MOVED: "[MOVED]",
@@ -94,11 +94,12 @@ class QueueCleanarr(ChubModule):
                 if not info.enabled:
                     self.logger.info(f"{name}: disabled; skipping.")
                     continue
+                label = f"{name} ({kind.capitalize()})"  # two kinds can share a name
                 found = self._clean_instance(name, info)
                 if found is None:
-                    unread.append(name)
+                    unread.append(label)
                 else:
-                    results[f"{name} ({kind.capitalize()})"] = found
+                    results[label] = found
         return results, unread
 
     def run(self) -> None:

@@ -307,24 +307,24 @@ def test_a_movie_without_a_file_needs_you(arr, run):
 
 
 @pytest.mark.parametrize(
-    "path, answer, reason",
+    "path, answer, label, reason",
     [
-        ("manualimport/HASH1", 500, "Radarr couldn't read its files"),
-        ("manualimport/HASH1", [], "Radarr finds no files in it"),
-        ("movie/5", 500, "the Radarr library couldn't be read"),
-        ("moviefile?movieId=5", 500, "the Radarr library couldn't be read"),
-        ("qualityprofile/7", 500, "its Radarr quality profile couldn't be read"),
-        ("manualimport/HASH1", [{"relativePath": "x.mkv", "quality": _quality(SD)}], "x.mkv matches no movie in the library"),
+        ("manualimport/HASH1", 500, "FAILED", "Radarr couldn't read its files"),
+        ("manualimport/HASH1", [], "NEEDS YOU", "Radarr finds no files in it"),
+        ("movie/5", 500, "FAILED", "the Radarr library couldn't be read"),
+        ("moviefile?movieId=5", 500, "FAILED", "the Radarr library couldn't be read"),
+        ("qualityprofile/7", 500, "FAILED", "its Radarr quality profile couldn't be read"),
+        ("manualimport/HASH1", [{"relativePath": "x.mkv", "quality": _quality(SD)}], "NEEDS YOU", "x.mkv matches no movie in the library"),
     ],
 )
-def test_anything_unread_needs_you(arr, run, path, answer, reason):
+def test_a_download_chub_cannot_judge_stays(arr, run, path, answer, label, reason):
     _movie(arr, _quality(REMUX_1080P), _quality(REMUX_1080P))
     arr.answer("radarr", path, answer)
 
     out = run("radarr")
 
     assert arr.writes == []
-    assert f"[NEEDS YOU] Some Movie 1990: {reason}" in out.log
+    assert f"[{label}] Some Movie 1990: {reason}" in out.log
 
 
 def test_a_row_still_downloading_is_left_out(arr, run):

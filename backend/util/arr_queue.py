@@ -17,6 +17,7 @@ TORRENT_PROTOCOLS = {"torrent", "torrentdownloadprotocol"}
 REDUNDANT = "redundant"
 WAITING = "waiting"
 NEEDS_YOU = "needs_you"
+FAILED = "failed"
 
 # Every profile lists it, lowest: the *arr could not tell what the file is
 _UNKNOWN_QUALITY = 0
@@ -254,36 +255,39 @@ def _why_not_covered(
     return None
 
 
-def _why_not_redundant(app: BaseARRClient, rows: List[Dict[str, Any]]) -> Optional[str]:
-    """Why the download needs a person, or None: the library has as good a file for all of it."""
+def _judge(app: BaseARRClient, rows: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """(REDUNDANT, NEEDS_YOU or FAILED, why), whatever the download's age."""
     row, arr = rows[0], app.instance_name
     refused = _why_not_movable(row, arr)
     if refused:
-        return refused
+        return NEEDS_YOU, refused
 
     shape = _SHAPES[str(app.instance_type).lower()]
     scopes = {r.get(shape.scope) for r in rows}
     covered = {r.get(shape.part) for r in rows} if shape.part else set()
     if None in scopes | covered:
-        return f"{arr} doesn't say which {shape.unit} it is for"
+        return NEEDS_YOU, f"{arr} doesn't say which {shape.unit} it is for"
     offers = app.get_import_candidates(row["downloadId"])
     if offers is None:
-        return f"{arr} couldn't read its files"
+        return FAILED, f"{arr} couldn't read its files"
     if not offers:
-        return f"{arr} finds no files in it"
+        return NEEDS_YOU, f"{arr} finds no files in it"
     library = _library_files(app, shape, scopes)
     if library is None:
-        return f"the {arr} library couldn't be read"
+        return FAILED, f"the {arr} library couldn't be read"
     profile_id = (row.get(shape.owner) or {}).get("qualityProfileId")
     profile = app.make_get_request(f"{app.api_base}/qualityprofile/{profile_id}")
     if not isinstance(profile, dict):
-        return f"its {arr} quality profile couldn't be read"
+        return FAILED, f"its {arr} quality profile couldn't be read"
 
     # Lidarr's preview carries no score, so its row's stands in
     offers = [{"customFormatScore": row.get("customFormatScore"), **o} for o in offers]
-    return _why_not_covered(
+    reason = _why_not_covered(
         arr, shape, profile, library, covered if shape.part else set(library), offers
     )
+    if reason:
+        return NEEDS_YOU, reason
+    return REDUNDANT, "the library already has as good a file for all of it"
 
 
 def review_download(
@@ -292,14 +296,12 @@ def review_download(
     min_age_hours: int,
     now: Optional[datetime] = None,
 ) -> Tuple[str, str]:
-    """(REDUNDANT, WAITING or NEEDS_YOU, why) for one stuck download, read live from the *arr."""
-    reason = _why_not_redundant(app, rows)
-    if reason:
-        return NEEDS_YOU, reason
-    if min_age_hours > 0:
+    """(REDUNDANT, WAITING, NEEDS_YOU or FAILED, why) for one stuck download, read live from the *arr."""
+    status, reason = _judge(app, rows)
+    if status == REDUNDANT and min_age_hours > 0:
         age = queue_row_age_hours(rows[0], now)
         if age is None:
             return NEEDS_YOU, f"{app.instance_name} doesn't say when it was grabbed"
         if age < min_age_hours:
             return WAITING, f"grabbed less than {plural(min_age_hours, 'hour')} ago"
-    return REDUNDANT, "the library already has as good a file for all of it"
+    return status, reason
