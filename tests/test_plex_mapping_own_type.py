@@ -185,6 +185,23 @@ def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(
     assert mapped[film] == misread
 
 
+@pytest.mark.parametrize("folder, stays", [("Dune (2021)", True), ("Other (2021)", False)])
+def test_a_mapping_to_a_film_plex_read_as_another_title_stays_by_its_folder(
+    db, folder, stays
+):
+    """Neither the title nor an id agrees; only the folder says whose file it is."""
+    path = f"/cinema/{folder}/film.mkv"
+    misread = _plex(db, "Dune Drifter", "movie", "Films", paths=[path], tmdb="1")
+    film = _media(
+        db, "Dune", "movie", "radarr", mapped=misread,
+        tmdb_id=2, folder="Dune (2021)", root_folder="/data/films",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[film] == (misread if stays else None)
+
+
 def test_a_namesake_of_another_year_elsewhere_is_no_match(db):
     """Only the folder can overrule the year, and this one is not the film's."""
     path = "/films/The Guilty (1984)/The Guilty.mkv"

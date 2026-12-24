@@ -1106,14 +1106,19 @@ class Connector:
             if match is None:
                 # A stored mapping stays while its Plex row can still be the same item.
                 entry = entries.get(kind, {}).get(mapped)
-                identity = self._media_identity(media_item)
-                if entry and self._same_item(identity, entry) is not False:
+                if entry and self._may_stay_mapped(media_item, entry):
                     continue
                 stats["no_match"] += 1
             if match != mapped:
                 pending.append((match, media_item["id"]))
                 stats["cleared" if match is None else "updated"] += 1
         return pending
+
+    def _may_stay_mapped(self, media_item: Dict[str, Any], entry: Dict[str, Any]) -> bool:
+        """Whether a Plex row holds the item's own folder, or nothing says it is another item."""
+        folder = self._folder_marker(media_item, with_root=False)
+        same = self._same_item(self._media_identity(media_item), entry)
+        return same is not False or self._holds_folder(entry["item"], folder)
 
     def _media_identity(self, media_item: Dict[str, Any]) -> Dict[str, Any]:
         """A media row's ids by Plex guid kind, and the artist of an album row."""
