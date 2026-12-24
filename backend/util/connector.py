@@ -1137,7 +1137,7 @@ class Connector:
 
     @staticmethod
     def _same_item(media: Dict[str, Any], entry: Dict[str, Any]) -> Optional[bool]:
-        """True when an id agrees, False when ids or artist differ, else None."""
+        """True when an id agrees, False when the artist or a non-album's ids differ, else None."""
         shared = [k for k, value in media["ids"].items() if value and entry["ids"][k]]
         if any(media["ids"][k] == entry["ids"][k] for k in shared):
             return True
@@ -1219,7 +1219,7 @@ class Connector:
                 cand_idx.update(id_index.get((idtype, val), ()))
         cand_idx.update(title_index.get(media_title, ()))
 
-        # In Plex-row order; ``others`` share the title, but their ids or artist differ.
+        # In Plex-row order; ``others`` share only the title: the own folder alone picks one.
         by_id, by_title, others = [], [], []
         for idx in sorted(cand_idx):
             entry = prepared[idx]
@@ -1244,8 +1244,8 @@ class Connector:
                 continue
             if same:
                 by_id.append(entry)
-            elif media_title == entry["title"] and year_match:
-                (by_title if same is None else others).append(entry)
+            elif media_title == entry["title"]:
+                (by_title if same is None and year_match else others).append(entry)
 
         by_title.sort(key=self._title_rank(media, media_item))
         ranked = by_id + by_title

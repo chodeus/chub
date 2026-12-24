@@ -167,10 +167,28 @@ def test_a_film_plex_does_not_have_is_not_mapped_to_its_namesake(db, stored):
 
 
 @pytest.mark.parametrize("mount", ["/films", "/data/cinema"])
-def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(db, mount):
-    """Plex gave the film's own file another film's id: the folder still maps it."""
+@pytest.mark.parametrize("year, ids", [("2021", {"tmdb": "1"}), ("1984", {"tmdb": "1"}), ("1984", {})])
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(
+    db, mount, year, ids, stored
+):
+    """Plex read the film's own file as another film: the folder still maps it."""
     path = f"{mount}/The Guilty (2022)/The Guilty.mkv"
-    misread = _plex(db, "The Guilty", "movie", "Films", paths=[path], tmdb="1")
+    misread = _plex(db, "The Guilty", "movie", "Films", year=year, paths=[path], **ids)
+    film = _media(
+        db, "The Guilty", "movie", "radarr", mapped=misread if stored else None,
+        tmdb_id=2, year=2022, folder="The Guilty (2022)", root_folder="/data/films",
+    )
+
+    _stats, mapped = _remap(db)
+
+    assert mapped[film] == misread
+
+
+def test_a_namesake_of_another_year_elsewhere_is_no_match(db):
+    """Only the folder can overrule the year, and this one is not the film's."""
+    path = "/films/The Guilty (1984)/The Guilty.mkv"
+    _plex(db, "The Guilty", "movie", "Films", year="1984", paths=[path])
     film = _media(
         db, "The Guilty", "movie", "radarr",
         tmdb_id=2, year=2022, folder="The Guilty (2022)", root_folder="/data/films",
@@ -178,7 +196,7 @@ def test_a_film_plex_took_for_its_namesake_keeps_its_own_folder(db, mount):
 
     _stats, mapped = _remap(db)
 
-    assert mapped[film] == misread
+    assert mapped[film] is None
 
 
 @pytest.mark.parametrize("plex_id", ["1", "2"])
