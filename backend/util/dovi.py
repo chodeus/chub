@@ -48,17 +48,23 @@ def _run(*args: str) -> str:
         # from None: public_reason would name the cause, "not found", as if the film were gone.
         raise DoviToolMissing(f"dovi_tool did not start: {exc}") from None
     if result.returncode != 0:
-        lines = (result.stderr or result.stdout).strip().splitlines()
+        lines = [line.strip() for line in (result.stderr or result.stdout).splitlines()]
+        # A panic ends with a "note:" on backtraces, after the line that says what went wrong.
+        lines = [line for line in lines if line and not line.startswith("note:")]
         raise DoviError(lines[-1] if lines else f"dovi_tool exit code {result.returncode}")
     return result.stdout
 
 
 def _sample(path: str, frames: int) -> str:
     """The layer named by the film's first ``frames`` frames."""
-    with tempfile.TemporaryDirectory(prefix="chub-dovi-") as folder:
-        rpu = os.path.join(folder, "rpu.bin")
-        _run("extract-rpu", "-i", path, "-l", str(frames), "-o", rpu)
-        summary = _run("info", "-i", rpu, "-s")
+    try:
+        with tempfile.TemporaryDirectory(prefix="chub-dovi-") as folder:
+            rpu = os.path.join(folder, "rpu.bin")
+            _run("extract-rpu", "-i", path, "-l", str(frames), "-o", rpu)
+            summary = _run("info", "-i", rpu, "-s")
+    except OSError as exc:
+        # from None: as above, the cause would read as a missing film.
+        raise DoviError(f"CHUB cannot use its temp folder: {exc}") from None
     match = _PROFILE_RE.search(summary)
     profile = match.group(1) if match else ""
     if "FEL" in profile:

@@ -1,6 +1,7 @@
 import os
 import shutil
 import stat
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,12 @@ Summary:
   Profile: {profile}
   DM version: 1 (CM v2.9)
   Scene/shot count: 2
+"""
+# And how it stops on a film it may not open, with exit code 101.
+PANIC = """
+thread 'main' (35553331) panicked at src/dovi/mod.rs:54:38:
+No file found: Os { code: 13, kind: PermissionDenied, message: "Permission denied" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 """
 
 
@@ -110,6 +117,9 @@ def test_a_file_the_tool_cannot_open_is_named_as_such(tool, tmp_path, name):
     "extract, info, reason",
     [
         ("echo 'Error: Invalid PPS index' >&2; exit 1", ":", "Error: Invalid PPS index"),
+        (f"cat >&2 <<'EOF'\n{PANIC}EOF\nexit 101", ":", "Permission denied"),
+        ("printf 'Error: None\\n\\nCaused by:\\n    failed to fill whole buffer\\n' >&2; exit 1", ":",
+         "failed to fill whole buffer"),
         ("exit 3", ":", "dovi_tool exit code 3"),
         ("true", "echo 'Error: bad RPU' >&2; exit 1", "Error: bad RPU"),
         ("true", "echo 'Summary:'", "no profile line"),
@@ -123,6 +133,7 @@ def test_a_failed_read_is_an_error_never_none(tool, film, extract, info, reason)
         dovi.read_layer(film)
 
     assert reason in str(error.value)
+    assert str(error.value) == str(error.value).strip()
     assert not isinstance(error.value, dovi.DoviToolMissing)
 
 
@@ -142,6 +153,16 @@ def test_a_film_chub_cannot_see_is_named(tool, tmp_path):
         dovi.read_layer(missing)
 
     assert not calls.exists()
+
+
+def test_a_temp_folder_chub_cannot_use_is_not_a_missing_film(tool, film, tmp_path, monkeypatch):
+    tool(info=_prints("8"))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "gone"))
+
+    with pytest.raises(dovi.DoviError, match="cannot use its temp folder") as error:
+        dovi.read_layer(film)
+
+    assert public_reason(error.value) == "the Dolby Vision layer could not be read"
 
 
 def test_a_missing_tool_is_told_apart_from_a_bad_film(film, tmp_path, monkeypatch):
