@@ -43,9 +43,8 @@ class SyncState(DatabaseBase):
         return [row["instance_name"] for row in rows or []]
 
     def age_seconds(self, scope: str, instance_name: str) -> Optional[float]:
-        """Seconds since the last completed sync for this instance, or None if
-        it has no cached library. Uses SQLite's clock so it can't drift from
-        the CURRENT_TIMESTAMP values written on mark_synced."""
+        """Seconds since this instance's last completed sync; None without a cached library."""
+        # SQLite's clock, the one mark_synced writes with.
         row = self.execute_query(
             "SELECT CAST(strftime('%s','now') - strftime('%s', synced_at) AS REAL) AS age "
             "FROM sync_state WHERE scope=? AND instance_name=?",

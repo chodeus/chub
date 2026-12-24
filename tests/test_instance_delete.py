@@ -134,7 +134,8 @@ def test_the_orphan_check_still_refuses_the_deleted_instance(
         db.media.execute_query("DELETE FROM sync_state")
     client.delete("/api/instances/Films?service=radarr")
     if added_again:
-        assert client.post("/api/instances", json=RADARR).status_code == 200
+        added = client.post("/api/instances", json=RADARR)
+        assert added.status_code == 200
         client.delete("/api/instances/Films?service=radarr")
 
     refreshed, why = asset_passes._refresh_libraries(db, StubLogger(), scope, "the asset check")
@@ -266,7 +267,8 @@ def test_a_sync_that_ends_during_a_rename_keeps_the_locked_match(
 
     def while_read():
         rename.start()
-        assert config_saved.wait(5)
+        saved = config_saved.wait(5)
+        assert saved
 
     connector = Connector(
         db=db, logger=StubLogger(), instance_map={"arrs": ["Films"], "plex": {}}
