@@ -691,7 +691,7 @@ class PosterUploader:
     def _live_fallback_targets(
         self, plex_client: PlexClient, asset: Dict
     ) -> Tuple[List[Dict], Dict[str, Any]]:
-        """An import newer than the snapshot: its entries in Plex now, else its UploadResult fields."""
+        """An item the snapshot lacks: its entries in Plex now, else UploadResult fields."""
         asset_type = asset.get("asset_type")
         plex_types = (
             collection_sections(asset.get("library_type"))

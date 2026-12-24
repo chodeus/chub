@@ -99,7 +99,7 @@ def test_a_match_for_plex_says_to_turn_uploads_on(module, tmp_path, kind):
 
 @pytest.fixture
 def plex_path(module, tmp_path, monkeypatch):
-    """Poster Renamerr uploading to plex1, whose library "Movies" alone is enabled; serves a client."""
+    """Poster Renamerr uploads to plex1, only "Movies" enabled; call it to set the client."""
     module.config.run_border_replacerr = False
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         _refresh(db, "Movies", _plex_item("1", "Movies", "movie", "Alien", {"tmdb": "348"}))
@@ -125,7 +125,8 @@ def test_a_match_says_applied_only_when_plex_took_the_poster(plex_path, library,
     _picked, reply = _apply_dune_pick(tmp_path)
 
     in_plex = library == "Movies"
-    assert (reply["data"]["applied"], bool(film.uploads)) == (in_plex, in_plex)
+    assert reply["data"]["applied"] is in_plex
+    assert film.uploads == (["poster"] if in_plex else [])
     assert reply["message"] == (
         "Poster applied to Plex"
         if in_plex
