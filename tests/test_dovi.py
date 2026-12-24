@@ -71,13 +71,17 @@ def _prints(profile):
 def test_the_layer_comes_from_the_profile_line(tool, film, profile, layer):
     tool(info=_prints(profile))
 
-    assert dovi.read_layer(film) == layer
+    found = dovi.read_layer(film)
+
+    assert found == layer
 
 
 def test_two_profiles_in_one_file_still_name_the_layer(tool, film):
     tool(info=_prints("7 (FEL), 8").replace("Profile:", "Profiles:"))
 
-    assert dovi.read_layer(film) == dovi.FEL
+    found = dovi.read_layer(film)
+
+    assert found == dovi.FEL
 
 
 def test_the_film_is_sampled_and_nothing_is_left_behind(tool, film):
@@ -98,7 +102,9 @@ def test_a_film_that_opens_with_mel_frames_is_read_further(tool, film):
         info=f'if [ "$(cat "$3")" = 240 ]; then\n{_prints("7 (MEL)")}\nelse\n{_prints("7 (FEL, MEL)")}\nfi',
     )
 
-    assert dovi.read_layer(film) == dovi.FEL
+    found = dovi.read_layer(film)
+
+    assert found == dovi.FEL
     assert [line.split(" -l ")[1].split()[0] for line in calls.read_text().splitlines()[::2]] == ["240", "10000"]
 
 
@@ -178,4 +184,6 @@ def test_a_missing_tool_is_told_apart_from_a_bad_film(film, tmp_path, monkeypatc
 @pytest.mark.skipif(not shutil.which("dovi_tool"), reason="dovi_tool is not installed")
 @pytest.mark.parametrize("sample, layer", [("fel", "fel"), ("mel", "mel"), ("p8", "none")])
 def test_real_samples(sample, layer):
-    assert dovi.read_layer(str(SAMPLES / f"{sample}.mkv")) == layer
+    found = dovi.read_layer(str(SAMPLES / f"{sample}.mkv"))
+
+    assert found == layer
