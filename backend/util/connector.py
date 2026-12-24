@@ -4,7 +4,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from backend.util.arr import (
     ARRAuthenticationError,
@@ -17,12 +17,20 @@ from backend.util.config import (
     seed_plex_enabled_libraries,
 )
 from backend.util.database import ChubDB
-from backend.util.helper import as_list
+from backend.util.helper import as_list, json_list
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
 from backend.util.plex_index import warn_title_only
 from backend.util.public_error import PublicError, failure_text, public_reason
+
+# The media_cache column that holds each Plex guid kind's id.
+_GUID_COLUMNS = {
+    "tmdb": "tmdb_id",
+    "tvdb": "tvdb_id",
+    "imdb": "imdb_id",
+    "mbid": "musicbrainz_id",
+}
 
 
 # Custom exceptions
@@ -1021,7 +1029,7 @@ class Connector:
         ]
 
     def update_media_plex_mappings(self) -> Dict[str, int]:
-        """Re-check each new, stale or GUID-sibling mapping against Plex rows of the row's own asset_type; returns the counts."""
+        """Map each cached row to a Plex row of its own type; returns the counts."""
         if self.logger:
             self.logger.info("Starting media-to-plex mapping update...")
 
@@ -1029,22 +1037,11 @@ class Connector:
 
         try:
             plex_items = self.db.plex.get_all()
-            plex_types = {item.get("id"): item.get("asset_type") for item in plex_items}
-            # A row mapped to a GUID sibling is re-checked, so its folder can pick between the copies.
-            ambiguous_plex_ids = self._guid_sibling_ids(plex_items)
-
-            # Re-check a row with no mapping, one whose Plex row is gone or of
-            # another type, and one pointing at a GUID sibling.
-            media_items = [
-                item
-                for item in self.db.media.get_all()
-                if plex_types.get(item.get("plex_mapping_id")) != item.get("asset_type")
-                or item.get("plex_mapping_id") in ambiguous_plex_ids
-            ]
+            media_items = self.db.media.get_all()
 
             if not media_items:
                 if self.logger:
-                    self.logger.info("No media items need plex mapping")
+                    self.logger.info("No cached media to map to Plex")
                 return stats
 
             if self.logger and plex_items:
@@ -1056,7 +1053,7 @@ class Connector:
                     self.logger.warning("No plex items found for mapping")
                 return stats
 
-            pending = self._remap(media_items, plex_items, plex_types, stats)
+            pending = self._remap(media_items, plex_items, stats)
 
             # Batched: per-row execute_query commits once per row, and the
             # first sync maps every row in media_cache.
@@ -1068,7 +1065,7 @@ class Connector:
 
             if self.logger:
                 self.logger.info(
-                    f"Plex mapping complete: {stats['updated']} mapped, "
+                    f"Plex mapping complete: {stats['updated']} new or changed, "
                     f"{stats['no_match']} no match, {stats['cleared']} stale mapping(s) cleared"
                 )
 
@@ -1079,30 +1076,26 @@ class Connector:
 
         return stats
 
-    @staticmethod
-    def _guid_sibling_ids(plex_items: List[Dict[str, Any]]) -> Set[int]:
-        """Ids of the Plex rows whose guids string, when it holds any, another row shares."""
-        guids_to_ids: Dict[str, list] = {}
-        for p in plex_items:
-            g = p.get("guids")
-            if not g or g in ("{}", "[]", ""):
-                continue
-            guids_to_ids.setdefault(g, []).append(p.get("id"))
-        return {i for ids in guids_to_ids.values() if len(ids) > 1 for i in ids}
-
     def _remap(
         self,
         media_items: List[Dict[str, Any]],
         plex_items: List[Dict[str, Any]],
-        plex_types: Dict[int, str],
         stats: Dict[str, int],
     ) -> List[Tuple[Optional[int], int]]:
-        """The (new plex_mapping_id, media row id) writes for ``media_items``; counts each row into ``stats``."""
+        """The changed (plex_mapping_id, media row id) pairs; fills ``stats``."""
         by_type: Dict[str, List[Dict[str, Any]]] = {}
         for plex_item in plex_items:
             by_type.setdefault(plex_item.get("asset_type"), []).append(plex_item)
-        # One index per type: a row is matched only against Plex rows of its own asset_type.
-        indexes = {kind: self._prepare_plex_index(rows) for kind, rows in by_type.items()}
+        # One index per type: a row is matched only against Plex rows of its own type.
+        artists = by_type.get("artist", [])
+        indexes = {
+            kind: self._prepare_plex_index(rows, artists)
+            for kind, rows in by_type.items()
+        }
+        entries = {
+            kind: {entry["item"].get("id"): entry for entry in index[0]}
+            for kind, index in indexes.items()
+        }
 
         pending: List[Tuple[Optional[int], int]] = []
         for media_item in media_items:
@@ -1110,24 +1103,72 @@ class Connector:
             match = None
             if kind in by_type:
                 match = self._find_plex_match(media_item, by_type[kind], indexes[kind])
-            if match:
+            if match is None:
+                # A stored mapping stays while its Plex row can still be the same item.
+                entry = entries.get(kind, {}).get(mapped)
+                if entry and self._may_stay_mapped(media_item, entry):
+                    continue
+                stats["no_match"] += 1
+            if match != mapped:
                 pending.append((match, media_item["id"]))
-                stats["updated"] += 1
-                continue
-            stats["no_match"] += 1
-            # A mapping to a Plex row of the row's own type stays; any other is dropped.
-            if mapped is not None and plex_types.get(mapped) != kind:
-                pending.append((None, media_item["id"]))
-                stats["cleared"] += 1
+                stats["cleared" if match is None else "updated"] += 1
         return pending
 
-    def _prepare_plex_index(self, plex_items):
-        """Precompute normalized fields for every Plex row once, plus id and
-        title indices, so _find_plex_match examines only plausible candidates
-        (O(candidates)) instead of re-parsing/normalizing every row per media
-        item (O(N×M)). Returns (prepared, id_index, title_index)."""
-        from backend.util.normalization import normalize_titles
+    def _may_stay_mapped(self, media_item: Dict[str, Any], entry: Dict[str, Any]) -> bool:
+        """Whether a Plex row holds the item's own folder, or nothing says it is another item."""
+        folder = self._folder_marker(media_item, with_root=False)
+        same = self._same_item(self._media_identity(media_item), entry)
+        return same is not False or self._holds_folder(entry["item"], folder)
 
+    def _media_identity(self, media_item: Dict[str, Any]) -> Dict[str, Any]:
+        """A media row's ids by Plex guid kind, and the artist of an album row."""
+        from backend.util.normalization import stored_title_key
+
+        return {
+            "ids": {
+                kind: self._get_clean_id(media_item.get(column))
+                for kind, column in _GUID_COLUMNS.items()
+            },
+            "artist": stored_title_key(media_item.get("parent_title")),
+            "artist_id": self._get_clean_id(media_item.get("parent_musicbrainz_id")),
+        }
+
+    @staticmethod
+    def _same_artist(media: Dict[str, Any], entry: Dict[str, Any]) -> bool:
+        """Whether an album's artist agrees, by id or by name."""
+        by_id = media["artist_id"] in entry["artist_ids"]
+        # A name alone counts too: Plex can hold the right artist under another id.
+        return by_id or media["artist"] == entry["artist"]
+
+    @staticmethod
+    def _same_item(media: Dict[str, Any], entry: Dict[str, Any]) -> Optional[bool]:
+        """True when an id agrees, False when the artist or a non-album's ids differ, else None."""
+        shared = [k for k, value in media["ids"].items() if value and entry["ids"][k]]
+        if any(media["ids"][k] == entry["ids"][k] for k in shared):
+            return True
+        if not Connector._same_artist(media, entry):
+            return False
+        # An album's mbids always differ: Plex has the release's, Lidarr the group's.
+        if entry["item"].get("asset_type") == "album":
+            return None
+        return False if shared else None
+
+    def _artist_ids(self, artists: List[Dict[str, Any]]) -> Dict[tuple, Set[str]]:
+        """The MusicBrainz ids of the Plex artists by (instance, library, name)."""
+        ids: Dict[tuple, Set[str]] = {}
+        for row in artists:
+            guids = self._parse_plex_guids(row.get("guids", ""))
+            mbid = self._get_clean_id(guids.get("mbid"))
+            key = (row.get("instance_name"), row.get("library_name"), row.get("title"))
+            if mbid:
+                ids.setdefault(key, set()).add(mbid)
+        return ids
+
+    def _prepare_plex_index(self, plex_items, artists=()):
+        """(entries, by id, by title) of Plex rows; ``artists`` serves the album rows."""
+        from backend.util.normalization import stored_title_key
+
+        artist_ids = self._artist_ids(artists)
         prepared = []
         id_index = {}
         title_index = {}
@@ -1135,17 +1176,22 @@ class Connector:
             guids = self._parse_plex_guids(plex_item.get("guids", ""))
             entry = {
                 "item": plex_item,
-                "tmdb": self._get_clean_id(guids.get("tmdb")),
-                "tvdb": self._get_clean_id(guids.get("tvdb")),
-                "imdb": self._get_clean_id(guids.get("imdb")),
-                "mbid": self._get_clean_id(guids.get("mbid")),
+                "ids": {k: self._get_clean_id(guids.get(k)) for k in _GUID_COLUMNS},
+                "artist": stored_title_key(plex_item.get("parent_title")),
+                "artist_ids": artist_ids.get(
+                    (
+                        plex_item.get("instance_name"),
+                        plex_item.get("library_name"),
+                        plex_item.get("parent_title"),
+                    ),
+                    (),
+                ),
                 "season": plex_item.get("season_number"),
-                "title": normalize_titles(plex_item.get("title")),
+                "title": stored_title_key(plex_item.get("title")),
                 "year": self._clean_year(plex_item.get("year")),
             }
             prepared.append(entry)
-            for idtype in ("tmdb", "tvdb", "imdb", "mbid"):
-                val = entry[idtype]
+            for idtype, val in entry["ids"].items():
                 if val:
                     id_index.setdefault((idtype, val), []).append(idx)
             # Title indexed unconditionally (incl. empty) so empty-title
@@ -1154,28 +1200,15 @@ class Connector:
         return prepared, id_index, title_index
 
     def _find_plex_match(self, media_item, plex_items, prepared_index=None):
-        """Direct table-to-table matching: media_cache → plex_media_cache.
-
-        When multiple Plex rows match (e.g. Plex stores 1080p + 4K as two separate
-        items sharing GUIDs), disambiguate by comparing file paths against the
-        ARR row's folder. This ensures each ARR copy maps to its own Plex copy
-        instead of both pointing at whichever row was returned first.
-        """
-        import json
-
+        """The Plex row id by own folder, then id, then title; None when none fits."""
         from backend.util.helper import YEAR_MATCH_TOLERANCE
-        from backend.util.normalization import normalize_titles
+        from backend.util.normalization import stored_title_key
 
         # Extract media item data
-        media_tmdb = self._get_clean_id(media_item.get("tmdb_id"))
-        media_tvdb = self._get_clean_id(media_item.get("tvdb_id"))
-        media_imdb = self._get_clean_id(media_item.get("imdb_id"))
-        media_mbid = self._get_clean_id(media_item.get("musicbrainz_id"))
+        media = self._media_identity(media_item)
         media_season = media_item.get("season_number")
-        media_title = normalize_titles(media_item.get("title"))
+        media_title = stored_title_key(media_item.get("title"))
         media_year = self._clean_year(media_item.get("year"))
-        media_folder = media_item.get("folder") or ""
-        media_root = media_item.get("root_folder") or ""
 
         # Build (or reuse) the normalized index, then examine only plausible
         # candidates (rows sharing an ID or the exact title) rather than every
@@ -1186,22 +1219,15 @@ class Connector:
         prepared, id_index, title_index = prepared_index
 
         cand_idx = set()
-        for idtype, val in (
-            ("tmdb", media_tmdb),
-            ("tvdb", media_tvdb),
-            ("imdb", media_imdb),
-            ("mbid", media_mbid),
-        ):
+        for idtype, val in media["ids"].items():
             if val:
                 cand_idx.update(id_index.get((idtype, val), ()))
         cand_idx.update(title_index.get(media_title, ()))
 
-        # Collect ALL matching plex items (not just the first), in original
-        # Plex-row order so candidates[0] stays the same as the old scan.
-        candidates = []
+        # In Plex-row order; ``others`` share only the title: the own folder alone picks one.
+        by_id, by_title, others = [], [], []
         for idx in sorted(cand_idx):
             entry = prepared[idx]
-            title_match = media_title == entry["title"]
             # ±1 tolerance, and a missing year on either side does not block —
             # exact string equality wrongly dropped TV titles where ARR's
             # release year and Plex's first-air year differ, and yearless ARR
@@ -1218,96 +1244,95 @@ class Connector:
             else:
                 season_match = media_season == entry["season"]
 
-            id_match = False
-            if media_tmdb and entry["tmdb"] and media_tmdb == entry["tmdb"]:
-                id_match = True
-            elif media_tvdb and entry["tvdb"] and media_tvdb == entry["tvdb"]:
-                id_match = True
-            elif media_imdb and entry["imdb"] and media_imdb == entry["imdb"]:
-                id_match = True
-            elif media_mbid and entry["mbid"] and media_mbid == entry["mbid"]:
-                id_match = True
+            same = self._same_item(media, entry)
+            if not season_match:
+                continue
+            if same:
+                by_id.append(entry)
+            elif media_title == entry["title"]:
+                (by_title if same is None and year_match else others).append(entry)
 
-            if season_match and (id_match or (title_match and year_match)):
-                match_type = "ID" if id_match else "title+year"
-                candidates.append((entry["item"], match_type))
-
-        if not candidates:
-            if self.logger:
-                # DEBUG, not WARNING — an ARR row without a Plex counterpart is
-                # expected for any announced / tba / upcoming title (no file
-                # downloaded yet) and for any released item the user simply
-                # hasn't grabbed. Promoting it to WARNING fires for every
-                # such row, drowning the log on big libraries with no
-                # actionable signal. Keep it at DEBUG so it's still
-                # accessible when investigating a specific mapping miss.
-                self.logger.debug(
-                    f"✗ No direct match found for '{media_item.get('title')}' season {media_season}"
-                )
-            return None
-
-        chosen_plex_item, chosen_match_type = candidates[0]
-
-        if len(candidates) > 1 and media_folder:
-            # Multiple candidates (likely 1080p + 4K split in Plex). Pick the
-            # candidate whose file paths contain this ARR row's root + folder.
-            # media_cache.folder stores only the basename (e.g. "Avatar (2009)
-            # {tmdb-19995}"), so both radarr and radarr4k rows for the same
-            # movie share the same folder — the root_folder is what distinguishes
-            # them ("/data/media/movies" vs "/data/media/movies4k"). We take the
-            # root_folder's basename to build a discriminator that tolerates
-            # mount-prefix differences between Plex ("/movies/...") and ARR
-            # ("/data/media/movies/..."):
-            #   root_folder="/data/media/movies" + folder="Avatar (2009) {tmdb-19995}"
-            #   => discriminator = "/movies/Avatar (2009) {tmdb-19995}/"
-            root_name = ""
-            if media_root:
-                root_name = media_root.rstrip("/").rsplit("/", 1)[-1]
-            discriminator = (
-                f"/{root_name}/{media_folder}/" if root_name else f"/{media_folder}/"
-            )
-
-            path_winner = None
-            if discriminator:
-                for plex_item, _ in candidates:
-                    raw_paths = plex_item.get("file_paths")
-                    if not raw_paths:
-                        continue
-                    try:
-                        paths = (
-                            json.loads(raw_paths)
-                            if isinstance(raw_paths, str)
-                            else raw_paths
-                        )
-                    except (TypeError, ValueError):
-                        continue
-                    if not isinstance(paths, list):
-                        continue
-                    if any(isinstance(p, str) and discriminator in p for p in paths):
-                        path_winner = plex_item
-                        break
-
-            if path_winner is not None:
-                chosen_plex_item = path_winner
-                chosen_match_type = "path"
-            elif self.logger:
+        by_title.sort(key=self._title_rank(media, media_item))
+        ranked = by_id + by_title
+        # A Specials row takes the show's own row only when Plex lists no Specials.
+        ranked.sort(key=lambda entry: entry["season"] != media_season)
+        ranked = [entry["item"] for entry in ranked]
+        others = [entry["item"] for entry in others]
+        # Plex may mount the root under another name, so then the own folder alone.
+        marker = self._folder_marker(media_item)
+        chosen = next(
+            (
+                row
+                for folder in (marker, self._folder_marker(media_item, with_root=False))
+                for row in ranked + others
+                if self._holds_folder(row, folder)
+            ),
+            None,
+        )
+        if chosen is None and ranked:
+            chosen = ranked[0]
+            if len(ranked) > 1 and marker and self.logger:
                 # Log ambiguity so users can spot unmerged multi-version items
                 # whose file paths don't contain the ARR folder's tail.
-                cand_ids = [self._get_plex_rowid(c[0]) for c in candidates]
                 self.logger.debug(
                     f"⚠ Multiple Plex matches for '{media_item.get('title')}' "
-                    f"({media_item.get('instance_name')}): rowids={cand_ids}, "
-                    f"discriminator='{discriminator}' not in any file_paths. "
+                    f"({media_item.get('instance_name')}): "
+                    f"rowids={[self._get_plex_rowid(row) for row in ranked]}, "
+                    f"folder '{marker}' not in any file_paths. "
                     f"Falling back to first candidate."
                 )
+        if chosen is None:
+            if self.logger:
+                # DEBUG: an ARR row with no Plex counterpart is normal (announced,
+                # upcoming, not downloaded), so a WARNING would fire for each one.
+                self.logger.debug(
+                    f"✗ No direct match found for '{media_item.get('title')}' "
+                    f"season {media_season}"
+                )
+            return None
+        return self._get_plex_rowid(chosen)
 
-        if self.logger:
-            rowid = self._get_plex_rowid(chosen_plex_item)
-            self.logger.debug(
-                f"✓ Direct match found for '{media_item.get('title')}' season {media_season} "
-                f"using {chosen_match_type}, rowid={rowid}"
-            )
-        return self._get_plex_rowid(chosen_plex_item)
+    def _title_rank(
+        self, media: Dict[str, Any], media_item: Dict[str, Any]
+    ) -> Callable[[Dict], tuple]:
+        """A sort key for title hits: artist's id, nearest year, stored mapping."""
+        from backend.util.helper import YEAR_MATCH_TOLERANCE
+
+        # An album row has no year of its own, only its release date.
+        released = str(media_item.get("release_date") or "")[:4]
+        year = self._clean_year(media_item.get("year")) or self._clean_year(released)
+
+        def rank(entry: Dict[str, Any]) -> tuple:
+            known = year is not None and entry["year"] is not None
+            gap = abs(year - entry["year"]) if known else 0
+            # An unknown year beats a wrong one.
+            tier = (0 if gap <= YEAR_MATCH_TOLERANCE else 2) if known else 1
+            other_artist = media["artist_id"] not in entry["artist_ids"]
+            other_row = entry["item"].get("id") != media_item.get("plex_mapping_id")
+            return other_artist, tier, gap, other_row
+
+        return rank
+
+    @staticmethod
+    def _folder_marker(media_item: Dict[str, Any], with_root: bool = True) -> str:
+        """The "/root name/item folder/" its own Plex copy's path holds, or ""."""
+        folder = media_item.get("folder")
+        if not folder:
+            return ""
+        # The root's name tells a 1080p copy from a 4K one, whatever Plex's own mount.
+        root_name = (media_item.get("root_folder") or "").rstrip("/").rsplit("/", 1)[-1]
+        return f"/{root_name}/{folder}/" if root_name and with_root else f"/{folder}/"
+
+    @staticmethod
+    def _holds_folder(plex_item: Dict[str, Any], marker: str) -> bool:
+        """Whether a path of the Plex row is, or is in, the folder ``marker`` names."""
+        if not marker:
+            return False
+        # A movie row lists files; a show or artist row its folder, with no "/" last.
+        return any(
+            isinstance(path, str) and marker in f"{path}/"
+            for path in json_list(plex_item.get("file_paths"))
+        )
 
     def _get_plex_rowid(self, plex_item):
         """Get the database ID for a plex item"""
@@ -1375,17 +1400,15 @@ class Connector:
         return guids
 
     def _get_clean_id(self, val):
-        """Normalize IDs into comparable strings or None (from labelarr.py logic)"""
-        return str(val).strip() if val not in (None, "null", "", "None") else None
+        """An id as a comparable string, None when unknown (an *arr sends 0)."""
+        unknown = (None, "null", "", "None", 0, "0")
+        return str(val).strip().lower() if val not in unknown else None
 
     @staticmethod
     def _clean_year(val):
-        """Parse a year into an int, or None when absent/unparseable.
-
-        None means "unknown" to the matcher and never blocks a title match,
-        rather than collapsing to "" and failing exact equality.
-        """
-        if val in (None, "", "None", 0, "0"):
+        """A year as an int, None when unknown, which never blocks a title match."""
+        # An *arr with no date sends 0001-01-01.
+        if val in (None, "", "None", 0, "0", "0001"):
             return None
         try:
             return int(val)

@@ -187,6 +187,11 @@ def normalize_titles(title: str) -> str:
     return normalized_title.strip()
 
 
+def stored_title_key(title: Optional[str]) -> str:
+    """One key for a title as Plex has it and as an *arr sync stores it, in ASCII."""
+    return normalize_titles(unidecode(html.unescape(title or "")))
+
+
 def title_prefix(title: str, length: int = 3) -> str:
     """The key PosterCache.get_candidates_by_prefix searches on: the start of normalize_titles(title)."""
     return normalize_titles(title)[:length]
