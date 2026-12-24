@@ -4,6 +4,7 @@ import re
 import sys
 import time
 import uuid
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import plexapi
@@ -158,6 +159,14 @@ def legacy_agent_ids(guid: Any) -> Dict[str, str]:
         source = _LEGACY_AGENT_SOURCE.get(agent)
     valid = value.startswith("tt") if source == "imdb" else value.isdigit()
     return {source: value} if source and valid else {}
+
+
+def _search_exact(section: Any, title: str, **filters: Any) -> list:
+    """The section's items whose stored title key is that of ``title``."""
+    # title= also matches substrings here.
+    wanted = stored_title_key(title)
+    found = section.search(title=title, **filters)
+    return [i for i in found if stored_title_key(i.title) == wanted]
 
 
 def item_guids(item: Any) -> Dict[str, str]:
@@ -692,13 +701,8 @@ class PlexClient:
                 return []
             return items[:1]
 
-        def titled(**filters: Any) -> list:
-            # title= also matches substrings here.
-            wanted = stored_title_key(item_title)
-            found = section.search(title=item_title, **filters)
-            return [i for i in found if stored_title_key(i.title) == wanted]
-
         # TV Shows / Movies
+        titled = partial(_search_exact, section, item_title)
         items = titled(year=year)
         if not items and year is not None:
             # Year drift: Plex's year can differ from *arr/TMDB by a year
