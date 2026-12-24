@@ -1054,6 +1054,10 @@ class BaseARRClient:
             return None
         return normalize_arr_media(result, tags, arr_type=arr_type, logger=self.logger)
 
+    def get_quality_profiles(self) -> Optional[List[Dict[str, Any]]]:
+        """Every quality profile, whole; None when the read failed."""
+        return self.make_get_request(f"{self.api_base}/qualityprofile", headers=self.headers)
+
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """
         Get names and IDs of all quality profiles.
@@ -1062,8 +1066,7 @@ class BaseARRClient:
             Optional[Dict[str, int]]: Mapping of profile names to IDs.
         """
         dict_of_names_and_ids: Dict[str, int] = {}
-        endpoint = f"{self.api_base}/qualityprofile"
-        response = self.make_get_request(endpoint, headers=self.headers)
+        response = self.get_quality_profiles()
         if response:
             for profile in response:
                 dict_of_names_and_ids[profile["name"]] = profile["id"]
@@ -1248,6 +1251,12 @@ class RadarrClient(BaseARRClient):
         self.logger.debug(f"Rename payload: {payload}")
         endpoint = f"{self.api_base}/command"
         return self.make_post_request(endpoint, json=payload)
+
+    def set_quality_profile(self, media_ids: List[int], profile_id: int) -> Any:
+        """Move movies to a quality profile, which starts no search; None when the edit failed."""
+        payload = {"movieIds": media_ids, "qualityProfileId": profile_id}
+        self.logger.debug(f"Quality profile payload: {payload}")
+        return self.make_put_request(f"{self.api_base}/movie/editor", json=payload)
 
     def rename_folders(self, media_ids: List[int], root_folder_path: str) -> Any:
         """

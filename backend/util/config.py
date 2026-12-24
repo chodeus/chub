@@ -633,6 +633,7 @@ class TagarrConfig(BaseModel):
     audio_tags: List[str] = Field(default_factory=list)
     release_groups: List[str] = Field(default_factory=list)
     tag_prefix: str = ""
+    fel_profile: str = ""
     path_mapping: Optional[List[Dict[str, str]]] = None
 
     @model_validator(mode="after")

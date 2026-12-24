@@ -27,7 +27,7 @@ from .schema import SchemaManager
 from .stats import Stats
 from .sync_state import SyncState
 from .system_health import SystemHealth
-from .tagarr_files import TagarrFiles, TagarrTags
+from .tagarr_files import TagarrFiles, TagarrProfiles, TagarrTags
 from .tmdb_id_cache import TmdbIdCache
 from .tmdb_details_cache import TmdbDetailsCache
 from .tmdb_images_cache import TmdbImagesCache
@@ -312,6 +312,11 @@ class ChubDB:
         return self._get_interface("tagarr_tags", TagarrTags)
 
     @property
+    def tagarr_profiles(self) -> TagarrProfiles:
+        """The quality profiles Tagarr moved movies out of."""
+        return self._get_interface("tagarr_profiles", TagarrProfiles)
+
+    @property
     def tmdb_id_cache(self) -> TmdbIdCache:
         """Access to TMDB external-ID lookup cache."""
         return self._get_interface("tmdb_id_cache", TmdbIdCache)
@@ -411,6 +416,7 @@ class ChubDB:
             ("sync_state", "scope"),
             ("tagarr_files", "arr_type"),
             ("tagarr_tags", "arr_type"),
+            ("tagarr_profiles", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
             ("upgradinatorr_progress", None),
