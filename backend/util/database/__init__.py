@@ -424,11 +424,13 @@ class ChubDB:
                 # carry a title-cased source (e.g. "Radarr") from before source
                 # normalization, and an exact match would skip them — leaving a
                 # ghost instance behind after a rename.
+                types = self.sync_state.scopes(service.lower())
+                marks = ", ".join("?" * len(types))
                 sql = (
                     f"UPDATE OR REPLACE {table} SET instance_name = ? "  # noqa: S608 (table is a fixed literal)
-                    f"WHERE instance_name = ? AND lower({type_col}) = lower(?)"
+                    f"WHERE instance_name = ? AND lower({type_col}) IN ({marks})"
                 )
-                params: tuple = (new_name, old_name, service)
+                params: tuple = (new_name, old_name, *types)
             else:
                 sql = f"UPDATE OR REPLACE {table} SET instance_name = ? WHERE instance_name = ?"  # noqa: S608
                 params = (new_name, old_name)

@@ -152,20 +152,23 @@ def test_a_sync_repairs_the_media_an_earlier_rename_left_behind(db):
 
 
 def test_a_rename_to_a_removed_instance_s_name_moves_every_row(db):
-    db.sync_state.mark_synced("plex", "Old")  # what removing "Old" leaves
+    db.sync_state.forget("plex", "Old")  # what removing "Old" leaves
     for name in ("Old", "New"):  # and rows, when an older CHUB removed it
         db.plex.execute_query(
             "INSERT INTO plex_media_cache (plex_id, instance_name, title) VALUES (?,?,?)",
             ("1", name, f"Movie of {name}"),
         )
     db.sync_state.mark_synced("plex", "New")
+    db.sync_state.mark_synced("plex_collections", "New")
     db.collection.upsert({"title": "Saga", "library_name": "Films"}, "New")
 
     db.rename_instance("New", "Old", "plex")
+    collections_age = db.sync_state.age_seconds("plex_collections", "Old")
 
     assert [r["title"] for r in db.plex.get_by_instance("Old")] == ["Movie of New"]
     assert db.collection.instance_names() == ["Old"]
     assert db.sync_state.instance_names() == ["Old"]
+    assert collections_age is not None
 
 
 def test_config_refs_rewritten_for_arr_rename():

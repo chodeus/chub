@@ -39,6 +39,24 @@ def test_a_match_on_an_instance_not_selected_says_to_select_it(module, tmp_path)
     assert not reply["data"]["applied"]
     assert NEXT_RUN not in reply["message"]
     assert "Select radarr2 under Instances in its settings" in reply["message"]
+    assert "Upload posters" not in reply["message"]
+
+
+@pytest.mark.parametrize("kind", ["media", "collection"])
+def test_a_match_for_plex_says_to_turn_uploads_on(module, tmp_path, kind):
+    """Selecting the instance alone would match the poster and never upload it."""
+    module.config.apply_method = "plex"
+    module.config.plex_scope = []
+    media_id = _dune_also_in(tmp_path, "radarr2")
+    if kind == "collection":
+        with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+            db.collection.upsert({"title": "Dune", "library_name": "Movies"}, "plex1")
+            media_id = db.collection.get_by_instance("plex1")[0]["id"]
+
+    _picked, reply = _apply_dune_pick(tmp_path, media_id=media_id, kind=kind)
+
+    assert not reply["data"]["applied"]
+    assert "Upload posters on, in its settings" in reply["message"]
 
 
 SCOPES = {

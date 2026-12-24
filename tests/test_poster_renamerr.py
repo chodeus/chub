@@ -3474,6 +3474,20 @@ def test_an_instance_deleted_during_the_run_keeps_its_posters(tmp_path, monkeypa
     assert "Orphan cleanup   : ❌ skipped, see the cleanarr log" in _run_summary(m)
 
 
+def test_an_instance_never_read_keeps_its_posters(tmp_path, monkeypatch):
+    """Its first sync failed, so nothing tells its posters from unused ones."""
+    m, posters = _orphan_run(tmp_path, monkeypatch, "remove")
+    m.full_config.instances.radarr["radarr2"] = InstanceDetail(url="http://b", api="k")
+    m.config.instances = ["radarr1", "radarr2"]
+    alien = posters / "Alien (1979) {tmdb-348}.jpg"
+    alien.write_bytes(b"in use")
+
+    m.run()
+
+    assert alien.exists()
+    assert "Orphan cleanup   : ❌ skipped, see the cleanarr log" in _run_summary(m)
+
+
 def test_an_orphan_pass_that_could_not_run_says_skipped(tmp_path, monkeypatch):
     m, _posters = _orphan_run(tmp_path, monkeypatch, "bogus")
     m.run()

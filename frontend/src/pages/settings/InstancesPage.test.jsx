@@ -242,6 +242,7 @@ describe('InstancesPage delete', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Delete instance' }));
         const dialog = await screen.findByRole('dialog');
         expect(dialog).toHaveTextContent('also removes the library it read from this instance');
+        expect(dialog).toHaveTextContent('unless another instance has the same name');
         fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
     };
 

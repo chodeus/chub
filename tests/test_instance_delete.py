@@ -3,6 +3,7 @@
 import contextlib
 import threading
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +29,7 @@ FILM = {
     "folder": "Dune (2021)",
     "status": "released",
 }
+SAGA = {"title": "Saga", "normalized_title": "saga", "library_name": "Films"}
 RADARR = {"name": "Films", "service": "radarr", "url": "http://r:7878", "api": "k"}
 
 
@@ -81,7 +83,7 @@ def _seed(db):
     db.plex.execute_query(
         "INSERT INTO plex_media_cache (plex_id, instance_name, title) VALUES ('1','Main','Dune')"
     )
-    db.collection.upsert({"title": "Saga", "library_name": "Films"}, "Main")
+    db.collection.upsert(SAGA, "Main")
     db.sync_state.mark_synced("radarr", "Films")
 
 
@@ -167,7 +169,7 @@ def test_an_instance_renamed_to_a_deleted_ones_name_has_never_been_synced(db, cl
 
 
 class _ChangedWhileRead:
-    """A server that calls ``while_read`` as CHUB reads its library."""
+    """A server with one film and one collection; ``while_read`` runs during a read."""
 
     def __init__(self, kind, while_read):
         self.instance_type, self._while_read = kind, while_read
@@ -184,7 +186,7 @@ class _ChangedWhileRead:
 
     def get_collections(self, library_name, include_smart):
         self._while_read()
-        return [{"title": "Saga", "library_name": library_name}]
+        return [{**SAGA, "library_name": library_name}]
 
 
 @pytest.mark.parametrize(
@@ -217,6 +219,115 @@ def test_an_instance_deleted_while_it_syncs_stays_out_of_the_cache(
     assert result.success and result.items_processed == 1
     assert answers[0]["data"]["cache_cleared"] is True
     assert _cached(db) == []
+
+
+def _refuse():
+    raise ConnectionError("no route to host")
+
+
+@pytest.mark.parametrize(
+    "name, kind, sync",
+    [
+        ("Films", "radarr", "update_arr_database"),
+        ("Main", "plex", "update_collections_database"),
+    ],
+    ids=["arr", "collections"],
+)
+def test_posters_of_an_instance_added_again_stay_until_its_library_is_read(
+    db, client, config, monkeypatch, tmp_path, name, kind, sync
+):
+    """The delete took the rows: until a read, nothing tells its posters from unused."""
+    entry = {"name": name, "service": kind, "url": "http://new:1", "api": "k"}
+    config.instances.radarr["Other"] = InstanceDetail(url="http://o:7878", api="k")
+    _seed(db)
+    db.drop_instance("Other", "radarr")
+    heat = {**FILM, "title": "Heat", "normalized_title": "heat", "tmdb_id": 949}
+    db.media.sync_for_instance("Other", "radarr", "movie", [heat])
+    db.sync_state.mark_synced("radarr", "Other")
+    client.delete(f"/api/instances/{name}?service={kind}")
+    added = client.post("/api/instances", json=entry)
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    for title in ("Dune (2021)", "Saga", "Unused (1999)"):
+        (assets / f"{title}.jpg").write_bytes(b"poster")
+    config.poster_renamerr.destination_dir = str(assets)
+
+    def left_after_a_run(while_read):
+        connector = Connector(
+            db=db,
+            logger=StubLogger(),
+            instance_map={"arrs": ["Films"], "plex": {"Main": ["Films"]}},
+        )
+        server = _ChangedWhileRead("Radarr", while_read)
+        for getter in ("get_arr_client", "get_plex_client"):
+            monkeypatch.setattr(
+                connector.connection_manager,
+                getter,
+                lambda _i: contextlib.nullcontext(server),
+            )
+        getattr(connector, sync)()
+        asset_passes.run_orphan_assets_pass(
+            db, ["Films", "Other", "Main"], [str(assets)], "remove", StubLogger()
+        )
+        return sorted(p.stem for p in assets.glob("*.jpg"))
+
+    no_library = left_after_a_run(lambda: None) if kind == "plex" else None
+    config.instances.plex["Main"].enabled_libraries = ["Films"]
+    unread, read = left_after_a_run(_refuse), left_after_a_run(lambda: None)
+
+    assert added.status_code == 200, added.text
+    assert no_library in (None, ["Dune (2021)", "Saga", "Unused (1999)"])
+    assert unread == ["Dune (2021)", "Saga", "Unused (1999)"]
+    assert read == ["Dune (2021)", "Saga"]
+
+
+def _collections_sync(db, monkeypatch, answers):
+    """Sync Main's collections; ``answers``: each library's list, None when gone."""
+    connector = Connector(
+        db=db, logger=StubLogger(), instance_map={"arrs": [], "plex": {"Main": []}}
+    )
+    server = SimpleNamespace(
+        get_libraries=lambda: list(answers),
+        get_collections=lambda library_name, include_smart: answers[library_name],
+    )
+    monkeypatch.setattr(
+        connector.connection_manager,
+        "get_plex_client",
+        lambda _i: contextlib.nullcontext(server),
+    )
+    connector.update_collections_database()
+
+
+@pytest.mark.parametrize("series, refused", [(None, True), ([], False)])
+def test_collections_count_as_read_once_each_library_is(
+    db, client, config, monkeypatch, series, refused
+):
+    _seed(db)
+    client.delete("/api/instances/Main?service=plex")
+    config.instances.plex["Main"] = InstanceDetail(
+        url="http://p:32400", api="k", enabled_libraries=["Films", "Series"]
+    )
+
+    _collections_sync(db, monkeypatch, {"Films": [SAGA], "Series": series})
+    refusal = asset_passes._unread_refusal(db, ["Main"], with_collections=True)
+    stopped = refusal is not None
+
+    assert stopped is refused
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["never-read", "removed"])
+def test_a_plex_with_no_library_on_stops_the_orphan_check_only_once_removed(
+    db, config, removed
+):
+    config.instances.plex["Main"].enabled_libraries = []
+    if removed:
+        db.drop_instance("Main", "plex")
+
+    why = asset_passes._unread_refusal(db, ["Main"], with_collections=True)
+    live = asset_passes._unread_refusal(db, ["Main"], with_collections=False)
+
+    assert ("library of Main" in (why or "")) is removed
+    assert live is None
 
 
 @pytest.mark.parametrize("file_gone", [False, True], ids=["configured", "no-config-file"])

@@ -600,17 +600,24 @@ def get_match_candidates(
         )
 
 
-def _not_covered_message(row: dict, kind: str) -> str:
+def _not_covered_message(row: dict, kind: str, uploads: bool) -> str:
     """What to select in Poster Renamerr for a match its runs leave out."""
     saved = "Match saved and locked, but Poster Renamerr does not cover this"
     where = "in its settings and run it to apply the poster."
     if kind == "collection":
+        switches = "Match collections" + (" and Upload posters" if uploads else "")
         return (
             f"{saved} collection. Select {row.get('library_name')} of "
-            f"{row.get('instance_name')} under Plex Libraries, with Match collections "
+            f"{row.get('instance_name')} under Plex Libraries, with {switches} "
             f"on, {where}"
         )
-    return f"{saved} item. Select {row.get('instance_name')} under Instances {where}"
+    select = f"Select {row.get('instance_name')} under Instances"
+    if uploads:
+        select += (
+            ", and the Plex library it is in under Plex Libraries with "
+            "Upload posters on,"
+        )
+    return f"{saved} item. {select} {where}"
 
 
 @router.post(
@@ -754,7 +761,7 @@ def apply_match(
                 "poster_renamerr run"
             )
         else:
-            message = _not_covered_message(row, kind)
+            message = _not_covered_message(row, kind, uploads=apply_method == "plex")
 
         return ok(
             message,

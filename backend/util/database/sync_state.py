@@ -1,6 +1,8 @@
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .db_base import DatabaseBase
+
+COLLECTIONS_SCOPE = "plex_collections"
 
 
 class SyncState(DatabaseBase):
@@ -15,6 +17,11 @@ class SyncState(DatabaseBase):
     instance names are namespaced per service.
     """
 
+    @staticmethod
+    def scopes(service: str) -> Tuple[str, ...]:
+        """The scopes of a ``service``: Plex collections have a sync of their own."""
+        return ("plex", COLLECTIONS_SCOPE) if service == "plex" else (service,)
+
     def mark_synced(self, scope: str, instance_name: str) -> None:
         """Record that `(scope, instance_name)` just finished syncing."""
         self.execute_query(
@@ -27,13 +34,24 @@ class SyncState(DatabaseBase):
             (scope, instance_name),
         )
 
-    def forget(self, scope: str, instance_name: str) -> None:
+    def forget(self, service: str, instance_name: str) -> None:
         """Record that the instance was read, but clear when: its cached rows are removed."""
-        self.execute_query(
-            "INSERT INTO sync_state (scope, instance_name, synced_at) VALUES (?, ?, NULL) "
-            "ON CONFLICT(scope, instance_name) DO UPDATE SET synced_at = NULL",
+        for scope in self.scopes(service):
+            self.execute_query(
+                "INSERT INTO sync_state (scope, instance_name, synced_at) "
+                "VALUES (?, ?, NULL) "
+                "ON CONFLICT(scope, instance_name) DO UPDATE SET synced_at = NULL",
+                (scope, instance_name),
+            )
+
+    def is_read(self, scope: str, instance_name: str, has_rows: bool) -> bool:
+        """True when a sync completed since a removal; no record: ``has_rows``."""
+        row = self.execute_query(
+            "SELECT synced_at FROM sync_state WHERE scope=? AND instance_name=?",
             (scope, instance_name),
+            fetch_one=True,
         )
+        return row["synced_at"] is not None if row else has_rows
 
     def instance_names(self) -> List[str]:
         """Every instance name CHUB has a record of, removed instances included."""

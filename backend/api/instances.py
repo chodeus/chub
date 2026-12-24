@@ -1387,7 +1387,7 @@ def _drop_cached_library(
     "/instances/{instance_id}",
     summary="Delete service instance",
     description="Remove a Plex, Radarr, Sonarr, or Lidarr service instance from "
-    "configuration, and its cached library.",
+    "configuration, and its cached library unless another instance has its name.",
     responses={
         200: {
             "description": "Instance deleted successfully",

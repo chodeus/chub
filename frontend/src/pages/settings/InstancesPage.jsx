@@ -875,7 +875,8 @@ export const InstancesPage = () => {
                         </div>
                         <p className="text-sm">
                             CHUB also removes the library it read from this instance, with your
-                            locked matches and ignored items.
+                            locked matches and ignored items, unless another instance has the same
+                            name.
                         </p>
                         <p className="text-sm text-warning">⚠️ This action cannot be undone.</p>
                     </div>

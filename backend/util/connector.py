@@ -19,6 +19,7 @@ from backend.util.config import (
     seed_plex_enabled_libraries,
 )
 from backend.util.database import ChubDB
+from backend.util.database.sync_state import COLLECTIONS_SCOPE
 from backend.util.helper import as_list, json_list
 from backend.util.instance_names import name_taken
 from backend.util.lidarr_cache_scope import uncached_lidarr
@@ -72,6 +73,7 @@ class SyncResult:
     error_message: Optional[str] = None
     duration: float = 0.0
     libraries_read: List[str] = field(default_factory=list)  # Plex: read in full
+    complete: bool = True  # False: a Plex library, or every one, was not read
 
 
 @dataclass
@@ -675,7 +677,7 @@ class Connector:
             return
         try:
             for r in results:
-                if r.success:
+                if r.success and r.complete:
                     db.sync_state.mark_synced(r.instance_type, r.instance_name)
         except Exception as exc:
             if self.logger:
@@ -692,7 +694,9 @@ class Connector:
                 if not has_config_file(config):
                     return
                 for r in results:
-                    kind = "plex" if r.instance_type == "plex_collections" else r.instance_type
+                    kind = r.instance_type
+                    if kind == COLLECTIONS_SCOPE:
+                        kind = "plex"
                     if not name_taken(config.instances, r.instance_name, kind):
                         self.db.drop_instance(r.instance_name, kind)
         except Exception as exc:
@@ -828,7 +832,7 @@ class Connector:
             sys.stdout.write("\r" + " " * 80 + "\r")
         if logger:
             logger.info(f"Collections sync complete. ({len(results)} instances)")
-        self._drop_deleted(results)
+        self._record_sync_completion(results)
         return results
 
     def _sync_single_plex_collections(
@@ -851,12 +855,15 @@ class Connector:
                     allowed_libraries, instance_config.libraries
                 )
 
+                # A Plex added again has no library enabled yet: nothing is read.
+                complete = bool(target_libraries)
                 for library_name in target_libraries:
                     try:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
                         if collections is None:
+                            complete = False
                             continue  # gone since listed: its rows stay
                         # Even empty: a deleted last collection leaves the cache.
                         self.db.collection.sync_collections_cache(
@@ -865,22 +872,24 @@ class Connector:
                         total_collections += len(collections)
 
                     except Exception as e:
+                        complete = False
                         logger.warning(
                             f"Failed to sync collections for library '{library_name}': {e}"
                         )
 
                 return SyncResult(
                     instance_name=instance_config.name,
-                    instance_type="plex_collections",
+                    instance_type=COLLECTIONS_SCOPE,
                     success=True,
                     items_processed=total_collections,
                     duration=time.time() - start_time,
+                    complete=complete,
                 )
 
         except Exception as e:
             return self._failed_sync(
                 instance_config.name,
-                "plex_collections",
+                COLLECTIONS_SCOPE,
                 start_time,
                 e,
                 logger,
