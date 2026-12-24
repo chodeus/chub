@@ -335,7 +335,8 @@ def test_a_library_plex_cannot_search_leaves_the_others_their_poster(tmp_path):
     )
 
     assert (result.action, film.uploads) == ("updated", ["poster"])
-    assert [list(json.loads(r["uploaded_items"])) for r in records] == [["plex1/Lib 4K"]]
+    recorded = [list(json.loads(r["uploaded_items"])) for r in records]
+    assert recorded == [["plex1/Lib 4K"]]
 
 
 @pytest.mark.parametrize(

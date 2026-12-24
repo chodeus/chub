@@ -630,7 +630,7 @@ class PlexClient:
     def find_live(
         self, libraries: Iterable[str], row: Dict[str, Any]
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
-        """``row``'s entries in the libraries as Plex is now, and the libraries it could not read."""
+        """``row``'s entries in Plex now, and the libraries it could not read."""
         entries: List[Dict[str, Any]] = []
         unread: List[str] = []
         for library in libraries:
@@ -687,7 +687,7 @@ class PlexClient:
         season_number: Any,
         row: Optional[Dict[str, Any]],
     ) -> Optional[list]:
-        """The items of a ratingKey, or of ``row`` once Plex lacks the key; None = search by title."""
+        """The ratingKey's items, or ``row``'s once it is gone; None: search by title."""
         if plex_id is None:
             return None
         located = self._fetch_by_rating_key(plex_id, season_number)

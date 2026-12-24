@@ -120,7 +120,7 @@ class DirectApply:
     def _live_entries(
         self, instance_name: str, libraries: List[str], media: dict
     ) -> List[dict]:
-        """``media``'s entries in Plex now; an ``unread`` one keeps a library Plex can't answer for owed."""
+        """``media``'s entries in Plex now, and an ``unread`` one per failed library."""
         client = self._plex_client_for(instance_name)
         wanted = list(filter(None, libraries))
         if not client:
@@ -292,7 +292,12 @@ class DirectApply:
     @staticmethod
     def _miss(targets: List[Tuple[str, List[dict]]]) -> str:
         """Why no library took the image."""
-        unread = [f"{name}/{t['library_name']}" for name, tgts in targets for t in tgts if t["unread"]]
+        unread = [
+            f"{name}/{target['library_name']}"
+            for name, found in targets
+            for target in found
+            if target["unread"]
+        ]
         if unread:
             return f"could not search {', '.join(unread)} in Plex"
         return "not found in any configured Plex library"
