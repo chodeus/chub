@@ -1000,12 +1000,7 @@ class Connector:
                 )
             return list(all_libraries)
 
-        allowed_norm = {self._normalize_library_name(lib) for lib in enabled}
-        allowed = [
-            lib
-            for lib in all_libraries
-            if self._normalize_library_name(lib) in allowed_norm
-        ]
+        allowed = [lib for lib in all_libraries if self.library_opted_in(detail, lib)]
         if not allowed and logger:
             logger.debug(
                 "Plex '%s' has no opted-in libraries — skipping", instance_name
@@ -1606,6 +1601,8 @@ def _leftover_refusal(
         )
     try:
         cached = db.media.instance_names() + db.collection.instance_names()
+        # Removing an instance drops its rows, but its posters can still be in use.
+        cached += db.sync_state.instance_names()
     except Exception as e:
         logger.error(f"Cannot read the cached instance names: {e}")
         return (
@@ -1625,8 +1622,8 @@ def _leftover_refusal(
         return None
     return (
         f"{', '.join(removed)} in the instance list for {purpose} is not a "
-        "configured instance, but CHUB still has media or collections cached "
-        "for it. Remove it from that list in Settings, or add the instance back."
+        "configured instance, but CHUB has read media or collections from it. "
+        "Remove it from that list in Settings, or add the instance back."
     )
 
 

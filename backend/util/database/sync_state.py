@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import List, Optional
 
 from .db_base import DatabaseBase
 
@@ -32,6 +32,13 @@ class SyncState(DatabaseBase):
         self.execute_query(
             "DELETE FROM sync_state WHERE scope=? AND instance_name=?", (scope, instance_name)
         )
+
+    def instance_names(self) -> List[str]:
+        """Every instance name that has completed a sync, removed instances included."""
+        rows = self.execute_query(
+            "SELECT DISTINCT instance_name FROM sync_state", fetch_all=True
+        )
+        return [row["instance_name"] for row in rows or []]
 
     def age_seconds(self, scope: str, instance_name: str) -> Optional[float]:
         """Seconds since the last completed sync for this instance, or None if

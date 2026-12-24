@@ -1144,6 +1144,21 @@ class PosterRenamerr(ChubModule):
                 )
         return rows
 
+    def covers(self, row: dict, kind: str) -> bool:
+        """True when a run reads ``row``, a "media" or "collection"; mirrors _rows_in_scope."""
+        instance = row.get("instance_name")
+        if kind != "collection":
+            return instance in self.config.instances
+        return any(
+            scope.match_collections
+            and scope.instance == instance
+            and (
+                not scope.library_names
+                or row.get("library_name") in scope.library_names
+            )
+            for scope in self.config.plex_scope or []
+        )
+
     def _with_carried_files(
         self, rows: list
     ) -> List[Tuple[dict, Optional[str], bool]]:

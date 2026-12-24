@@ -35,11 +35,13 @@ from backend.util.config import (
     save_config,
 )
 from backend.util import plex_library_cache
+from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.arr import arr_api_version
 from backend.util.instance_names import name_taken
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
+from backend.util.public_error import public_reason
 
 
 def _log_base_dir() -> str:
@@ -683,32 +685,13 @@ def _fetch_plex_libraries(plex_data: Any) -> list:
     ]
 
 
-def _annotate_enabled(libraries: list, enabled_libraries: Optional[list]) -> list:
-    """Tag each ``{title, type}`` with ``enabled`` from the instance opt-in list.
-
-    Annotates AFTER the TTL cache (never inside the fetch), so the cache holds the
-    full library set and the opt-in UI can still show un-opted libraries. Mirrors
-    the connector's tri-state: ``None`` (legacy/unset) == all enabled; ``[]`` == all
-    disabled; a list enables exactly its (case-insensitive) members.
-    """
-    if enabled_libraries is None:
-        allowed_norm = None
-    else:
-        allowed_norm = {
-            name.strip().lower() for name in enabled_libraries if isinstance(name, str)
-        }
-    out = []
-    for lib in libraries or []:
-        title = lib.get("title") if isinstance(lib, dict) else str(lib)
-        enabled = (
-            True
-            if allowed_norm is None
-            else (title or "").strip().lower() in allowed_norm
-        )
-        out.append(
-            {**(lib if isinstance(lib, dict) else {"title": title}), "enabled": enabled}
-        )
-    return out
+def _annotate_enabled(libraries: list, detail: InstanceDetail) -> list:
+    """Tag each ``{title, type}`` with ``enabled``: whether ``detail`` opts it in."""
+    # After the TTL cache, never inside the fetch: the opt-in UI lists every library.
+    return [
+        {**lib, "enabled": Connector.library_opted_in(detail, lib["title"])}
+        for lib in libraries or []
+    ]
 
 
 @router.get(
@@ -737,9 +720,7 @@ def get_plex_libraries_catalog(
                 ttl_seconds=_PLEX_CATALOG_TTL,
                 now=time.monotonic(),
             )
-            catalog[name] = _annotate_enabled(
-                libs, config.instances.plex[name].enabled_libraries
-            )
+            catalog[name] = _annotate_enabled(libs, config.instances.plex[name])
         except Exception as exc:
             logger.warning(
                 "Catalog: failed to fetch libraries for Plex '%s': %s", name, exc
@@ -819,7 +800,7 @@ def get_plex_libraries(
             )
             return error(fe.message, code=fe.code, status_code=fe.status_code)
 
-        libraries = _annotate_enabled(libraries, plex_data.enabled_libraries)
+        libraries = _annotate_enabled(libraries, plex_data)
         return ok(
             f"Retrieved {len(libraries)} libraries for Plex instance '{instance}'",
             {"libraries": libraries},
@@ -1110,7 +1091,9 @@ def test_instance(
 )
 @config_write
 def create_instance(
-    data: CreateInstanceRequest, logger: Any = Depends(get_logger)
+    data: CreateInstanceRequest,
+    logger: Any = Depends(get_logger),
+    db: ChubDB = Depends(get_database),
 ) -> JSONResponse:
     """
     Create a new service instance in configuration.
@@ -1188,6 +1171,11 @@ def create_instance(
         # Save updated configuration
         save_config(config)
         plex_library_cache.invalidate()
+        try:
+            # A removed instance of this name leaves the time of its last sync.
+            db.sync_state.forget(service, name)
+        except Exception as e:
+            logger.error(f"Could not clear the last sync time of '{name}': {e}")
 
         logger.info(f"Successfully created {service} instance: {name}")
         return ok(
@@ -1384,7 +1372,8 @@ def update_instance(
 @router.delete(
     "/instances/{instance_id}",
     summary="Delete service instance",
-    description="Remove a Plex, Radarr, Sonarr, or Lidarr service instance from configuration.",
+    description="Remove a Plex, Radarr, Sonarr, or Lidarr service instance from "
+    "configuration, and its cached library.",
     responses={
         200: {
             "description": "Instance deleted successfully",
@@ -1393,7 +1382,7 @@ def update_instance(
                     "example": {
                         "success": True,
                         "message": "Instance 'radarr_hd' deleted successfully",
-                        "data": {"name": "radarr_hd"},
+                        "data": {"name": "radarr_hd", "cache_cleared": True},
                     }
                 }
             },
@@ -1405,21 +1394,12 @@ def update_instance(
 )
 @config_write
 def delete_instance(
-    instance_id: str, service: str, logger: Any = Depends(get_logger)
+    instance_id: str,
+    service: str,
+    logger: Any = Depends(get_logger),
+    db: ChubDB = Depends(get_database),
 ) -> JSONResponse:
-    """
-    Delete a service instance from configuration.
-
-    Removes the specified instance from the appropriate service section
-    in config.yml. This operation is permanent.
-
-    Args:
-        instance_id: Instance name to delete
-        service: Service type (plex, radarr, sonarr, or lidarr) as query parameter
-
-    Returns:
-        Success confirmation with deleted instance name
-    """
+    """Remove an instance from config.yml, and what CHUB has cached of its library."""
     try:
         service = service.lower()
 
@@ -1455,9 +1435,22 @@ def delete_instance(
         plex_library_cache.invalidate()
 
         logger.info(f"Successfully deleted {service} instance: {instance_id}")
+        # Nestarr's saved list can hold cards from the removed instance
+        clear_scan_results(db, logger=logger)
+        try:
+            dropped = db.drop_instance(instance_id, service)
+        except Exception as e:
+            logger.error(f"Could not remove the cached library of '{instance_id}': {e}")
+            return ok(
+                f"Instance '{instance_id}' deleted, but the Library still lists its "
+                f"media: {public_reason(e)}. To clear it, add an instance with the "
+                "same name and delete it again.",
+                {"name": instance_id, "cache_cleared": False},
+            )
+        logger.info(f"Removed {dropped} cached row(s) of '{instance_id}'")
         return ok(
             f"Instance '{instance_id}' deleted successfully",
-            {"name": instance_id},
+            {"name": instance_id, "cache_cleared": True},
         )
 
     except ConfigError:

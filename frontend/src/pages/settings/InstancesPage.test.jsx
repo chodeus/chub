@@ -38,6 +38,9 @@ const stubServer = server => {
                 server.saved = JSON.parse(init.body);
                 return json({ success: true, message: 'updated' });
             }
+            if (/\/instances\/Chodeus$/.test(path) && init.method === 'DELETE') {
+                return json({ success: true, ...server.deleted });
+            }
             if (path.endsWith('/instances/Music/stats')) {
                 return json({ success: true, data: server.musicStats });
             }
@@ -223,5 +226,38 @@ describe('InstancesPage Lidarr sync state', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /Save Changes/ }));
 
         expect(await (await musicCard()).findByText('not synced')).toBeInTheDocument();
+    });
+});
+
+describe('InstancesPage delete', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.unstubAllGlobals());
+
+    const deleteChodeus = async deleted => {
+        stubServer({ tokenWorks: true, deleted });
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Delete instance' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('also removes the library it read from this instance');
+        fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
+    };
+
+    it('reads the media lists again afterwards', async () => {
+        apiCore.cache.set('/media/statistics', { data: 'old', expiry: Date.now() + 60000 });
+
+        await deleteChodeus({ message: 'deleted', data: { cache_cleared: true } });
+
+        await waitFor(() => expect(toast.success).toHaveBeenCalled());
+        expect(apiCore.cache.has('/media/statistics')).toBe(false);
+        expect(toast.warning).not.toHaveBeenCalled();
+    });
+
+    it('says when the cached library could not be removed', async () => {
+        const message = 'deleted, but the Library still lists its media';
+
+        await deleteChodeus({ message, data: { cache_cleared: false } });
+
+        await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(message));
+        expect(toast.success).not.toHaveBeenCalled();
     });
 });

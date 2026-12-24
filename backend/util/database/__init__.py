@@ -391,6 +391,7 @@ class ChubDB:
         if not old_name or not new_name or old_name == new_name:
             return 0
 
+        # OR REPLACE below: a removed instance that had new_name can have left rows.
         # (table, type_column) — type_column None means single-service; which
         # services those apply to is in single_service below.
         tables = [
@@ -424,14 +425,15 @@ class ChubDB:
                 # normalization, and an exact match would skip them — leaving a
                 # ghost instance behind after a rename.
                 sql = (
-                    f"UPDATE {table} SET instance_name = ? "  # noqa: S608 (table is a fixed literal)
+                    f"UPDATE OR REPLACE {table} SET instance_name = ? "  # noqa: S608 (table is a fixed literal)
                     f"WHERE instance_name = ? AND lower({type_col}) = lower(?)"
                 )
                 params: tuple = (new_name, old_name, service)
             else:
-                sql = f"UPDATE {table} SET instance_name = ? WHERE instance_name = ?"  # noqa: S608
+                sql = f"UPDATE OR REPLACE {table} SET instance_name = ? WHERE instance_name = ?"  # noqa: S608
                 params = (new_name, old_name)
             total += self.media.execute_query(sql, params) or 0
+        self.media.rekey_instance(new_name)
 
         if not self.quiet:
             self.logger.get_adapter("DATABASE").info(
@@ -439,6 +441,22 @@ class ChubDB:
                 f"'{old_name}' to '{new_name}' ({service})"
             )
         return total
+
+    def drop_instance(self, name: str, service: str) -> int:
+        """Delete a removed instance's cached library; connector._leftover_refusal needs its sync_state row."""
+        self._ensure_initialized()
+        if service == "plex":
+            # Table names are fixed literals.
+            where, params = "instance_name=?", (name,)
+            tables = ("plex_media_cache", "collections_cache")
+        else:
+            # LOWER: as in rename_instance
+            where, params = "instance_name=? AND LOWER(source)=?", (name, service)
+            tables = ("media_cache",)
+        return sum(
+            self.media.execute_query(f"DELETE FROM {table} WHERE {where}", params) or 0  # noqa: S608
+            for table in tables
+        )
 
     def records_placed_path(self, path: str, own: Optional[Tuple[str, int, str]] = None) -> bool:
         """True when a poster row, or a live item's asset row other than ``own`` (kind, id, image type), records ``path``; True on a database error."""

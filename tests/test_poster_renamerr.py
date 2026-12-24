@@ -2591,7 +2591,7 @@ def _pick_dune_poster(tmp_path, monkeypatch, action_type, link_fails_once=False)
     return m, picked, posters / "Dune (2021).jpg", reply
 
 
-def _apply_dune_pick(tmp_path, media_id=1, content=b"new poster"):
+def _apply_dune_pick(tmp_path, media_id=1, content=b"new poster", kind="media"):
     """The poster picker applies `content` to Dune's row `media_id`: (file, reply)."""
     from backend.api.posters.matching import apply_match
     from backend.util.database import ChubDB
@@ -2621,7 +2621,7 @@ def _apply_dune_pick(tmp_path, media_id=1, content=b"new poster"):
         resp = apply_match(
             media_id=media_id,
             poster_id=poster_id,
-            kind="media",
+            kind=kind,
             logger=StubLogger(),
             db=db,
         )
