@@ -2246,8 +2246,7 @@ def test_recorded_libraries_needs_the_same_unchanged_source():
 
 
 def test_a_second_run_does_not_reupload_where_the_asset_already_landed(db, monkeypatch):
-    """No snapshot: both libraries are live-searched. The 4K one refuses the logo,
-    so each run retries it, but Films already has this exact logo."""
+    """The 4K library refuses the logo, so each run retries it; Films has it already."""
     m = make_module(
         sources=["fanart"],
         apply_method="plex",
