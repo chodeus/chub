@@ -188,13 +188,19 @@ class _FakeTable:
         return list(self._rows.values())
 
     def get_by_instance(self, name):
-        return []
+        return [r for r in self._rows.values() if r.get("instance_name") == name]
 
     def get_by_instance_and_library(self, instance, library):
         return []
 
     def upsert(self, *args, **kwargs):
         pass
+
+
+def _film_row(**fields):
+    """A Radarr film's media_cache row."""
+    row = {"id": 1, "asset_type": "movie", "source": "radarr", "tags": ["kids"]}
+    return {**row, "instance_name": "radarr_main", "season_number": None, **fields}
 
 
 class _FakeDB:
@@ -245,11 +251,15 @@ def test_run_skips_unconfigured_plex_instance(monkeypatch):
     ]
     m = make_module(
         config=SimpleNamespace(mappings=mappings, dry_run=False, log_level="info"),
-        full_config=ChubConfig(instances=InstancesConfig(plex={})),
+        full_config=ChubConfig(
+            instances=InstancesConfig(
+                radarr={"radarr_main": InstanceDetail(url="http://r", api="k")}, plex={}
+            )
+        ),
     )
     m.logger = _RecordingLogger()
 
-    monkeypatch.setattr(labelarr_mod, "ChubDB", _FakeDB())
+    monkeypatch.setattr(labelarr_mod, "ChubDB", _FakeDB(media_rows=[_film_row()]))
     monkeypatch.setattr(labelarr_mod, "Connector", _FakeConnector)
     monkeypatch.setattr(
         plex_refresh_mod, "refresh_plex_cache_if_stale", lambda *a, **k: None
@@ -265,7 +275,7 @@ def test_a_failed_label_write_raises_and_leaves_the_cache_alone():
     m = make_module(config=SimpleNamespace(mappings=[], dry_run=False, log_level="info"))
     m.logger = _RecordingLogger()
     db = _FakeDB(
-        media_rows=[{"id": 1, "tags": ["kids"], "plex_mapping_id": 7}],
+        media_rows=[_film_row(plex_mapping_id=7)],
         plex_rows=[{"id": 7, "title": "Movie", "asset_type": "movie", "labels": []}],
     )
     db.plex.upsert = lambda *a, **k: pytest.fail("a failed write must not be cached")
@@ -299,12 +309,13 @@ def test_run_skips_an_item_whose_label_write_fails(monkeypatch):
         config=SimpleNamespace(mappings=mappings, dry_run=False, log_level="info"),
         full_config=ChubConfig(
             instances=InstancesConfig(
-                plex={"plex_main": InstanceDetail(url="http://p", api="k")}
+                radarr={"radarr_main": InstanceDetail(url="http://r", api="k")},
+                plex={"plex_main": InstanceDetail(url="http://p", api="k")},
             )
         ),
     )
     m.logger = _RecordingLogger()
-    db = _FakeDB()
+    db = _FakeDB(media_rows=[_film_row()])
     rows = [
         {"id": 1, "plex_id": "1", "title": "First", "asset_type": "movie"},
         {"id": 2, "plex_id": "2", "title": "Second", "asset_type": "movie"},

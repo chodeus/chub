@@ -98,6 +98,29 @@ def test_a_library_read_names_each_item_and_its_tags(monkeypatch, cls, resource)
     ]
 
 
+@pytest.mark.parametrize("cls, resource", CLIENTS)
+@pytest.mark.parametrize(
+    "answer",
+    [(500, {"message": "database is locked"}), (200, "<html>login</html>")],
+    ids=["server-error", "not-json"],
+)
+def test_a_library_whose_tags_could_not_be_read_is_none(
+    monkeypatch, cls, resource, answer
+):
+    """Named by id, a tag reads as gone: Labelarr would take its label off in Plex."""
+    item = {"id": 5, "title": "Arrival", "path": "/media/Arrival", "tags": [3]}
+    answers = {resource: (200, [item]), f"{resource}/5": (200, item), "tag": answer}
+    client = library_client(monkeypatch, cls, answers)
+    get_one = {"movie": "get_movie", "series": "get_show", "artist": "get_artist"}
+
+    library = client.get_all_media()
+    one = getattr(client, get_one[resource])(5)
+
+    assert library is None
+    assert one is None
+    assert client.logger.messages["error"], "a job says that the log names why"
+
+
 SERIES = {
     "id": 7,
     "title": "Severance",

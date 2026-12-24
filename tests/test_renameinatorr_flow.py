@@ -89,6 +89,9 @@ class _FakeArr:
         self.parser_up_for = parser_up_for
         self._renaming, self._moving = {}, []
 
+    def get_media(self):
+        return [{"id": m["media_id"], "path": m["path"]} for m in self.get_all_media()]
+
     def get_all_media(self):
         return [
             {

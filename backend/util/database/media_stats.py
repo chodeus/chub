@@ -26,6 +26,9 @@ _RELEASED_SQL = (
 )
 _IS_SEASON = "(asset_type='show' AND season_number IS NOT NULL)"
 _IS_SIMPLE = "asset_type IN ('movie','album')"  # 1-unit content types
+_NOT_SEASON = "season_number IS NULL"
+# One row per film, show or artist: a season or album row would count its parent again.
+_IS_TITLE = f"{_NOT_SEASON} AND asset_type != 'album'"
 
 _UNITS_TOTAL_SQL = (
     f"SUM(CASE WHEN {_IS_SEASON} THEN COALESCE(total_episodes,0) "
@@ -72,12 +75,12 @@ class StatsMixin(DatabaseBase):
     """Aggregate library-health statistics over the media_cache table."""
 
     def count_added_since(self, cutoff: str) -> int:
-        """Rows first seen at or after an ISO cutoff (created_at is first-insert)."""
+        """Titles and albums first seen at or after an ISO cutoff; no season rows."""
         # created_at is CURRENT_TIMESTAMP ('YYYY-MM-DD HH:MM:SS'), the cutoff is
         # Python isoformat ('...T...'): compare instants, not text. No index to lose.
         row = self.execute_query(
-            "SELECT COUNT(*) AS total FROM media_cache "
-            "WHERE datetime(created_at) >= datetime(?)",
+            f"SELECT COUNT(*) AS total FROM media_cache WHERE {_NOT_SEASON} "
+            "AND datetime(created_at) >= datetime(?)",
             (cutoff,),
             fetch_one=True,
         )
@@ -170,9 +173,14 @@ class StatsMixin(DatabaseBase):
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
         params = tuple(params_list)
 
-        def and_where(predicate: str) -> str:
-            """Splice `predicate` onto `where`, opening the clause when it's empty."""
-            return f"{where} AND {predicate}" if where else f"WHERE {predicate}"
+        # A request for albums alone counts the albums.
+        titles = " AND ".join(
+            [*conditions, _NOT_SEASON if asset_type == "album" else _IS_TITLE]
+        )
+
+        def per_title(predicate: str) -> str:
+            """The clause for the titles that also hold ``predicate``."""
+            return f"WHERE {titles} AND {predicate}"
 
         # Base stats (same as get_stats)
         base = self.get_stats(asset_type=asset_type, period_days=period_days)
@@ -203,7 +211,7 @@ class StatsMixin(DatabaseBase):
         by_status = (
             self.execute_query(
                 f"""SELECT status, COUNT(*) as count
-                FROM media_cache {and_where("status IS NOT NULL AND status != ''")}
+                FROM media_cache {per_title("status IS NOT NULL AND status != ''")}
                 GROUP BY status ORDER BY count DESC""",
                 params,
                 fetch_all=True,
@@ -215,7 +223,7 @@ class StatsMixin(DatabaseBase):
         by_language = (
             self.execute_query(
                 f"""SELECT language, COUNT(*) as count
-                FROM media_cache {and_where("language IS NOT NULL AND language != ''")}
+                FROM media_cache {per_title("language IS NOT NULL AND language != ''")}
                 GROUP BY language ORDER BY count DESC""",
                 params,
                 fetch_all=True,
@@ -227,7 +235,7 @@ class StatsMixin(DatabaseBase):
         by_rating = (
             self.execute_query(
                 f"""SELECT rating, COUNT(*) as count
-                FROM media_cache {and_where("rating IS NOT NULL AND rating != ''")}
+                FROM media_cache {per_title("rating IS NOT NULL AND rating != ''")}
                 GROUP BY rating ORDER BY count DESC""",
                 params,
                 fetch_all=True,
@@ -239,7 +247,7 @@ class StatsMixin(DatabaseBase):
         by_studio = (
             self.execute_query(
                 f"""SELECT studio, COUNT(*) as count
-                FROM media_cache {and_where("studio IS NOT NULL AND studio != ''")}
+                FROM media_cache {per_title("studio IS NOT NULL AND studio != ''")}
                 GROUP BY studio ORDER BY count DESC LIMIT 50""",
                 params,
                 fetch_all=True,
@@ -251,7 +259,7 @@ class StatsMixin(DatabaseBase):
         by_decade = (
             self.execute_query(
                 f"""SELECT (CAST(year AS INTEGER) / 10) * 10 as decade, COUNT(*) as count
-                FROM media_cache {and_where("year IS NOT NULL AND year != ''")}
+                FROM media_cache {per_title("year IS NOT NULL AND year != ''")}
                 GROUP BY decade ORDER BY decade DESC""",
                 params,
                 fetch_all=True,
@@ -277,7 +285,7 @@ class StatsMixin(DatabaseBase):
                         ELSE '150m+'
                     END as bucket,
                     COUNT(*) as count
-                FROM media_cache {and_where("runtime IS NOT NULL AND runtime != '' AND CAST(runtime AS INTEGER) > 0")}
+                FROM media_cache {per_title("runtime IS NOT NULL AND runtime != '' AND CAST(runtime AS INTEGER) > 0")}
                 GROUP BY bucket ORDER BY MIN(CAST(runtime AS INTEGER))""",
                 params,
                 fetch_all=True,
@@ -285,12 +293,12 @@ class StatsMixin(DatabaseBase):
             or []
         )
 
-        # Monitored counts
+        # Monitored counts, in titles
         mon_row = self.execute_query(
             f"""SELECT
                     SUM(CASE WHEN monitored = 1 THEN 1 ELSE 0 END) as monitored,
                     SUM(CASE WHEN monitored = 0 THEN 1 ELSE 0 END) as unmonitored
-                FROM media_cache {where}""",
+                FROM media_cache WHERE {titles}""",
             params,
             fetch_one=True,
         )
@@ -302,7 +310,7 @@ class StatsMixin(DatabaseBase):
         # By genre (Python-side aggregation since genre is JSON array)
         genre_rows = (
             self.execute_query(
-                f"""SELECT genre FROM media_cache {and_where("genre IS NOT NULL AND genre != ''")}""",
+                f"""SELECT genre FROM media_cache {per_title("genre IS NOT NULL AND genre != ''")}""",
                 params,
                 fetch_all=True,
             )
@@ -332,7 +340,7 @@ class StatsMixin(DatabaseBase):
         by_root_folder = (
             self.execute_query(
                 f"""SELECT root_folder, COUNT(*) as count
-                FROM media_cache {and_where("root_folder IS NOT NULL AND root_folder != ''")}
+                FROM media_cache {per_title("root_folder IS NOT NULL AND root_folder != ''")}
                 GROUP BY root_folder ORDER BY count DESC""",
                 params,
                 fetch_all=True,
@@ -343,7 +351,7 @@ class StatsMixin(DatabaseBase):
         # By tag (Python-side aggregation since tags is a JSON array of names)
         tag_rows = (
             self.execute_query(
-                f"""SELECT tags FROM media_cache {and_where("tags IS NOT NULL AND tags != '' AND tags != '[]'")}""",
+                f"""SELECT tags FROM media_cache {per_title("tags IS NOT NULL AND tags != '' AND tags != '[]'")}""",
                 params,
                 fetch_all=True,
             )
@@ -401,7 +409,8 @@ class StatsMixin(DatabaseBase):
         SQLite's clock (matching the snapshot-age fields) so the frontend never
         has to parse a bare timestamp.
         """
-        conditions = ["created_at IS NOT NULL"]
+        # A new show's season rows would each list the show again.
+        conditions = ["created_at IS NOT NULL", _NOT_SEASON]
         params: list = []
         if asset_type and asset_type != "all":
             conditions.append("asset_type = ?")
@@ -419,7 +428,7 @@ class StatsMixin(DatabaseBase):
 
         items = (
             self.execute_query(
-                f"""SELECT title, asset_type, instance_name, source, year,
+                f"""SELECT id, title, asset_type, instance_name, source, year,
                        CAST(strftime('%s','now') - strftime('%s', created_at) AS REAL)
                            AS added_age_seconds
                 FROM media_cache {where}

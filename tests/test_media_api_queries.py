@@ -396,7 +396,10 @@ def test_an_instance_the_check_could_not_read_orphans_none_of_its_rows(db, monke
     _seed(db, "Away", instance_name="radarr_down", arr_id=8)
     _seed(db, "Held", instance_name="radarr_hd", arr_id=6)
     answers = {
-        "http://radarr": {"movie": (200, [{"id": 5, "title": "P", "path": "/m/P"}])},
+        "http://radarr": {
+            "movie": (200, [{"id": 5, "title": "P", "path": "/m/P"}]),
+            "tag": (200, []),
+        },
         "http://radarr-4k": {"movie": (500, {"message": "database is locked"})},
         "http://radarr-hd": {"movie": (404, {"message": "NotFound"})},
         "http://radarr-key": {"movie": (401, {"message": "Unauthorized"})},

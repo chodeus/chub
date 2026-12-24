@@ -1,5 +1,5 @@
-/** "Sync now" queues a full Labelarr module run, and reports a disabled module. */
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+/** "Sync now" runs the Labelarr module; a mapping can name an instance of any *arr type. */
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 const modules = {
     fetchRunStates: vi.fn(() => Promise.resolve({ data: { labelarr: { status: 'idle' } } })),
@@ -8,14 +8,13 @@ const modules = {
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() };
 
 vi.mock('../../utils/api/modules.js', () => ({ modulesAPI: modules }));
-vi.mock('../../utils/api/config.js', () => ({
-    configAPI: {
-        fetchConfig: vi.fn(() =>
-            Promise.resolve({ data: { labelarr: { mappings: [] }, instances: {} } })
-        ),
-        updateConfig: vi.fn(),
-    },
-}));
+const config = {
+    fetchConfig: vi.fn(() =>
+        Promise.resolve({ data: { labelarr: { mappings: [] }, instances: {} } })
+    ),
+    updateConfig: vi.fn(),
+};
+vi.mock('../../utils/api/config.js', () => ({ configAPI: config }));
 vi.mock('../../utils/api', () => ({
     instancesAPI: { fetchPlexLibraries: vi.fn(() => Promise.resolve({ data: [] })) },
 }));
@@ -55,4 +54,23 @@ describe('LabelarrPage Sync now', () => {
         );
         expect(toast.success).not.toHaveBeenCalled();
     });
+});
+
+it('lists every *arr instance for a mapping, and shows the one it has', async () => {
+    config.fetchConfig.mockResolvedValueOnce({
+        data: {
+            labelarr: { mappings: [{ app_instance: 'Music', labels: ['live'] }] },
+            instances: { radarr: { Films: {} }, sonarr: { TV: {} }, lidarr: { Music: {} } },
+        },
+    });
+    render(<LabelarrPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Music.*live/ }));
+
+    const picker = screen.getByLabelText('ARR instance');
+    expect(picker).toHaveValue('Music');
+    expect(
+        within(picker)
+            .getAllByRole('option')
+            .map(o => o.textContent)
+    ).toEqual(['Select instance…', 'Films (radarr)', 'TV (sonarr)', 'Music (lidarr)']);
 });

@@ -996,36 +996,38 @@ class BaseARRClient:
         )
 
     def get_all_tags(self) -> Optional[List[Dict[str, Any]]]:
-        """
-        Get all tags from the ARR instance.
+        """Every tag; None on a failed read, which must not pass for "no tags"."""
+        return self._get_list(f"{self.api_base}/tag")
 
-        Returns:
-            Optional[List[Dict[str, Any]]]: List of tags.
-        """
-        endpoint = f"{self.api_base}/tag"
-        return self.make_get_request(endpoint)
-
-    def _tags_for(self, read: Any) -> List[Dict[str, Any]]:
-        """The tag list, read only after ``read`` succeeded: one outage, one ERROR."""
-        return (self.get_all_tags() or []) if read else []
+    def _get_list(self, endpoint: str) -> Optional[List[Dict[str, Any]]]:
+        """The list at ``endpoint``; None on a failed read or any other answer."""
+        answer = self.make_get_request(endpoint)
+        if answer is None or isinstance(answer, list):
+            return answer
+        # A login page answers 200 with text.
+        self.logger.error(f"{endpoint} answered with something other than a list")
+        return None
 
     def get_all_media(
         self, include_episode: bool = False
     ) -> Optional[List[Dict[str, Any]]]:
-        """Every item, normalized; None on a failed read; a refused item list raises."""
+        """Every item, normalized; None on a failed read; a refused read raises."""
         items = self.get_media()
-        if not isinstance(items, list):
+        if items is None:
             return None
-        return self._normalize_all(items, self._tags_for(items), include_episode)
+        # Read only after the items: one outage, one ERROR.
+        tags = self.get_all_tags() if items else []
+        if tags is None:
+            return None
+        return self._normalize_all(items, tags, include_episode)
 
     def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
-        """One item, normalized with the tag list; None when its read fails."""
+        """One item, normalized with the tag list; None on a failed read; a refused one raises."""
         result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
-        if not result:
+        tags = self.get_all_tags() if result else None
+        if tags is None:
             return None
-        return normalize_arr_media(
-            result, self._tags_for(result), arr_type=arr_type, logger=self.logger
-        )
+        return normalize_arr_media(result, tags, arr_type=arr_type, logger=self.logger)
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """
@@ -1132,7 +1134,7 @@ class RadarrClient(BaseARRClient):
         """
         # Use includeImages=false to reduce payload size while keeping metadata
         endpoint = f"{self.api_base}/movie?includeImages=false"
-        return self.make_get_request(endpoint)
+        return self._get_list(endpoint)
 
     def get_movie(self, media_id: int) -> Any:
         return self._get_one("movie", media_id, "radarr")
@@ -1426,7 +1428,7 @@ class SonarrClient(BaseARRClient):
         """
         # Use includeSeasonImages=false to reduce payload size while keeping metadata
         endpoint = f"{self.api_base}/series?includeSeasonImages=false"
-        return self.make_get_request(endpoint)
+        return self._get_list(endpoint)
 
     def get_show(self, media_id: int) -> Any:
         return self._get_one("series", media_id, "sonarr")
@@ -1905,7 +1907,7 @@ class LidarrClient(BaseARRClient):
     def get_media(self) -> Optional[List[Dict[str, Any]]]:
         """Get all artists from Lidarr."""
         endpoint = f"{self.api_base}/artist"
-        return self.make_get_request(endpoint)
+        return self._get_list(endpoint)
 
     def get_artist(self, media_id: int) -> Any:
         """Get a single artist by ID."""

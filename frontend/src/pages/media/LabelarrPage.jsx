@@ -66,7 +66,7 @@ function toConfigMapping(m) {
     };
 }
 
-const arrDotColor = type => (type === 'sonarr' ? 'var(--service-sonarr)' : 'var(--service-radarr)');
+const ARR_TYPES = ['radarr', 'sonarr', 'lidarr'];
 
 const LabelarrPage = () => {
     const toast = useToast();
@@ -117,7 +117,7 @@ const LabelarrPage = () => {
     );
     useUnsavedChangesWarning(isDirty);
 
-    // A full Labelarr run: it refreshes Radarr/Sonarr and Plex before syncing labels.
+    // A full Labelarr run: it refreshes the *arrs and Plex before syncing labels.
     const { execute: runSync, isLoading: isSyncing } = useApiMutation(
         async () => {
             const res = await modulesAPI.runModule('labelarr');
@@ -136,8 +136,8 @@ const LabelarrPage = () => {
     const arrOptions = useMemo(() => {
         const inst = fullConfig?.instances || {};
         const out = [];
-        for (const name of Object.keys(inst.radarr || {})) out.push({ name, type: 'radarr' });
-        for (const name of Object.keys(inst.sonarr || {})) out.push({ name, type: 'sonarr' });
+        for (const type of ARR_TYPES)
+            for (const name of Object.keys(inst[type] || {})) out.push({ name, type });
         return out;
     }, [fullConfig]);
     const plexOptions = useMemo(() => Object.keys(fullConfig?.instances?.plex || {}), [fullConfig]);
@@ -264,7 +264,7 @@ const LabelarrPage = () => {
                 title="Label Sync"
                 description={
                     <>
-                        Mirror Radarr / Sonarr tags onto Plex labels · managed by{' '}
+                        Mirror Radarr / Sonarr / Lidarr tags onto Plex labels · managed by{' '}
                         <span className="font-mono text-fg-muted">labelarr</span>
                         {fullConfig?.labelarr?.dry_run && (
                             <span className="ml-2 font-mono text-micro px-2 py-0.5 rounded-full bg-warning/15 text-warning align-middle">
@@ -378,8 +378,8 @@ const LabelarrPage = () => {
 
             {arrOptions.length === 0 && (
                 <p className="text-xs text-fg-subtle">
-                    No Radarr/Sonarr instances configured — add one in Settings → Instances to map
-                    its tags.
+                    No Radarr, Sonarr or Lidarr instances configured — add one in Settings →
+                    Instances to map its tags.
                 </p>
             )}
         </div>
@@ -390,7 +390,7 @@ const LabelarrPage = () => {
 // Compact multi-select of a Plex instance's OPTED-IN libraries. Replaces the
 // old free-text field so a user can only target libraries enabled on
 // Settings → Instances (the list endpoint annotates each with `enabled`).
-// No ticks = all enabled libraries (the labelarr backend's "empty = all").
+// No ticks = nothing is synced for that Plex instance.
 const libNorm = t => (t || '').trim().toLowerCase();
 
 const LabelarrLibraryPicker = ({ instanceName, value, onChange, disabled }) => {
@@ -449,7 +449,7 @@ const LabelarrLibraryPicker = ({ instanceName, value, onChange, disabled }) => {
             />
             {selected.size === 0 && (
                 <span className="self-center text-meta text-fg-subtle">
-                    none ticked = all enabled
+                    tick at least one to sync its labels
                 </span>
             )}
         </div>
@@ -515,7 +515,7 @@ const MappingCard = ({
                     aria-expanded={expanded}
                 >
                     <StatusDot
-                        color={arrDotColor(arrType(mapping.app_instance))}
+                        color={`var(--service-${arrType(mapping.app_instance)})`}
                         ring={false}
                         size={7}
                     />
@@ -625,7 +625,7 @@ const MappingCard = ({
                         ) : (
                             mapping.plex_instances.map((p, idx) => (
                                 <div
-                                    key={p._key || idx}
+                                    key={p._key}
                                     className="grid grid-cols-1 sm:grid-cols-[200px_1fr_auto] gap-2 items-start"
                                 >
                                     <select

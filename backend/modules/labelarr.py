@@ -2,10 +2,17 @@
 
 import json
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from backend.util.arr import create_arr_client
-from backend.util.arr_instances import instance_detail, row_kind, whole_item, wrong_client
+from backend.util.arr_instances import (
+    ARR_TYPES,
+    WHOLE_ITEM_TYPES,
+    instance_detail,
+    row_kind,
+    whole_item,
+    wrong_client,
+)
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector, resync_media
 from backend.util.database import ChubDB
@@ -184,6 +191,30 @@ class Labelarr(ChubModule):
             }
         return result
 
+    @staticmethod
+    def _rows_by_plex_id(db: ChubDB) -> Dict[int, List[Dict[str, Any]]]:
+        """The movies, series, artists and albums mapped to each Plex row, by its id."""
+        index: Dict[int, List[Dict[str, Any]]] = {}
+        for row in db.media.get_all():
+            if row.get("plex_mapping_id") is None:
+                continue
+            if whole_item(row) or row.get("asset_type") == "album":
+                index.setdefault(row["plex_mapping_id"], []).append(row)
+        return index
+
+    def _mapping_types(self, db: ChubDB, app_instance: str) -> Set[str]:
+        """The Plex types the instance's items are; none when nothing is cached for it."""
+        # Names are unique only within a type: the first is the one Connector syncs.
+        instances = self.full_config.instances
+        kind = next(
+            (k for k in ARR_TYPES if app_instance in (getattr(instances, k, None) or {})),
+            None,
+        )
+        rows = db.media.get_by_instance(app_instance) or []
+        if not any(row_kind(row) == kind and whole_item(row) for row in rows):
+            return set()
+        return {"artist", "album"} if kind == "lidarr" else {WHOLE_ITEM_TYPES[kind]}
+
     def _sync_item_or_skip(
         self, plex_client, plex_item, labels_lower, db, plex_mapping_index
     ) -> Optional[Dict[str, Any]]:
@@ -243,14 +274,9 @@ class Labelarr(ChubModule):
         plex_item_id = plex_item.get("id")
 
         # Find ARR media item that points to this plex item
-        if plex_mapping_index is not None:
-            arr_items = plex_mapping_index.get(plex_item_id, [])
-        else:
-            arr_items = [
-                item
-                for item in db.media.get_all()
-                if item.get("plex_mapping_id") == plex_item_id
-            ]
+        if plex_mapping_index is None:
+            plex_mapping_index = self._rows_by_plex_id(db)
+        arr_items = plex_mapping_index.get(plex_item_id, [])
 
         if not arr_items:
             # No ARR mapping found: remove any of the target labels that exist in Plex
@@ -322,6 +348,9 @@ class Labelarr(ChubModule):
             in_plex = label_lc in plex_label_set
 
             if in_arr and not in_plex:
+                # An album's tags are its artist's: it can lose a label with them, not gain one.
+                if asset_type == "album":
+                    continue
                 add_remove[label] = "add"
                 labels_to_add.append(label)
                 new_labels.append(label)
@@ -437,13 +466,7 @@ class Labelarr(ChubModule):
 
                 output: List[Dict] = []
 
-                # Build plex_mapping_id index for fast lookup
-                all_media_rows = db.media.get_all()
-                plex_mapping_index = {}
-                for item in all_media_rows:
-                    pmid = item.get("plex_mapping_id")
-                    if pmid is not None:
-                        plex_mapping_index.setdefault(pmid, []).append(item)
+                plex_mapping_index = self._rows_by_plex_id(db)
 
                 for mapping in self.config.mappings:
                     # Check cancel at every loop level, not only per item.
@@ -463,33 +486,13 @@ class Labelarr(ChubModule):
                     )
                     labels_lower = {label.lower(): label for label in labels}
 
-                    # Build ARR data PER mapping (idempotent, no cross-mapping accumulation)
-                    arr_rows = db.media.get_by_instance(app_instance) or []
-                    filtered_arr: List[Dict] = []
-                    for row in arr_rows:
-                        # Only root show rows (season_number empty) or non-shows
-                        if row.get("asset_type") == "show" and row.get(
-                            "season_number"
-                        ) not in (None, "", "None"):
-                            continue
-                        row_tags = self._parse_tags(row.get("tags"))
-                        row_tags_lc = {t.lower() for t in row_tags}
-                        if any(lbl in row_tags_lc for lbl in labels_lower.keys()):
-                            filtered_arr.append(row)
-
-                    # Determine which Plex asset types this mapping should operate on
-                    allowed_types = {
-                        r.get("asset_type") for r in filtered_arr if r.get("asset_type")
-                    }
+                    allowed_types = self._mapping_types(db, app_instance)
                     if not allowed_types:
-                        inst_name_lc = (app_instance or "").lower()
-                        if "sonarr" in inst_name_lc:
-                            allowed_types = {"show"}
-                        elif "radarr" in inst_name_lc:
-                            allowed_types = {"movie"}
-                        else:
-                            # Fallback: allow both if we can't infer
-                            allowed_types = {"movie", "show"}
+                        self.logger.warning(
+                            f"Skipping '{app_instance}': nothing is cached for it, so "
+                            "its labels in Plex stay as they are"
+                        )
+                        continue
 
                     # For each Plex instance/library in this mapping, pull items and sync one-by-one
                     for plex_instance in mapping.plex_instances:

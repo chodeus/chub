@@ -26,13 +26,15 @@ class _Response:
     def __init__(self, status, body=None):
         self.status_code = status
         self.headers = {}
-        self.text = ""
+        self.text = body if isinstance(body, str) else ""
         self._body = body
 
     def raise_for_status(self):
         return None
 
     def json(self):
+        if isinstance(self._body, str):
+            raise ValueError("not JSON")
         return self._body
 
 
@@ -515,16 +517,69 @@ def test_tag_cycle_reaches_the_next_item_on_the_next_run(sonarr):
     assert fake.series[2]["path"] == "/tv/Two (2011)"
 
 
-def test_ignore_tag_holds_when_the_tag_list_is_unreadable(sonarr):
+def _tags_fail_after_one_read(fake):
+    original = fake._get
+
+    def then_down(path, query):
+        if path == "/tag":
+            fake.down.add("/tag")
+        return original(path, query)
+
+    fake._get = then_down
+
+
+def test_a_rename_is_reported_when_only_the_tags_fail_afterwards(sonarr):
+    fake, client = sonarr
+    fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
+    _tags_fail_after_one_read(fake)
+
+    report, stopped = _run(client)
+
+    assert fake.disk["/tv/Show (2011)"] == {"Season 01/b.mkv"}
+    assert report["Show 1"]["file_info"] == {"Season 01/a.mkv": "Season 01/b.mkv"}
+    assert report["Show 1"]["problems"] == []
+    assert stopped is None
+
+
+def test_a_login_page_after_a_rename_is_reported_as_unread(sonarr):
+    fake, client = sonarr
+    fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
+    original = fake._get
+
+    def then_logged_out(path, query):
+        if path == "/series" and fake.commands:
+            return "<html>login</html>"
+        return original(path, query)
+
+    fake._get = then_logged_out
+
+    report, stopped = _run(client)
+
+    assert fake.disk["/tv/Show (2011)"] == {"Season 01/b.mkv"}
+    problems = report["Show 1"]["problems"]
+    assert problems == ["its files couldn't be read after the change"]
+    assert stopped == "some renamed items' files need checking (see their problems)"
+
+
+@pytest.mark.parametrize(
+    "reads_before_it_fails, why",
+    [(0, "library couldn't be read"), (1, "ignore tags couldn't be applied")],
+)
+def test_ignore_tag_holds_when_the_tag_list_is_unreadable(
+    sonarr, reads_before_it_fails, why
+):
     fake, client = sonarr
     fake.tags.append({"id": 1, "label": "skip"})
     fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
     fake.series[1]["tags"] = [1]
-    fake.down.add("/tag")
+    if reads_before_it_fails:
+        _tags_fail_after_one_read(fake)
+    else:
+        fake.down.add("/tag")
 
     report, stopped = _run(client, ignore_tags="skip")
 
-    assert "ignore tags couldn't be applied" in stopped
+    assert why in stopped
     path = fake.series[1]["path"]
     files = fake.disk.get("/tv/Show")
     assert path == "/tv/Show", f"ignored item was moved to {path}"

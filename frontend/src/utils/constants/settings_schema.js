@@ -1432,7 +1432,7 @@ const CORE_SETTINGS_SCHEMA = [
                 alwaysExpanded: true,
 
                 description:
-                    'Choose which Sonarr/Radarr tag becomes which Plex label, and on which Plex instance.',
+                    'Choose which Radarr, Sonarr or Lidarr tag becomes which Plex label, and on which Plex instance.',
                 fields: [
                     {
                         key: 'app_instance',

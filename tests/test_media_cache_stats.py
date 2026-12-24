@@ -208,3 +208,71 @@ def test_upsert_normalizes_source_to_lowercase(db):
     assert sources == {"sonarr", "radarr"}
     by_inst = db.media.get_detailed_stats()["by_instance"]
     assert all(r["source"] == r["source"].lower() for r in by_inst)
+
+
+_BREAKDOWNS = {
+    "by_status": [{"status": "ended", "count": 1}],
+    "by_language": [{"language": "English", "count": 1}],
+    "by_rating": [{"rating": "TV-MA", "count": 1}],
+    "by_studio": [{"studio": "HBO", "count": 1}],
+    "by_decade": [{"decade": "2020s", "count": 1}],
+    "by_runtime": [{"bucket": "30-60m", "count": 1}],
+    "by_genre": [{"genre": "Drama", "count": 1}],
+    "by_root_folder": [{"root_folder": "/data/tv", "count": 1}],
+    "by_tags": [{"tag": "kids", "count": 1}],
+}
+_SHOW = {
+    "status": "ended", "language": "English", "rating": "TV-MA", "studio": "HBO",
+    "runtime": 55, "genre": '["Drama"]', "root_folder": "/data/tv", "tags": ["kids"],
+}
+
+
+def test_each_breakdown_counts_a_show_once_whatever_its_seasons(db):
+    """A sync copies the show's fields to each of its season rows."""
+    db.media.upsert(_item("Test Show", **_SHOW), "show", "sonarr", "sonarr")
+    for number in (0, 1, 2):
+        season = _season("Test Show", number, 1, 1, 1, monitored=number > 0)
+        db.media.upsert({**season, **_SHOW}, "show", "sonarr", "sonarr")
+
+    detailed = db.media.get_detailed_stats()
+
+    assert {key: detailed[key] for key in _BREAKDOWNS} == _BREAKDOWNS
+    # Its unmonitored Specials do not make an unmonitored title.
+    assert detailed["monitored"] == {"monitored": 1, "unmonitored": 0}
+
+
+def _seed_artist(db):
+    """One artist with two albums, which carry the artist's fields."""
+    shared = {"status": "continuing", "root_folder": "/data/music", "tags": ["live"]}
+    db.media.upsert(_item("Queen", **shared), "artist", "lidarr", "Lidarr")
+    for title in ("Jazz", "Innuendo"):
+        db.media.upsert(
+            _item(title, parent_title="Queen", **shared), "album", "lidarr", "Lidarr"
+        )
+
+
+@pytest.mark.parametrize("asked, count", [(None, 1), ("artist", 1), ("album", 2)])
+def test_the_breakdowns_count_an_artist_once_and_albums_when_asked(db, asked, count):
+    _seed_artist(db)
+
+    detailed = db.media.get_detailed_stats(asset_type=asked)
+
+    assert detailed["by_status"] == [{"status": "continuing", "count": count}]
+    assert detailed["by_tags"] == [{"tag": "live", "count": count}]
+    assert detailed["monitored"] == {"monitored": count, "unmonitored": 0}
+
+
+def test_a_new_show_is_listed_once_in_recently_added(db):
+    _seed_show(db)
+    _seed_artist(db)
+
+    recent = db.media.get_recently_added()
+
+    assert sorted(item["title"] for item in recent["items"]) == [
+        "Innuendo", "Jazz", "Queen", "Test Show",
+    ]
+    assert (recent["last_7d"], recent["last_30d"]) == (4, 4)
+    # The Media Statistics page keys its rows by id.
+    assert len({item["id"] for item in recent["items"]}) == 4
+    # The system digest's media_added counts the same rows.
+    assert db.media.count_added_since("2020-01-01T00:00:00+00:00") == 4
