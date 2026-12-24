@@ -96,8 +96,12 @@ def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
     db.tagarr_files.record("sonarr", "main", 1, 20, 200, "none")
     db.tagarr_files.record("radarr", "Main", 1, 30, 300, "mel")  # left by a deleted "Main"
 
+    db.tagarr_tags.own("radarr", "main", "atmos", [1, 2])
+    db.tagarr_tags.own("radarr", "Main", "atmos", [2, 3])
+
     db.rename_instance("main", "Main", "radarr")
 
+    assert db.tagarr_tags.for_instance("radarr", "Main") == {"atmos": {1, 2, 3}}
     assert db.tagarr_files.for_instance("radarr", "Main")[1]["layer"] == "fel"
     assert db.tagarr_files.for_instance("radarr", "main") == {}
     assert db.tagarr_files.for_instance("sonarr", "main")[1]["file_id"] == 20

@@ -575,6 +575,24 @@ class BaseARRClient:
             if isinstance(r, dict) and "id" in r
         }
 
+    def get_files_by_item(
+        self, media_ids: List[int]
+    ) -> Dict[int, Optional[List[Dict[str, Any]]]]:
+        """Each item's full file records, read in parallel; None marks a failed read."""
+        endpoint, field = self.FILE_RECORDS
+
+        def read(media_id: int) -> Optional[List[Dict[str, Any]]]:
+            records = self._read_or_none(
+                f"{self.api_base}/{endpoint}",
+                params={field: media_id},
+                threadsafe=True,
+                missing=[],
+            )
+            return records if isinstance(records, list) else None
+
+        with ThreadPoolExecutor(max_workers=ARR_READ_THREADS) as pool:
+            return dict(zip(media_ids, pool.map(read, media_ids)))
+
     def parse_name(
         self, name: str, threadsafe: bool = False
     ) -> Optional[Dict[str, Any]]:

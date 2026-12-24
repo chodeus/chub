@@ -628,6 +628,11 @@ class TagarrConfig(BaseModel):
     log_level: str = "info"
     dry_run: bool = True
     instances: Optional[List[str]] = None
+    dolby_vision: bool = True
+    video_tags: List[str] = Field(default_factory=list)
+    audio_tags: List[str] = Field(default_factory=list)
+    release_groups: List[str] = Field(default_factory=list)
+    tag_prefix: str = ""
     path_mapping: Optional[List[Dict[str, str]]] = None
 
     @model_validator(mode="after")

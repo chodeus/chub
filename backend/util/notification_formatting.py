@@ -428,7 +428,7 @@ def format_for_discord(
                 fields += chunk_code_fields(instance, "\n".join(lines))
         unread = sum(result["unread"] for result in o.values())
         if unread:
-            left = f"{plural(unread, 'movie')} kept their tags as they were: see the server log"
+            left = f"{plural(unread, 'item')} kept their tags as they were: see the server log"
             fields.append({"name": "Not read", "value": f"```{left}```"})
         return fields
 

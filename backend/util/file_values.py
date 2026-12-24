@@ -1,0 +1,75 @@
+"""Words for what a media file holds, from what its *arr already read out of it."""
+
+import re
+from typing import Any, Dict, List, Optional, Set
+
+_RANGES = {"DV": "dolby-vision", "HDR10PLUS": "hdr10plus", "HDR10": "hdr10", "HLG": "hlg"}
+# The *arrs name a codec after the encoder when they know it
+_VIDEO_CODECS = {
+    "HEVC": "hevc",
+    "H265": "hevc",
+    "X265": "hevc",
+    "AVC": "avc",
+    "H264": "avc",
+    "X264": "avc",
+    "AV1": "av1",
+}
+_AUDIO_CODECS = {
+    "TRUEHD ATMOS": ("truehd", "atmos"),
+    "TRUEHD": ("truehd",),
+    "DTS-X": ("dts-x",),
+    "DTS-HD MA": ("dts-hd-ma",),
+    "DTS-HD HRA": ("dts",),
+    "DTS-ES": ("dts",),
+    "DTS": ("dts",),
+    "EAC3 ATMOS": ("dd-plus", "atmos"),
+    "EAC3": ("dd-plus",),
+    "AC3": ("dd",),
+    "AAC": ("aac",),
+    "HE-AAC": ("aac",),
+    "FLAC": ("flac",),
+}
+_LOSSLESS_CODECS = {
+    "TRUEHD ATMOS", "TRUEHD", "DTS-X", "DTS-HD MA", "FLAC", "ALAC", "PCM", "APE", "WAVPACK",
+}  # fmt: skip
+
+VIDEO_VALUES = [*_RANGES.values(), "sdr", *dict.fromkeys(_VIDEO_CODECS.values())]
+AUDIO_VALUES = ["lossless", "lossy", *dict.fromkeys(v for found in _AUDIO_CODECS.values() for v in found)]
+
+
+def tag_label(text: str) -> str:
+    """``text`` as a tag label Radarr and Sonarr accept: a-z, 0-9 and dashes."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def group_value(name: str) -> str:
+    """A release group as a value that can't be taken for a codec of the same name."""
+    return f"group:{tag_label(name)}"
+
+
+def file_values(file: Dict[str, Any]) -> Optional[Set[str]]:
+    """Every value that holds for one file; None while the *arr has not analysed it."""
+    info = file.get("mediaInfo")
+    if not info:
+        return None
+    values: Set[str] = set()
+    audio = (info.get("audioCodec") or "").upper()
+    if audio:
+        values.update(_AUDIO_CODECS.get(audio, ()))
+        values.add("lossless" if audio in _LOSSLESS_CODECS else "lossy")
+    ranges = (info.get("videoDynamicRangeType") or "").upper().split()
+    values.update(_RANGES[r] for r in ranges if r in _RANGES)
+    codec = (info.get("videoCodec") or "").upper()
+    if codec and not ranges:
+        values.add("sdr")
+    if codec in _VIDEO_CODECS:
+        values.add(_VIDEO_CODECS[codec])
+    if file.get("releaseGroup"):
+        values.add(group_value(file["releaseGroup"]))
+    return values
+
+
+def shared_values(files: List[Set[str]]) -> Set[str]:
+    """The values all of an item's files share, and ``lossy`` when even one file is."""
+    shared = set.intersection(*files) if files else set()
+    return shared | {v for values in files for v in values if v == "lossy"}

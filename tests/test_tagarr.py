@@ -168,7 +168,7 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
 
     assert [radarr.tags_of(f) for f in (fel, mel, plain, hdr)] == [["fel", "keep"], ["mel"], ["keep"], []]
     assert reads() == ["Fel", "Mel", "Web"]
-    assert out.sent == [("tagarr", {"Films": {"changes": [
+    assert out.sent == [("tagarr", {"Films (Radarr)": {"changes": [
         {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"]},
         {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"]},
     ], "unread": 0}})]
@@ -182,7 +182,7 @@ def test_dry_run_is_the_default_and_changes_no_tag(radarr, reads, run):
     out = run(dry_run=True)
 
     assert (radarr.edits, [t["label"] for t in radarr.tags]) == ([], ["keep", "mel"])
-    tallies = [c["tally"] for c in out.sent[0][1]["Films"]["changes"]]
+    tallies = [c["tally"] for c in out.sent[0][1]["Films (Radarr)"]["changes"]]
     assert tallies == ["1 movie would be tagged fel", "1 movie would no longer be tagged mel"]
 
 
@@ -200,7 +200,7 @@ def test_a_file_is_read_once_until_it_is_replaced(radarr, reads, run):
 
     assert reads() == ["Film", "Film"]
     assert radarr.tags_of(film) == ["mel"]
-    assert [c["tally"] for c in out.sent[0][1]["Films"]["changes"]] == [
+    assert [c["tally"] for c in out.sent[0][1]["Films (Radarr)"]["changes"]] == [
         "1 movie no longer tagged fel",
         "1 movie tagged mel",
     ]
@@ -237,7 +237,7 @@ def test_a_film_that_cannot_be_read_keeps_its_tag_and_is_tried_again(radarr, rea
     out = run()
 
     assert [radarr.tags_of(f) for f in (bad, unseen, fresh)] == [["mel"], ["fel"], ["fel"]]
-    assert out.sent[0][1]["Films"]["unread"] == 3
+    assert out.sent[0][1]["Films (Radarr)"]["unread"] == 3
     assert "Bad (2002) was not read: Error: Invalid PPS index" in out.warning
     assert "Unseen (2003) was not read: CHUB cannot see a file at" in out.warning
     assert "Fresh (2004): Radarr has not analysed the file yet." in out.info
@@ -315,7 +315,7 @@ def test_without_the_tool_nothing_is_tagged(radarr, run, monkeypatch, tmp_path):
     out = run(error=TagarrIncomplete)
 
     assert radarr.edits == []
-    assert "Films was not tagged: dovi_tool did not start" in out.error
+    assert "Films (Radarr) was not tagged: dovi_tool did not start" in out.error
 
 
 @pytest.mark.parametrize("down", [("GET", "movie"), ("GET", "tag"), ("GET", "system/status")])
@@ -335,7 +335,7 @@ def test_a_refused_removal_is_reported_and_fails_the_run(radarr, reads, run):
 
     out = run(error=TagarrIncomplete)
 
-    tally = out.sent[0][1]["Films"]["changes"][0]["tally"]
+    tally = out.sent[0][1]["Films (Radarr)"]["changes"][0]["tally"]
     assert tally == "1 movie may still be tagged fel: Radarr didn't confirm it"
 
 
@@ -346,7 +346,7 @@ def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, 
 
     out = run(error=TagarrIncomplete)
 
-    assert out.sent[0][1]["Films"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"]}]
+    assert out.sent[0][1]["Films (Radarr)"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"]}]
 
 
 def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run, monkeypatch):
@@ -373,7 +373,7 @@ def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run,
 def test_a_picked_instance_that_is_disabled_or_removed_is_named(radarr, reads, run, instances, enabled):
     out = run(instances=instances, enabled=enabled)
 
-    assert f"{instances[0]} is not an enabled Radarr instance" in out.warning
+    assert f"{instances[0]} is not an enabled instance" in out.warning
 
 
 def test_a_failed_run_is_one_job_attempt_with_one_alert(radarr, reads, run, tmp_path, caplog):
@@ -398,4 +398,4 @@ def test_the_notification_lists_each_change():
     assert ok
     assert parts[1][0]["name"] == "Films"
     assert "2 movies tagged fel\nA (2001)\nB (2002)" in parts[1][0]["value"]
-    assert "3 movies kept their tags" in parts[1][1]["value"]
+    assert "3 items kept their tags" in parts[1][1]["value"]
