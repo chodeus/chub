@@ -481,3 +481,13 @@ def test_an_address_of_another_app_is_an_error(arrs, run):
 
     assert arrs.tags_of("sonarr", show) == ["fel"]
     assert "Main is not a Radarr instance" in out.error
+
+
+def test_a_codec_and_a_release_group_of_one_name_share_their_tag(arrs, run):
+    codec = arrs.add("radarr", "Codec", file("DTS", group="X"))
+    group = arrs.add("radarr", "Group", file("AC3", group="DTS"))
+    neither = arrs.add("radarr", "Neither", file("AC3", group="X"))
+
+    run("radarr", release_groups=["DTS"], audio_tags=["dts"])
+
+    assert [arrs.tags_of("radarr", movie) for movie in (codec, group, neither)] == [["dts"], ["dts"], []]
