@@ -151,6 +151,25 @@ def test_a_sync_repairs_the_media_an_earlier_rename_left_behind(db):
     assert _library(db) == [("Movie A", "Main", "released", 1)]
 
 
+@pytest.mark.parametrize("locked", [(0, 1), (1, 0), (1, 1)])
+def test_a_repair_keeps_the_locked_match_the_newer_when_both_are(db, locked):
+    old_locked, new_locked = locked
+    film = _item("Movie A", tmdb_id=5, status="released")
+    db.media.upsert(film, "movie", "radarr", "main")
+    db.media.execute_query("UPDATE media_cache SET instance_name='Main'")
+    db.media.upsert(film, "movie", "radarr", "Main")  # a webhook's second row for it
+    for row_id, lock in ((1, old_locked), (2, new_locked)):
+        db.media.set_user_confirmed(row_id, bool(lock))
+
+    db.media.sync_for_instance("Main", "radarr", "movie", [film])
+    rows = db.media.execute_query(
+        "SELECT id, user_confirmed FROM media_cache", fetch_all=True
+    )
+
+    kept = 2 if new_locked else 1
+    assert rows == [{"id": kept, "user_confirmed": 1}]
+
+
 def test_a_rename_to_a_removed_instance_s_name_moves_every_row(db):
     db.sync_state.forget("plex", "Old")  # what removing "Old" leaves
     for name in ("Old", "New"):  # and rows, when an older CHUB removed it

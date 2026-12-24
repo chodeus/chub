@@ -1,6 +1,7 @@
 """A Match nothing placed at once names the next Poster Renamerr run only if that run places it."""
 
 import pytest
+from PIL import Image
 
 from backend.util.config import PlexScope
 from backend.util.database import ChubDB
@@ -31,7 +32,41 @@ def test_a_match_on_a_selected_instance_waits_for_the_next_run(module, tmp_path)
     assert NEXT_RUN in reply["message"]
 
 
-def test_a_match_on_an_instance_not_selected_says_to_select_it(module, tmp_path):
+def _image(picked):
+    with Image.new("RGB", (100, 150), "red") as poster:
+        poster.save(picked)
+
+
+def test_a_match_the_border_pass_places_waits_for_the_next_run(module, tmp_path):
+    """The border pass places every matched poster, its instance selected or not."""
+    other = _dune_also_in(tmp_path, "radarr2", folder="Dune 4K (2021)")
+
+    picked, reply = _apply_dune_pick(tmp_path, media_id=other)
+    _image(picked)
+    placed = tmp_path / "posters" / "Dune 4K (2021).jpg"
+    before = placed.exists()
+    module.run()
+
+    assert not reply["data"]["applied"]
+    assert NEXT_RUN in reply["message"]
+    assert (before, placed.is_file()) == (False, True)
+
+
+@pytest.mark.parametrize("borders", [True, False])
+def test_only_the_border_pass_places_a_row_of_an_instance_not_selected(module, borders):
+    module.config.run_border_replacerr = borders
+    row = {"instance_name": "radarr2", "renamed_file": "/posters/Dune (2021).jpg"}
+
+    covered = module.covers(row, "media")
+
+    assert covered is borders
+
+
+def test_a_match_on_an_instance_not_selected_says_to_select_it(
+    module, tmp_path, monkeypatch
+):
+    module.config.run_border_replacerr = False
+    monkeypatch.setattr(type(module), "process_file", lambda *a, **k: False)
     other = _dune_also_in(tmp_path, "radarr2")
 
     _picked, reply = _apply_dune_pick(tmp_path, media_id=other)
@@ -81,7 +116,11 @@ def test_a_collection_is_covered_when_a_run_reads_it(module, tmp_path, case):
     assert module.covers(row, "collection") is expected
 
 
-def test_a_collection_match_no_run_reads_says_what_to_select(module, tmp_path):
+def test_a_collection_match_no_run_reads_says_what_to_select(
+    module, tmp_path, monkeypatch
+):
+    module.config.run_border_replacerr = False
+    monkeypatch.setattr(type(module), "process_file", lambda *a, **k: False)
     module.config.plex_scope = []
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
         db.collection.upsert({"title": "Dune", "library_name": "Movies"}, "plex1")

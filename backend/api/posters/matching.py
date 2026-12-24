@@ -755,7 +755,7 @@ def apply_match(
             message = "Poster applied to Plex"
         elif copied:
             message = "Poster copied to assets directory (Kometa will apply)"
-        elif renamer.covers(row, kind):
+        elif renamer.covers(item, kind):
             message = (
                 "Match saved and locked — it will be applied on the next "
                 "poster_renamerr run"

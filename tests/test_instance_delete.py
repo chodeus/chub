@@ -281,10 +281,11 @@ def test_posters_of_an_instance_added_again_stay_until_its_library_is_read(
     assert read == ["Dune (2021)", "Saga"]
 
 
-def _collections_sync(db, monkeypatch, answers):
+def _collections_sync(db, monkeypatch, answers, selected=()):
     """Sync Main's collections; ``answers``: each library's list, None when gone."""
+    plex = {"Main": list(selected)}
     connector = Connector(
-        db=db, logger=StubLogger(), instance_map={"arrs": [], "plex": {"Main": []}}
+        db=db, logger=StubLogger(), instance_map={"arrs": [], "plex": plex}
     )
     server = SimpleNamespace(
         get_libraries=lambda: list(answers),
@@ -298,9 +299,13 @@ def _collections_sync(db, monkeypatch, answers):
     connector.update_collections_database()
 
 
-@pytest.mark.parametrize("series, refused", [(None, True), ([], False)])
+@pytest.mark.parametrize(
+    "series, selected, refused",
+    [(None, [], True), ([], ["Films"], True), ([], [], False)],
+    ids=["gone", "not-selected", "read"],
+)
 def test_collections_count_as_read_once_each_library_is(
-    db, client, config, monkeypatch, series, refused
+    db, client, config, monkeypatch, series, selected, refused
 ):
     _seed(db)
     client.delete("/api/instances/Main?service=plex")
@@ -308,7 +313,8 @@ def test_collections_count_as_read_once_each_library_is(
         url="http://p:32400", api="k", enabled_libraries=["Films", "Series"]
     )
 
-    _collections_sync(db, monkeypatch, {"Films": [SAGA], "Series": series})
+    answers = {"Films": [SAGA], "Series": series}
+    _collections_sync(db, monkeypatch, answers, selected)
     refusal = asset_passes._unread_refusal(db, ["Main"], with_collections=True)
     stopped = refusal is not None
 

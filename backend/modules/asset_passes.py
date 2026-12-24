@@ -1046,9 +1046,10 @@ def _unread_refusal(
         return None
     return (
         f"CHUB has not read the whole library of {', '.join(unread)} yet, so the "
-        "orphan check cannot tell which posters are in use. Check in Settings that "
-        "each is enabled, reachable and not empty, and that a Plex has its libraries "
-        "enabled, or take it off the instance list."
+        "orphan check cannot tell which posters are in use. Sync it on the Instances "
+        "page. If that does not help, check that it is enabled, reachable and not "
+        "empty, and that a Plex has its libraries enabled, or take it off the "
+        "instance list."
     )
 
 

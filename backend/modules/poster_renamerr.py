@@ -1145,7 +1145,12 @@ class PosterRenamerr(ChubModule):
         return rows
 
     def covers(self, row: dict, kind: str) -> bool:
-        """True when a run reads ``row``, a "media" or "collection"; mirrors _rows_in_scope."""
+        """True when a run places the poster of ``row``, a "media" or "collection"."""
+        config = self.config
+        if config.run_border_replacerr and config.apply_method != "plex":
+            if row.get("renamed_file"):
+                return True  # its border pass reads every matched row
+        # Mirrors _rows_in_scope.
         instance = row.get("instance_name")
         if kind != "collection":
             return instance in self.config.instances

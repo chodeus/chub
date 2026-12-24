@@ -615,12 +615,23 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
 
     def rekey_instance(self, instance_name: str) -> None:
         """Give rows that a rename left with the old name in their identity key the new one."""
-        self.execute_query(
-            "UPDATE OR REPLACE media_cache SET identity_key = instance_name || "
-            "substr(identity_key, instr(identity_key, '|' || asset_type || '|')) "
+        new_key = (
+            "instance_name || "
+            "substr(identity_key, instr(identity_key, '|' || asset_type || '|'))"
+        )
+        left = (
             "WHERE instance_name=? "
             "AND instr(identity_key, instance_name || '|' || asset_type || '|') <> 1 "
-            "AND instr(identity_key, '|' || asset_type || '|') > 0",
+            "AND instr(identity_key, '|' || asset_type || '|') > 0"
+        )
+        # A pick on the row that already has the new key is the later one: it stays.
+        self.execute_query(
+            f"DELETE FROM media_cache {left} AND {new_key} IN "
+            f"(SELECT identity_key FROM media_cache WHERE NOT ({_NOT_CURATED}))",
+            (instance_name,),
+        )
+        self.execute_query(
+            f"UPDATE OR REPLACE media_cache SET identity_key = {new_key} {left}",
             (instance_name,),
         )
 

@@ -855,8 +855,8 @@ class Connector:
                     allowed_libraries, instance_config.libraries
                 )
 
-                # A Plex added again has no library enabled yet: nothing is read.
-                complete = bool(target_libraries)
+                # A Plex added again has no library on yet, so 0 of 0 is not a read.
+                complete = 0 < len(allowed_libraries) == len(target_libraries)
                 for library_name in target_libraries:
                     try:
                         collections = client.get_collections(
