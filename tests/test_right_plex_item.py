@@ -37,7 +37,8 @@ def test_a_title_hit_with_another_id_counts_only_in_its_own_folder(
     paths = ["/lib/Dune/a.mkv"] if asset_type == "movie" else ["/lib/Dune"]
     index = PlexMediaIndex([_entry("Dune", asset_type, paths=paths, **entry_id)])
     # The *arr's mount need not be Plex's.
-    row = {"title": "Dune", "year": 2022, "folder": folder, "root_folder": "/tv", **row_id}
+    row = {"title": "Dune", "year": 2022, "folder": folder, "root_folder": "/tv"}
+    row.update(row_id)
 
     entries, _key = index.resolve(row, media_type=asset_type)
 

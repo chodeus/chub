@@ -130,8 +130,8 @@ def _title_key(entry: Dict, title: str, stored: str) -> Optional[str]:
 
 
 def _another_item(asset: Dict, entry: Dict) -> bool:
-    """Whether the ids of a title hit say it is not ``asset``, nor is it in its folder."""
-    # An album's MusicBrainz ids always differ: Plex has the release's, Lidarr the group's.
+    """Whether a title hit has other ids than ``asset`` and is not in its folder."""
+    # An album's mbids always differ: Plex has the release's, Lidarr the group's.
     if entry.get("asset_type") == "album":
         return False
     guids = _coerce_guids(entry.get("guids"))
@@ -340,7 +340,7 @@ class PlexMediaIndex:
 
     @staticmethod
     def _title_targets(entries: List[Dict], values: Dict[str, Any]) -> List[Dict]:
-        """A title hit's targets; collections skip the id and year checks (minYear differs)."""
+        """A title hit's targets; a collection skips the id and year checks."""
         if any(e.get("asset_type") == "collection" for e in entries):
             return PlexMediaIndex._same_collection(entries, values.get("exact_title"))
         entries = [e for e in entries if not _another_item(values["asset"], e)]
@@ -350,7 +350,7 @@ class PlexMediaIndex:
     def _match(
         index: Dict[str, List[Dict]], priority_keys: List[str], values: Dict[str, Any]
     ) -> Tuple[List[Dict], Optional[str]]:
-        """(every copy, matched key) for the first key that hits, a title only if it is this item; else ([], None)."""
+        """(copies, key) for the first key with a target, or ([], None)."""
         for key in priority_keys:
             value = values.get(key)
             if value and f"{key}:{value}" in index:
