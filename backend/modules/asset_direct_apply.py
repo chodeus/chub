@@ -1,7 +1,8 @@
 """Asset Renamerr's direct apply: upload art straight to the Plex items that hold it."""
 
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
+from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.plex import PlexClient
 from backend.util.plex_index import distinct_copies
@@ -122,7 +123,12 @@ class DirectApply:
     ) -> List[dict]:
         """``media``'s entries in Plex now, and an ``unread`` one per failed library."""
         client = self._plex_client_for(instance_name)
-        wanted = list(filter(None, libraries))
+        # No library named means every one, as for an index hit.
+        named = list(filter(None, libraries)) or self._every_library(client)
+        if not named:
+            return [{"library_name": "all libraries", "unread": True}]
+        detail = self.full_config.instances.plex.get(instance_name)
+        wanted = [lib for lib in named if Connector.library_opted_in(detail, lib)]
         if not client:
             entries, unread = [], wanted
         else:
@@ -131,6 +137,14 @@ class DirectApply:
                 [lib for lib in wanted if client.section_type(lib) in kinds], media
             )
         return entries + [{"library_name": lib, "unread": True} for lib in unread]
+
+    @staticmethod
+    def _every_library(client: Optional[PlexClient]) -> List[str]:
+        """The server's libraries; [] when Plex can't list them."""
+        try:
+            return client.get_libraries() if client else []
+        except Exception:  # get_libraries logged it
+            return []
 
     def _direct_targets(
         self, db: ChubDB, media: dict, is_collection: bool
@@ -247,57 +261,58 @@ class DirectApply:
         if not method_name:
             return False, "banner is not uploadable via Plex; use Kometa apply", []
 
-        title = media.get("title")
-        year = self._media_year(media)
-        season_number = media.get("season_number")
-
         # Index-first (guid-matched, only libraries that actually hold the item);
         # live type-filtered fallback when the snapshot is missing or lacks the item.
         targets = self._resolve_apply_targets(db, media, is_collection)
 
         # Every matching library, not just the first: a 1080p and a 4K copy both get it.
         applied_to: List[str] = []
-        refused: Set[str] = set()
+        missed: Dict[str, List[str]] = {}  # why -> the libraries it did not land in
         for instance_name, lib_targets in targets:
             client = self._plex_client_for(instance_name)
-            if not client:
-                continue
             for tgt in lib_targets:
-                lib = tgt.get("library_name")
-                key = f"{instance_name}/{lib}"
-                if not lib or tgt["unread"] or key in (skip_libs or ()):
+                key = f"{instance_name}/{tgt.get('library_name')}"
+                if not tgt.get("library_name") or key in (skip_libs or ()):
                     continue
-                ok = getattr(client, method_name)(
-                    lib,
-                    tgt.get("title") or title,
+                why = self._send(
+                    client,
+                    method_name,
+                    tgt,
                     filepath=file,
                     url=url,
-                    year=(tgt.get("year") if tgt.get("year") is not None else year),
                     is_collection=is_collection,
-                    season_number=season_number,
+                    season_number=media.get("season_number"),
                     dry_run=self.config.dry_run,
-                    plex_id=tgt.get("plex_id"),
                     row=media,
                 )
-                if ok:
-                    applied_to.append(key)
+                if why:
+                    missed.setdefault(why, []).append(key)
                 else:
-                    refused.add(key)
+                    applied_to.append(key)
         if applied_to:
             landed = list(dict.fromkeys(applied_to))
             # A library where a copy refused it stays off the record, so the next run tries it again.
-            return True, ", ".join(landed), [k for k in landed if k not in refused]
-        return False, self._miss(targets), []
+            owed = {key for keys in missed.values() for key in keys}
+            return True, ", ".join(landed), [k for k in landed if k not in owed]
+        reasons = [f"{why} {', '.join(dict.fromkeys(keys))}" for why, keys in missed.items()]
+        return False, "; ".join(reasons) or "not found in any configured Plex library", []
 
     @staticmethod
-    def _miss(targets: List[Tuple[str, List[dict]]]) -> str:
-        """Why no library took the image."""
-        unread = [
-            f"{name}/{target['library_name']}"
-            for name, found in targets
-            for target in found
-            if target["unread"]
-        ]
-        if unread:
-            return f"could not search {', '.join(unread)} in Plex"
-        return "not found in any configured Plex library"
+    def _send(
+        client: Optional[PlexClient], method_name: str, target: dict, **art: Any
+    ) -> str:
+        """Upload to one target; why it did not land there, or "" once it has."""
+        if not client:
+            return "could not connect to Plex for"
+        if target["unread"]:
+            return "could not search"
+        sent = getattr(client, method_name)(
+            target["library_name"],
+            target["title"],
+            year=target["year"],
+            plex_id=target["plex_id"],
+            **art,
+        )
+        if sent:
+            return ""
+        return "the upload failed for" if sent is False else "not found in"

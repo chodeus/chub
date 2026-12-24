@@ -12,7 +12,7 @@ from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.upload_posters import PosterUploader, file_sha256, library_holders
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, plex_config
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ def _uploader(db, infos):
     up.verify_skips = False
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(info=infos.append, debug=noop, warning=noop, error=noop)
-    up._live_lib_types = {}
+    up._live_lib_types, up.full_config = {}, plex_config()
     up._year_discrepancies = []
     up._server = "plex1"
     up._holders = library_holders(db, ["plex1"])
@@ -468,11 +468,11 @@ def test_live_search_libraries_are_read_per_plex_server():
         )
 
     up = object.__new__(PosterUploader)
-    up._live_lib_types = {}
+    up._live_lib_types, up.full_config, up._server = {}, plex_config(), "plex1"
     asset = {"asset_type": "movie", "title": "Dune", "instance_name": "radarr_main"}
 
-    first, _ = up._live_fallback_targets(client("http://a", "Films"), asset)
-    second, _ = up._live_fallback_targets(client("http://b", "Movies"), asset)
+    first, *_ = up._live_fallback_targets(client("http://a", "Films"), asset)
+    second, *_ = up._live_fallback_targets(client("http://b", "Movies"), asset)
 
     assert [t["library_name"] for t in first] == ["Films"]
     assert [t["library_name"] for t in second] == ["Movies"]

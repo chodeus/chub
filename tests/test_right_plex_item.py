@@ -10,8 +10,8 @@ from plexapi.exceptions import NotFound
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
-from backend.util.upload_posters import PosterUploader
-from tests.conftest import StubLogger
+from backend.util.upload_posters import HIDDEN, PosterUploader
+from tests.conftest import StubLogger, plex_config
 from tests.test_asset_renamerr import _empty_index_db, make_module
 
 
@@ -97,16 +97,33 @@ class _Item:
     def uploadLogo(self, filepath):
         self.uploads.append("logo")
 
+    def posters(self):
+        return []
+
     def seasons(self):
+        if self.season_items is None:
+            raise TimeoutError("Plex timed out")
         return self.season_items
+
+
+class _Refusing(_Item):
+    """An item Plex can't save art for."""
+
+    def uploadPoster(self, filepath):
+        raise OSError("disk full")
+
+    uploadLogo = uploadPoster
 
 
 class _Section:
     def __init__(self, title, type_, items):
         self.title, self.type, self.items = title, type_, items
 
-    def search(self, title=None, libtype=None, year=None):
+    def search(self, title=None, libtype=None, **filters):
         """Plex's search: any title holding the words, of the section's own type."""
+        if None in filters.values():
+            raise TypeError("plexapi: int() argument must not be 'NoneType'")
+        year = filters.get("year")
         return [
             self._hit(i)
             for i in self.items
@@ -163,12 +180,14 @@ def _client(*sections):
     return client
 
 
-def _upload_poster(client, tmp_path, snapshot=(), **row):
+def _upload_poster(client, tmp_path, snapshot=(), opted=None, webhook=False, **row):
     """One poster through the uploader; returns the result and what it recorded."""
     poster = tmp_path / "poster.jpg"
     poster.write_bytes(b"poster")
     uploader = object.__new__(PosterUploader)
-    uploader.force, uploader._server, uploader._holders = True, "plex1", {}
+    uploader._server, uploader._holders = "plex1", {}
+    uploader.force, uploader.verify_skips = not webhook, webhook
+    uploader.full_config = plex_config(plex1=SimpleNamespace(enabled_libraries=opted))
     uploader.config = SimpleNamespace(upload_delay_ms=0, music_lock_artist_art=True)
     uploader.logger, uploader._live_lib_types = StubLogger(), {}
     uploader.records = []
@@ -181,7 +200,9 @@ def _upload_poster(client, tmp_path, snapshot=(), **row):
     return result, uploader.records
 
 
-def _apply_logo(client, _tmp_path, snapshot=(), libraries=("Lib", "Lib 4K"), **row):
+def _apply_logo(
+    client, _tmp_path, snapshot=(), libraries=("Lib", "Lib 4K"), opted=None, **row
+):
     """One logo through Asset Renamerr's direct apply; returns its outcome and what is owed."""
     module = make_module(
         apply_method="plex",
@@ -192,6 +213,7 @@ def _apply_logo(client, _tmp_path, snapshot=(), libraries=("Lib", "Lib 4K"), **r
         ],
     )
     module._plex_clients = {"plex1": client}
+    module.full_config.instances.plex["plex1"] = SimpleNamespace(enabled_libraries=opted)
     module._plex_index_cache = {"plex1": PlexMediaIndex(list(snapshot))}
     media = {"id": 1, "instance_name": "arr", "year": None, **row}
     return module._apply_direct(
@@ -363,7 +385,119 @@ def test_a_logo_whose_search_failed_leaves_the_namesake_plex_then_finds(tmp_path
     )
 
     assert (applied, namesake.uploads) == (False, [])
-    assert detail == "could not search plex1/Lib in Plex"
+    assert detail == "could not search plex1/Lib"
+
+
+_KNOWN = {**_entry("Dune", tmdb="1"), "plex_id": 7}
+_DUNE = {"asset_type": "movie", "title": "Dune", "year": 2021, "tmdb_id": 1}
+
+
+@pytest.mark.parametrize(
+    "client, reason",
+    [
+        (None, "could not connect to Plex for plex1/Lib"),
+        (
+            _client(_Section("Lib", "movie", [_Refusing(7, "Dune", year=2021)])),
+            "the upload failed for plex1/Lib",
+        ),
+        (_client(_Section("Lib", "movie", [])), "not found in plex1/Lib"),
+    ],
+    ids=["down", "refused", "removed"],
+)
+def test_a_logo_that_did_not_land_says_why(client, reason, tmp_path):
+    (applied, detail, _libraries), _ = _apply_logo(
+        client, tmp_path, snapshot=[_KNOWN], libraries=["Lib"], **_DUNE
+    )
+
+    assert (applied, detail) == (False, reason)
+
+
+@pytest.mark.parametrize(
+    "items, reason",
+    [
+        ([_Refusing(7, "Dune", year=2021)], "Upload to Plex failed"),
+        ([], "No matching Plex entry found"),
+    ],
+    ids=["refused", "removed"],
+)
+def test_a_poster_that_did_not_land_says_why(items, reason, tmp_path):
+    client = _client(_Section("Lib", "movie", items))
+
+    result, _records = _upload_poster(client, tmp_path, snapshot=[_KNOWN], **_DUNE)
+
+    assert (result.action, result.reason) == ("failed", reason)
+
+
+def test_a_season_plex_refused_is_not_reported_as_missing(tmp_path):
+    show, season = _Item(7, "Dune", "show", year=2021), _Refusing(8, "Season 1", "season")
+    season.index, show.season_items = 1, [season]
+    known = {**_entry("Dune", "show"), "plex_id": 7}
+
+    result, _records = _upload_poster(
+        _client(_Section("Lib", "show", [show])), tmp_path, snapshot=[known],
+        asset_type="show", title="Dune", year=2021, season_number=1,
+    )
+
+    assert result.reason == "Upload to Plex failed"
+
+
+@BOTH
+@pytest.mark.parametrize("in_snapshot", [True, False])
+def test_a_season_plex_cannot_list_is_not_reported_as_missing(send, in_snapshot, tmp_path):
+    show = _Item(7, "Dune", "show", year=2021, tvdb="1")
+    show.season_items = None
+    known = {**_entry("Dune", "show", tvdb="1"), "plex_id": 7 if in_snapshot else None}
+    row = {"asset_type": "show", "title": "Dune", "year": 2021, "tvdb_id": 1}
+
+    outcome, _ = send(
+        _client(_Section("Lib", "show", [show])), tmp_path, snapshot=[known], season_number=1, **row
+    )
+
+    why = outcome.reason if send is _upload_poster else outcome[1]
+    assert why in ("Upload to Plex failed", "the upload failed for plex1/Lib")
+
+
+def test_a_poster_says_when_plex_cannot_list_its_libraries(tmp_path):
+    client = _client()
+    client.plex.library.sections = _Down("Lib", "movie", []).search
+
+    result, _records = _upload_poster(client, tmp_path, **_DUNE)
+
+    assert result.reason == "Could not read the list of Plex libraries"
+
+
+@BOTH
+def test_a_live_search_skips_a_library_hidden_in_the_instance(send, tmp_path):
+    shown, hidden = (_Item(key, "Dune", year=2021, tmdb="1") for key in (7, 8))
+    client = _client(_Section("Lib", "movie", [shown]), _Section("Lib 4K", "movie", [hidden]))
+
+    send(client, tmp_path, opted=["lib"], **_DUNE)
+
+    assert (shown.uploads, hidden.uploads) == ([_SENT[send]], [])
+
+
+@pytest.mark.parametrize(
+    "shown_library, action, reason",
+    [(_Section, "hidden", HIDDEN), (_Down, "failed", "Could not search Plex library Lib")],
+)
+def test_a_film_only_in_a_hidden_library_does_not_fail_the_run(
+    shown_library, action, reason, tmp_path
+):
+    film = _Item(8, "Dune", year=2021, tmdb="1")
+    client = _client(shown_library("Lib", "movie", []), _Section("Lib 4K", "movie", [film]))
+
+    result, records = _upload_poster(client, tmp_path, opted=["Lib"], **_DUNE)
+
+    assert (result.success, result.action) == (action == "hidden", action)
+    assert (result.reason, film.uploads, records) == (reason, [], [])
+
+
+def test_a_hidden_library_plex_cannot_search_is_not_named(tmp_path):
+    client = _client(_Section("Lib", "movie", []), _Down("Lib 4K", "movie", []))
+
+    result, _records = _upload_poster(client, tmp_path, opted=["Lib"], **_DUNE)
+
+    assert result.reason == "No matching Plex entry found"
 
 
 def test_a_logo_reaches_a_library_the_settings_name_in_another_case(tmp_path):
@@ -376,6 +510,26 @@ def test_a_logo_reaches_a_library_the_settings_name_in_another_case(tmp_path):
     )
 
     assert (applied, film.uploads) == (True, ["logo"])
+
+
+def test_a_logo_with_no_library_ticked_is_searched_for_in_every_one(tmp_path):
+    film = _Item(7, "Dune", year=2021, tmdb="1")
+    client = _client(_Section("Music", "artist", []), _Section("Lib", "movie", [film]))
+
+    (applied, detail, _libraries), _ = _apply_logo(client, tmp_path, libraries=[], **_DUNE)
+
+    assert (applied, detail, film.uploads) == (True, "plex1/Lib", ["logo"])
+
+
+@pytest.mark.parametrize("why", ["could not connect to Plex for", "could not search"])
+def test_a_logo_with_no_library_ticked_says_when_plex_does_not_answer(why, tmp_path):
+    client = _client() if why == "could not search" else None
+    if client:
+        client.plex.library.sections = _Down("Lib", "movie", []).search
+
+    (applied, detail, _libraries), _ = _apply_logo(client, tmp_path, libraries=[], **_DUNE)
+
+    assert (applied, detail) == (False, f"{why} plex1/all libraries")
 
 
 def test_a_logo_skips_a_library_the_settings_leave_out(tmp_path):
@@ -444,6 +598,34 @@ def test_an_item_added_again_is_found_by_either_title(send, before, now, tmp_pat
     )
 
     assert again.uploads == [_SENT[send]]
+
+
+@pytest.mark.parametrize("added_again", [False, True])
+def test_a_webhook_leaves_the_namesake_of_a_film_that_was_removed(added_again, tmp_path):
+    film, again = (_Item(key, "Pinocchio", year=2022, tmdb="2") for key in (1, 2))
+    namesake = _Item(5, "Pinocchio", year=2022, tmdb="1")
+    known = {**_entry("Pinocchio", year="2022", tmdb="2"), "plex_id": 1}
+    row = {"asset_type": "movie", "title": "Pinocchio", "year": 2022, "tmdb_id": 2}
+    before = _client(_Section("Lib", "movie", [film]))
+    _, (record,) = _upload_poster(before, tmp_path, snapshot=[known], **row)
+
+    now = _client(_Section("Lib", "movie", [namesake] + [again] * added_again))
+    on_record = {k: record[k] for k in ("file_hash", "file_mtime", "uploaded_items")}
+    result, _records = _upload_poster(
+        now, tmp_path, snapshot=[known], webhook=True, **row, **on_record
+    )
+
+    assert result.action == ("updated" if added_again else "skipped")
+    assert (namesake.uploads, again.uploads) == ([], ["poster"] * added_again)
+
+
+def test_a_card_left_on_a_film_without_a_year_can_be_reset():
+    """Card cleanup looks in each library by title when the snapshot lacks the film."""
+    client = _client(_Section("Lib", "movie", [_Item(7, "Dune", year=2021)]))
+
+    outcome = client.reset_upload("Lib", "Dune", lambda *_a: True, year=None)
+
+    assert outcome == ["none"]
 
 
 @pytest.mark.parametrize("libtype, uploads", [("movie", 1), ("artist", 0)])

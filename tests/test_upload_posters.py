@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.upload_posters import PosterUploader
+from tests.conftest import plex_config
 
 
 # --- _compute_file_hash ---
@@ -272,7 +274,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
     up.db = SimpleNamespace(
         media=SimpleNamespace(update=lambda **kw: updates.append(kw))
     )
-    up._live_lib_types = {}
+    up._live_lib_types, up.full_config = {}, plex_config()
 
     asset = {
         "title": "The Shawshank Redemption",
@@ -330,7 +332,7 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
     )
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
-    up._live_lib_types = {}
+    up._live_lib_types, up.full_config = {}, plex_config()
 
     result = up._sync_single_asset(
         asset={
@@ -384,7 +386,7 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
     )
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
-    up._live_lib_types = {}
+    up._live_lib_types, up.full_config = {}, plex_config()
 
     result = up._sync_single_asset(
         asset={
@@ -817,7 +819,7 @@ def _uploader(updates, verify_skips=False):
     up = _make_uploader(updates)
     up.logger = _quiet()
     up.verify_skips = verify_skips
-    up._live_lib_types = {}
+    up._live_lib_types, up.full_config = {}, plex_config()
     return up
 
 
@@ -1012,8 +1014,16 @@ def test_a_failed_library_read_is_retried_by_the_next_asset(fails):
     )
     uploader = object.__new__(PosterUploader)
     uploader._live_lib_types = {}
+    ask = partial(uploader._live_libraries_of_types, client, "plex:main", ("movie",))
 
-    first = uploader._live_libraries_of_types(client, "plex:main", ("movie",))
-    second = uploader._live_libraries_of_types(client, "plex:main", ("movie",))
+    if fails == "sections":
+        with pytest.raises(RuntimeError):
+            ask()
+    else:
+        unknown_type = ask()
+        assert unknown_type == ["Movies"]  # searched all the same
+    assert uploader._live_lib_types == {}
 
-    assert (first, second) == ([], ["Movies"])
+    names = ask()
+    assert names == ["Movies"]
+    assert uploader._live_lib_types == {"plex:main": {"Movies": "movie"}}

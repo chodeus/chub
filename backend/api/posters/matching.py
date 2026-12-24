@@ -18,6 +18,7 @@ from backend.modules.unmatched_assets import UnmatchedAssets
 from backend.util.asset_candidates import rank_candidates
 from backend.util.database import ChubDB
 from backend.util.database.poster_cache import ARTWORK_IMAGE_TYPES
+from backend.util.upload_posters import HIDDEN, hidden_only
 
 
 @router.get(
@@ -600,8 +601,14 @@ def get_match_candidates(
         )
 
 
-def _not_covered_message(row: dict, kind: str, uploads: bool) -> str:
-    """What to select in Poster Renamerr for a match its runs leave out."""
+def _unplaced_message(
+    row: dict, kind: str, hidden: str, covered: bool, uploads: bool
+) -> str:
+    """Why a saved match put no poster in place now, and what will."""
+    if hidden:
+        return f"Match saved and locked, but nothing was uploaded: {HIDDEN} ({hidden})"
+    if covered:
+        return "Match saved and locked — it will be applied on the next poster_renamerr run"
     saved = "Match saved and locked, but Poster Renamerr does not cover this"
     where = "in its settings and run it to apply the poster."
     if kind == "collection":
@@ -704,6 +711,7 @@ def apply_match(
         # still applies on the next poster_renamerr run, if that covers the row.
         copied = False
         plex_ok = False
+        upload: dict = {}
         item = dict(row)
         item["original_file"] = pfile
         item["id"] = media_id
@@ -735,14 +743,14 @@ def apply_match(
                 try:
                     from backend.util.upload_posters import PosterUploader
 
-                    up = PosterUploader(
+                    upload = PosterUploader(
                         db=db,
                         logger=logger,
                         manifest=manifest,
                         force=True,
                         refresh_plex=False,
                     ).run()
-                    plex_ok = bool(up.get("success"))
+                    plex_ok = bool(upload.get("success")) and not hidden_only(upload)
                 except Exception as exc:
                     logger.warning(f"apply: Plex upload failed ({exc})")
             else:
@@ -755,13 +763,14 @@ def apply_match(
             message = "Poster applied to Plex"
         elif copied:
             message = "Poster copied to assets directory (Kometa will apply)"
-        elif renamer.covers(item, kind):
-            message = (
-                "Match saved and locked — it will be applied on the next "
-                "poster_renamerr run"
-            )
         else:
-            message = _not_covered_message(row, kind, uploads=apply_method == "plex")
+            message = _unplaced_message(
+                row,
+                kind,
+                hidden_only(upload),
+                renamer.covers(item, kind),
+                uploads=apply_method == "plex",
+            )
 
         return ok(
             message,
