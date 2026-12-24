@@ -419,6 +419,19 @@ def format_for_discord(
             fields.append({"name": "Needs you", "value": f"```{left}```"})
         return fields
 
+    def fmt_tagarr(o: Any) -> List[Dict[str, Any]]:
+        """Tagarr's tag changes, listed per instance."""
+        fields: List[Dict[str, Any]] = []
+        for instance, result in o.items():
+            for change in result["changes"]:
+                lines = capped_lines([[title] for title in change["titles"]], change["tally"])
+                fields += chunk_code_fields(instance, "\n".join(lines))
+        unread = sum(result["unread"] for result in o.values())
+        if unread:
+            left = f"{plural(unread, 'film')} kept their tags as they were: see the server log"
+            fields.append({"name": "Not read", "value": f"```{left}```"})
+        return fields
+
     def fmt_nohl(o: Any) -> List[Dict[str, Any]]:
         """Format nohl output for Discord embeds — counts only.
 
@@ -816,6 +829,7 @@ def format_for_discord(
         "renameinatorr": {"formatter": fmt_renameinatorr, "type": "embedded"},
         "health_checkarr": {"formatter": fmt_health_checkarr, "type": "embedded"},
         "queue_cleanarr": {"formatter": fmt_queue_cleanarr, "type": "embedded"},
+        "tagarr": {"formatter": fmt_tagarr, "type": "embedded"},
         "nohl": {"formatter": fmt_nohl, "type": "embedded"},
         "upgradinatorr": {"formatter": build_upgradinatorr_embeds, "type": "embeds"},
         "labelarr": {"formatter": fmt_labelarr, "type": "embedded"},

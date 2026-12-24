@@ -27,6 +27,7 @@ from .schema import SchemaManager
 from .stats import Stats
 from .sync_state import SyncState
 from .system_health import SystemHealth
+from .tagarr_files import TagarrFiles
 from .tmdb_id_cache import TmdbIdCache
 from .tmdb_details_cache import TmdbDetailsCache
 from .tmdb_images_cache import TmdbImagesCache
@@ -299,6 +300,11 @@ class ChubDB:
     def upgradinatorr_inflight(self) -> UpgradinatorrInflight:
         """The search each Upgradinatorr instance's last run stopped waiting on."""
         return self._get_interface("upgradinatorr_inflight", UpgradinatorrInflight)
+
+    @property
+    def tagarr_files(self) -> TagarrFiles:
+        """The Dolby Vision layers Tagarr has read."""
+        return self._get_interface("tagarr_files", TagarrFiles)
 
     @property
     def tmdb_id_cache(self) -> TmdbIdCache:

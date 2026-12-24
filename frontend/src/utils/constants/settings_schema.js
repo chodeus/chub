@@ -11,6 +11,35 @@ const PLEX_ONLY = { field: 'apply_method', condition: 'equals', value: 'plex' };
 const MOVE_ONLY = { field: 'action_type', condition: 'equals', value: 'move' };
 const NO_BORDER_PASS = { field: 'run_border_replacerr', condition: 'not_equals', value: true };
 
+// Shared by every module that opens an ARR's files itself
+const PATH_MAPPING_FIELD = {
+    key: 'path_mapping',
+    label: 'Path mapping',
+    type: 'object_array',
+    displayType: 'path_mapping',
+    alwaysExpanded: true,
+    description:
+        'Map ARR container paths to CHUB-accessible paths for filesystem scanning. Only needed if containers use different volume mount points. Leave empty if all containers share the same media mounts.',
+    fields: [
+        {
+            key: 'arr_path',
+            label: 'ARR Path Prefix',
+            type: 'text',
+            required: true,
+            placeholder: 'e.g. /data',
+            description: 'Path prefix as seen inside the ARR container (e.g. /data).',
+        },
+        {
+            key: 'local_path',
+            label: 'CHUB Path Prefix',
+            type: 'text',
+            required: true,
+            placeholder: 'e.g. /media',
+            description: 'Equivalent path as seen inside the CHUB container (e.g. /media).',
+        },
+    ],
+};
+
 const CORE_SETTINGS_SCHEMA = [
     {
         key: 'tmdb',
@@ -1566,6 +1595,43 @@ const CORE_SETTINGS_SCHEMA = [
     },
 
     {
+        key: 'tagarr',
+        label: 'Tagarr',
+        fields: [
+            // ─── Scope ─────────────────────────────────────────────────
+            {
+                key: 'instances',
+                label: 'Instances',
+                type: 'instances',
+                section: 'Scope',
+                required: true,
+                add_posters_option: false,
+                instance_types: ['radarr'],
+                // Backend: TagarrConfig.instances is Optional[List[str]].
+                valueFormat: 'string',
+            },
+            {
+                key: 'dry_run',
+                label: 'Dry Run',
+                type: 'check_box',
+                description: 'List the tag changes without making them.',
+            },
+            // ─── Files ─────────────────────────────────────────────────
+            { ...PATH_MAPPING_FIELD, section: 'Files' },
+            // ─── Logging ───────────────────────────────────────────────
+            {
+                key: 'log_level',
+                label: 'Log Level',
+                type: 'dropdown',
+                section: 'Logging',
+                options: ['info', 'debug'],
+                required: true,
+                description: 'Set the logging verbosity for Tagarr.',
+            },
+        ],
+    },
+
+    {
         key: 'jduparr',
         label: 'Jduparr',
         fields: [
@@ -1644,34 +1710,7 @@ const CORE_SETTINGS_SCHEMA = [
                     },
                 ],
             },
-            {
-                key: 'path_mapping',
-                label: 'Path mapping',
-                type: 'object_array',
-                displayType: 'path_mapping',
-                alwaysExpanded: true,
-                description:
-                    'Map ARR container paths to CHUB-accessible paths for filesystem scanning. Only needed if containers use different volume mount points. Leave empty if all containers share the same media mounts.',
-                fields: [
-                    {
-                        key: 'arr_path',
-                        label: 'ARR Path Prefix',
-                        type: 'text',
-                        required: true,
-                        placeholder: 'e.g. /data',
-                        description: 'Path prefix as seen inside the ARR container (e.g. /data).',
-                    },
-                    {
-                        key: 'local_path',
-                        label: 'CHUB Path Prefix',
-                        type: 'text',
-                        required: true,
-                        placeholder: 'e.g. /media',
-                        description:
-                            'Equivalent path as seen inside the CHUB container (e.g. /media).',
-                    },
-                ],
-            },
+            PATH_MAPPING_FIELD,
             // ─── Logging ───────────────────────────────────────────────
             {
                 key: 'log_level',
@@ -2179,6 +2218,12 @@ const CORE_SETTINGS_MODULES = [
         key: 'queue_cleanarr',
         description:
             'Move stuck torrents your library does not need to their post-import category: they leave the Radarr/Sonarr/Lidarr queue and stay in your download client. Everything else is only listed, Usenet and Soulseek downloads included.',
+    },
+    {
+        name: 'Tagarr',
+        key: 'tagarr',
+        description:
+            'Tag Radarr films fel or mel when their file has a full or minimal Dolby Vision enhancement layer. CHUB opens each Dolby Vision film once to look, so the first run is slow; only .mkv files can be read. It also removes these two tags from films whose file has no such layer, tags you set by hand included.',
     },
     { name: 'Jduparr', key: 'jduparr', description: 'Find and handle duplicates in your files.' },
     {

@@ -13,6 +13,7 @@ from .poster_renamerr import PosterRenamerr
 from .queue_cleanarr import QueueCleanarr
 from .renameinatorr import Renameinatorr
 from .sync_gdrive import SyncGDrive
+from .tagarr import Tagarr
 from .unmatched_assets import UnmatchedAssets
 from .upgradinatorr import Upgradinatorr
 
@@ -27,6 +28,7 @@ MODULES = {
     "labelarr": Labelarr,
     "health_checkarr": HealthCheckarr,
     "queue_cleanarr": QueueCleanarr,
+    "tagarr": Tagarr,
     "jduparr": Jduparr,
     "nestarr": Nestarr,
     "poster_cleanarr": PosterCleanarr,

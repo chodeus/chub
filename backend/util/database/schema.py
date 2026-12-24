@@ -785,6 +785,24 @@ class SchemaManager:
         )
         self._add_table(upgradinatorr_inflight)
 
+        # A film's Dolby Vision layer, read again only when its file id or size changes.
+        tagarr_files = TableDefinition(
+            name="tagarr_files",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("arr_type", "TEXT", nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("media_id", "INTEGER", nullable=False),
+                ColumnDefinition("file_id", "INTEGER", nullable=False),
+                ColumnDefinition("file_size", "INTEGER", nullable=False),
+                ColumnDefinition("layer", "TEXT", nullable=False),
+            ],
+            constraints=[
+                "UNIQUE (arr_type, instance_name, media_id)",
+            ],
+        )
+        self._add_table(tagarr_files)
+
         # TMDB external-ID lookup cache — maps (tvdb_id|imdb_id, media_type)
         # → tmdb_id resolved via TMDB's /3/find endpoint, and a collection title
         # → its TMDB collection id (source "collection_name"). Negative-cache rows
