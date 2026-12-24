@@ -575,6 +575,40 @@ def test_a_wanted_series_whose_episodes_cannot_be_read_is_an_unread_library(
     )
 
 
+@pytest.mark.parametrize(
+    "client_name, record",
+    [
+        ("RadarrClient", {"id": 5, "title": "Arrival", "path": "/m/Arrival"}),
+        ("SonarrClient", {"seasonNumber": 1, "series": {"id": 5, "title": "Bluey"}}),
+        ("LidarrClient", {"id": 9, "artist": {"id": 5, "artistName": "Low"}}),
+    ],
+)
+def test_wanted_items_whose_tags_cannot_be_read_are_an_unread_library(
+    monkeypatch, client_name, record
+):
+    """Without tag names, the ignore tag would not hold an item back from a search."""
+    from backend.util import arr
+    from tests.test_arr_library_read import library_client
+
+    answers = {
+        "wanted/missing": (200, {"records": [record]}),
+        "tag": (500, {"message": "database is locked"}),
+        "episode": (200, []),
+    }
+    app = library_client(monkeypatch, getattr(arr, client_name), answers)
+    kind = app.instance_name = client_name.removesuffix("Client").lower()
+    module = make_upgradinatorr(dry_run=False)
+    module.logger = StubLogger()
+
+    gathered = module._gather_media(app, kind, "missing", 0)
+
+    assert gathered is None
+    assert (
+        f"Could not read {kind}'s library; aborting this Upgradinatorr profile."
+        in module.logger.messages["warning"]
+    )
+
+
 def test_wanted_episodes_become_their_series_with_only_wanted_seasons_monitored(
     monkeypatch,
 ):

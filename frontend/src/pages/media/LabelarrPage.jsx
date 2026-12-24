@@ -264,7 +264,7 @@ const LabelarrPage = () => {
                 title="Label Sync"
                 description={
                     <>
-                        Mirror Radarr / Sonarr tags onto Plex labels · managed by{' '}
+                        Mirror Radarr / Sonarr / Lidarr tags onto Plex labels · managed by{' '}
                         <span className="font-mono text-fg-muted">labelarr</span>
                         {fullConfig?.labelarr?.dry_run && (
                             <span className="ml-2 font-mono text-micro px-2 py-0.5 rounded-full bg-warning/15 text-warning align-middle">
@@ -390,7 +390,7 @@ const LabelarrPage = () => {
 // Compact multi-select of a Plex instance's OPTED-IN libraries. Replaces the
 // old free-text field so a user can only target libraries enabled on
 // Settings → Instances (the list endpoint annotates each with `enabled`).
-// No ticks = all enabled libraries (the labelarr backend's "empty = all").
+// No ticks = nothing is synced for that Plex instance.
 const libNorm = t => (t || '').trim().toLowerCase();
 
 const LabelarrLibraryPicker = ({ instanceName, value, onChange, disabled }) => {
@@ -449,7 +449,7 @@ const LabelarrLibraryPicker = ({ instanceName, value, onChange, disabled }) => {
             />
             {selected.size === 0 && (
                 <span className="self-center text-meta text-fg-subtle">
-                    none ticked = all enabled
+                    tick at least one to sync its labels
                 </span>
             )}
         </div>

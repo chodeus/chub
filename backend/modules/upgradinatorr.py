@@ -1577,7 +1577,7 @@ class Upgradinatorr(ChubModule):
     def _wanted_series(
         self, wanted_records: List[Dict[str, Any]], app: BaseARRClient
     ) -> Optional[List[Dict[str, Any]]]:
-        """Sonarr's wanted episodes grouped by series; None if one's episodes fail."""
+        """Sonarr's wanted episodes grouped by series; None if its tags or a series' episodes fail."""
         series_map: Dict[int, Dict[str, Any]] = {}
         for ep in wanted_records:
             series_data = ep.get("series", {})
@@ -1592,7 +1592,9 @@ class Upgradinatorr(ChubModule):
                 series_map[series_id]["_wanted_seasons"].add(season_num)
 
         # Normalize each unique series
-        tags = app.get_all_tags() or []
+        tags = app.get_all_tags()
+        if tags is None:
+            return None
         from backend.util.arr import normalize_arr_media
 
         # Prefetch every series' episodes in parallel (one call per series)
@@ -1631,9 +1633,11 @@ class Upgradinatorr(ChubModule):
         instance_type: str,
         app: BaseARRClient,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Wanted records in filter_media()'s shape; None if a series' episodes fail."""
+        """Wanted records in filter_media()'s shape; None if the tags or a series' episodes fail."""
         if instance_type == "radarr":
-            tags = app.get_all_tags() or []
+            tags = app.get_all_tags()
+            if tags is None:
+                return None
             from backend.util.arr import normalize_arr_media
 
             return [
@@ -1657,7 +1661,9 @@ class Upgradinatorr(ChubModule):
                     artist_map[artist_id]["_wanted_albums"] = []
                 artist_map[artist_id]["_wanted_albums"].append(album)
 
-            tags = app.get_all_tags() or []
+            tags = app.get_all_tags()
+            if tags is None:
+                return None
             from backend.util.arr import normalize_arr_media
 
             result = []

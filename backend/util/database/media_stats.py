@@ -27,7 +27,7 @@ _RELEASED_SQL = (
 _IS_SEASON = "(asset_type='show' AND season_number IS NOT NULL)"
 _IS_SIMPLE = "asset_type IN ('movie','album')"  # 1-unit content types
 _NOT_SEASON = "season_number IS NULL"
-# One row per film, show or artist: season and album rows repeat their parent's fields.
+# One row per film, show or artist: a season or album row would count its parent again.
 _IS_TITLE = f"{_NOT_SEASON} AND asset_type != 'album'"
 
 _UNITS_TOTAL_SQL = (

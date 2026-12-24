@@ -996,38 +996,30 @@ class BaseARRClient:
         )
 
     def get_all_tags(self) -> Optional[List[Dict[str, Any]]]:
-        """
-        Get all tags from the ARR instance.
-
-        Returns:
-            Optional[List[Dict[str, Any]]]: List of tags.
-        """
-        endpoint = f"{self.api_base}/tag"
-        return self.make_get_request(endpoint)
-
-    def _read_tags(self) -> Optional[List[Dict[str, Any]]]:
-        """The tag list, or None on a failed read."""
-        # As [] it would say no item has a tag, and Labelarr would strip the labels.
-        tags = self.get_all_tags()
-        return tags if isinstance(tags, list) else None
+        """Every tag; None on a failed read, which must not pass for "no tags"."""
+        tags = self.make_get_request(f"{self.api_base}/tag")
+        if tags is None or isinstance(tags, list):
+            return tags
+        self.logger.error(f"The tag list of {self.api_base} is not a list")
+        return None
 
     def get_all_media(
         self, include_episode: bool = False
     ) -> Optional[List[Dict[str, Any]]]:
-        """Every item, normalized; None on a failed read; a refused item list raises."""
+        """Every item, normalized; None on a failed read; a refused read raises."""
         items = self.get_media()
         if not isinstance(items, list):
             return None
         # Read only after the items: one outage, one ERROR.
-        tags = self._read_tags() if items else []
+        tags = self.get_all_tags() if items else []
         if tags is None:
             return None
         return self._normalize_all(items, tags, include_episode)
 
     def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
-        """One item, normalized with the tag list; None when either read fails."""
+        """One item, normalized with the tag list; None on a failed read; a refused one raises."""
         result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
-        tags = self._read_tags() if result else None
+        tags = self.get_all_tags() if result else None
         if tags is None:
             return None
         return normalize_arr_media(result, tags, arr_type=arr_type, logger=self.logger)

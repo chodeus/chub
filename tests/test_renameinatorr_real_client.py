@@ -515,6 +515,30 @@ def test_tag_cycle_reaches_the_next_item_on_the_next_run(sonarr):
     assert fake.series[2]["path"] == "/tv/Two (2011)"
 
 
+def _tags_fail_after_one_read(fake):
+    original = fake._get
+
+    def then_down(path, query):
+        if path == "/tag":
+            fake.down.add("/tag")
+        return original(path, query)
+
+    fake._get = then_down
+
+
+def test_a_rename_is_reported_when_only_the_tags_fail_afterwards(sonarr):
+    fake, client = sonarr
+    fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
+    _tags_fail_after_one_read(fake)
+
+    report, stopped = _run(client)
+
+    assert fake.disk["/tv/Show (2011)"] == {"Season 01/b.mkv"}
+    assert report["Show 1"]["file_info"] == {"Season 01/a.mkv": "Season 01/b.mkv"}
+    assert report["Show 1"]["problems"] == []
+    assert stopped is None
+
+
 @pytest.mark.parametrize(
     "reads_before_it_fails, why",
     [(0, "library couldn't be read"), (1, "ignore tags couldn't be applied")],
@@ -527,14 +551,7 @@ def test_ignore_tag_holds_when_the_tag_list_is_unreadable(
     fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
     fake.series[1]["tags"] = [1]
     if reads_before_it_fails:
-        original = fake._get
-
-        def then_down(path, query):
-            if path == "/tag":
-                fake.down.add("/tag")
-            return original(path, query)
-
-        fake._get = then_down
+        _tags_fail_after_one_read(fake)
     else:
         fake.down.add("/tag")
 

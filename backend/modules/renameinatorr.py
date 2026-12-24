@@ -860,7 +860,8 @@ class Renameinatorr(ChubModule):
         if not changes:
             return True
         logger.info(f"Checking the renamed items in {app.instance_name}...")
-        current = {m["media_id"]: m for m in app.get_all_media() or []}
+        # The bare list: a failed tag read must not make the renames look unread.
+        current = {m["id"]: m for m in app.get_media() or []}
 
         def read(change):
             old = change.item["path"].rstrip("/")

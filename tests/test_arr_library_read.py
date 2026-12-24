@@ -115,6 +115,7 @@ def test_a_library_whose_tags_could_not_be_read_is_none(
 
     assert client.get_all_media() is None
     assert getattr(client, get_one[resource])(5) is None
+    assert client.logger.messages["error"], "a job says that the log names why"
 
 
 SERIES = {

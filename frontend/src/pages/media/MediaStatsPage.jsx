@@ -373,7 +373,7 @@ const MediaStatsPage = () => {
                     valueColor="success"
                 />
                 <StatCard
-                    label="Monitored"
+                    label="Monitored Titles"
                     value={monitoredCount}
                     subtext={
                         unmonitoredCount
