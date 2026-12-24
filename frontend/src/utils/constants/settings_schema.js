@@ -2223,7 +2223,7 @@ const CORE_SETTINGS_MODULES = [
         name: 'Tagarr',
         key: 'tagarr',
         description:
-            'Tag Radarr films fel or mel when their file has a full or minimal Dolby Vision enhancement layer. CHUB opens each Dolby Vision film once to look, so the first run is slow; only .mkv files can be read. It also removes these two tags from films whose file has no such layer, tags you set by hand included.',
+            'Tag Radarr movies fel or mel when their file has a full or minimal Dolby Vision enhancement layer. CHUB opens each Dolby Vision movie once to look, so the first run is slow; only .mkv files can be read. It also removes these two tags from movies whose file has no such layer, tags you set by hand included.',
     },
     { name: 'Jduparr', key: 'jduparr', description: 'Find and handle duplicates in your files.' },
     {

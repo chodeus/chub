@@ -404,6 +404,7 @@ class ChubDB:
             ("media_cache", "source"),
             ("system_health_snapshots", "service"),
             ("sync_state", "scope"),
+            ("tagarr_files", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
             ("upgradinatorr_progress", None),

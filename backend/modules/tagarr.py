@@ -1,5 +1,6 @@
 # modules/tagarr.py
 
+import os
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client
@@ -12,7 +13,7 @@ from backend.util.notification import NotificationManager
 from backend.util.path_map import translate_path
 from backend.util.public_error import PublicError, log_failure
 
-# Per tag change: what the films did, would do in a dry run, or failed to do
+# Per tag change: what the movies did, would do in a dry run, or failed to do
 _ADDED = ("tagged {}", "would be tagged {}", "could not be tagged {}")
 _REMOVED = ("no longer tagged {}", "would no longer be tagged {}", "still tagged {}: Radarr didn't confirm the removal")
 
@@ -30,77 +31,72 @@ def _title(movie: Dict[str, Any]) -> str:
 
 
 class Tagarr(ChubModule):
-    """Tags Radarr films with the Dolby Vision enhancement layer their file carries."""
+    """Tags Radarr movies with the Dolby Vision enhancement layer their file carries."""
 
-    def _read(self, movie: Dict[str, Any]) -> Optional[str]:
-        """The layer read from the film's file; None when that file can't be read."""
-        path = translate_path(movie["movieFile"]["path"], self.config.path_mapping or [])
-        try:
-            return read_layer(path)
-        except DoviToolMissing:
-            raise
-        except DoviError as e:
-            self.logger.warning(f"{_title(movie)} was not read: {e}")
-            return None
-
-    def _layers(self, db: ChubDB, name: str, movies: List[Dict[str, Any]]) -> Dict[int, str]:
-        """Each film's layer by film id; a film whose layer is not known is left out."""
+    def _known_layers(
+        self, db: ChubDB, name: str, movies: List[Dict[str, Any]]
+    ) -> Tuple[Dict[int, str], List[Dict[str, Any]]]:
+        """Each movie's layer by movie id, as far as it is known, and the movies still to read."""
         stored = db.tagarr_files.for_instance("radarr", name)
         layers: Dict[int, str] = {}
         to_read = []
-        known = 0
         for movie in movies:
             file = movie.get("movieFile") or {}
             media_info = file.get("mediaInfo")
+            row = stored.get(movie["id"])
             if not movie.get("hasFile"):
                 layers[movie["id"]] = NONE
             elif not media_info:
                 self.logger.info(f"{_title(movie)}: Radarr has not analysed the file yet.")
             elif "DV" not in (media_info.get("videoDynamicRangeType") or ""):
                 layers[movie["id"]] = NONE
+            elif row and (row["file_id"], row["file_size"]) == (file["id"], file["size"]):
+                layers[movie["id"]] = row["layer"]
             else:
-                row = stored.get(movie["id"])
-                if row and (row["file_id"], row["file_size"]) == (file["id"], file["size"]):
-                    layers[movie["id"]] = row["layer"]
-                    known += 1
-                else:
-                    to_read.append(movie)
+                to_read.append(movie)
+        return layers, to_read
 
-        self.logger.info(
-            f"{name}: {plural(known + len(to_read), 'Dolby Vision film')}, {len(to_read)} to read"
-        )
-        for done, movie in enumerate(to_read):
-            if self.is_cancelled():
-                return layers
-            self._report_progress(100 * done // len(to_read))
-            layer = self._read(movie)
-            if layer:
-                file = movie["movieFile"]
-                db.tagarr_files.record("radarr", name, movie["id"], file["id"], file["size"], layer)
-                layers[movie["id"]] = layer
-                known += 1
-                self.logger.info(f"[{done + 1}/{len(to_read)}] {_title(movie)}: {layer}")
-        if to_read and not known:
-            raise DoviError(
-                f"no Dolby Vision film could be read ({len(to_read)} tried); "
-                "if CHUB sees them under another path than Radarr does, set a path mapping"
+    def _read_layers(self, db: ChubDB, name: str, movies: List[Dict[str, Any]]) -> bool:
+        """Read and store the layer of each movie; False when CHUB can't see any file of a new instance."""
+        self.logger.info(f"{name}: {plural(len(movies), 'Dolby Vision movie')} to read")
+        mappings = self.config.path_mapping or []
+        paths = [translate_path(movie["movieFile"]["path"], mappings) for movie in movies]
+        if not db.tagarr_files.for_instance("radarr", name) and not any(map(os.path.isfile, paths)):
+            self.logger.error(
+                f"{name}: CHUB can't see any of its Dolby Vision movies, for example {paths[0]}. "
+                "If CHUB sees them under another path than Radarr does, set a path mapping."
             )
-        return layers
+            return False
+        for done, (movie, path) in enumerate(zip(movies, paths)):
+            if self.is_cancelled():
+                break
+            self._report_progress(100 * done // len(movies))
+            try:
+                layer = read_layer(path)
+            except DoviToolMissing:
+                raise
+            except DoviError as e:
+                self.logger.warning(f"{_title(movie)} was not read: {e}")
+                continue
+            file = movie["movieFile"]
+            db.tagarr_files.record("radarr", name, movie["id"], file["id"], file["size"], layer)
+            self.logger.info(f"[{done + 1}/{len(movies)}] {_title(movie)}: {layer}")
+        return True
 
     def _edit(
-        self, edit: Callable[..., Any], films: List[Dict[str, Any]], tag: str, phrases: Tuple[str, ...]
+        self, edit: Callable[..., Any], movies: List[Dict[str, Any]], tag: str, phrases: Tuple[str, ...]
     ) -> Tuple[Dict[str, Any], bool]:
-        """Make one tag change for ``films``: what to report, and whether it went well."""
+        """Make one tag change for ``movies``: what to report, and whether it went well."""
         done, planned, failed = phrases
         outcome = planned
         if not self.config.dry_run:
             try:
-                outcome = done if edit([m["id"] for m in films], tag) is not None else failed
+                outcome = done if edit([m["id"] for m in movies], tag) is not None else failed
             except Exception as e:  # the other tag changes must still run
                 log_failure(self.logger, f"The {tag} tag was not changed: {e}", e)
                 outcome = failed
-        tally = f"{plural(len(films), 'film')} {outcome.format(tag)}"
-        titles = [_title(m) for m in films]
+        tally = f"{plural(len(movies), 'movie')} {outcome.format(tag)}"
+        titles = [_title(m) for m in movies]
         self.logger.info(f"{tally}: {', '.join(titles)}")
         return {"tally": tally, "titles": titles}, outcome is not failed
 
@@ -113,19 +109,28 @@ class Tagarr(ChubModule):
             return result, False
         try:
             movies = app.get_media()
-            tags = app.get_all_tags() if isinstance(movies, list) else None
+            if movies is None:
+                return result, False
+            complete = True
+            layers, to_read = self._known_layers(db, name, movies)
+            if to_read:
+                complete = self._read_layers(db, name, to_read)
+                if self.is_cancelled():
+                    return result, True
+                # Reading can take hours, and Radarr refuses a whole edit over one deleted movie
+                movies = app.get_media()
+                if movies is None:
+                    return result, False
+                layers, _ = self._known_layers(db, name, movies)
+            tags = app.get_all_tags()
             if tags is None:
                 return result, False
-            layers = self._layers(db, name, movies)
-            if self.is_cancelled():
-                return result, True
-            films = [m for m in movies if m["id"] in layers]
-            result["unread"] = len(movies) - len(films)
+            known = [m for m in movies if m["id"] in layers]
+            result["unread"] = len(movies) - len(known)
             ids = {t["label"]: t["id"] for t in tags}
-            complete = True
             for tag in (FEL, MEL):
-                tagged = [m for m in films if ids.get(tag) in (m.get("tags") or [])]
-                add = [m for m in films if layers[m["id"]] == tag and m not in tagged]
+                tagged = [m for m in known if ids.get(tag) in (m.get("tags") or [])]
+                add = [m for m in known if layers[m["id"]] == tag and m not in tagged]
                 remove = [m for m in tagged if layers[m["id"]] != tag]
                 for edit, group, phrases in (
                     (app.add_tags_by_name, add, _ADDED),
@@ -137,14 +142,14 @@ class Tagarr(ChubModule):
                         complete = complete and went_well
             if result["unread"]:
                 self.logger.info(
-                    f"{name}: {plural(result['unread'], 'film')} not read; tags left as they were"
+                    f"{name}: {plural(result['unread'], 'movie')} not read; tags left as they were"
                 )
             return result, complete
         finally:
             app.session.close()
 
     def run(self) -> None:
-        """Tag the films of each selected Radarr instance ``fel`` or ``mel``."""
+        """Tag the movies of each selected Radarr instance ``fel`` or ``mel``."""
         try:
             if self.config.log_level.lower() == "debug":
                 print_settings(self.logger, self.config)

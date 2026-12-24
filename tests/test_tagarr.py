@@ -1,4 +1,4 @@
-"""Tagarr keeps a film's fel / mel tag equal to the layer in its file, and leaves unread films alone."""
+"""Tagarr keeps a movie's fel / mel tag equal to the layer in its file, and leaves unread movies alone."""
 
 import json
 import logging
@@ -76,6 +76,8 @@ class Radarr:
         if path == "tag":
             return _response(201, {"id": self.tag(json["label"]), "label": json["label"]})
         assert (method, path) == ("PUT", "movie/editor")
+        if not {film["id"] for film in self.films} >= set(json["movieIds"]):
+            return _response(500, {"message": "Expected query to return more rows"})  # as Radarr does
         self.edits.append(json)
         for film in self.films:
             if film["id"] in json["movieIds"]:
@@ -167,8 +169,8 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
     assert [radarr.tags_of(f) for f in (fel, mel, plain, hdr)] == [["fel", "keep"], ["mel"], ["keep"], []]
     assert reads() == ["Fel", "Mel", "Web"]
     assert out.sent == [("tagarr", {"Films": {"changes": [
-        {"tally": "1 film tagged fel", "titles": ["Fel (2001)"]},
-        {"tally": "1 film tagged mel", "titles": ["Mel (2002)"]},
+        {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"]},
+        {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"]},
     ], "unread": 0}})]
 
 
@@ -181,7 +183,7 @@ def test_dry_run_is_the_default_and_changes_no_tag(radarr, reads, run):
 
     assert (radarr.edits, [t["label"] for t in radarr.tags]) == ([], ["keep", "mel"])
     tallies = [c["tally"] for c in out.sent[0][1]["Films"]["changes"]]
-    assert tallies == ["1 film would be tagged fel", "1 film would no longer be tagged mel"]
+    assert tallies == ["1 movie would be tagged fel", "1 movie would no longer be tagged mel"]
 
 
 def test_a_file_is_read_once_until_it_is_replaced(radarr, reads, run):
@@ -199,8 +201,8 @@ def test_a_file_is_read_once_until_it_is_replaced(radarr, reads, run):
     assert reads() == ["Film", "Film"]
     assert radarr.tags_of(film) == ["mel"]
     assert [c["tally"] for c in out.sent[0][1]["Films"]["changes"]] == [
-        "1 film no longer tagged fel",
-        "1 film tagged mel",
+        "1 movie no longer tagged fel",
+        "1 movie tagged mel",
     ]
 
 
@@ -245,14 +247,56 @@ def test_a_film_that_cannot_be_read_keeps_its_tag_and_is_tried_again(radarr, rea
     assert reads() == ["Good", "Bad", "Bad"]
 
 
-def test_when_no_film_can_be_read_the_run_fails_and_says_why(radarr, reads, run):
+def test_when_chub_sees_no_file_at_all_the_run_fails_and_says_why(radarr, reads, run):
     radarr.film("One", None)
     radarr.film("Two", None)
+    old = radarr.film("Old", "x", tags=["fel"], dynamic_range="HDR10")
 
     out = run(error=TagarrIncomplete)
 
-    assert "no Dolby Vision film could be read (2 tried)" in out.error
+    assert "CHUB can't see any of its Dolby Vision movies, for example" in out.error
     assert "set a path mapping" in out.error
+    assert radarr.tags_of(old) == []
+
+
+def test_one_missing_file_does_not_fail_an_instance_that_was_read_before(radarr, reads, run):
+    radarr.film("Good", "8")
+    run()
+    radarr.film("Missing", None)
+
+    out = run()
+
+    assert out.error == ""
+    assert "Missing (2002) was not read: CHUB cannot see a file at" in out.warning
+
+
+def test_files_the_tool_refuses_do_not_fail_the_run(radarr, reads, run):
+    radarr.film("Bad", "bad")
+    old = radarr.film("Old", "x", tags=["fel"], dynamic_range="HDR10")
+
+    out = run()
+
+    assert (out.error, radarr.tags_of(old)) == ("", [])
+    assert "Bad (2001) was not read" in out.warning
+
+
+def test_a_movie_deleted_or_replaced_while_others_are_read_is_left_out(radarr, reads, run, monkeypatch):
+    kept = radarr.film("Kept", "7 (FEL)")
+    deleted = radarr.film("Deleted", "7 (FEL)")
+    replaced = radarr.film("Replaced", "7 (FEL)")
+    real = module_file.read_layer
+
+    def read_then_change(path):
+        layer = real(path)
+        if path.endswith("Replaced.mkv"):
+            radarr.films.remove(deleted)
+            replaced["movieFile"].update(id=99, size=200)
+        return layer
+
+    monkeypatch.setattr(module_file, "read_layer", read_then_change)
+    run()
+
+    assert [edit["movieIds"] for edit in radarr.edits] == [[kept["id"]]]
 
 
 def test_a_path_mapping_finds_the_film(radarr, reads, run):
@@ -281,7 +325,8 @@ def test_a_failed_radarr_read_fails_the_run_and_tags_nothing(radarr, reads, run,
 
     out = run(error=TagarrIncomplete)
 
-    assert (radarr.edits, reads(), out.sent) == ([], [], [])
+    assert (radarr.edits, out.sent) == ([], [])
+    assert out.error
 
 
 def test_a_refused_removal_is_reported_and_fails_the_run(radarr, reads, run):
@@ -291,7 +336,7 @@ def test_a_refused_removal_is_reported_and_fails_the_run(radarr, reads, run):
     out = run(error=TagarrIncomplete)
 
     tally = out.sent[0][1]["Films"]["changes"][0]["tally"]
-    assert tally == "1 film still tagged fel: Radarr didn't confirm the removal"
+    assert tally == "1 movie still tagged fel: Radarr didn't confirm the removal"
 
 
 @pytest.mark.parametrize("down", [("PUT", "movie/editor"), ("POST", "tag")])
@@ -301,7 +346,7 @@ def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, 
 
     out = run(error=TagarrIncomplete)
 
-    assert out.sent[0][1]["Films"]["changes"] == [{"tally": "1 film could not be tagged fel", "titles": ["Film (2001)"]}]
+    assert out.sent[0][1]["Films"]["changes"] == [{"tally": "1 movie could not be tagged fel", "titles": ["Film (2001)"]}]
 
 
 def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run, monkeypatch):
@@ -342,15 +387,15 @@ def test_a_failed_run_is_one_job_attempt_with_one_alert(radarr, reads, run, tmp_
 
     assert (row["status"], row["attempts"]) == ("error", 1)
     alerts = [r.getMessage() for r in caplog.records] + logger.messages["error"]
-    assert [a[:20] for a in alerts] == ["Films was not tagged"]
+    assert [a[:20] for a in alerts] == ["Films: CHUB can't se"]
 
 
 def test_the_notification_lists_each_change():
-    output = {"Films": {"changes": [{"tally": "2 films tagged fel", "titles": ["A (2001)", "B (2002)"]}], "unread": 3}}
+    output = {"Films": {"changes": [{"tally": "2 movies tagged fel", "titles": ["A (2001)", "B (2002)"]}], "unread": 3}}
 
     parts, ok = format_for_discord(SimpleNamespace(module_name="tagarr"), output)
 
     assert ok
     assert parts[1][0]["name"] == "Films"
-    assert "2 films tagged fel\nA (2001)\nB (2002)" in parts[1][0]["value"]
-    assert "3 films kept their tags" in parts[1][1]["value"]
+    assert "2 movies tagged fel\nA (2001)\nB (2002)" in parts[1][0]["value"]
+    assert "3 movies kept their tags" in parts[1][1]["value"]

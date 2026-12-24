@@ -77,7 +77,7 @@ backend/
 │   ├── renameinatorr.py
 │   ├── health_checkarr.py
 │   ├── queue_cleanarr.py   # stuck torrents the library doesn't need
-│   ├── tagarr.py           # fel / mel tags on Radarr films
+│   ├── tagarr.py           # fel / mel tags on Radarr movies
 │   ├── nestarr.py
 │   ├── plex_maintenance.py
 │   └── sync_gdrive.py
