@@ -13,6 +13,8 @@ NONE = "none"
 
 # About ten seconds of film. Finding the video takes most of the time, not reading it.
 SAMPLE_FRAMES = 240
+# Each frame names its own layer, so an opening logo could be MEL in a FEL film: look at seven minutes.
+CONFIRM_FRAMES = 10_000
 TIMEOUT_SECONDS = 300
 
 _PROFILE_RE = re.compile(r"^\s*Profiles?: (.+)$", re.MULTILINE)
@@ -51,14 +53,11 @@ def _run(*args: str) -> str:
     return result.stdout
 
 
-def read_layer(path: str) -> str:
-    """``fel``, ``mel``, or ``none`` for Dolby Vision without an enhancement layer."""
-    # dovi_tool fails the same way on a file without Dolby Vision, so never read that as ``none``.
-    if not os.path.isfile(path):
-        raise DoviError(f"CHUB cannot see a file at {path}")
+def _sample(path: str, frames: int) -> str:
+    """The layer named by the film's first ``frames`` frames."""
     with tempfile.TemporaryDirectory(prefix="chub-dovi-") as folder:
         rpu = os.path.join(folder, "rpu.bin")
-        _run("extract-rpu", "-i", path, "-l", str(SAMPLE_FRAMES), "-o", rpu)
+        _run("extract-rpu", "-i", path, "-l", str(frames), "-o", rpu)
         summary = _run("info", "-i", rpu, "-s")
     match = _PROFILE_RE.search(summary)
     profile = match.group(1) if match else ""
@@ -69,3 +68,14 @@ def read_layer(path: str) -> str:
     if not profile or "7" in profile:
         raise DoviError(f"dovi_tool named no layer: {profile or 'no profile line'}")
     return NONE
+
+
+def read_layer(path: str) -> str:
+    """``fel``, ``mel``, or ``none`` for Dolby Vision without an enhancement layer."""
+    # dovi_tool fails the same way on a file without Dolby Vision, so never read that as ``none``.
+    if not os.path.isfile(path):
+        raise DoviError(f"CHUB cannot see a file at {path}")
+    if not path.endswith(".mkv"):  # dovi_tool goes by the name, in lower case
+        raise DoviError("only .mkv files can be read")
+    layer = _sample(path, SAMPLE_FRAMES)
+    return _sample(path, CONFIRM_FRAMES) if layer == MEL else layer

@@ -85,6 +85,27 @@ def test_the_film_is_sampled_and_nothing_is_left_behind(tool, film):
     assert not os.path.exists(os.path.dirname(rpu))
 
 
+def test_a_film_that_opens_with_mel_frames_is_read_further(tool, film):
+    calls = tool(
+        extract='printf %s "$5" > "$7"',
+        info=f'if [ "$(cat "$3")" = 240 ]; then\n{_prints("7 (MEL)")}\nelse\n{_prints("7 (FEL, MEL)")}\nfi',
+    )
+
+    assert dovi.read_layer(film) == dovi.FEL
+    assert [line.split(" -l ")[1].split()[0] for line in calls.read_text().splitlines()[::2]] == ["240", "10000"]
+
+
+@pytest.mark.parametrize("name", ["Film.2020.H.265.mp4", "Film.MKV", "Film.m2ts"])
+def test_a_file_the_tool_cannot_open_is_named_as_such(tool, tmp_path, name):
+    calls = tool(info=_prints("8"))
+    (tmp_path / name).write_bytes(b"film")
+
+    with pytest.raises(dovi.DoviError, match="only .mkv files can be read"):
+        dovi.read_layer(str(tmp_path / name))
+
+    assert not calls.exists()
+
+
 @pytest.mark.parametrize(
     "extract, info, reason",
     [
