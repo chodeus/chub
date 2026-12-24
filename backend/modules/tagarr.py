@@ -4,6 +4,7 @@ import os
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client
+from backend.util.arr_instances import wrong_client
 from backend.util.base_module import ChubModule
 from backend.util.constants import counted, plural
 from backend.util.database import ChubDB
@@ -279,7 +280,8 @@ class Tagarr(ChubModule):
             complete = complete and went_well
         if result["unread"]:
             self.logger.info(
-                f"{name}: {counted(result['unread'], target.kind)} not read; tags left as they were"
+                f"{name}: {counted(result['unread'], target.kind)} could not be fully checked; "
+                "the tags in doubt were left as they were"
             )
         return result, complete
 
@@ -290,6 +292,10 @@ class Tagarr(ChubModule):
         app: Optional[BaseARRClient] = create_arr_client(info.url, info.api, self.logger)
         if not app or not app.is_connected():
             self.logger.warning(f"{name}: connection failed.")
+            return {"changes": [], "unread": 0}, False
+        mismatch = wrong_client(app, kind, name)
+        if mismatch:
+            self.logger.error(f"{mismatch}: check its address on the Instances page.")
             return {"changes": [], "unread": 0}, False
         try:
             return self._tag_items(_Target(app, db, kind, name))

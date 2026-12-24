@@ -398,4 +398,4 @@ def test_the_notification_lists_each_change():
     assert ok
     assert parts[1][0]["name"] == "Films"
     assert "2 movies tagged fel\nA (2001)\nB (2002)" in parts[1][0]["value"]
-    assert "3 items kept their tags" in parts[1][1]["value"]
+    assert "3 items could not be fully checked: see the server log" in parts[1][1]["value"]

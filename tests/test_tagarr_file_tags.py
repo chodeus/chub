@@ -12,6 +12,7 @@ from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
 from backend.util.file_values import AUDIO_VALUES, VIDEO_VALUES
+from backend.util.notification_formatting import format_for_discord
 from tests.conftest import StubLogger
 
 # Per kind: address, item list, its bulk editor's id field, file list and its filter
@@ -119,11 +120,11 @@ def run(tmp_path, monkeypatch):
         module_file, "NotificationManager", lambda *_a, **_k: SimpleNamespace(send_notification=sent.append)
     )
 
-    def _run(*kinds, dry_run=False, dolby_vision=False, error=None, name="Main", cancel=None, **config):
+    def _run(*kinds, dry_run=False, dolby_vision=False, error=None, name="Main", cancel=None, url=None, **config):
         address = {kind: APPS[kind][0].split("/api")[0] for kind in kinds}
         full = ChubConfig(
             instances=InstancesConfig(**{
-                kind: {name: InstanceDetail(url=url, api="key", enabled=True)} for kind, url in address.items()
+                kind: {name: InstanceDetail(url=url or home, api="key", enabled=True)} for kind, home in address.items()
             }),
             tagarr=TagarrConfig(dry_run=dry_run, dolby_vision=dolby_vision, instances=[name], **config),
         )
@@ -367,7 +368,7 @@ def test_an_item_with_an_unanalysed_file_keeps_its_tags(arrs, run):
     out = run("sonarr", audio_tags=["lossless"])
 
     assert arrs.tags_of("sonarr", show) == ["lossless"]
-    assert "Main: 1 series not read; tags left as they were" in out.info
+    assert "Main: 1 series could not be fully checked; the tags in doubt were left as they were" in out.info
     assert "Main: Sonarr has no media info yet for a file of Show (2020)" in out.info
 
 
@@ -389,7 +390,7 @@ def test_a_release_group_needs_no_analysed_file(arrs, run):
     out = run("radarr", release_groups=["FLUX"])
 
     assert arrs.tags_of("radarr", movie) == ["flux"]
-    assert "not read" not in out.info and "media info" not in out.info
+    assert "fully checked" not in out.info and "media info" not in out.info
     run("radarr", release_groups=["FLUX"], video_tags=["sdr"])
     assert arrs.tags_of("radarr", movie) == ["flux"]
 
@@ -456,3 +457,27 @@ def test_a_few_unreadable_series_do_not_stop_the_others(arrs, run):
 
     assert sum(arrs.tags_of("sonarr", show) == ["lossless"] for show in shows) == 96
     assert "Main: the files of 4 series could not be read" in out.error
+
+
+def test_a_big_run_is_told_as_counts_of_items_not_of_tag_changes(arrs, run):
+    for number in range(400):
+        audio = ["TrueHD Atmos", "DTS-X", "EAC3", "AC3", "FLAC"][number % 5]
+        video = ["h265", "x264", "AV1"][number % 3]
+        for kind in ("radarr", "sonarr"):
+            arrs.add(kind, f"The Fellowship of the Ring {number}", file(audio, video, ["DV HDR10", "HLG", ""][number % 3]))
+
+    out = run("radarr", "sonarr", audio_tags=AUDIO_VALUES, video_tags=VIDEO_VALUES)
+    parts, _ok = format_for_discord(SimpleNamespace(module_name="tagarr"), out.sent[0])
+
+    text = "\n".join(field["value"] for part in parts.values() for field in part)
+    assert "80 movies tagged dts-x" in text and "160 series tagged lossy" in text
+    assert "This run affected" not in text
+
+
+def test_an_address_of_another_app_is_an_error(arrs, run):
+    show = arrs.add("sonarr", "Show", file("FLAC"), tags=["fel"])
+
+    out = run("radarr", error=TagarrIncomplete, dolby_vision=True, audio_tags=["lossless"], url="http://s:8989")
+
+    assert arrs.tags_of("sonarr", show) == ["fel"]
+    assert "Main is not a Radarr instance" in out.error
