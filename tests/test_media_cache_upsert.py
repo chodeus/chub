@@ -353,7 +353,8 @@ def test_a_sync_of_many_albums_commits_in_batches(db, monkeypatch):
     assert first == [500, 500, 100]
     assert len(titles) == 1100
     assert commits == [50, 500, 500, 50]
-    assert _album_titles(db) == {f"Album {n}" for n in range(50)}
+    left, expected = _album_titles(db), {f"Album {n}" for n in range(50)}
+    assert left == expected
 
 
 def test_a_sync_logs_each_added_and_removed_item_once(db):
