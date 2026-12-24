@@ -1,14 +1,72 @@
-"""The *arr download queue, read whole."""
+"""The *arr download queue: read it whole, and judge what its stuck downloads need."""
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from backend.util.arr import BaseARRClient
+from backend.util.arr import BaseARRClient, classify_queue_row
+from backend.util.constants import plural
 from backend.util.helper import as_list
 
 # Bound on queue paging so a mispaginating *arr can't spin the run forever.
 QUEUE_MAX_PAGES = 50
 QUEUE_PAGE_SIZE = 200
+# Lidarr names a protocol by its class; the other two use the plain word
+TORRENT_PROTOCOLS = {"torrent", "torrentdownloadprotocol"}
+
+# What a stuck download needs: review_download's answers
+REDUNDANT = "redundant"
+WAITING = "waiting"
+NEEDS_YOU = "needs_you"
+
+# Every profile lists it, lowest: the *arr could not tell what the file is
+_UNKNOWN_QUALITY = 0
+
+
+class _Shape(NamedTuple):
+    """How one *arr ties a queue row to the parts it holds (movie, episodes, tracks) and their files."""
+
+    unit: str
+    scope: str
+    part: Optional[str]
+    preview: str
+    owner: str
+    parts_path: str
+    part_file: str
+    files_path: str
+
+
+_SHAPES = {
+    "radarr": _Shape(
+        unit="movie",
+        scope="movieId",
+        part="movieId",
+        preview="movie",
+        owner="movie",
+        parts_path="movie/{}",
+        part_file="movieFileId",
+        files_path="moviefile?movieId={}",
+    ),
+    "sonarr": _Shape(
+        unit="episode",
+        scope="seriesId",
+        part="episodeId",
+        preview="episodes",
+        owner="series",
+        parts_path="episode?seriesId={}",
+        part_file="episodeFileId",
+        files_path="episodefile?seriesId={}",
+    ),
+    "lidarr": _Shape(
+        unit="track",
+        scope="albumId",
+        part=None,  # the row names the album only, so all its tracks count
+        preview="tracks",
+        owner="artist",
+        parts_path="track?albumId={}",
+        part_file="trackFileId",
+        files_path="trackfile?albumId={}",
+    ),
+}
 
 
 def parse_arr_datetime(value: Any) -> Optional[datetime]:
@@ -89,3 +147,159 @@ def read_queue(app: BaseARRClient, logger: Any) -> Optional[List[Dict[str, Any]]
         f"{QUEUE_MAX_PAGES} pages, so none of it is used."
     )
     return None
+
+
+def stuck_downloads(records: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    """The stuck rows, one list per download: a season pack has a row per episode."""
+    downloads: Dict[str, List[Dict[str, Any]]] = {}
+    for row in records:
+        if row.get("downloadId") and classify_queue_row(row) == "stuck":
+            downloads.setdefault(str(row["downloadId"]), []).append(row)
+    return list(downloads.values())
+
+
+def _library_files(
+    app: BaseARRClient, shape: _Shape, scopes: Set[int]
+) -> Optional[Dict[int, Optional[Dict[str, Any]]]]:
+    """Each part under ``scopes`` to its file record, None for no file; None when a read fails."""
+    library: Dict[int, Optional[Dict[str, Any]]] = {}
+    for scope in scopes:
+        parts = app.make_get_request(f"{app.api_base}/{shape.parts_path.format(scope)}")
+        files = app.make_get_request(f"{app.api_base}/{shape.files_path.format(scope)}")
+        if isinstance(parts, dict):  # Radarr's one movie
+            parts = [parts]
+        if not isinstance(parts, list) or not isinstance(files, list):
+            return None
+        by_id = {record["id"]: record for record in files}
+        library.update((p["id"], by_id.get(p.get(shape.part_file))) for p in parts)
+    return library
+
+
+def _standing(
+    profile: Dict[str, Any], record: Dict[str, Any]
+) -> Optional[Tuple[int, Tuple[int, int]]]:
+    """(place in the profile, (real, version)); None for a quality unknown or not in the profile."""
+    model = record.get("quality") or {}
+    quality_id = (model.get("quality") or {}).get("id")
+    if quality_id in (None, _UNKNOWN_QUALITY):
+        return None
+    revision = model.get("revision") or {}
+    # The profile lists worst first, and the *arr ranks the qualities of one group as equal
+    for place, item in enumerate(as_list(profile.get("items"))):
+        members = item.get("items") or [item]
+        if any((m.get("quality") or {}).get("id") == quality_id for m in members):
+            return place, (revision.get("real") or 0, revision.get("version") or 1)
+    return None
+
+
+def _as_good(
+    profile: Dict[str, Any], have: Dict[str, Any], offer: Dict[str, Any]
+) -> bool:
+    """Whether the library's file is at least as good as the offered one, by quality, revision and score."""
+    ours, theirs = _standing(profile, have), _standing(profile, offer)
+    if ours is None or theirs is None:
+        return False
+    if ours[0] != theirs[0]:
+        return ours[0] > theirs[0]
+    our_score, their_score = have.get("customFormatScore"), offer.get("customFormatScore")
+    if our_score is None or their_score is None:
+        return False
+    return ours[1] >= theirs[1] and our_score >= their_score
+
+
+def _describe(record: Dict[str, Any]) -> str:
+    quality = ((record.get("quality") or {}).get("quality") or {}).get("name")
+    return f"{quality or 'unknown quality'}, score {record.get('customFormatScore')}"
+
+
+def _why_not_movable(row: Dict[str, Any], arr: str) -> Optional[str]:
+    """Why CHUB can't take the download out of the queue and keep it seeding, or None."""
+    if str(row.get("protocol") or "").lower() not in TORRENT_PROTOCOLS:
+        return "not a torrent"
+    if not row.get("downloadClientHasPostImportCategory"):
+        client = row.get("downloadClient") or "its download client"
+        return f"{client} has no post-import category set in {arr}"
+    return None
+
+
+def _why_not_covered(
+    arr: str,
+    shape: _Shape,
+    profile: Dict[str, Any],
+    library: Dict[int, Optional[Dict[str, Any]]],
+    covered: Set[int],
+    offers: List[Dict[str, Any]],
+) -> Optional[str]:
+    """Which part of the download the library lacks or holds a worse file for, or None."""
+    pairs = []
+    for offer in offers:
+        found = offer.get(shape.preview)
+        parts = [found] if isinstance(found, dict) else as_list(found)
+        name = offer.get("relativePath") or offer.get("name")
+        if not parts:
+            return f"{name} matches no {shape.unit} in the library"
+        pairs.extend((name, offer, part["id"]) for part in parts)
+    needed = covered | {part_id for _name, _offer, part_id in pairs}
+    elsewhere = len(needed - library.keys())
+    if elsewhere:
+        parts = plural(elsewhere, shape.unit)
+        return f"{arr} matches {parts} of it to another edition or title"
+    missing = sum(library[part_id] is None for part_id in needed)
+    if missing:
+        return f"the library has no file for {plural(missing, shape.unit)} of it"
+    for name, offer, part_id in pairs:
+        have = library[part_id]
+        if not _as_good(profile, have, offer):
+            return f"{name} ({_describe(offer)}) may beat your file ({_describe(have)})"
+    return None
+
+
+def _why_not_redundant(app: BaseARRClient, rows: List[Dict[str, Any]]) -> Optional[str]:
+    """Why the download needs a person, or None: the library has as good a file for all of it."""
+    row, arr = rows[0], app.instance_name
+    refused = _why_not_movable(row, arr)
+    if refused:
+        return refused
+
+    shape = _SHAPES[str(app.instance_type).lower()]
+    scopes = {r.get(shape.scope) for r in rows}
+    covered = {r.get(shape.part) for r in rows} if shape.part else set()
+    if None in scopes | covered:
+        return f"{arr} doesn't say which {shape.unit} it is for"
+    offers = app.get_import_candidates(row["downloadId"])
+    if offers is None:
+        return f"{arr} couldn't read its files"
+    if not offers:
+        return f"{arr} finds no files in it"
+    library = _library_files(app, shape, scopes)
+    if library is None:
+        return f"the {arr} library couldn't be read"
+    profile_id = (row.get(shape.owner) or {}).get("qualityProfileId")
+    profile = app.make_get_request(f"{app.api_base}/qualityprofile/{profile_id}")
+    if not isinstance(profile, dict):
+        return f"its {arr} quality profile couldn't be read"
+
+    # Lidarr's preview carries no score, so its row's stands in
+    offers = [{"customFormatScore": row.get("customFormatScore"), **o} for o in offers]
+    return _why_not_covered(
+        arr, shape, profile, library, covered if shape.part else set(library), offers
+    )
+
+
+def review_download(
+    app: BaseARRClient,
+    rows: List[Dict[str, Any]],
+    min_age_hours: int,
+    now: Optional[datetime] = None,
+) -> Tuple[str, str]:
+    """(REDUNDANT, WAITING or NEEDS_YOU, why) for one stuck download, read live from the *arr."""
+    reason = _why_not_redundant(app, rows)
+    if reason:
+        return NEEDS_YOU, reason
+    if min_age_hours > 0:
+        age = queue_row_age_hours(rows[0], now)
+        if age is None:
+            return NEEDS_YOU, f"{app.instance_name} doesn't say when it was grabbed"
+        if age < min_age_hours:
+            return WAITING, f"grabbed less than {plural(min_age_hours, 'hour')} ago"
+    return REDUNDANT, "the library already has as good a file for all of it"

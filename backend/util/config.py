@@ -590,6 +590,14 @@ class HealthCheckarrConfig(BaseModel):
     instances: Optional[List[str]] = None
 
 
+class QueueCleanarrConfig(BaseModel):
+    log_level: str = "info"
+    dry_run: bool = True
+    instances: Optional[List[str]] = None
+    # Hours since the grab before CHUB may move a release out of the queue. 0 = no wait.
+    min_age_hours: int = Field(default=24, ge=0)
+
+
 class JduparrConfig(BaseModel):
     log_level: str = "info"
     dry_run: bool = False
@@ -950,6 +958,7 @@ class ChubConfig(BaseModel):
     nohl: NohlConfig = Field(default_factory=NohlConfig)
     labelarr: LabelarrConfig = Field(default_factory=LabelarrConfig)
     health_checkarr: HealthCheckarrConfig = Field(default_factory=HealthCheckarrConfig)
+    queue_cleanarr: QueueCleanarrConfig = Field(default_factory=QueueCleanarrConfig)
     jduparr: JduparrConfig = Field(default_factory=JduparrConfig)
     nestarr: NestarrConfig = Field(default_factory=NestarrConfig)
     poster_cleanarr: PosterCleanarrConfig = Field(default_factory=PosterCleanarrConfig)

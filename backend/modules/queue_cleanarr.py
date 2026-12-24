@@ -1,0 +1,129 @@
+# modules/queue_cleanarr.py
+
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from backend.util.arr import BaseARRClient, create_arr_client
+from backend.util.arr_queue import (
+    NEEDS_YOU,
+    REDUNDANT,
+    WAITING,
+    queue_status_messages,
+    read_queue,
+    review_download,
+    stuck_downloads,
+)
+from backend.util.base_module import ChubModule
+from backend.util.constants import plural
+from backend.util.helper import create_table, print_settings
+from backend.util.notification import NotificationManager
+from backend.util.public_error import PublicError, log_failure, public_reason
+
+# What a run did with a download it found redundant
+MOVED = "moved"
+WOULD_MOVE = "would_move"
+FAILED = "failed"
+
+_LOG_LABELS = {
+    MOVED: "[MOVED]",
+    WOULD_MOVE: "[WOULD MOVE]",
+    FAILED: "[FAILED]",
+    WAITING: "[WAITING]",
+    NEEDS_YOU: "[NEEDS YOU]",
+}
+
+
+class QueueUnread(PublicError):
+    """An instance's queue went unread, so the job must not report success."""
+
+    public = "an instance's queue could not be read"
+    retryable = False  # a retry would send the notification again
+    already_logged = True  # run() logs it as an ERROR
+
+
+class QueueCleanarr(ChubModule):
+    """Moves stuck torrents the library doesn't need to their post-import category."""
+
+    def _clean(self, app: BaseARRClient, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Judge one stuck download and move it when it is redundant."""
+        title = rows[0].get("title") or "Untitled"
+        try:
+            status, reason = review_download(app, rows, self.config.min_age_hours)
+            if status == REDUNDANT:
+                status = WOULD_MOVE
+                if not self.config.dry_run:
+                    moved = app.move_queue_item_to_category(rows[0]["id"])
+                    status = MOVED if moved else FAILED
+                    reason = reason if moved else f"{app.instance_name} didn't confirm the move"
+        except Exception as e:  # one odd download must not stop the rest
+            log_failure(self.logger, f"{title} was not moved: {e}", e)
+            status, reason = FAILED, public_reason(e)
+        self.logger.info(f"{_LOG_LABELS[status]} {title}: {reason}")
+        for message in queue_status_messages(rows[0]):
+            self.logger.info(f"    {app.instance_name} says: {message}")
+        return {"title": title, "status": status, "reason": reason}
+
+    def _clean_instance(self, name: str, info: Any) -> Optional[List[Dict[str, Any]]]:
+        """Every stuck download of one instance with its outcome; None when its queue can't be read."""
+        app = create_arr_client(info.url, info.api, self.logger)
+        if not app or not app.is_connected():
+            self.logger.warning(f"{name}: connection failed.")
+            return None
+        try:
+            records = read_queue(app, self.logger)
+            if records is None:
+                return None
+            downloads = stuck_downloads(records)
+            self.logger.info(f"{name}: {plural(len(downloads), 'stuck download')}")
+            results = []
+            for rows in downloads:
+                if self.is_cancelled():
+                    break
+                results.append(self._clean(app, rows))
+            return results
+        finally:
+            app.session.close()
+
+    def _clean_selected(self, selected: Set[str]) -> Tuple[Dict[str, Any], List[str]]:
+        """Outcomes per selected instance, and the names of those whose queue went unread."""
+        results: Dict[str, List[Dict[str, Any]]] = {}
+        unread: List[str] = []
+        for kind in ("radarr", "sonarr", "lidarr"):
+            for name, info in getattr(self.full_config.instances, kind).items():
+                if name not in selected or self.is_cancelled():
+                    continue
+                if not info.enabled:
+                    self.logger.info(f"{name}: disabled; skipping.")
+                    continue
+                found = self._clean_instance(name, info)
+                if found is None:
+                    unread.append(name)
+                else:
+                    results[f"{name} ({kind.capitalize()})"] = found
+        return results, unread
+
+    def run(self) -> None:
+        """Move redundant stuck torrents in each selected instance, and list the rest."""
+        try:
+            if self.config.log_level.lower() == "debug":
+                print_settings(self.logger, self.config)
+            if self.config.dry_run:
+                self.logger.info(create_table([["Dry Run"], ["NO CHANGES WILL BE MADE"]]))
+            if not self.config.instances:
+                self.logger.warning("No Queue Cleanarr instances configured. Skipping run.")
+                return
+
+            results, unread = self._clean_selected(set(self.config.instances))
+            acted = {MOVED, WOULD_MOVE, FAILED}
+            if any(r["status"] in acted for found in results.values() for r in found):
+                NotificationManager(
+                    self.full_config, self.logger, module_name="queue_cleanarr"
+                ).send_notification(results)
+            if unread:
+                raise QueueUnread(f"Queue not read: {', '.join(unread)}")
+        except KeyboardInterrupt:
+            self.logger.info("Keyboard Interrupt detected. Exiting...")
+        except Exception:
+            self.logger.error("\n\nAn error occurred:\n", exc_info=True)
+            raise
+        finally:
+            self.logger.log_outro()

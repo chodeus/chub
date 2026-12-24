@@ -10,6 +10,7 @@ from .nohl import Nohl
 from .plex_maintenance import PlexMaintenance
 from .poster_cleanarr import PosterCleanarr
 from .poster_renamerr import PosterRenamerr
+from .queue_cleanarr import QueueCleanarr
 from .renameinatorr import Renameinatorr
 from .sync_gdrive import SyncGDrive
 from .unmatched_assets import UnmatchedAssets
@@ -25,6 +26,7 @@ MODULES = {
     "nohl": Nohl,
     "labelarr": Labelarr,
     "health_checkarr": HealthCheckarr,
+    "queue_cleanarr": QueueCleanarr,
     "jduparr": Jduparr,
     "nestarr": Nestarr,
     "poster_cleanarr": PosterCleanarr,
