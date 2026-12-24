@@ -56,6 +56,15 @@ def _empty_index_db(rows=None):
     )
 
 
+def _found_in(*libraries):
+    """A fake's ``PlexClient.find_live``: only ``libraries`` hold the item."""
+
+    def find_live(_self, library, _row):
+        return [{"library_name": library}] if library in libraries else []
+
+    return find_live
+
+
 def make_module(**config_overrides):
     """Build an AssetRenamerr without triggering ChubModule.__init__/config load."""
     m = object.__new__(AssetRenamerr)
@@ -412,6 +421,11 @@ def test_direct_logo_calls_upload_logo(monkeypatch):
     calls = []
 
     class FakeClient:
+        find_live = _found_in("Movies")
+
+        def section_type(self, library_name):
+            return "movie"
+
         def upload_logo(self, library_name, item_title, **kw):
             calls.append((library_name, item_title, kw.get("url"), kw.get("filepath")))
             return True
@@ -437,6 +451,11 @@ def test_direct_squareart_and_background_methods(monkeypatch):
     used = []
 
     class FakeClient:
+        find_live = _found_in("Movies")
+
+        def section_type(self, library_name):
+            return "movie"
+
         def upload_square_art(self, *a, **k):
             used.append("squareart")
             return True
@@ -1392,6 +1411,8 @@ def test_dry_run_does_not_persist_match_state(db, monkeypatch):
     uploaded = []
 
     class FakeClient:
+        find_live = _found_in("Movies")
+
         def section_type(self, library_name):
             return "movie"
 
@@ -1430,6 +1451,8 @@ def test_a_failed_fanart_upload_records_its_failure(db, monkeypatch):
     )
 
     class RefusingPlex:
+        find_live = _found_in("Movies")
+
         def section_type(self, library_name):
             return "movie"
 
@@ -1462,6 +1485,11 @@ def test_apply_direct_uploads_to_all_matching_libraries():
     )
 
     class FakeClient:
+        find_live = _found_in("Movies", "Movies 4K")
+
+        def section_type(self, library_name):
+            return "movie"
+
         def upload_logo(self, library_name, item_title, **kw):
             return True
 
@@ -1492,6 +1520,8 @@ def test_apply_direct_skips_type_mismatched_libraries():
     uploaded_to = []
 
     class FakeClient:
+        find_live = _found_in("Films", "TV Programmes")
+
         def section_type(self, library_name):
             return {"Films": "movie", "TV Programmes": "show"}.get(library_name)
 
@@ -1578,12 +1608,14 @@ def test_apply_direct_searches_live_when_the_snapshot_lacks_the_item():
     searched = []
 
     class FakeClient:
+        find_live = _found_in("Films")
+
         def section_type(self, library_name):
             return "movie"
 
         def upload_logo(self, library_name, item_title, **kw):
             searched.append((library_name, kw.get("plex_id")))
-            return library_name == "Films"  # live search finds it there only
+            return True
 
     m._plex_clients = {"plex1": FakeClient()}
     # The snapshot exists but holds another movie, not _media()'s tmdb 1121330.
@@ -1606,7 +1638,7 @@ def test_apply_direct_searches_live_when_the_snapshot_lacks_the_item():
     )
 
     assert applied is True
-    assert searched == [("Films", None), ("Films 4K", None)]
+    assert searched == [("Films", None)]
     assert applied_libs == ["plex1/Films"]
 
 
@@ -2091,12 +2123,14 @@ def _remaining_setup():
     uploaded = []
 
     class FakeClient:
+        find_live = _found_in("Films", "Films 4K")
+
         def section_type(self, library_name):
             return "movie"
 
         def upload_logo(self, library_name, item_title, **kw):
             uploaded.append(library_name)
-            return library_name == "Films"  # the 4K library does not hold it
+            return library_name == "Films"  # the 4K library refuses it
 
     m._plex_clients = {"plex1": FakeClient()}
     other = [
@@ -2172,6 +2206,8 @@ def test_scheduled_apply_fails_when_only_an_untargeted_library_had_it():
     prev = _prev(libraries='["plex1/Old Library"]')
 
     class NothingHolds:
+        find_live = _found_in("Films", "Films 4K")
+
         def section_type(self, library_name):
             return "movie"
 
@@ -2210,8 +2246,8 @@ def test_recorded_libraries_needs_the_same_unchanged_source():
 
 
 def test_a_second_run_does_not_reupload_where_the_asset_already_landed(db, monkeypatch):
-    """No snapshot: both libraries are live-searched. The 4K one never holds the
-    item, so each run retries it, but Films already has this exact logo."""
+    """No snapshot: both libraries are live-searched. The 4K one refuses the logo,
+    so each run retries it, but Films already has this exact logo."""
     m = make_module(
         sources=["fanart"],
         apply_method="plex",
@@ -2225,6 +2261,8 @@ def test_a_second_run_does_not_reupload_where_the_asset_already_landed(db, monke
     uploaded = []
 
     class FakeClient:
+        find_live = _found_in("Films", "Films 4K")
+
         def section_type(self, library_name):
             return "movie"
 
@@ -2284,6 +2322,8 @@ def _indexed_apply(db, monkeypatch, libraries=("Films",), apply_method="plex", f
     m.logger = SimpleNamespace(**{**vars(_logger()), "info": m.infos.append})
 
     class FakeClient:
+        find_live = _found_in("Films", "Films 4K")
+
         def section_type(self, library_name):
             calls.append(("section_type", library_name))
             return "movie"
@@ -3247,6 +3287,8 @@ def test_an_old_kometa_pick_does_not_stop_a_plex_upload_for_the_same_folder(
     uploads = []
 
     class Plex:
+        find_live = _found_in("Movies")
+
         def section_type(self, library_name):
             return "movie"
 

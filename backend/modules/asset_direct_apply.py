@@ -87,49 +87,50 @@ class DirectApply:
                 )
             ]
 
-        expected = self._PLEX_SECTION_TYPE.get(media.get("asset_type"))
         out: List[Tuple[str, List[dict]]] = []
         for instance_name, opted_libs in self._enabled_plex_instances():
             resolved = self._index_resolved_targets(db, instance_name, media)
+            opted = {lib for lib in opted_libs if lib}
             if not resolved:
-                # No snapshot, or the snapshot predates this item: live type-filtered search.
-                client = self._plex_client_for(instance_name)
-                getter = getattr(client, "section_type", None) if client else None
-                targets: List[dict] = []
-                for lib in opted_libs:
-                    if not lib:
-                        continue
-                    st = getter(lib) if (getter and expected) else None
-                    if st is None or st == expected:
-                        targets.append(
-                            {
-                                "library_name": lib,
-                                "title": media_title,
-                                "year": media_year,
-                                "plex_id": None,
-                            }
-                        )
-            else:
-                # Plex's ratingKey and title/year: the *arr's can differ (Radarr 'Aliens vs Predator: Requiem', Plex 'AVPR: ...').
-                opted = {lib for lib in opted_libs if lib}
-                targets = [
-                    {
-                        "library_name": e.get("library_name"),
-                        "title": e.get("title") or media_title,
-                        "year": (
-                            e.get("year")
-                            if e.get("year") not in (None, "", "None")
-                            else media_year
-                        ),
-                        "plex_id": e.get("plex_id"),
-                        "plex_guid": e.get("plex_guid"),
-                    }
-                    for e in resolved
-                    if not opted or e.get("library_name") in opted
-                ]
+                # No snapshot, or the snapshot predates this item.
+                resolved = self._live_entries(instance_name, opted_libs, media)
+            # Plex's ratingKey and title/year: the *arr's can differ (Radarr 'Aliens vs Predator: Requiem', Plex 'AVPR: ...').
+            targets = [
+                {
+                    "library_name": e.get("library_name"),
+                    "title": e.get("title") or media_title,
+                    "year": (
+                        e.get("year")
+                        if e.get("year") not in (None, "", "None")
+                        else media_year
+                    ),
+                    "plex_id": e.get("plex_id"),
+                    "plex_guid": e.get("plex_guid"),
+                }
+                for e in resolved
+                if not opted or e.get("library_name") in opted
+            ]
             if targets:
                 out.append((instance_name, targets))
         return out
+
+    def _live_entries(
+        self, instance_name: str, libraries: List[str], media: dict
+    ) -> List[dict]:
+        """``media``'s entries in Plex now; a library Plex can't answer for stays a target."""
+        client = self._plex_client_for(instance_name)
+        expected = self._PLEX_SECTION_TYPE.get(media.get("asset_type"))
+        entries: List[dict] = []
+        for library in filter(None, libraries):
+            if client and client.section_type(library) not in (None, expected):
+                continue
+            try:
+                found = client.find_live(library, media) if client else None
+            except Exception as e:
+                self.logger.debug(f"Could not search '{library}' on '{instance_name}': {e}")
+                found = None
+            entries += [{"library_name": library}] if found is None else found
+        return entries
 
     def _direct_targets(
         self, db: ChubDB, media: dict, is_collection: bool

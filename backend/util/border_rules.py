@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from backend.util.config import BorderRule
-from backend.util.normalization import normalize_titles
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.public_error import PublicError
 
@@ -166,15 +165,20 @@ def _search(
     logger: Any,
 ) -> None:
     """Add each rule's matches in ``sections`` of Plex ``name`` to ``hit_rows`` (and every item to ``known``)."""
+    from backend.util.plex import plex_row
+
     where = f"Plex '{name}'"
     try:
         for section in sections:
             where = f"Plex '{name}' library '{section.title}'"
             if known is not None:
-                known.extend(_hit_row(name, section, item) for item in section.all())
+                known.extend(plex_row(item, section, section.type, name) for item in section.all())
             for rule, found in zip(rules, hit_rows):
                 where = f"Plex '{name}' library '{section.title}' for {rule.match} '{rule.value}'"
-                found.extend(_hit_row(name, section, item) for item in _matches(section, rule))
+                found.extend(
+                    plex_row(item, section, section.type, name)
+                    for item in _matches(section, rule)
+                )
     except Exception as e:
         logger.error(f"Border rules: could not search {where}: {e}")
         raise BorderRulesUnreadable() from e
@@ -197,21 +201,3 @@ def _matches(section: Any, rule: BorderRule) -> list:
 
 def _fold(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
-
-
-def _hit_row(name: str, section: Any, item: Any) -> dict:
-    """A Plex item as a Plex index row: plexapi's search carries each item's ids (includeGuids)."""
-    from backend.util.plex import item_guids
-
-    item._autoReload = False  # a None year or no guids would fetch the item again from Plex
-    return {
-        "plex_id": str(item.ratingKey),
-        "instance_name": name,
-        "asset_type": section.type,
-        "library_name": section.title,
-        "title": item.title,
-        "normalized_title": normalize_titles(item.title),
-        "season_number": None,
-        "year": str(getattr(item, "year", None) or ""),
-        "guids": item_guids(item),
-    }

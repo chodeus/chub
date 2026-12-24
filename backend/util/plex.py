@@ -20,7 +20,7 @@ from backend.util.helper import (
     progress,
 )
 from backend.util.normalization import normalize_titles, stored_title_key
-from backend.util.plex_index import pick_collection
+from backend.util.plex_index import PlexMediaIndex, media_kind, pick_collection
 from backend.util.ssrf_guard import is_safe_url
 
 # plexapi defaults these to the MAC and hostname, which change per container —
@@ -163,6 +163,9 @@ def legacy_agent_ids(guid: Any) -> Dict[str, str]:
 
 def _search_exact(section: Any, title: str, **filters: Any) -> list:
     """The section's items whose stored title key is that of ``title``."""
+    # A music search finds artists: an album would match the artist it is named after.
+    if getattr(section, "type", None) == "artist":
+        return []
     # title= also matches substrings here.
     wanted = stored_title_key(title)
     found = section.search(title=title, **filters)
@@ -180,6 +183,30 @@ def item_guids(item: Any) -> Dict[str, str]:
         }
     )
     return guids
+
+
+def plex_row(
+    item: Any, section: Any, asset_type: str, instance_name: Optional[str] = None
+) -> Dict[str, Any]:
+    """A found item as a PlexMediaIndex row: a search carries its ids (includeGuids)."""
+    item._autoReload = False  # a None year or no guids would fetch the item again from Plex
+    artist = getattr(item, "parentTitle", None)
+    return {
+        "plex_id": str(item.ratingKey),
+        "plex_guid": getattr(item, "guid", None),
+        "instance_name": instance_name,
+        "asset_type": asset_type,
+        "library_name": section.title,
+        "library_type": section.type,
+        "title": item.title,
+        "normalized_title": normalize_titles(item.title),
+        "parent_title": artist,
+        "parent_normalized_title": normalize_titles(artist) if artist else None,
+        "season_number": None,
+        "year": str(getattr(item, "year", None) or ""),
+        "guids": item_guids(item),
+        "file_paths": list(getattr(item, "locations", None) or []),
+    }
 
 
 class PlexClient:
@@ -599,6 +626,30 @@ class PlexClient:
             # The show is known: a title search could only find a different show.
             return seasons
         return [item]
+
+    def find_live(self, library_name: str, row: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """``row``'s entries in the library as Plex is now, picked as the index does."""
+        kind, title = media_kind(row), row.get("title")
+        if not kind or not title:
+            return []
+        # A season is uploaded through its show, as in PlexMediaIndex.show_for_season.
+        libtype = "show" if kind == "season" else kind
+        if not hasattr(self, "_live_rows"):
+            self._live_rows: Dict[tuple, List[Dict[str, Any]]] = {}
+        key = (library_name, libtype, title)
+        if key not in self._live_rows:
+            section = self.plex.library.section(library_name)
+            self._live_rows[key] = [
+                plex_row(item, section, libtype)
+                for item in section.search(title=title, libtype=libtype)
+            ]
+        # The search finds every title that holds these words: the index picks.
+        entries, _ = PlexMediaIndex(self._live_rows[key]).resolve(
+            row, media_type=libtype
+        )
+        if kind == "season":
+            return [{**entry, "plex_guid": None} for entry in entries]
+        return entries
 
     def _locate_targets(
         self,
