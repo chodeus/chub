@@ -428,7 +428,7 @@ class StatsMixin(DatabaseBase):
 
         items = (
             self.execute_query(
-                f"""SELECT title, asset_type, instance_name, source, year,
+                f"""SELECT id, title, asset_type, instance_name, source, year,
                        CAST(strftime('%s','now') - strftime('%s', created_at) AS REAL)
                            AS added_age_seconds
                 FROM media_cache {where}

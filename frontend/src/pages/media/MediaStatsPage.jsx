@@ -244,7 +244,7 @@ const RecentlyAdded = ({ data }) => {
                 <div className="rounded-xl bg-surface border border-border overflow-hidden">
                     {items.map((item, idx) => (
                         <div
-                            key={`${item.title}:${item.instance_name}:${idx}`}
+                            key={item.id}
                             className={`flex items-center gap-3 px-4 py-2.5 text-sm ${idx < items.length - 1 ? 'border-b border-border' : ''}`}
                         >
                             <span className="text-fg truncate flex-1 min-w-0">
