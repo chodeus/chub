@@ -16,11 +16,13 @@ from tests.conftest import StubLogger
 
 
 def _config():
-    """One instance of each kind, named "<kind>_main"."""
+    """One instance of each kind, named "<kind>_main"; a Radarr and a Sonarr "main"."""
     config = ChubConfig()
     for kind in ("radarr", "sonarr", "lidarr", "plex"):
         detail = InstanceDetail(url=f"http://{kind}", api="k")
         getattr(config.instances, kind)[f"{kind}_main"] = detail
+        if kind in ("radarr", "sonarr"):
+            getattr(config.instances, kind)["main"] = detail
     return config
 
 
@@ -54,13 +56,15 @@ def labelarr(tmp_path, monkeypatch):
             labelarr_mod, "ChubDB", lambda logger=None: contextlib.nullcontext(db)
         )
 
-        def run(kind, library):
+        def run(kind, library, instance=None):
             module = object.__new__(labelarr_mod.Labelarr)
             module._cancel_event = None
             module.logger = state.logger
             target = SimpleNamespace(instance="plex_main", library_names=[library])
             mapping = SimpleNamespace(
-                app_instance=f"{kind}_main", labels=["kids"], plex_instances=[target]
+                app_instance=instance or f"{kind}_main",
+                labels=["kids"],
+                plex_instances=[target],
             )
             module.config = SimpleNamespace(
                 mappings=[mapping], dry_run=False, log_level="info"
@@ -94,10 +98,10 @@ def _plex(db, title, asset_type, library, labels=(), artist=None):
     )
 
 
-def _arr(db, title, asset_type, kind, tags=(), **fields):
+def _arr(db, title, asset_type, kind, tags=(), instance=None, **fields):
     """Add one row as ``kind``'s sync writes it."""
     item = {"title": title, "normalized_title": title.lower(), "tags": list(tags)}
-    db.media.upsert({**item, **fields}, asset_type, kind, f"{kind}_main")
+    db.media.upsert({**item, **fields}, asset_type, kind, instance or f"{kind}_main")
 
 
 def test_an_artists_tag_labels_the_artist_and_not_the_albums(labelarr):
@@ -122,15 +126,22 @@ def test_the_label_goes_when_the_last_artist_loses_the_tag(labelarr):
     assert labelarr.written == [("Raffi", "artist", [], ["kids"])]
 
 
-def test_a_label_already_on_an_album_is_left_alone(labelarr):
-    """Labelarr syncs artists: it neither adds nor removes an album's label."""
+@pytest.mark.parametrize(
+    "tags, written",
+    [(["kids"], []), ([], [("Bananaphone", "album", [], ["kids"])])],
+    ids=["artist-tagged", "artist-untagged"],
+)
+def test_an_album_loses_its_label_with_its_artists_tag(labelarr, tags, written):
+    """Older versions labelled albums; nothing else takes those labels off."""
     _plex(labelarr.db, "Bananaphone", "album", "Music", labels=["kids"], artist="Raffi")
-    _arr(labelarr.db, "Raffi", "artist", "lidarr")
-    _arr(labelarr.db, "Bananaphone", "album", "lidarr", parent_title="Raffi")
+    _arr(labelarr.db, "Raffi", "artist", "lidarr", tags=tags)
+    _arr(
+        labelarr.db, "Bananaphone", "album", "lidarr", tags=tags, parent_title="Raffi"
+    )
 
     labelarr.run("lidarr", "Music")
 
-    assert labelarr.written == []
+    assert labelarr.written == written
 
 
 def test_a_show_with_specials_is_not_reported_as_two_copies(labelarr):
@@ -166,3 +177,23 @@ def test_a_film_mapping_leaves_a_show_in_the_same_library_alone(labelarr):
     labelarr.run("radarr", "Mixed")
 
     assert labelarr.written == [("Paddington", "movie", [], ["kids"])]
+
+
+@pytest.mark.parametrize(
+    "radarr_answered, written",
+    [(True, [("Paddington", "movie", [], ["kids"])]), (False, [])],
+)
+def test_a_film_mapping_leaves_a_same_named_sonarrs_shows_alone(
+    labelarr, radarr_answered, written
+):
+    """A name is unique only within a type: "main" can be a Radarr and a Sonarr."""
+    db = labelarr.db
+    _plex(db, "Paddington", "movie", "Mixed", labels=["kids"])
+    _plex(db, "Bluey", "show", "Mixed", labels=["kids"])
+    _arr(db, "Bluey", "show", "sonarr", instance="main")
+    if radarr_answered:
+        _arr(db, "Paddington", "movie", "radarr", instance="main")
+
+    labelarr.run("radarr", "Mixed", instance="main")
+
+    assert labelarr.written == written

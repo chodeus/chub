@@ -2,10 +2,17 @@
 
 import json
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from backend.util.arr import create_arr_client
-from backend.util.arr_instances import instance_detail, row_kind, whole_item, wrong_client
+from backend.util.arr_instances import (
+    ARR_TYPES,
+    WHOLE_ITEM_TYPES,
+    instance_detail,
+    row_kind,
+    whole_item,
+    wrong_client,
+)
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector, resync_media
 from backend.util.database import ChubDB
@@ -186,12 +193,27 @@ class Labelarr(ChubModule):
 
     @staticmethod
     def _rows_by_plex_id(db: ChubDB) -> Dict[int, List[Dict[str, Any]]]:
-        """The movies, series and artists mapped to each Plex row, by its id."""
+        """The movies, series, artists and albums mapped to each Plex row, by its id."""
         index: Dict[int, List[Dict[str, Any]]] = {}
         for row in db.media.get_all():
-            if row.get("plex_mapping_id") is not None and whole_item(row):
+            if row.get("plex_mapping_id") is None:
+                continue
+            if whole_item(row) or row.get("asset_type") == "album":
                 index.setdefault(row["plex_mapping_id"], []).append(row)
         return index
+
+    def _mapping_types(self, db: ChubDB, app_instance: str) -> Set[str]:
+        """The Plex types the instance's items are; none when nothing is cached for it."""
+        # Names are unique only within a type: the first is the one Connector syncs.
+        instances = self.full_config.instances
+        kind = next(
+            (k for k in ARR_TYPES if app_instance in (getattr(instances, k, None) or {})),
+            None,
+        )
+        rows = db.media.get_by_instance(app_instance) or []
+        if not any(row_kind(row) == kind and whole_item(row) for row in rows):
+            return set()
+        return {"artist", "album"} if kind == "lidarr" else {WHOLE_ITEM_TYPES[kind]}
 
     def _sync_item_or_skip(
         self, plex_client, plex_item, labels_lower, db, plex_mapping_index
@@ -326,6 +348,9 @@ class Labelarr(ChubModule):
             in_plex = label_lc in plex_label_set
 
             if in_arr and not in_plex:
+                # An album's tags are its artist's: it can lose a label with them, not gain one.
+                if asset_type == "album":
+                    continue
                 add_remove[label] = "add"
                 labels_to_add.append(label)
                 new_labels.append(label)
@@ -461,12 +486,7 @@ class Labelarr(ChubModule):
                     )
                     labels_lower = {label.lower(): label for label in labels}
 
-                    # The instance's own types: a movie mapping never touches shows.
-                    allowed_types = {
-                        row["asset_type"]
-                        for row in db.media.get_by_instance(app_instance) or []
-                        if whole_item(row)
-                    }
+                    allowed_types = self._mapping_types(db, app_instance)
                     if not allowed_types:
                         self.logger.warning(
                             f"Skipping '{app_instance}': nothing is cached for it, so "

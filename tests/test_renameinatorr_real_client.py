@@ -515,16 +515,32 @@ def test_tag_cycle_reaches_the_next_item_on_the_next_run(sonarr):
     assert fake.series[2]["path"] == "/tv/Two (2011)"
 
 
-def test_ignore_tag_holds_when_the_tag_list_is_unreadable(sonarr):
+@pytest.mark.parametrize(
+    "reads_before_it_fails, why",
+    [(0, "library couldn't be read"), (1, "ignore tags couldn't be applied")],
+)
+def test_ignore_tag_holds_when_the_tag_list_is_unreadable(
+    sonarr, reads_before_it_fails, why
+):
     fake, client = sonarr
     fake.tags.append({"id": 1, "label": "skip"})
     fake.add(1, "Show", "Show (2011)", renames={"Season 01/a.mkv": "Season 01/b.mkv"})
     fake.series[1]["tags"] = [1]
-    fake.down.add("/tag")
+    if reads_before_it_fails:
+        original = fake._get
+
+        def then_down(path, query):
+            if path == "/tag":
+                fake.down.add("/tag")
+            return original(path, query)
+
+        fake._get = then_down
+    else:
+        fake.down.add("/tag")
 
     report, stopped = _run(client, ignore_tags="skip")
 
-    assert "ignore tags couldn't be applied" in stopped
+    assert why in stopped
     path = fake.series[1]["path"]
     files = fake.disk.get("/tv/Show")
     assert path == "/tv/Show", f"ignored item was moved to {path}"

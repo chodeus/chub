@@ -1005,9 +1005,11 @@ class BaseARRClient:
         endpoint = f"{self.api_base}/tag"
         return self.make_get_request(endpoint)
 
-    def _tags_for(self, read: Any) -> List[Dict[str, Any]]:
-        """The tag list, read only after ``read`` succeeded: one outage, one ERROR."""
-        return (self.get_all_tags() or []) if read else []
+    def _read_tags(self) -> Optional[List[Dict[str, Any]]]:
+        """The tag list, or None on a failed read."""
+        # As [] it would say no item has a tag, and Labelarr would strip the labels.
+        tags = self.get_all_tags()
+        return tags if isinstance(tags, list) else None
 
     def get_all_media(
         self, include_episode: bool = False
@@ -1016,16 +1018,19 @@ class BaseARRClient:
         items = self.get_media()
         if not isinstance(items, list):
             return None
-        return self._normalize_all(items, self._tags_for(items), include_episode)
+        # Read only after the items: one outage, one ERROR.
+        tags = self._read_tags() if items else []
+        if tags is None:
+            return None
+        return self._normalize_all(items, tags, include_episode)
 
     def _get_one(self, resource: str, media_id: int, arr_type: str) -> Any:
-        """One item, normalized with the tag list; None when its read fails."""
+        """One item, normalized with the tag list; None when either read fails."""
         result = self.make_get_request(f"{self.api_base}/{resource}/{media_id}")
-        if not result:
+        tags = self._read_tags() if result else None
+        if tags is None:
             return None
-        return normalize_arr_media(
-            result, self._tags_for(result), arr_type=arr_type, logger=self.logger
-        )
+        return normalize_arr_media(result, tags, arr_type=arr_type, logger=self.logger)
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """

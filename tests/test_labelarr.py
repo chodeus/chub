@@ -251,7 +251,11 @@ def test_run_skips_unconfigured_plex_instance(monkeypatch):
     ]
     m = make_module(
         config=SimpleNamespace(mappings=mappings, dry_run=False, log_level="info"),
-        full_config=ChubConfig(instances=InstancesConfig(plex={})),
+        full_config=ChubConfig(
+            instances=InstancesConfig(
+                radarr={"radarr_main": InstanceDetail(url="http://r", api="k")}, plex={}
+            )
+        ),
     )
     m.logger = _RecordingLogger()
 
@@ -305,7 +309,8 @@ def test_run_skips_an_item_whose_label_write_fails(monkeypatch):
         config=SimpleNamespace(mappings=mappings, dry_run=False, log_level="info"),
         full_config=ChubConfig(
             instances=InstancesConfig(
-                plex={"plex_main": InstanceDetail(url="http://p", api="k")}
+                radarr={"radarr_main": InstanceDetail(url="http://r", api="k")},
+                plex={"plex_main": InstanceDetail(url="http://p", api="k")},
             )
         ),
     )
