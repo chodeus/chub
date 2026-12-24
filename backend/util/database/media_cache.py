@@ -139,11 +139,8 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
                 year=excluded.year,
                 parent_musicbrainz_id=excluded.parent_musicbrainz_id,
                 parent_title=excluded.parent_title,
-                -- Refresh secondary IDs too: when the row is keyed on one id
-                -- (e.g. imdb) and a *different* id changes on the *arr's side
-                -- (TVDb in particular re-issues ids), the stale value would
-                -- otherwise persist and break id-based matching / request
-                -- links. The key id itself is unchanged here by definition.
+                -- Ids besides the key's can change on the *arr's side (TVDb
+                -- re-issues them); a stale one breaks id matching and links.
                 tmdb_id=excluded.tmdb_id,
                 tvdb_id=excluded.tvdb_id,
                 imdb_id=excluded.imdb_id,
@@ -172,10 +169,8 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
                 total_episodes=excluded.total_episodes,
                 artist_monitored=excluded.artist_monitored,
                 genre=excluded.genre
-                -- Preserve: matched, original_file, renamed_file, file_hash, plex_mapping_id,
-                -- created_at (stamped once on first insert = first-seen time; re-syncs
-                -- are UPDATEs and must not reset it, so "recently added" stays truthful)
-                -- These fields should only be updated by specific operations, not ARR sync
+                -- Never set here: matched, original_file, renamed_file, file_hash,
+                -- plex_mapping_id, and created_at ("recently added" reads it).
             """
 
     def upsert(

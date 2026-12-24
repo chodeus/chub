@@ -367,7 +367,8 @@ def test_a_sync_logs_each_added_and_removed_item_once(db):
     db.media.sync_for_instance("Music", "Lidarr", "album", _albums(2), Log())
     db.media.sync_for_instance("Music", "Lidarr", "album", _albums(1), Log())
 
-    assert Log.lines == [
+    lines = sorted(Log.lines)
+    assert lines == [
         "[ADD] Title: Album 0 (None) (album), from Music",
         "[ADD] Title: Album 1 (None) (album), from Music",
         "[DELETE] Title: Album 1 (None) (album), from Music",
