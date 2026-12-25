@@ -1605,7 +1605,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'Scope',
                 required: true,
                 add_posters_option: false,
-                instance_types: ['radarr'],
+                instance_types: ['radarr', 'sonarr', 'lidarr'],
                 // Backend: TagarrConfig.instances is Optional[List[str]].
                 valueFormat: 'string',
             },
@@ -1613,7 +1613,85 @@ const CORE_SETTINGS_SCHEMA = [
                 key: 'dry_run',
                 label: 'Dry Run',
                 type: 'check_box',
-                description: 'List the tag changes without making them.',
+                description: 'List the changes without making them.',
+            },
+            {
+                key: 'dolby_vision',
+                label: 'Dolby Vision layer (fel, mel)',
+                type: 'check_box',
+                section: 'Tags',
+                description:
+                    'Radarr only. CHUB opens each Dolby Vision movie once to look, so the first run is slow; only .mkv files can be read. These two tags belong to CHUB: it also takes them off a movie that has no file or no such layer in it, even where you set them by hand. Off: they stay as they are.',
+            },
+            {
+                key: 'video_tags',
+                label: 'Video Tags',
+                type: 'array',
+                section: 'Tags',
+                suggestions: [
+                    'dolby-vision',
+                    'hdr10plus',
+                    'hdr10',
+                    'hlg',
+                    'sdr',
+                    'hevc',
+                    'avc',
+                    'av1',
+                ],
+                allowCustom: false,
+                placeholder: 'Add a video tag…',
+                description:
+                    'Movies and series. A series gets a tag only when all its files have it.',
+            },
+            {
+                key: 'audio_tags',
+                label: 'Audio Tags',
+                type: 'array',
+                section: 'Tags',
+                suggestions: [
+                    'lossless',
+                    'lossy',
+                    'truehd',
+                    'atmos',
+                    'dts-x',
+                    'dts-hd-ma',
+                    'dts',
+                    'dd-plus',
+                    'dd',
+                    'aac',
+                    'flac',
+                ],
+                allowCustom: false,
+                placeholder: 'Add an audio tag…',
+                description:
+                    'Movies, series and artists, by the audio format the app shows for the file. A series or artist gets a tag only when all the files its app lists have it, but lossy when even one is.',
+            },
+            {
+                key: 'release_groups',
+                label: 'Release Groups',
+                type: 'array',
+                section: 'Tags',
+                placeholder: 'Add a release group…',
+                description:
+                    'Movies and series whose files are all from one of these groups get its name as a tag. The log names a group that CHUB found no file from.',
+            },
+            {
+                key: 'tag_prefix',
+                label: 'Tag Prefix',
+                type: 'text',
+                section: 'Tags',
+                placeholder: 'e.g. chub-',
+                description:
+                    'Put in front of the video, audio and release group tags. A tag you take out of these lists comes off again, but only where CHUB added it.',
+            },
+            {
+                key: 'fel_profile',
+                label: 'Quality Profile For Full Layers (fel)',
+                type: 'text',
+                section: 'Protection',
+                placeholder: 'Off',
+                description:
+                    'Radarr only. The name of a quality profile with Upgrades Allowed turned off. CHUB moves every movie with a full layer into it, so Radarr keeps that file, and moves it back once the layer is gone. A PROPER or REPACK can still replace it, unless Propers and Repacks is set to Do Not Prefer. To turn this off, empty the field and run Tagarr once more with the instance still picked.',
             },
             { ...PATH_MAPPING_FIELD, section: 'Files' },
             {
@@ -2220,7 +2298,7 @@ const CORE_SETTINGS_MODULES = [
         name: 'Tagarr',
         key: 'tagarr',
         description:
-            'Tag Radarr movies fel or mel when their file has a full or minimal Dolby Vision enhancement layer. CHUB opens each Dolby Vision movie once to look, so the first run is slow; only .mkv files can be read. It also removes these two tags from movies that have no file or no such layer in it, tags you set by hand included.',
+            'Tag movies, series and artists with what their files hold: the Dolby Vision enhancement layer (fel or mel), and the video, audio and release group tags you pick.',
     },
     { name: 'Jduparr', key: 'jduparr', description: 'Find and handle duplicates in your files.' },
     {

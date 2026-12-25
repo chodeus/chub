@@ -24,6 +24,11 @@ from backend.util.public_error import PublicError, log_failure
 # Per tag change: done, planned in a dry run, or unconfirmed, as an edit that timed out may have worked
 _ADDED = ("tagged {}", "would be tagged {}", "may not be tagged {}: {} didn't confirm it")
 _REMOVED = ("no longer tagged {}", "would no longer be tagged {}", "may still be tagged {}: {} didn't confirm it")
+_MOVED = (
+    "moved to quality profile {}",
+    "would be moved to quality profile {}",
+    "may not be in quality profile {}: {} didn't confirm it",
+)
 
 
 class TagarrIncomplete(PublicError):
@@ -40,6 +45,14 @@ class _Rule(NamedTuple):
     tag: str
     wanted: Set[int]
     removable: Set[int]
+
+
+class _Moves(NamedTuple):
+    """Movies by the profile id they go to, the (own, current) profile ids to record, and the rows to forget."""
+
+    moves: Dict[int, List[Dict[str, Any]]]
+    old_profiles: Dict[int, Tuple[int, int]]
+    settled: List[int]
 
 
 class _Target(NamedTuple):
@@ -156,17 +169,16 @@ class Tagarr(ChubModule):
         return values, possible, not failed
 
     def _rules(
-        self, target: _Target, items: List[Dict[str, Any]]
+        self, target: _Target, items: List[Dict[str, Any]], layers: Optional[Dict[int, str]]
     ) -> Tuple[List[_Rule], int, bool]:
         """The tags to keep, how many items could not be judged, and whether every read went well."""
         ids = {item["id"] for item in items}
         rules: List[_Rule] = []
         judged = ids
         complete = True
-        if target.kind == "radarr" and self.config.dolby_vision:
-            layers, _ = self._known_layers(target.db, target.name, items)
+        if layers is not None:
             judged = judged & layers.keys()
-            for tag in (FEL, MEL):
+            for tag in (FEL, MEL) if self.config.dolby_vision else ():
                 rules.append(_Rule(tag, {i for i in layers if layers[i] == tag}, set(layers)))
         picked = self._picked_tags(target.kind)
         values: Dict[int, Set[str]] = {}
@@ -197,19 +209,19 @@ class Tagarr(ChubModule):
         edit: Callable[..., Any],
         target: _Target,
         items: List[Dict[str, Any]],
-        tag: str,
+        label: str,
         phrases: Tuple[str, ...],
     ) -> Tuple[Dict[str, Any], bool]:
-        """Make one tag change for ``items``: what to report, and whether it went well."""
+        """Change one tag or profile for ``items``: what to report, and whether it went well."""
         done, planned, failed = phrases
         outcome = planned
         if not self.config.dry_run:
             try:
-                outcome = done if edit([item["id"] for item in items], tag) is not None else failed
-            except Exception as e:  # the other tag changes must still run
-                log_failure(self.logger, f"The {tag} tag was not changed: {e}", e)
+                outcome = done if edit([item["id"] for item in items], label) is not None else failed
+            except Exception as e:  # the other changes must still run
+                log_failure(self.logger, f"{target.name}: the change to {label} failed: {e}", e)
                 outcome = failed
-        tally = f"{counted(len(items), target.kind)} {outcome.format(tag, target.app.instance_type)}"
+        tally = f"{counted(len(items), target.kind)} {outcome.format(label, target.app.instance_type)}"
         titles = [_title(item) for item in items]
         self.logger.info(f"{tally}: {', '.join(titles)}")
         return {"tally": tally, "titles": titles}, outcome is not failed
@@ -245,6 +257,99 @@ class Tagarr(ChubModule):
             stored.disown(*where, gone)
         return changes, complete
 
+    def _fel_profile_id(
+        self, target: _Target, profiles: List[Dict[str, Any]], needed: bool
+    ) -> Optional[int]:
+        """The instance's profile for movies with a full layer; None when it has none of that name."""
+        chosen = self.config.fel_profile.strip()
+        profile = next((p for p in profiles if p["name"].lower() == chosen.lower()), None)
+        if needed and not profile:
+            self.logger.error(
+                f"{target.name} has no quality profile named {chosen}, so its movies with a full "
+                "Dolby Vision layer are not protected."
+            )
+        elif needed and profile["upgradeAllowed"]:
+            self.logger.warning(
+                f"{target.name}: quality profile {chosen} allows upgrades, so Radarr can still "
+                "replace a full Dolby Vision layer. Turn off Upgrades Allowed in it."
+            )
+        return profile["id"] if profile else None
+
+    def _profile_moves(
+        self,
+        movies: List[Dict[str, Any]],
+        layers: Dict[int, str],
+        moved: Dict[int, Dict[str, Any]],
+        fel_profile_id: Optional[int],
+        names: Dict[int, str],
+    ) -> _Moves:
+        """Which movies go to which profile, given the rows of those CHUB ``moved`` before."""
+        chosen = bool(self.config.fel_profile.strip())
+        plan = _Moves({}, {}, [])
+        for movie in movies:
+            movie_id, current = movie["id"], movie["qualityProfileId"]
+            row = moved.get(movie_id)
+            # An unconfirmed move leaves it in the profile it came from, which can be CHUB's too
+            by_chub = (
+                row
+                and current != row["old_profile_id"]
+                and current in (row["moved_from_id"], row["fel_profile_id"])
+            )
+            if chosen and layers.get(movie_id) == FEL:
+                if fel_profile_id not in (None, current):
+                    own = row["old_profile_id"] if by_chub else current
+                    plan.old_profiles[movie_id] = (own, current)
+                    plan.moves.setdefault(fel_profile_id, []).append(movie)
+            elif not row or (chosen and movie_id not in layers):
+                continue
+            elif by_chub and row["old_profile_id"] in names:
+                plan.moves.setdefault(row["old_profile_id"], []).append(movie)
+            else:
+                if by_chub:
+                    self.logger.warning(
+                        f"{_title(movie)} stays in quality profile {names[current]}: "
+                        "the one it had before no longer exists."
+                    )
+                plan.settled.append(movie_id)
+        return plan
+
+    def _protect(
+        self, target: _Target, movies: List[Dict[str, Any]], layers: Dict[int, str]
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """Keep movies with a full layer in the FEL profile, the others out: changes, and success."""
+        table = target.db.tagarr_profiles
+        where = (target.kind, target.name)
+        listed = {movie["id"] for movie in movies}
+        moved = {i: row for i, row in table.for_instance(*where).items() if i in listed}
+        needed = bool(self.config.fel_profile.strip()) and FEL in layers.values()
+        if not moved and not needed:
+            return [], True
+        profiles = target.app.get_quality_profiles()
+        if profiles is None:
+            return [], False
+        names = {p["id"]: p["name"] for p in profiles}
+        fel_profile_id = self._fel_profile_id(target, profiles, needed)
+        plan = self._profile_moves(movies, layers, moved, fel_profile_id, names)
+        if not self.config.dry_run:
+            # Before the edit: a move CHUB made but didn't record could never be undone
+            table.record(*where, plan.old_profiles, fel_profile_id)
+            table.forget(*where, plan.settled)
+        changes = []
+        complete = not needed or fel_profile_id is not None
+        for profile_id, group in plan.moves.items():
+            change, went_well = self._edit(
+                lambda ids, _name, to=profile_id: target.app.set_quality_profile(ids, to),
+                target,
+                group,
+                names[profile_id],
+                _MOVED,
+            )
+            changes.append(change)
+            complete = complete and went_well
+            if went_well and not self.config.dry_run:
+                table.forget(*where, [m["id"] for m in group if m["id"] not in plan.old_profiles])
+        return changes, complete
+
     def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:
         """One instance's tag changes and unread count, and whether all of it went well."""
         result: Dict[str, Any] = {"changes": [], "unread": 0}
@@ -253,8 +358,9 @@ class Tagarr(ChubModule):
         if items is None:
             return result, False
         complete = True
-        if target.kind == "radarr" and self.config.dolby_vision:
-            _, to_read = self._known_layers(target.db, name, items)
+        layers = None
+        if target.kind == "radarr" and (self.config.dolby_vision or self.config.fel_profile.strip()):
+            layers, to_read = self._known_layers(target.db, name, items)
             if to_read:
                 complete = self._read_layers(target.db, name, to_read)
                 if self.is_cancelled():
@@ -263,7 +369,8 @@ class Tagarr(ChubModule):
                 items = app.get_media()
                 if items is None:
                     return result, False
-        rules, result["unread"], all_read = self._rules(target, items)
+                layers, _ = self._known_layers(target.db, name, items)
+        rules, result["unread"], all_read = self._rules(target, items, layers)
         tags = app.get_all_tags()
         if tags is None:
             return result, False
@@ -275,6 +382,10 @@ class Tagarr(ChubModule):
             if self.is_cancelled():
                 break
             changes, went_well = self._apply(target, rule, items, ids.get(rule.tag))
+            result["changes"] += changes
+            complete = complete and went_well
+        if target.kind == "radarr" and not self.is_cancelled():
+            changes, went_well = self._protect(target, items, layers or {})
             result["changes"] += changes
             complete = complete and went_well
         if result["unread"]:

@@ -27,7 +27,13 @@ class Radarr:
         self.films = []
         self.tags = [{"id": 1, "label": "keep"}]
         self.edits = []
+        self.profiles = [
+            {"id": 1, "name": "Main", "upgradeAllowed": True},
+            {"id": 2, "name": "FEL", "upgradeAllowed": False},
+            {"id": 3, "name": "Other", "upgradeAllowed": True},
+        ]
         self.down = set()
+        self.answers_late = False
 
     def film(self, title, content, tags=(), dynamic_range="DV HDR10", **fields):
         """A film whose file holds ``content``, the profile dovi_tool will name (None: no file on disk)."""
@@ -41,6 +47,7 @@ class Radarr:
             "year": 2000 + film_id,
             "hasFile": True,
             "tags": [self.tag(t) for t in tags],
+            "qualityProfileId": 1,
             "movieFile": {
                 "id": film_id * 10,
                 "path": str(path),
@@ -71,6 +78,8 @@ class Radarr:
             return _response(200, {"appName": "Radarr", "instanceName": "Radarr", "version": "6"})
         if path == "movie":
             return _response(200, self.films)
+        if path == "qualityprofile":
+            return _response(200, self.profiles)
         if path == "tag" and method == "GET":
             return _response(200, self.tags)
         if path == "tag":
@@ -80,9 +89,13 @@ class Radarr:
             return _response(500, {"message": "Expected query to return more rows"})  # as Radarr does
         self.edits.append(json)
         for film in self.films:
-            if film["id"] in json["movieIds"]:
+            if film["id"] in json["movieIds"] and "qualityProfileId" in json:
+                film["qualityProfileId"] = json["qualityProfileId"]
+            elif film["id"] in json["movieIds"]:
                 tags = set(film["tags"])
                 film["tags"] = sorted(tags | set(json["tags"]) if json["applyTags"] == "add" else tags - set(json["tags"]))
+        if self.answers_late:
+            return _response(500, {})
         return _response(202, [f for f in self.films if f["id"] in json["movieIds"]])
 
 
@@ -399,3 +412,282 @@ def test_the_notification_lists_each_change():
     assert parts[1][0]["name"] == "Films"
     assert "2 movies tagged fel\nA (2001)\nB (2002)" in parts[1][0]["value"]
     assert "3 items could not be fully checked: see the server log" in parts[1][1]["value"]
+
+
+def _replace_file(film, content):
+    """Radarr swaps the file: same path here, new file id."""
+    film["movieFile"]["id"] += 1
+    with open(film["movieFile"]["path"], "w") as f:
+        f.write(content)
+
+
+def _profiles(*films):
+    return [film["qualityProfileId"] for film in films]
+
+
+def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, run):
+    fel = radarr.film("Fel", "7 (FEL)")
+    mel = radarr.film("Mel", "7 (MEL)")
+    plain = radarr.film("Web", "8")
+
+    out = run(fel_profile=" fel ")
+
+    assert _profiles(fel, mel, plain) == [2, 1, 1]
+    assert out.sent[0][1]["Films (Radarr)"]["changes"][-1] == {
+        "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"]
+    }
+    assert "allows upgrades" not in out.warning
+    again = run(fel_profile="FEL")
+    assert again.sent == []
+
+
+def test_a_movie_goes_back_to_its_own_profile_when_the_layer_is_gone(radarr, reads, run):
+    replaced = radarr.film("Replaced", "7 (FEL)")
+    deleted = radarr.film("Deleted", "7 (FEL)", qualityProfileId=3)
+    kept = radarr.film("Kept", "7 (FEL)")
+    run(fel_profile="FEL")
+    assert _profiles(replaced, deleted, kept) == [2, 2, 2]
+
+    _replace_file(replaced, "8")
+    deleted.update(hasFile=False, movieFile=None)
+    out = run(fel_profile="FEL")
+
+    assert _profiles(replaced, deleted, kept) == [1, 3, 2]
+    tallies = [c["tally"] for c in out.sent[0][1]["Films (Radarr)"]["changes"]]
+    assert {"1 movie moved to quality profile Main", "1 movie moved to quality profile Other"} <= set(tallies)
+
+
+def test_an_empty_setting_puts_every_movie_back_without_reading_a_file(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    _replace_file(film, "bad")
+
+    run(dolby_vision=False)
+
+    assert (_profiles(film), reads()) == ([1], ["Film"])
+
+
+def test_a_movie_that_cannot_be_read_stays_protected(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    _replace_file(film, "bad")
+
+    run(fel_profile="FEL")
+
+    assert _profiles(film) == [2]
+
+
+def test_a_profile_the_user_chose_is_not_undone(radarr, reads, run):
+    already_there = radarr.film("Already", "7 (FEL)", qualityProfileId=2)
+    changed = radarr.film("Changed", "7 (FEL)")
+    run(fel_profile="FEL")
+    changed["qualityProfileId"] = 3
+
+    out = run()
+
+    assert (_profiles(already_there, changed), out.sent) == ([2, 3], [])
+    assert "stays in" not in out.warning
+
+
+@pytest.mark.parametrize("chosen", [1, 3], ids=["put back by CHUB", "moved out by the user"])
+def test_a_movie_chub_is_done_with_can_be_put_in_the_profile_by_hand(radarr, reads, run, chosen):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    if chosen == 3:
+        film["qualityProfileId"] = 3
+    run()
+    assert _profiles(film) == [chosen]
+    film["qualityProfileId"] = 2
+
+    run()
+
+    assert _profiles(film) == [2]
+
+
+def test_a_protected_movie_the_user_moves_goes_back_to_that_newer_profile(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    film["qualityProfileId"] = 3
+
+    run(fel_profile="FEL")
+    assert _profiles(film) == [2]
+    run()
+
+    assert _profiles(film) == [3]
+
+
+def test_protection_works_with_the_layer_tags_off(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+
+    run(fel_profile="FEL", dolby_vision=False)
+
+    assert (_profiles(film), radarr.tags_of(film)) == ([2], [])
+
+
+def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(radarr, reads, run):
+    film = radarr.film("Film", "8")
+    unneeded = run(fel_profile="Typo")
+    assert "quality profile" not in unneeded.error
+
+    _replace_file(film, "7 (FEL)")
+    out = run(fel_profile="Typo", error=TagarrIncomplete)
+
+    assert "Films has no quality profile named Typo" in out.error
+    assert "was not tagged" not in out.error
+    assert (_profiles(film), radarr.tags_of(film)) == ([1], ["fel"])
+
+
+def test_a_profile_that_allows_upgrades_is_named_in_a_warning(radarr, reads, run):
+    radarr.film("Film", "7 (FEL)")
+
+    out = run(fel_profile="Other")
+
+    assert "quality profile Other allows upgrades" in out.warning
+
+
+def test_a_dry_run_moves_no_movie_and_remembers_none(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)", tags=["fel"])
+
+    out = run(fel_profile="FEL", dry_run=True)
+    assert out.sent[0][1]["Films (Radarr)"]["changes"][0]["tally"] == "1 movie would be moved to quality profile FEL"
+    assert _profiles(film) == [1]
+
+    film["qualityProfileId"] = 2
+    run()
+    assert _profiles(film) == [2]
+
+
+def test_a_dry_run_forgets_no_movie_it_would_put_back(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+
+    run(dry_run=True)
+    assert _profiles(film) == [2]
+    run()
+
+    assert _profiles(film) == [1]
+
+
+@pytest.mark.parametrize("applied", [False, True], ids=["refused", "applied but answered late"])
+def test_an_unconfirmed_move_is_reported_and_the_old_profile_is_kept(radarr, reads, run, applied):
+    film = radarr.film("Film", "7 (FEL)", tags=["fel"], qualityProfileId=3)
+    radarr.answers_late = applied
+    radarr.down = set() if applied else {("PUT", "movie/editor")}
+
+    out = run(fel_profile="FEL", error=TagarrIncomplete)
+    assert out.sent[0][1]["Films (Radarr)"]["changes"][0]["tally"] == (
+        "1 movie may not be in quality profile FEL: Radarr didn't confirm it"
+    )
+
+    radarr.answers_late, radarr.down = False, set()
+    run(fel_profile="FEL")
+    assert _profiles(film) == [2]
+    run()
+    assert _profiles(film) == [3]
+
+
+def test_a_refused_move_back_is_tried_again(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    radarr.down = {("PUT", "movie/editor")}
+    run(error=TagarrIncomplete)
+    radarr.down = set()
+
+    run()
+
+    assert _profiles(film) == [1]
+
+
+def test_another_chosen_profile_keeps_the_first_one_as_the_way_back(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+
+    run(fel_profile="Other")
+    assert _profiles(film) == [3]
+    run()
+
+    assert _profiles(film) == [1]
+
+
+@pytest.mark.parametrize("applied", [False, True], ids=["refused", "applied but answered late"])
+@pytest.mark.parametrize("retried", [False, True], ids=["then emptied", "then tried again"])
+def test_an_unconfirmed_move_to_another_chosen_profile_keeps_the_way_back(radarr, reads, run, applied, retried):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    radarr.answers_late = applied
+    radarr.down = set() if applied else {("PUT", "movie/editor")}
+    run(fel_profile="Other", error=TagarrIncomplete)
+    radarr.answers_late, radarr.down = False, set()
+
+    if retried:
+        run(fel_profile="Other")
+        assert _profiles(film) == [3]
+    run()
+
+    assert _profiles(film) == [1]
+
+
+def test_a_movie_the_user_put_back_is_left_there(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    film["qualityProfileId"] = 1
+
+    out = run()
+
+    assert (out.sent, _profiles(film)) == ([], [1])
+
+
+def test_a_protected_movie_that_left_radarr_is_not_looked_for(radarr, reads, run):
+    radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    radarr.films.clear()
+    radarr.film("New", "8", id=77)
+    radarr.down = {("GET", "qualityprofile")}
+
+    run()
+
+
+def test_a_movie_whose_old_profile_was_deleted_stays_and_is_named_once(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    run(fel_profile="FEL")
+    radarr.profiles.pop(0)
+
+    first = run()
+    second = run()
+
+    assert "Film (2001) stays in quality profile FEL" in first.warning
+    assert "stays in" not in second.warning
+    assert _profiles(film) == [2]
+
+
+def test_a_cancel_while_the_tags_change_moves_no_movie(radarr, reads, run, monkeypatch):
+    film = radarr.film("Film", "7 (FEL)")
+    stop = threading.Event()
+    answer = radarr.request
+
+    def cancel_on_edit(method, url, **kw):
+        if method == "PUT":
+            stop.set()
+        return answer(method, url, **kw)
+
+    monkeypatch.setattr(radarr, "request", cancel_on_edit)
+    run(fel_profile="FEL", cancel=stop)
+
+    assert (radarr.tags_of(film), _profiles(film)) == (["fel"], [1])
+
+
+def test_an_unread_profile_list_fails_the_run(radarr, reads, run):
+    film = radarr.film("Film", "7 (FEL)")
+    radarr.down = {("GET", "qualityprofile")}
+
+    out = run(fel_profile="FEL", error=TagarrIncomplete)
+
+    assert _profiles(film) == [1]
+    assert "was not tagged" not in out.error
+
+
+def test_the_profile_list_is_not_read_when_no_movie_needs_it(radarr, reads, run):
+    radarr.film("Film", "8")
+    radarr.down = {("GET", "qualityprofile")}
+
+    run(fel_profile="FEL")

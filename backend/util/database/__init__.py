@@ -27,7 +27,7 @@ from .schema import SchemaManager
 from .stats import Stats
 from .sync_state import SyncState
 from .system_health import SystemHealth
-from .tagarr_files import TagarrFiles, TagarrTags
+from .tagarr_files import TagarrFiles, TagarrProfiles, TagarrTags
 from .tmdb_id_cache import TmdbIdCache
 from .tmdb_details_cache import TmdbDetailsCache
 from .tmdb_images_cache import TmdbImagesCache
@@ -312,6 +312,11 @@ class ChubDB:
         return self._get_interface("tagarr_tags", TagarrTags)
 
     @property
+    def tagarr_profiles(self) -> TagarrProfiles:
+        """The quality profiles Tagarr moved movies out of."""
+        return self._get_interface("tagarr_profiles", TagarrProfiles)
+
+    @property
     def tmdb_id_cache(self) -> TmdbIdCache:
         """Access to TMDB external-ID lookup cache."""
         return self._get_interface("tmdb_id_cache", TmdbIdCache)
@@ -411,6 +416,7 @@ class ChubDB:
             ("sync_state", "scope"),
             ("tagarr_files", "arr_type"),
             ("tagarr_tags", "arr_type"),
+            ("tagarr_profiles", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
             ("upgradinatorr_progress", None),
@@ -458,14 +464,25 @@ class ChubDB:
         return total
 
     def drop_instance(self, name: str, service: str) -> int:
-        """Delete every cached library row under ``name``, which no configured instance has."""
+        """Delete the library and the modules' records of ``name``, which no configured instance has."""
         self._ensure_initialized()
         # First: the orphan check refuses a listed name by this record once the rows are gone.
         self.sync_state.forget(service, name)
+        # The modules' records too: a new instance of the name reuses the media ids.
         # Table names are fixed literals.
         return sum(
             self.media.execute_query(f"DELETE FROM {table} WHERE instance_name=?", (name,)) or 0  # noqa: S608
-            for table in ("media_cache", "plex_media_cache", "collections_cache")
+            for table in (
+                "media_cache",
+                "plex_media_cache",
+                "collections_cache",
+                "tagarr_files",
+                "tagarr_tags",
+                "tagarr_profiles",
+                "upgradinatorr_progress",
+                "upgradinatorr_grabs",
+                "upgradinatorr_inflight",
+            )
         )
 
     def records_placed_path(self, path: str, own: Optional[Tuple[str, int, str]] = None) -> bool:

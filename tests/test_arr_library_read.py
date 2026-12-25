@@ -121,6 +121,25 @@ def test_a_library_whose_tags_could_not_be_read_is_none(
     assert client.logger.messages["error"], "a job says that the log names why"
 
 
+@pytest.mark.parametrize(
+    "answer, profiles, names",
+    [
+        ((200, [{"id": 4, "name": "UHD"}]), [{"id": 4, "name": "UHD"}], {"UHD": 4}),
+        ((500, {"message": "database is locked"}), None, None),
+        ((200, "<html>login</html>"), None, None),
+    ],
+    ids=["read", "server-error", "not-json"],
+)
+def test_quality_profiles_that_could_not_be_read_are_none(monkeypatch, answer, profiles, names):
+    client = library_client(monkeypatch, RadarrClient, {"qualityprofile": answer})
+
+    read = client.get_quality_profiles()
+    read_names = client.get_quality_profile_names()
+
+    assert read == profiles
+    assert read_names == names
+
+
 SERIES = {
     "id": 7,
     "title": "Severance",

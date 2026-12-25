@@ -100,6 +100,26 @@ def test_deleting_a_radarr_drops_its_media_only(db, client):
     ]
 
 
+def test_deleting_a_radarr_drops_what_the_modules_recorded_for_it_only(db, client):
+    """A new Radarr of the name reuses the ids: CHUB would move, untag or skip the wrong movies."""
+    names = ["Films", "Other"]
+    for name in names:
+        db.tagarr_files.record("radarr", name, 42, 7, 100, "fel")
+        db.tagarr_tags.own("radarr", name, "atmos", [42])
+        db.tagarr_profiles.record("radarr", name, {42: (1, 1)}, 2)
+        db.upgradinatorr_progress.record_processed_child(name, 42, "1")
+        db.upgradinatorr_grabs.record(name, [{"download_id": name}])
+        db.upgradinatorr_inflight.stage(name, 42, None, 9, "Dune")
+
+    client.delete("/api/instances/Films?service=radarr")
+
+    for table in (db.tagarr_files, db.tagarr_tags, db.tagarr_profiles):
+        assert [n for n in names if table.for_instance("radarr", n)] == ["Other"]
+    assert [n for n in names if db.upgradinatorr_progress.get_processed_children(n, 42)] == ["Other"]
+    assert [n for n in names if db.upgradinatorr_grabs.pending(n)] == ["Other"]
+    assert [n for n in names if db.upgradinatorr_inflight.get(n)] == ["Other"]
+
+
 def test_deleting_a_plex_drops_its_items_and_collections_only(db, client):
     _seed(db)
 

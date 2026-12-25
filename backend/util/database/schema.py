@@ -819,6 +819,24 @@ class SchemaManager:
         )
         self._add_table(tagarr_tags)
 
+        # The movies Tagarr moved to the FEL quality profile, and the profile to put them back in.
+        tagarr_profiles = TableDefinition(
+            name="tagarr_profiles",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("arr_type", "TEXT", nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("media_id", "INTEGER", nullable=False),
+                ColumnDefinition("old_profile_id", "INTEGER", nullable=False),
+                ColumnDefinition("moved_from_id", "INTEGER", nullable=False),
+                ColumnDefinition("fel_profile_id", "INTEGER", nullable=False),
+            ],
+            constraints=[
+                "UNIQUE (arr_type, instance_name, media_id)",
+            ],
+        )
+        self._add_table(tagarr_profiles)
+
         # TMDB external-ID lookup cache — maps (tvdb_id|imdb_id, media_type)
         # → tmdb_id resolved via TMDB's /3/find endpoint, and a collection title
         # → its TMDB collection id (source "collection_name"). Negative-cache rows

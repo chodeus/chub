@@ -3,6 +3,7 @@
 import json
 import re
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -533,3 +534,11 @@ def test_a_codec_and_a_release_group_of_one_name_share_their_tag(arrs, run):
     run("radarr", release_groups=["DTS"], audio_tags=["dts"])
 
     assert [arrs.tags_of("radarr", movie) for movie in (codec, group, neither)] == [["dts"], ["dts"], []]
+
+
+@pytest.mark.parametrize("key, values", [("video_tags", VIDEO_VALUES), ("audio_tags", AUDIO_VALUES)])
+def test_the_settings_page_offers_every_value(key, values):
+    schema = Path(__file__).parents[1] / "frontend/src/utils/constants/settings_schema.js"
+    found = re.search(rf"key: '{key}'.*?suggestions: \[(.*?)\]", schema.read_text(), re.S)
+
+    assert re.findall(r"'([^']+)'", found.group(1)) == values

@@ -2,11 +2,14 @@
 
 import os
 import re
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from backend.util.arr import create_arr_client
 from backend.util.base_module import ChubModule
 from backend.util.constants import episode_regex, season_number_regex
+from backend.util.database import ChubDB
+from backend.util.dovi import FEL
 from backend.util.helper import (
     create_table,
     normalize_titles,
@@ -373,7 +376,9 @@ class Nohl(ChubModule):
         return nohl_list
 
     @staticmethod
-    def handle_searches(app, search_list, instance_type, logger, config):
+    def handle_searches(
+        app, search_list, instance_type, logger, config, full_layer_ids=lambda _movies: frozenset()
+    ):
         logger.info(
             f"Initiating search for {len(search_list)} items in {instance_type.title()}."
         )
@@ -399,6 +404,12 @@ class Nohl(ChubModule):
                 if not item.get("file_ids"):
                     logger.warning(
                         f" No movie file ID found for '{title}' ({year}) - skipping."
+                    )
+                    continue
+                # Asked again: Tagarr can run beside Nohl, and the items before this one take minutes
+                if item["media_id"] in full_layer_ids([{**item, "file_id": item["file_ids"]}]):
+                    logger.info(
+                        f" Kept '{title}' ({year}): Tagarr found a full Dolby Vision layer in it during this run."
                     )
                     continue
                 if config.dry_run:
@@ -544,14 +555,36 @@ class Nohl(ChubModule):
         return searched_for
 
     @staticmethod
-    def filter_media(app, media_dict, nohl_data, instance_type, config, logger):
+    def _full_layer_ids(name, fel_profile, logger, movies):
+        """The movies Tagarr keeps for their full Dolby Vision layer, moved to its profile yet or not."""
+        with ChubDB(logger=logger) as db:
+            kept = set(db.tagarr_profiles.for_instance("radarr", name))
+            read = db.tagarr_files.for_instance("radarr", name) if fel_profile.strip() else {}
+        for movie in movies:
+            row = read.get(movie["media_id"])
+            if row and row["layer"] == FEL and row["file_id"] == movie.get("file_id"):
+                kept.add(movie["media_id"])
+        return kept
+
+    @staticmethod
+    def filter_media(
+        app, media_dict, nohl_data, instance_type, config, logger, kept_ids=frozenset()
+    ):
         logger.debug(
             f"Filtering {len(nohl_data)} non-hardlinked items against {len(media_dict)} media items from {instance_type.title()}."
         )
-        quality_profiles = app.get_quality_profile_names() or {}
+        quality_profiles = app.get_quality_profile_names()
+        exclude_profiles = Nohl._config_list(getattr(config, "exclude_profiles", []))
+        if quality_profiles is None and exclude_profiles:
+            logger.error(
+                f"Skipped {app.get_instance_name()}: its quality profiles couldn't be read, "
+                "so none can be excluded"
+            )
+            return {"search_media": [], "filtered_media": []}
+        quality_profiles = quality_profiles or {}
         exclude_profile_ids = [
             quality_profiles[profile]
-            for profile in Nohl._config_list(getattr(config, "exclude_profiles", []))
+            for profile in exclude_profiles
             if profile in quality_profiles
         ]
 
@@ -738,6 +771,8 @@ class Nohl(ChubModule):
                         reasons.append("excluded by title")
                     if media_item.get("quality_profile") in exclude_profile_ids:
                         reasons.append("excluded by quality profile")
+                    if media_item["media_id"] in kept_ids:
+                        reasons.append("kept for its full Dolby Vision layer")
 
                     if reasons:
                         data_list["filtered_media"].append(
@@ -1017,7 +1052,7 @@ class Nohl(ChubModule):
 
     @classmethod
     def process_arr_instances(
-        cls, config, nohl_list, logger, full_config_instances=None
+        cls, config, nohl_list, logger, full_config_instances=None, fel_profile=""
     ):
         output_dict: Dict[str, Any] = {}
         if config.instances:
@@ -1069,13 +1104,15 @@ class Nohl(ChubModule):
                 media_dict = cls._library(app, instance_type, server_name, logger)
                 if not media_dict:
                     continue
+                full_layer_ids = partial(cls._full_layer_ids, instance_name, fel_profile, logger)
+                kept_ids = full_layer_ids(media_dict) if instance_type == "radarr" else frozenset()
                 data_list = cls.filter_media(
-                    app, media_dict, nohl_data, instance_type, config, logger
+                    app, media_dict, nohl_data, instance_type, config, logger, kept_ids
                 )
                 search_list = data_list.get("search_media", [])
                 if search_list:
                     search_list = cls.handle_searches(
-                        app, search_list, instance_type, logger, config
+                        app, search_list, instance_type, logger, config, full_layer_ids
                     )
                     data_list["search_media"] = search_list
                 output_dict[instance_name] = {
@@ -1116,6 +1153,7 @@ class Nohl(ChubModule):
                 nohl_list,
                 self.logger,
                 full_config_instances=self.full_config.instances,
+                fel_profile=self.full_config.tagarr.fel_profile,
             )
             if self.config.log_level.lower() == "debug":
                 self.dump_debug_json(output_dict, self.logger)

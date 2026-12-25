@@ -1,19 +1,27 @@
-from typing import Any, Dict, Iterable, Set
+from typing import Any, Dict, Iterable, Set, Tuple
 
 from .db_base import DatabaseBase
 
 
-class TagarrFiles(DatabaseBase):
-    """The Dolby Vision layer Tagarr read from each item's file, so a file is read once."""
+class _RowPerItem(DatabaseBase):
+    """A Tagarr table with one row per item of an instance."""
+
+    TABLE: str
 
     def for_instance(self, arr_type: str, instance_name: str) -> Dict[int, Dict[str, Any]]:
         """The instance's rows by media id."""
         rows = self.execute_query(
-            "SELECT * FROM tagarr_files WHERE arr_type=? AND instance_name=?",
+            f"SELECT * FROM {self.TABLE} WHERE arr_type=? AND instance_name=?",
             (arr_type, instance_name),
             fetch_all=True,
         )
         return {row["media_id"]: row for row in rows or []}
+
+
+class TagarrFiles(_RowPerItem):
+    """The Dolby Vision layer Tagarr read from each item's file, so a file is read once."""
+
+    TABLE = "tagarr_files"
 
     def record(
         self, arr_type: str, instance_name: str, media_id: int, file_id: int, file_size: int, layer: str
@@ -54,3 +62,34 @@ class TagarrTags(DatabaseBase):
     def disown(self, arr_type: str, instance_name: str, tag: str, media_ids: Iterable[int]) -> None:
         sql = "DELETE FROM tagarr_tags WHERE arr_type=? AND instance_name=? AND tag=? AND media_id=?"
         self.execute_transaction([(sql, (arr_type, instance_name, tag, m)) for m in media_ids])
+
+
+class TagarrProfiles(_RowPerItem):
+    """The movies Tagarr moved to the FEL quality profile, and the profile each came from."""
+
+    TABLE = "tagarr_profiles"
+
+    def record(
+        self,
+        arr_type: str,
+        instance_name: str,
+        profiles: Dict[int, Tuple[int, int]],
+        fel_profile_id: int,
+    ) -> None:
+        """Remember, per media id moved to ``fel_profile_id``, its own profile id and the one it left."""
+        sql = """
+            INSERT INTO tagarr_profiles
+                (arr_type, instance_name, media_id, old_profile_id, moved_from_id, fel_profile_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(arr_type, instance_name, media_id) DO UPDATE SET
+                old_profile_id = excluded.old_profile_id,
+                moved_from_id = excluded.moved_from_id,
+                fel_profile_id = excluded.fel_profile_id
+        """
+        self.execute_transaction(
+            [(sql, (arr_type, instance_name, m, *ids, fel_profile_id)) for m, ids in profiles.items()]
+        )
+
+    def forget(self, arr_type: str, instance_name: str, media_ids: Iterable[int]) -> None:
+        sql = "DELETE FROM tagarr_profiles WHERE arr_type=? AND instance_name=? AND media_id=?"
+        self.execute_transaction([(sql, (arr_type, instance_name, m)) for m in media_ids])
