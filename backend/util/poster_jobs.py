@@ -182,9 +182,7 @@ def _process_webhook_job(
         media = process_result["media"]
         stored_media = process_result["stored_media"]
 
-        # Wait for the item to appear in Plex before processing posters. For a
-        # Sonarr season import, wait for that specific season folder to be
-        # scanned (not just the show) so the season poster has somewhere to land.
+        # A season import waits for that season in Plex, not just the show: its poster needs a place to land.
         in_plex = processor.wait_for_plex_availability(
             media["title"],
             year=media.get("year"),
@@ -193,10 +191,7 @@ def _process_webhook_job(
             plex_matches=process_result["plex_matches"],
         )
 
-        # Run poster rename on the stored media. A Sonarr Download event
-        # (On File Import / Upgrade / Import Complete) carries the affected
-        # season; narrow `media_items` to (show row + matching season row)
-        # so the renamer only re-matches what actually changed.
+        # An import names its season: rename only the show's row and that season's.
         media_items = stored_media if isinstance(stored_media, list) else [stored_media]
         if webhook_season is not None and instance_info["type"] == "sonarr":
             focused = [
@@ -212,10 +207,7 @@ def _process_webhook_job(
                 media_items = focused
 
         renamer = PosterRenamerr(logger=logger)
-        # Honour `webhook_force_reupload` on the originating *arr instance — when
-        # set, the upload bypasses the uploader's hash-equal short-circuit so an
-        # unchanged poster still gets re-pushed to Plex. The staging lifecycle
-        # for the plex apply path lives inside the helper.
+        # Forced: an unchanged poster goes to Plex again, past the uploader's hash check.
         force_upload = _instance_force_reupload(instance_info)
         rename_result = _adhoc_rename_and_post(
             renamer, media_items, logger, job_id, force_upload=force_upload
@@ -230,13 +222,8 @@ def _process_webhook_job(
                 and not up.get("success")
                 and up.get("error_code") != "NO_ENABLED_INSTANCES"
             ):
-                # The rename succeeded but the synchronous plex-path upload
-                # didn't. Don't fail the webhook job (the worker would re-run
-                # the whole arr fetch + rename per attempt); enqueue ONE
-                # delayed poster_rename job scoped to these items — it
-                # re-stages and re-uploads only what's still missing, and the
-                # worker's backoff covers repeat failures. Never forced:
-                # already-covered posters skip via their recorded hashes.
+                # Queue one poster_rename job: failing here would rerun the whole *arr fetch and rename.
+                # Never forced: posters already in Plex skip by their recorded hashes.
                 label, _message, code = _apply_failure(up)
                 delay = _upload_retry_seconds(in_plex, is_added_event)
                 retry = {
@@ -348,12 +335,8 @@ def _process_media_record(media: dict, asset_type: str) -> list:
         for season in media.get("seasons", []):
             season_entry = dict(media)
             season_entry["season_number"] = season.get("season_number")
-            # Override the inherited show-level has_content + monitored with each
-            # season's own values (mirrors connector._process_arr_media). Without
-            # this, a webhook upsert clobbers a correct full sync: an unaired
-            # season with no files would inherit the show's any-season-has-files
-            # rollup (has_content=True) and a per-season unmonitored flag would be
-            # lost — re-flagging it as in-library / release-ready.
+            # The season's own values, not the show's, or a webhook undoes a full sync.
+            # Mirrors connector._process_arr_media.
             season_entry["has_content"] = (season.get("season_has_episodes") or 0) > 0
             if season.get("monitored") is not None:
                 season_entry["monitored"] = season.get("monitored")
