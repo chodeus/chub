@@ -143,8 +143,8 @@ class DatabaseBase:
             fetch_all: Return all results
             fetch_one: Return one result
             conn: Reuse this caller-owned connection instead of opening one
-                (see open_read_connection). Read-only — only the fetch paths are
-                valid; writes raise (the connection is query_only).
+                (see open_read_connection, which is query_only: writes raise).
+                The caller commits a write.
 
         Returns:
             Query results or None

@@ -6,7 +6,8 @@ import shutil
 import sqlite3
 from copy import deepcopy
 from datetime import datetime
-from typing import Any, Callable, List, NamedTuple
+from functools import partial
+from typing import Any, Callable, Dict, List, NamedTuple
 
 from backend.util.arr_instances import ARR_TYPES
 from backend.util.config import (
@@ -41,20 +42,17 @@ class _Renamed(NamedTuple):
     holder: str  # the type whose instance keeps the old name
 
 
+class _ListEdit(NamedTuple):
+    module: str
+    field: str
+    apply: Callable[[List[Any]], List[Any]]
+
+
 def _free_name(config: ChubConfig, old: str, kind: str) -> str:
     new, number = own_name(old, kind), 2
     while name_taken(config.instances, new, kind):
         new, number = own_name(old, kind, number), number + 1
     return new
-
-
-def _edit_list(config: ChubConfig, module: str, field: str, edit: Callable[[List[Any]], List[Any]]) -> None:
-    """Apply ``edit`` to a module's instance list and to the lists its schedule blocks set instead."""
-    section = getattr(config, module)
-    setattr(section, field, edit(getattr(section, field) or []))
-    for block in config.schedule_blocks.get(module) or []:
-        if isinstance(block.overrides.get(field), list):
-            block.overrides[field] = edit(block.overrides[field])
 
 
 def _with_copies(mappings: List[Any], old: str, new: str) -> List[Any]:
@@ -68,25 +66,42 @@ def _with_copies(mappings: List[Any], old: str, new: str) -> List[Any]:
     return [*mappings, *copies]
 
 
-def _list_new_name(config: ChubConfig, renamed: _Renamed) -> None:
-    """List the new name in each module that used the renamed app."""
+def _list_edits(renamed: _Renamed) -> List[_ListEdit]:
+    """The edits that list the new name in each module that used the renamed app."""
     # Upgradinatorr and Labelarr read a shared name as its holder: nothing to change.
     kind, old, new, _holder = renamed
-    for module, field, kinds in _ACTS_ON_ALL:
-        if kind not in kinds:
-            continue
+
+    def add_to(same: Callable[[str], str]) -> Callable[[List[Any]], List[Any]]:
+        return lambda names: [*names, new] if same(old) in [same(str(n)) for n in names] else names
+
+    edits = [
         # The orphan check matches its list in any case (resolve_instance_names).
-        same = str.casefold if field == "orphan_instances" else str
-        _edit_list(
-            config,
-            module,
-            field,
-            lambda names, same=same: [*names, new] if same(old) in [same(str(n)) for n in names] else names,
-        )
+        _ListEdit(module, field, add_to(str.casefold if field == "orphan_instances" else str))
+        for module, field, kinds in _ACTS_ON_ALL
+        if kind in kinds
+    ]
     # Nohl reads a name that a Radarr and a Sonarr share as the Sonarr.
     if kind == "sonarr":
-        _edit_list(config, "nohl", "instances", lambda names: [new if n == old else n for n in names])
-    _edit_list(config, "nestarr", "library_mappings", lambda mappings: _with_copies(mappings, old, new))
+        edits.append(_ListEdit("nohl", "instances", lambda names: [new if n == old else n for n in names]))
+    edits.append(_ListEdit("nestarr", "library_mappings", lambda mappings: _with_copies(mappings, old, new)))
+    return edits
+
+
+def _edit_overrides(edits: List[_ListEdit], module: str, overrides: Dict[str, Any]) -> None:
+    """Apply ``edits`` to the lists that a schedule block or a stored run of ``module`` sets itself."""
+    for edit in edits:
+        if edit.module == module and isinstance(overrides.get(edit.field), list):
+            overrides[edit.field] = edit.apply(overrides[edit.field])
+
+
+def _edit_config(edits: List[_ListEdit], config: ChubConfig) -> None:
+    """Apply ``edits`` to the module settings and to the schedule blocks."""
+    for module, field, apply in edits:
+        section = getattr(config, module)
+        setattr(section, field, apply(getattr(section, field) or []))
+    for module, blocks in config.schedule_blocks.items():
+        for block in blocks or []:
+            _edit_overrides(edits, module, block.overrides)
 
 
 def _split(config: ChubConfig) -> List[_Renamed]:
@@ -100,18 +115,35 @@ def _split(config: ChubConfig) -> List[_Renamed]:
             renamed = _Renamed(kind, old, _free_name(config, old, kind), arr_kind(config.instances, old))
             named = getattr(config.instances, kind)
             setattr(config.instances, kind, {renamed.new if n == old else n: d for n, d in named.items()})
-            _list_new_name(config, renamed)
             done.append(renamed)
     return done
 
 
-def _undo(db: ChubDB, moved: List[_Renamed], backup: str) -> None:
-    """Move the rows back to the name the config still has, and drop its unused copy."""
-    with contextlib.suppress(OSError):
-        os.unlink(backup)
-    for kind, old, new, _holder in reversed(moved):
-        with contextlib.suppress(sqlite3.Error):  # get_connection has logged it
-            db.rename_instance(new, old, kind, holds_name=False)
+def _save(db: ChubDB, config: ChubConfig, done: List[_Renamed]) -> str:
+    """Save the config, the rows and the stored runs with the new names, all or none; return the old config's copy."""
+    path = get_config_path()
+    backup = f"{path}.before-rename-{datetime.now():%Y%m%dT%H%M%S}.yml"
+    edits = [edit for renamed in done for edit in _list_edits(renamed)]
+    _edit_config(edits, config)
+    try:
+        shutil.copy2(path, backup)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(backup)
+        raise
+    try:
+        with db.media.get_connection() as conn:
+            for renamed in done:
+                db.rename_instance(conn, renamed.old, renamed.new, renamed.kind, holds_name=False)
+            db.worker.edit_run_overrides(conn, partial(_edit_overrides, edits))
+            save_config(config)
+            conn.commit()
+    except (ConfigError, sqlite3.Error):
+        # A commit that fails comes after the save: put the old config back.
+        with contextlib.suppress(OSError):
+            os.replace(backup, path)
+        raise
+    return backup
 
 
 def rename_shared_names(db: ChubDB, log: Any) -> None:
@@ -121,18 +153,9 @@ def rename_shared_names(db: ChubDB, log: Any) -> None:
         done = _split(config)
         if not done:
             return
-        path = get_config_path()
-        backup = f"{path}.before-rename-{datetime.now():%Y%m%dT%H%M%S}.yml"
-        moved = []
         try:
-            shutil.copy2(path, backup)
-            # Before the config: while that still has the shared name, the next start tries again.
-            for renamed in done:
-                db.rename_instance(renamed.old, renamed.new, renamed.kind, holds_name=False)
-                moved.append(renamed)
-            save_config(config)
+            backup = _save(db, config, done)
         except (OSError, ConfigError, sqlite3.Error) as e:
-            _undo(db, moved, backup)
             names = ", ".join(sorted({renamed.old for renamed in done}))
             log.error(
                 f"Two instances still share a name ({names}). CHUB could not rename one, "

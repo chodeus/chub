@@ -3,6 +3,7 @@ cross-references that point at it by name — and does NOT touch a same-named
 instance of a different service.
 """
 
+import json
 import os
 import tempfile
 
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.api import instances as inst  # noqa: E402
 from backend.api.instances import _rename_config_instance_refs  # noqa: E402
+from backend.modules.asset_passes import AssetPasses  # noqa: E402
 from backend.util.config import (  # noqa: E402
     REDACTED_PLACEHOLDER,
     ChubConfig,
@@ -25,10 +27,12 @@ from backend.util.config import (  # noqa: E402
     NestarrMapping,
     NestarrPlexInstance,
     UpgradinatorrInstance,
+    load_config,
+    save_config,
 )
 from backend.util.database import ChubDB  # noqa: E402
 from backend.util.normalization import normalize_titles  # noqa: E402
-from tests.conftest import StubLogger  # noqa: E402
+from tests.conftest import StubLogger, rename_instance  # noqa: E402
 
 
 @pytest.fixture
@@ -69,7 +73,7 @@ def test_rename_migrates_only_matching_service(db):
     db.sync_state.mark_synced("radarr", "main")
     db.sync_state.mark_synced("sonarr", "main")
 
-    migrated = db.rename_instance("main", "Main", "radarr")
+    migrated = rename_instance(db, "main", "Main", "radarr")
     assert migrated >= 2  # media_cache row + sync_state row
 
     rows = {
@@ -101,7 +105,7 @@ def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
 
     db.tagarr_profiles.record("radarr", "main", {1: (4, 4)}, 9)
 
-    db.rename_instance("main", "Main", "radarr")
+    rename_instance(db, "main", "Main", "radarr")
 
     assert db.tagarr_profiles.for_instance("radarr", "Main")[1]["old_profile_id"] == 4
     assert db.tagarr_tags.for_instance("radarr", "Main") == {"atmos": {1, 2, 3}}
@@ -112,7 +116,7 @@ def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
 
 def test_rename_noop_when_names_equal(db):
     db.media.upsert(_item("Movie A"), "movie", "radarr", "main")
-    assert db.rename_instance("main", "main", "radarr") == 0
+    assert rename_instance(db, "main", "main", "radarr") == 0
 
 
 def _library(db):
@@ -134,7 +138,7 @@ def test_the_sync_after_a_rename_updates_and_removes_the_media(db):
     row = db.media.get_by_title_year_instance("Movie A", 2026, "main")[0]
     db.media.set_user_confirmed(row["id"], True)
 
-    db.rename_instance("main", "Main", "radarr")
+    rename_instance(db, "main", "Main", "radarr")
     # Movie B is gone from Radarr; Movie A came out.
     fresh = [_item("Movie A", tmdb_id=5, status="released")]
     db.media.sync_for_instance("Main", "radarr", "movie", fresh)
@@ -146,7 +150,7 @@ def test_a_webhook_after_a_rename_updates_the_film_it_names(db):
     db.media.upsert(
         _item("Movie A", tmdb_id=5, status="announced"), "movie", "radarr", "main"
     )
-    db.rename_instance("main", "Main", "radarr")
+    rename_instance(db, "main", "Main", "radarr")
 
     db.media.upsert(
         _item("Movie A", tmdb_id=5, status="released"), "movie", "radarr", "Main"
@@ -200,7 +204,7 @@ def test_a_rename_to_a_removed_instance_s_name_moves_every_row(db):
     db.sync_state.mark_synced("plex_collections", "New")
     db.collection.upsert({"title": "Saga", "library_name": "Films"}, "New")
 
-    db.rename_instance("New", "Old", "plex")
+    rename_instance(db, "New", "Old", "plex")
     collections_age = db.sync_state.age_seconds("plex_collections", "Old")
 
     assert [r["title"] for r in db.plex.get_by_instance("Old")] == ["Movie of New"]
@@ -329,6 +333,42 @@ def test_rename_endpoint_end_to_end(db, monkeypatch):
     }
     assert ("sonarr", "Sonarr") in rows
     assert not any(name == "sonarr" for _, name in rows)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_failed_run_follows_a_rename_so_a_retry_keeps_the_renamed_apps_posters(db, tmp_path, monkeypatch, shared):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    cfg = ChubConfig()
+    for name in ("movies", "kids"):
+        cfg.instances.radarr[name] = InstanceDetail(url=f"http://{name}", api="KEY")
+        db.media.upsert(_item(f"Film {name}"), "movie", "radarr", name)
+        db.sync_state.mark_synced("radarr", name)
+        (tmp_path / "assets" / f"Film {name}").mkdir(parents=True)
+        (tmp_path / "assets" / f"Film {name}" / "poster.png").write_bytes(b"x")
+    if shared:
+        cfg.instances.sonarr["movies"] = InstanceDetail(url="http://tv", api="KEY")
+        db.sync_state.mark_synced("sonarr", "movies")
+    save_config(cfg)
+    run = {"module_name": "poster_cleanarr", "overrides": {"orphan_instances": ["movies", "kids"]}}
+    job = db.worker.enqueue_job("jobs", run, job_type="module_run")["data"]["job_id"]
+    db.worker.execute_query("UPDATE jobs SET status = 'error' WHERE id = ?", (job,))
+    app = FastAPI()
+    app.state.logger, app.state.db = StubLogger(), db
+    app.include_router(inst.router)
+
+    body = {"service": "radarr", "name": "Films", "url": "http://movies", "api": "KEY", "webhook_force_reupload": False}
+    resp = TestClient(app).put("/api/instances/movies", json=body)
+    db.worker.reset_job_to_pending("jobs", job)
+    names = json.loads(db.worker.claim_next_job("jobs")["payload"])["overrides"]["orphan_instances"]
+
+    assert resp.status_code == 200, resp.text
+    assert list(load_config().instances.radarr) == ["kids", "Films"]
+    # Not changed while a Sonarr has the name too: the run can mean that one.
+    assert names == (["movies", "kids"] if shared else ["Films", "kids"])
+    if not shared:
+        AssetPasses(StubLogger())._run_orphan_pass(db, names, [str(tmp_path / "assets")], "remove", False, StubLogger())
+        left = sorted(p.parent.name for p in (tmp_path / "assets").glob("*/poster.png"))
+        assert left == ["Film kids", "Film movies"]
 
 
 def test_test_endpoint_resolves_redacted_key_by_url_on_rename(monkeypatch):

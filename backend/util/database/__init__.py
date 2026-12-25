@@ -394,9 +394,9 @@ class ChubDB:
             raise
 
     def rename_instance(
-        self, old_name: str, new_name: str, service: str, *, holds_name: bool = True
+        self, conn: sqlite3.Connection, old_name: str, new_name: str, service: str, *, holds_name: bool = True
     ) -> int:
-        """Move the ``service`` instance's cached rows to its new name; pass ``holds_name`` False when the bare name stands for another *arr."""
+        """Move the ``service`` instance's cached rows to its new name; the caller commits. ``holds_name`` False: the bare name stands for another *arr."""
         self._ensure_initialized()
         if not old_name or not new_name or old_name == new_name:
             return 0
@@ -428,7 +428,8 @@ class ChubDB:
             "upgradinatorr_inflight": upgradinatorr,
         }
 
-        moves: List[Tuple[str, Tuple[str, ...]]] = []
+        # Never commit part of it: with rows under both names, the orphan pass removes posters still in use.
+        total = 0
         for table, type_col in tables:
             allowed = single_service.get(table)
             if allowed is not None and service not in allowed:
@@ -444,22 +445,12 @@ class ChubDB:
                     f"UPDATE OR REPLACE {table} SET instance_name = ? "  # noqa: S608 (table is a fixed literal)
                     f"WHERE instance_name = ? AND lower({type_col}) IN ({marks})"
                 )
-                moves.append((sql, (new_name, old_name, *types)))
+                params: tuple = (new_name, old_name, *types)
             else:
                 sql = f"UPDATE OR REPLACE {table} SET instance_name = ? WHERE instance_name = ?"  # noqa: S608
-                moves.append((sql, (new_name, old_name)))
-        # One transaction: with rows under both names, the orphan pass removes posters still in use.
-        with self.media.get_connection() as conn:
-            total = sum(conn.execute(sql, params).rowcount for sql, params in moves)
-            for sql, params in self.media.rekey_statements(new_name):
-                conn.execute(sql, params)
-            conn.commit()
-
-        if not self.quiet:
-            self.logger.get_adapter("DATABASE").info(
-                f"rename_instance: migrated {total} cached row(s) from "
-                f"'{old_name}' to '{new_name}' ({service})"
-            )
+                params = (new_name, old_name)
+            total += conn.execute(sql, params).rowcount
+        self.media.rekey_instance(new_name, conn)
         return total
 
     def drop_instance(self, name: str, service: str) -> int:

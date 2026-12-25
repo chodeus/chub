@@ -91,6 +91,21 @@ def _rename_config_instance_refs(node: Any, old: str, new: str) -> int:
     return count
 
 
+def _move_records(db: ChubDB, old: str, new: str, service: str, holds_name: bool, only_one: bool, logger: Any) -> None:
+    """Move the cached rows to the new name, and the lists in stored runs if ``only_one`` instance had the old name."""
+    try:
+        with db.media.get_connection() as conn:
+            migrated = db.rename_instance(conn, old, new, service, holds_name=holds_name)
+            if only_one:
+                db.worker.edit_run_overrides(
+                    conn, lambda _module, overrides: _rename_config_instance_refs(overrides, old, new)
+                )
+            conn.commit()
+        logger.info(f"Migrated {migrated} cached row(s) from '{old}' to '{new}'")
+    except Exception as e:
+        logger.error(f"Cache migration after rename failed: {e}")
+
+
 def _prune_module_library_refs(
     config: ChubConfig, instance_name: str, allowed: list
 ) -> int:
@@ -1267,6 +1282,11 @@ def update_instance(
         # Handle renaming: if new name differs from instance_id
         renaming = new_name != instance_id
         holds_name = arr_kind(config.instances, instance_id) == service
+        shared = any(
+            instance_id in getattr(config.instances, t)
+            for t in ("plex", "radarr", "sonarr", "lidarr")
+            if t != service
+        )
         refs_kept = 0
         if renaming:
             # Check if new name already exists
@@ -1288,8 +1308,7 @@ def update_instance(
             # instance pointers) — but only when the old name is unambiguous, so
             # a same-named instance of another service isn't caught by the
             # exact-name rewrite.
-            others = [t for t in ("plex", "radarr", "sonarr", "lidarr") if t != service]
-            if any(instance_id in getattr(config.instances, t) for t in others):
+            if shared:
                 logger.warning(
                     f"'{instance_id}' is also another service's instance name; "
                     f"skipping config cross-reference rewrite to avoid touching it"
@@ -1323,21 +1342,10 @@ def update_instance(
         save_config(config)
         plex_library_cache.invalidate()
 
-        # Migrate cached DB rows (stats/freshness/progress) to the new name so
-        # the rename is seamless. Config is the source of truth and already
-        # saved, so a migration hiccup is logged but doesn't fail the request
-        # (a re-sync would repopulate under the new name).
+        # Config is the source of truth and already saved, so a migration hiccup
+        # is logged but doesn't fail the request (a re-sync repopulates the rows).
         if renaming:
-            try:
-                migrated = db.rename_instance(
-                    instance_id, new_name, service, holds_name=holds_name
-                )
-                logger.info(
-                    f"Migrated {migrated} cached row(s) from '{instance_id}' to "
-                    f"'{new_name}'"
-                )
-            except Exception as e:
-                logger.error(f"Cache migration after rename failed: {e}")
+            _move_records(db, instance_id, new_name, service, holds_name, not shared, logger)
 
         logger.info(f"Successfully updated {service} instance: {new_name}")
         message = f"Instance '{new_name}' updated successfully"

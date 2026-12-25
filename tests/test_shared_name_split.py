@@ -3,7 +3,10 @@
 import contextlib
 import importlib
 import io
+import json
 import os
+import sqlite3
+import threading
 import zipfile
 from types import SimpleNamespace
 
@@ -285,8 +288,52 @@ ORPHAN_LISTS = [("poster_cleanarr", "orphan_instances"), ("poster_renamerr", "in
 def test_the_orphan_removal_keeps_the_posters_of_both_apps(db, posters, module, field):
     shared_names.rename_shared_names(db, StubLogger())
 
+    left = _left_after_orphan_removal(db, posters, module, field)
     assert _names(load_config())["sonarr"] == ["Main (Sonarr)"]
-    assert _left_after_orphan_removal(db, posters, module, field) == ["Film One", "Show One"]
+    assert left == ["Film One", "Show One"]
+
+
+def test_the_orphan_removal_takes_the_posters_of_an_app_that_is_not_listed(db, posters):
+    shared_names.rename_shared_names(db, StubLogger())
+    config = load_config()
+    config.poster_cleanarr.orphan_instances = ["Main"]
+    save_config(config)
+
+    left = _left_after_orphan_removal(db, posters, "poster_cleanarr", "orphan_instances")
+
+    assert left == ["Film One"]
+
+
+def _runs(db):
+    """The overrides of each module run on record."""
+    rows = db.worker.execute_query("SELECT payload FROM jobs WHERE type = 'module_run'", fetch_all=True)
+    return {run["module_name"]: run.get("overrides") for run in (json.loads(row["payload"]) for row in rows)}
+
+
+def _enqueue(db, module, overrides=None):
+    payload = {"module_name": module} if overrides is None else {"module_name": module, "overrides": overrides}
+    return db.worker.enqueue_job("jobs", payload, job_type="module_run")["data"]["job_id"]
+
+
+def test_a_queued_an_interrupted_and_a_failed_run_list_the_new_name(db):
+    _saved("radarr", "sonarr")
+    _enqueue(db, "poster_cleanarr", {"mode": "remove", "orphan_instances": ["main"]})
+    db.worker.claim_next_job("jobs")  # running when CHUB stops
+    failed = _enqueue(db, "tagarr", {"instances": ["Main"], "dry_run": True})
+    db.worker.execute_query("UPDATE jobs SET status = 'error' WHERE id = ?", (failed,))
+    _enqueue(db, "nohl", {"instances": ["Main"]})
+    _enqueue(db, "renameinatorr", {"instances": ["Other"]})
+    _enqueue(db, "health_checkarr")
+
+    shared_names.rename_shared_names(db, StubLogger())
+
+    assert _runs(db) == {
+        "poster_cleanarr": {"mode": "remove", "orphan_instances": ["main", "Main (Sonarr)"]},
+        "tagarr": {"instances": ["Main", "Main (Sonarr)"], "dry_run": True},
+        "nohl": {"instances": ["Main (Sonarr)"]},
+        "renameinatorr": {"instances": ["Other"]},
+        "health_checkarr": None,
+    }
 
 
 def _save_fails(_db, monkeypatch):
@@ -300,9 +347,34 @@ def _database_fails_part_way(db, _monkeypatch):
     db.media.execute_query("ALTER TABLE tagarr_tags RENAME TO away")
 
 
-@pytest.mark.parametrize("fault", [_save_fails, _database_fails_part_way])
+def _commit_fails(db, monkeypatch):
+    class Full:
+        def __init__(self, conn):
+            self.execute = conn.execute
+
+        def commit(self):
+            raise sqlite3.OperationalError("database or disk is full")
+
+    connect = db.media.get_connection
+
+    @contextlib.contextmanager
+    def full():
+        with connect() as conn:
+            yield Full(conn)
+
+    monkeypatch.setattr(db.media, "get_connection", full)
+
+
+@pytest.mark.parametrize("fault", [_save_fails, _database_fails_part_way, _commit_fails])
 def test_a_rename_that_fails_part_way_changes_nothing(db, tmp_path, posters, monkeypatch, fault):
-    before = load_config()
+    # A removed Sonarr's confirmed row already has the key that the rename gives to the confirmed "Show One".
+    db.media.execute_query("UPDATE media_cache SET user_confirmed = 1 WHERE source = 'sonarr'")
+    db.media.execute_query(
+        "INSERT INTO media_cache (identity_key, instance_name, source, title, normalized_title, asset_type, user_confirmed) "
+        "VALUES ('Main (Sonarr)|show|Show One', 'Main (Sonarr)', 'sonarr', 'Show One', 'showone', 'show', 1)"
+    )
+    _enqueue(db, "nohl", {"instances": ["Main"]})
+    before, rows = load_config(), db.media.get_all()
     log = StubLogger()
 
     with monkeypatch.context() as patch:
@@ -313,9 +385,11 @@ def test_a_rename_that_fails_part_way_changes_nothing(db, tmp_path, posters, mon
     assert "still share a name" in failure
     assert load_config() == before
     assert _backups(tmp_path) == []
-    assert [row["instance_name"] for row in db.media.get_all()] == ["Main", "Main"]
+    assert db.media.get_all() == rows
+    assert _runs(db) == {"nohl": {"instances": ["Main"]}}
     for module, field in ORPHAN_LISTS:
-        assert _left_after_orphan_removal(db, posters, module, field) == ["Film One", "Show One"]
+        left = _left_after_orphan_removal(db, posters, module, field)
+        assert left == ["Film One", "Show One"]
 
 
 def test_a_rename_that_failed_is_done_at_the_next_start(db, posters, monkeypatch):
@@ -331,12 +405,23 @@ def test_a_rename_that_failed_is_done_at_the_next_start(db, posters, monkeypatch
     ]
 
 
-def test_chub_renames_as_it_starts_and_a_schedule_block_then_sends_the_new_name(tmp_path, monkeypatch):
+def test_chub_renames_as_it_starts_and_every_run_after_that_has_the_new_name(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
     config = _saved("radarr", "sonarr")
     config.schedule_blocks["nohl"] = [ScheduleBlock(schedule="cron(* * * * *)", overrides={"instances": ["Main"]})]
     save_config(config)
+    with ChubDB(StubLogger()) as database:
+        _enqueue(database, "nohl", {"instances": ["Main"]})
+        database.worker.claim_next_job("jobs")  # the stop interrupts this run, and the next start repeats it
+    repeated, done = [], threading.Event()
+
+    def process(job, _logger, _db):
+        repeated.append(json.loads(job["payload"])["overrides"])
+        done.set()
+        return {"success": True}
+
+    monkeypatch.setattr(api_main, "process_job", process)
     queued = []
     orchestrator = SimpleNamespace(
         db=None,
@@ -351,8 +436,10 @@ def test_chub_renames_as_it_starts_and_a_schedule_block_then_sends_the_new_name(
 
     with TestClient(api_main.app):
         scheduler._tick({})
+        done.wait(15)
 
     assert _names(load_config())["sonarr"] == ["Main (Sonarr)"]
+    assert repeated == [{"instances": ["Main (Sonarr)"]}]
     assert queued == [("nohl", {"instances": ["Main (Sonarr)"]})]
 
 

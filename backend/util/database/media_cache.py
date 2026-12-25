@@ -1,5 +1,6 @@
 import json
-from typing import Any, List, Optional, Set, Tuple
+import sqlite3
+from typing import Any, List, Optional, Set
 
 from backend.util.helper import parse_search_id
 from backend.util.normalization import normalize_titles
@@ -614,8 +615,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             (instance_name, asset_type),
         )
 
-    @staticmethod
-    def rekey_statements(instance_name: str) -> List[Tuple[str, Tuple[str, ...]]]:
+    def rekey_instance(self, instance_name: str, conn: Optional[sqlite3.Connection] = None) -> None:
         """Give rows that a rename left with the old name in their identity key the new one."""
         new_key = (
             "instance_name || "
@@ -627,17 +627,17 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "AND instr(identity_key, '|' || asset_type || '|') > 0"
         )
         # A pick on the row that already has the new key is the later one: it stays.
-        return [
-            (
-                f"DELETE FROM media_cache {left} AND {new_key} IN "
-                f"(SELECT identity_key FROM media_cache WHERE NOT ({_NOT_CURATED}))",
-                (instance_name,),
-            ),
-            (
-                f"UPDATE OR REPLACE media_cache SET identity_key = {new_key} {left}",
-                (instance_name,),
-            ),
-        ]
+        self.execute_query(
+            f"DELETE FROM media_cache {left} AND {new_key} IN "
+            f"(SELECT identity_key FROM media_cache WHERE NOT ({_NOT_CURATED}))",
+            (instance_name,),
+            conn=conn,
+        )
+        self.execute_query(
+            f"UPDATE OR REPLACE media_cache SET identity_key = {new_key} {left}",
+            (instance_name,),
+            conn=conn,
+        )
 
     def delete_uncurated(self, kind: str, instance_name: str) -> int:
         """Delete the rows of one instance of *arr type ``kind`` that the user neither ignored nor locked; returns rows deleted."""
@@ -1337,8 +1337,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
     ) -> None:
         """Make one instance's rows of ``asset_type`` match ``fresh_media``."""
         # A rename by an older CHUB left the old keys: the sync would delete the fresh rows.
-        for sql, params in self.rekey_statements(instance_name):
-            self.execute_query(sql, params)
+        self.rekey_instance(instance_name)
         db_rows = (
             self.execute_query(
                 "SELECT * FROM media_cache WHERE instance_name=? AND asset_type=?",
