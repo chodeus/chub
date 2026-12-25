@@ -133,8 +133,11 @@ def test_a_library_whose_tags_could_not_be_read_is_none(
 def test_quality_profiles_that_could_not_be_read_are_none(monkeypatch, answer, profiles, names):
     client = library_client(monkeypatch, RadarrClient, {"qualityprofile": answer})
 
-    assert client.get_quality_profiles() == profiles
-    assert client.get_quality_profile_names() == names
+    read = client.get_quality_profiles()
+    read_names = client.get_quality_profile_names()
+
+    assert read == profiles
+    assert read_names == names
 
 
 SERIES = {

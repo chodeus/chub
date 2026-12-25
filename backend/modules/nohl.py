@@ -2,6 +2,7 @@
 
 import os
 import re
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from backend.util.arr import create_arr_client
@@ -375,7 +376,9 @@ class Nohl(ChubModule):
         return nohl_list
 
     @staticmethod
-    def handle_searches(app, search_list, instance_type, logger, config):
+    def handle_searches(
+        app, search_list, instance_type, logger, config, full_layer_ids=lambda _movies: frozenset()
+    ):
         logger.info(
             f"Initiating search for {len(search_list)} items in {instance_type.title()}."
         )
@@ -401,6 +404,12 @@ class Nohl(ChubModule):
                 if not item.get("file_ids"):
                     logger.warning(
                         f" No movie file ID found for '{title}' ({year}) - skipping."
+                    )
+                    continue
+                # Asked again: Tagarr can run beside Nohl, and the items before this one take minutes
+                if item["media_id"] in full_layer_ids([{**item, "file_id": item["file_ids"]}]):
+                    logger.info(
+                        f" Kept '{title}' ({year}): Tagarr found a full Dolby Vision layer in it during this run."
                     )
                     continue
                 if config.dry_run:
@@ -546,7 +555,7 @@ class Nohl(ChubModule):
         return searched_for
 
     @staticmethod
-    def _full_layer_ids(name, movies, fel_profile, logger):
+    def _full_layer_ids(name, fel_profile, logger, movies):
         """The movies Tagarr keeps for their full Dolby Vision layer, moved to its profile yet or not."""
         with ChubDB(logger=logger) as db:
             kept = set(db.tagarr_profiles.for_instance("radarr", name))
@@ -1095,16 +1104,15 @@ class Nohl(ChubModule):
                 media_dict = cls._library(app, instance_type, server_name, logger)
                 if not media_dict:
                     continue
-                kept_ids = frozenset()
-                if instance_type == "radarr":
-                    kept_ids = cls._full_layer_ids(instance_name, media_dict, fel_profile, logger)
+                full_layer_ids = partial(cls._full_layer_ids, instance_name, fel_profile, logger)
+                kept_ids = full_layer_ids(media_dict) if instance_type == "radarr" else frozenset()
                 data_list = cls.filter_media(
                     app, media_dict, nohl_data, instance_type, config, logger, kept_ids
                 )
                 search_list = data_list.get("search_media", [])
                 if search_list:
                     search_list = cls.handle_searches(
-                        app, search_list, instance_type, logger, config
+                        app, search_list, instance_type, logger, config, full_layer_ids
                     )
                     data_list["search_media"] = search_list
                 output_dict[instance_name] = {

@@ -371,8 +371,10 @@ def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch)
     assert not [m for _, m in logger.records if m.startswith("No media found")]
 
 
-def _nohl_on_films(monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", **settings):
-    """A dry run on ``films``, none hardlinked: what it would delete, and its log. Film 1 has file 1, and so on."""
+def _nohl_on_films(
+    monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, **settings
+):
+    """A run (dry by default) on ``films``, none hardlinked: what it replaces, and its log. Film 1 has file 1, and so on."""
     monkeypatch.setattr("backend.util.database.get_db_path", lambda: str(tmp_path / "chub.db"))
     logger = CapturingLogger()
     with ChubDB(logger=logger) as db:
@@ -389,12 +391,15 @@ def _nohl_on_films(monkeypatch, tmp_path, films, profiles, moved=(), layers=None
         get_instance_name=lambda: "Films",
         get_all_media=lambda: media,
         get_quality_profile_names=lambda: profiles,
+        **(radarr or {}),
     )
     monkeypatch.setattr("backend.modules.nohl.create_arr_client", lambda *_a: app)
     full = ChubConfig(
         instances=InstancesConfig(radarr={"films": InstanceDetail(url="http://films", api="k")}),
         nohl=NohlConfig(
-            instances=["films"], dry_run=True, source_dirs=[NohlSourceDir(path=str(root), mode="resolve")], **settings
+            instances=["films"],
+            source_dirs=[NohlSourceDir(path=str(root), mode="resolve")],
+            **{"dry_run": True, **settings},
         ),
         tagarr=TagarrConfig(fel_profile=fel_profile),
     )
@@ -425,6 +430,31 @@ def test_a_movie_kept_for_its_full_layer_is_not_deleted(monkeypatch, tmp_path, f
     )
 
     assert set(deleted) == set(FILMS) - spared
+
+
+def test_a_full_layer_read_while_nohl_runs_keeps_the_file(monkeypatch, tmp_path):
+    """Tagarr can run beside Nohl, which waits minutes for each refresh."""
+    deleted = []
+
+    def refresh(_media_ids):
+        with ChubDB(logger=CapturingLogger()) as db:
+            for i in (1, 2):
+                db.tagarr_files.record("radarr", "films", i, i, 1000, "fel")
+        return True
+
+    radarr = {
+        "delete_movie_file": deleted.append,
+        "refresh_and_wait": refresh,
+        "search_media": lambda _media_id: None,
+    }
+
+    replaced, log = _nohl_on_films(
+        monkeypatch, tmp_path, ["One", "Two"], {"Main": 1}, radarr=radarr, dry_run=False
+    )
+
+    assert len(deleted) == 1
+    kept = ({"One", "Two"} - set(replaced)).pop()
+    assert ("info", f" Kept '{kept}' (2024): Tagarr found a full Dolby Vision layer in it during this run.") in log
 
 
 @pytest.mark.parametrize("exclude_profiles, deleted", [(["Main"], []), ([], ["Film"])])
