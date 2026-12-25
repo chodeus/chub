@@ -66,6 +66,13 @@ def _reports(*visions):
     return f"cat <<'EOF'\n{json.dumps({'hdrprobe_schema_version': '3.1', 'video_tracks': tracks})}\nEOF"
 
 
+def _mastered(grade, base, **vision):
+    """A MEL answer with the peak of the layer data and of the picture under it, in nits."""
+    peak = {"mastering_display": {"max_luminance": grade}}
+    track = {"hdr": {"mastering_display": {"max_luminance": base}}, "dolby_vision": {**MEL_VISION, **peak, **vision}}
+    return f"cat <<'EOF'\n{json.dumps({'video_tracks': [track]})}\nEOF"
+
+
 def _prints(profile):
     return f"cat <<'EOF'\n{SUMMARY.format(profile=profile)}EOF"
 
@@ -129,6 +136,25 @@ def test_a_mel_answer_is_checked_over_more_of_the_film(tools, film, profile, lay
     assert extract == f"dovi_tool extract-rpu -i {film} -l 10000 -o {rpu}"
     assert info == f"dovi_tool info -i {rpu} -s"
     assert not os.path.exists(os.path.dirname(rpu))
+
+
+@pytest.mark.parametrize(
+    "probe, profile, brighter",
+    [
+        (_mastered(4000.0, 1000.0), "7 (FEL, MEL)", True),
+        (_mastered(1100.0, 1000.0), "7 (FEL, MEL)", False),  # hdrprobe allows 10% for rounding
+        (_mastered(1101.0, 1000.0), "7 (FEL, MEL)", True),
+        (_mastered(4000.0, 0.0), "7 (FEL, MEL)", False),
+        (_mastered(4000.0, 1000.0), "7 (MEL)", False),
+        (_mastered(4000.0, 1000.0, mixed={"mastering_display": [{"max_luminance": 1000.0}]}), "7 (FEL)", False),
+        (_reports(MEL_VISION), "7 (FEL, MEL)", False),
+    ],
+)
+def test_a_full_layer_after_a_mel_one_can_be_brighter_too(tools, film, probe, profile, brighter):
+    tools(probe=probe, info=_prints(profile))
+
+    seen = dovi.read_dolby_vision(film)
+    assert seen.brighter is brighter
 
 
 @pytest.mark.parametrize("name", ["Film.2020.H.265.mp4", "Film.MKV", "Film.m2ts"])
@@ -252,6 +278,7 @@ def test_a_missing_tool_is_told_apart_from_a_bad_film(tools, film, tmp_path, mon
         ("fel_brighter", ("7.6", "fel", "2.9", True)),
         ("mel", ("7.6", "mel", "4.0", False)),
         ("mel_then_fel", ("7.6", "fel", "2.9 + 4.0", False)),
+        ("mel_then_fel_brighter", ("7.6", "fel", "2.9 + 4.0", True)),
         ("fel_then_p8", ("7 + 8", "fel", "2.9 + 4.0", False)),
         ("fel_then_p8_named_p7", ("7.6 + 8", "fel", "2.9 + 4.0", False)),
         ("p8", ("8.1", "none", "4.0", False)),

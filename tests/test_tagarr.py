@@ -284,7 +284,6 @@ def test_a_picked_profile_tag_follows_the_film(radarr, reads, run):
         ("20.0", ["dv-p20", "dv-p20-0"]),
         ("7.6 (FEL) CM v2.9 + v4.0", ["dv-cm2-9", "dv-cm4-0", "dv-p7"]),
         ("7.6 (FEL) bright", ["dv-fel-brighter", "dv-p7"]),
-        ("7.6 (MEL) bright", ["dv-p7"]),
     ],
 )
 def test_a_film_gets_a_tag_for_all_hdrprobe_tells(radarr, reads, run, named, tags):

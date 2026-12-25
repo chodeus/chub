@@ -80,18 +80,30 @@ def _profiles(found: Dict[str, Any]) -> str:
     return " + ".join(sorted([*named, *(p for p in in_frames if p not in known)], key=float))
 
 
+def _above_base(track: Dict[str, Any], found: Dict[str, Any]) -> bool:
+    """hdrprobe's own test for a brighter full layer, which it skips when it meets a MEL one first."""
+    if "mastering_display" in found.get("mixed", {}):  # several: no single one to compare
+        return False
+    grade, base = (
+        (part.get("mastering_display") or {}).get("max_luminance") or 0
+        for part in (found, track.get("hdr") or {})
+    )
+    return base > 0 and grade > base * 1.1
+
+
 def _probe(path: str) -> DolbyVision:
     """What hdrprobe finds; the layer is empty when only the container names one."""
     report = _run("hdrprobe", "--format", "ndjson", path)
     try:
         tracks = json.loads(report)["video_tracks"]
-        found = next((t["dolby_vision"] for t in tracks if "dolby_vision" in t), None)
-        if found is None:
+        track = next((t for t in tracks if "dolby_vision" in t), None)
+        if track is None:
             raise DoviError("no Dolby Vision found in it")
+        found = track["dolby_vision"]
         # A disc's layer data can be left in a film that has no second layer any more
         layer = (found.get("el_type") or "").lower() if found["el_present"] else NONE
         cm_versions = " + ".join(re.findall(r"\d+\.\d+", found.get("cm_version") or ""))
-        brighter = layer == FEL and "fel_brightness_expansion" in found
+        brighter = "fel_brightness_expansion" in found or (layer == MEL and _above_base(track, found))
         return DolbyVision(_profiles(found), layer, cm_versions, brighter)
     except (ValueError, KeyError, TypeError) as exc:
         raise DoviError(f"hdrprobe gave no report CHUB can use: {exc!r}") from None
@@ -123,9 +135,10 @@ def read_dolby_vision(path: str) -> DolbyVision:
     if not os.path.isfile(path):
         raise DoviError(f"CHUB cannot see a file at {path}")
     film = _probe(path)
-    if not film.layer:
-        return film._replace(layer=_layer_in_frames(path))
+    layer = film.layer
+    if not layer:
+        layer = _layer_in_frames(path)
     # dovi_tool opens only .mkv, by its name in lower case
-    if film.layer == MEL and path.endswith(".mkv") and _layer_in_frames(path) == FEL:
-        return film._replace(layer=FEL)
-    return film
+    elif layer == MEL and path.endswith(".mkv") and _layer_in_frames(path) == FEL:
+        layer = FEL
+    return film._replace(layer=layer, brighter=film.brighter and layer == FEL)
