@@ -428,7 +428,7 @@ class ChubDB:
             "upgradinatorr_inflight": upgradinatorr,
         }
 
-        total = 0
+        moves: List[Tuple[str, Tuple[str, ...]]] = []
         for table, type_col in tables:
             allowed = single_service.get(table)
             if allowed is not None and service not in allowed:
@@ -444,12 +444,16 @@ class ChubDB:
                     f"UPDATE OR REPLACE {table} SET instance_name = ? "  # noqa: S608 (table is a fixed literal)
                     f"WHERE instance_name = ? AND lower({type_col}) IN ({marks})"
                 )
-                params: tuple = (new_name, old_name, *types)
+                moves.append((sql, (new_name, old_name, *types)))
             else:
                 sql = f"UPDATE OR REPLACE {table} SET instance_name = ? WHERE instance_name = ?"  # noqa: S608
-                params = (new_name, old_name)
-            total += self.media.execute_query(sql, params) or 0
-        self.media.rekey_instance(new_name)
+                moves.append((sql, (new_name, old_name)))
+        # One transaction: with rows under both names, the orphan pass removes posters still in use.
+        with self.media.get_connection() as conn:
+            total = sum(conn.execute(sql, params).rowcount for sql, params in moves)
+            for sql, params in self.media.rekey_statements(new_name):
+                conn.execute(sql, params)
+            conn.commit()
 
         if not self.quiet:
             self.logger.get_adapter("DATABASE").info(

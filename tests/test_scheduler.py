@@ -196,6 +196,13 @@ def test_print_schedule_table_with_logger(stub_logger):
     assert len(stub_logger.messages["info"]) >= 1
 
 
+def _save(monkeypatch, cfg):
+    """Make ``cfg`` the saved config, which every tick reads."""
+    cfg.general = SimpleNamespace(disabled_modules=[])
+    cfg.instances = SimpleNamespace(sync_schedule="")
+    monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
+
+
 # --- ChubScheduler skip-when-running ---
 
 
@@ -218,6 +225,7 @@ def test_scheduler_skips_currently_running(monkeypatch):
         upgradinatorr=SimpleNamespace(instances_list=[]),
     )
     orch = FakeOrchRunning()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert orch.calls == []
@@ -242,6 +250,7 @@ def test_scheduler_enqueues_due_module(monkeypatch):
         upgradinatorr=SimpleNamespace(instances_list=[]),
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     names = [c[0][0] for c in orch.calls]
@@ -262,6 +271,7 @@ def test_scheduler_failed_queue_does_not_raise(monkeypatch):
         schedule={"nohl": "daily(09:00)"},
         upgradinatorr=SimpleNamespace(instances_list=[]),
     )
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=FakeOrchFail())
     # Should swallow the failure without raising
     s._tick(cfg.schedule)
@@ -283,6 +293,7 @@ def test_scheduler_upgradinatorr_profile_disabled_skipped(monkeypatch):
         ),
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert orch.calls == []
@@ -301,6 +312,7 @@ def test_scheduler_upgradinatorr_profile_no_schedule_skipped(monkeypatch):
         ),
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert orch.calls == []
@@ -323,6 +335,7 @@ def test_scheduler_does_not_double_run_upgradinatorr(monkeypatch):
         ),
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     # Only one call, no profile-level dispatch
@@ -377,6 +390,7 @@ def test_scheduler_schedule_block_fires_with_overrides(monkeypatch):
         },
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert len(orch.calls) == 1
@@ -405,6 +419,7 @@ def test_scheduler_schedule_block_disabled_and_empty_skipped(monkeypatch):
         },
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert orch.calls == []
@@ -428,6 +443,7 @@ def test_scheduler_schedule_block_skips_already_queued(monkeypatch):
         },
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert len(orch.calls) == 1
@@ -458,6 +474,7 @@ def test_scheduler_schedule_blocks_merge_overrides_last_wins(monkeypatch):
         },
     )
     orch = FakeOrchOK()
+    _save(monkeypatch, cfg)
     s = ChubScheduler(cfg, logger=None, module_orchestrator=orch)
     s._tick(cfg.schedule)
     assert len(orch.calls) == 1

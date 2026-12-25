@@ -8,6 +8,7 @@ retrieval for Plex, Radarr, Sonarr, and Lidarr integrations.
 import os
 import time
 from collections import deque
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
@@ -66,43 +67,28 @@ _REF_STR_FIELDS = {"instance", "app_instance", "arr_instance"}
 _REF_LIST_FIELDS = {"instances", "orphan_instances"}
 
 
-def _rename_config_instance_refs(config: ChubConfig, old: str, new: str) -> int:
-    """Recursively rewrite instance-name references across the config tree so a
-    rename doesn't strand the modules that point at the instance by name.
-
-    Walks pydantic models only; the ``instances`` Dict on InstancesConfig is a
-    mapping (not a list of names) so it's skipped — the key rename is handled by
-    the caller. Returns the number of references updated. The caller must ensure
-    ``old`` is unambiguous (not also another service's instance) before calling,
-    since matching is by exact name across every service's references.
-    """
-
-    def walk(node: Any) -> int:
-        if not isinstance(node, BaseModel):
-            return 0
-        n = 0
-        for fname in type(node).model_fields:
-            val = getattr(node, fname, None)
-            if fname in _REF_STR_FIELDS and isinstance(val, str):
-                if val == old:
-                    setattr(node, fname, new)
-                    n += 1
-            elif (
-                fname in _REF_LIST_FIELDS
-                and isinstance(val, list)
-                and all(isinstance(x, str) for x in val)
-            ):
-                if old in val:
-                    setattr(node, fname, [new if x == old else x for x in val])
-                    n += val.count(old)
-            elif isinstance(val, BaseModel):
-                n += walk(val)
-            elif isinstance(val, list):
-                for item in val:
-                    n += walk(item)
-        return n
-
-    return walk(config)
+def _rename_config_instance_refs(node: Any, old: str, new: str) -> int:
+    """Point each reference to instance ``old``, one that no other service has, at ``new``; return how many."""
+    if isinstance(node, list):
+        return sum(_rename_config_instance_refs(item, old, new) for item in node)
+    if isinstance(node, BaseModel):
+        fields = {name: getattr(node, name, None) for name in type(node).model_fields}
+        put = partial(setattr, node)
+    elif isinstance(node, dict):  # a schedule block's overrides are plain dicts
+        fields, put = dict(node), node.__setitem__
+    else:
+        return 0
+    count = 0
+    for name, value in fields.items():
+        if name in _REF_STR_FIELDS and value == old:
+            put(name, new)
+            count += 1
+        elif name in _REF_LIST_FIELDS and isinstance(value, list) and old in value:
+            put(name, [new if x == old else x for x in value])
+            count += value.count(old)
+        else:
+            count += _rename_config_instance_refs(value, old, new)
+    return count
 
 
 def _prune_module_library_refs(

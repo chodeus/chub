@@ -250,6 +250,28 @@ def test_config_refs_rewritten_for_plex_rename():
     assert n == 1
 
 
+def test_config_refs_rewritten_in_a_schedule_blocks_overrides():
+    cfg = ChubConfig(
+        schedule_blocks={
+            "nohl": [{"schedule": "hourly(00)", "overrides": {"mode": "report", "instances": ["main", "other"]}}],
+            "poster_cleanarr": [{"overrides": {"orphan_instances": ["main"], "instances": None}}, {}],
+            "upgradinatorr": [{"overrides": {"instances_list": [{"instance": "main", "count": 2}]}}],
+            "labelarr": [{"overrides": {"mappings": [{"app_instance": "main", "labels": ["main"]}]}}],
+        }
+    )
+
+    n = _rename_config_instance_refs(cfg, "main", "Main")
+
+    assert [b.overrides for blocks in cfg.schedule_blocks.values() for b in blocks] == [
+        {"mode": "report", "instances": ["Main", "other"]},
+        {"orphan_instances": ["Main"], "instances": None},
+        {},
+        {"instances_list": [{"instance": "Main", "count": 2}]},
+        {"mappings": [{"app_instance": "Main", "labels": ["main"]}]},
+    ]
+    assert n == 4
+
+
 def test_config_refs_leave_instances_mapping_alone():
     # The instances Dict on InstancesConfig must never be walked as a name list.
     cfg = ChubConfig()

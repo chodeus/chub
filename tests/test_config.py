@@ -1337,6 +1337,8 @@ def test_scheduler_enqueues_due_upgradinatorr_profile(monkeypatch):
     monkeypatch.setattr(scheduler, "datetime", MondayNine)
     config = SimpleNamespace(
         schedule={},
+        general=SimpleNamespace(disabled_modules=[]),
+        instances=SimpleNamespace(sync_schedule=""),
         upgradinatorr=SimpleNamespace(
             instances_list=[
                 Profile(
@@ -1353,6 +1355,7 @@ def test_scheduler_enqueues_due_upgradinatorr_profile(monkeypatch):
             ]
         ),
     )
+    monkeypatch.setattr("backend.util.config.load_config", lambda: config)  # what every tick reads
     orchestrator = FakeOrchestrator()
     chub_scheduler = ChubScheduler(
         config, logger=None, module_orchestrator=orchestrator

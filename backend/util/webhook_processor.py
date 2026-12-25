@@ -7,6 +7,7 @@ from typing import Iterable, Optional, Tuple
 from urllib.parse import urlparse
 
 from backend.util.config import load_config
+from backend.util.instance_names import renamed_from
 
 # Short-lived DNS cache for resolving a configured instance hostname (e.g. a
 # Docker service name like "sonarr") to IP(s), so an inbound webhook's peer IP
@@ -313,9 +314,9 @@ class WebhookProcessor:
 
         # 1) Explicit override — fail closed if it names nothing eligible.
         if override:
-            for name, bucket, info in pool:
-                if name.lower() == override.lower():
-                    return _resolved(name, bucket, info)
+            picked = self._match_by_override(pool, override)
+            if picked is not None:
+                return _resolved(*picked)
             return {
                 "found": False,
                 "error": f"instance override {override!r} not found",
@@ -356,6 +357,21 @@ class WebhookProcessor:
             return _resolved(*pool[0])
 
         return {"found": False, "error": "No matching instance"}
+
+    def _match_by_override(self, pool, override):
+        """The pool entry that the webhook URL's ``instance`` names, or None."""
+        wanted = override.lower()
+        for candidate in pool:
+            if candidate[0].lower() == wanted:
+                return candidate
+        # The app may still send the name it had before CHUB renamed it (see shared_names).
+        renamed = [
+            (name, bucket, info)
+            for name, bucket, info in pool
+            if renamed_from(name, override, bucket)
+            and wanted not in map(str.lower, getattr(self.config.instances, bucket, {}))
+        ]
+        return renamed[0] if len(renamed) == 1 else None
 
     def _match_by_application_url(self, candidates, application_url):
         """Pick the sole candidate whose configured URL matches the payload's
