@@ -143,23 +143,29 @@ def _rename(client, kind, name):
     return client.put("/api/instances/Main", json=body).json()
 
 
-@pytest.mark.parametrize("renamed, left", [("sonarr", "radarr"), ("radarr", "sonarr")])
-def test_renaming_one_of_the_two_says_which_settings_keep_the_old_name(
-    client, configure, renamed, left
-):
-    config = configure("radarr", "sonarr")
+@pytest.mark.parametrize(
+    "renamed, left, listed",
+    [
+        ("sonarr", "radarr", ["Main", "New"]),
+        ("radarr", "sonarr", ["Main", "New"]),
+        ("lidarr", "plex", ["Main", "New"]),
+        ("plex", "radarr", ["Main"]),  # these lists hold no Plex server
+    ],
+)
+def test_renaming_one_of_the_two_keeps_it_in_each_module_that_used_it(client, configure, renamed, left, listed):
+    config = configure(renamed, left)
     config.poster_cleanarr.orphan_instances = ["Main"]
 
     saved = _rename(client, renamed, "New")
 
     assert list(getattr(config.instances, renamed)) == ["New"]
     assert list(getattr(config.instances, left)) == ["Main"]
-    assert config.poster_renamerr.instances == ["Main"]
-    assert config.poster_cleanarr.orphan_instances == ["Main"]
+    assert config.poster_renamerr.instances == listed
+    assert config.poster_cleanarr.orphan_instances == listed
     assert saved["data"]["refs_kept"] == 2
     assert saved["message"] == (
         "Instance 'New' updated successfully. Another instance is still named 'Main', so the "
-        "modules that list 'Main' were not changed. Select 'New' in each one that should use it."
+        "modules that list 'Main' keep it. Check that each one lists 'New' where you want it."
     )
 
 

@@ -335,8 +335,8 @@ def test_rename_endpoint_end_to_end(db, monkeypatch):
     assert not any(name == "sonarr" for _, name in rows)
 
 
-@pytest.mark.parametrize("shared", [False, True])
-def test_a_failed_run_follows_a_rename_so_a_retry_keeps_the_renamed_apps_posters(db, tmp_path, monkeypatch, shared):
+@pytest.mark.parametrize("shared_with", [None, "sonarr", "plex"])
+def test_a_rename_keeps_the_apps_posters_in_the_next_run_and_in_a_retried_one(db, tmp_path, monkeypatch, shared_with):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     cfg = ChubConfig()
     for name in ("movies", "kids"):
@@ -345,9 +345,10 @@ def test_a_failed_run_follows_a_rename_so_a_retry_keeps_the_renamed_apps_posters
         db.sync_state.mark_synced("radarr", name)
         (tmp_path / "assets" / f"Film {name}").mkdir(parents=True)
         (tmp_path / "assets" / f"Film {name}" / "poster.png").write_bytes(b"x")
-    if shared:
-        cfg.instances.sonarr["movies"] = InstanceDetail(url="http://tv", api="KEY")
-        db.sync_state.mark_synced("sonarr", "movies")
+    if shared_with:
+        getattr(cfg.instances, shared_with)["movies"] = InstanceDetail(url="http://other", api="KEY")
+        db.sync_state.mark_synced(shared_with, "movies")
+    cfg.poster_cleanarr.orphan_instances = ["movies", "kids"]
     save_config(cfg)
     run = {"module_name": "poster_cleanarr", "overrides": {"orphan_instances": ["movies", "kids"]}}
     job = db.worker.enqueue_job("jobs", run, job_type="module_run")["data"]["job_id"]
@@ -359,13 +360,13 @@ def test_a_failed_run_follows_a_rename_so_a_retry_keeps_the_renamed_apps_posters
     body = {"service": "radarr", "name": "Films", "url": "http://movies", "api": "KEY", "webhook_force_reupload": False}
     resp = TestClient(app).put("/api/instances/movies", json=body)
     db.worker.reset_job_to_pending("jobs", job)
-    names = json.loads(db.worker.claim_next_job("jobs")["payload"])["overrides"]["orphan_instances"]
+    retried = json.loads(db.worker.claim_next_job("jobs")["payload"])["overrides"]["orphan_instances"]
 
     assert resp.status_code == 200, resp.text
     assert list(load_config().instances.radarr) == ["kids", "Films"]
-    # Not changed while a Sonarr has the name too: the run can mean that one.
-    assert names == (["movies", "kids"] if shared else ["Films", "kids"])
-    if not shared:
+    # The old name stays while another instance has it: the run can mean that one.
+    assert retried == (["movies", "kids", "Films"] if shared_with else ["Films", "kids"])
+    for names in (retried, load_config().poster_cleanarr.orphan_instances):
         AssetPasses(StubLogger())._run_orphan_pass(db, names, [str(tmp_path / "assets")], "remove", False, StubLogger())
         left = sorted(p.parent.name for p in (tmp_path / "assets").glob("*/poster.png"))
         assert left == ["Film kids", "Film movies"]

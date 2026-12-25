@@ -10,7 +10,7 @@ import time
 from collections import deque
 from functools import partial
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 import requests
 from fastapi import APIRouter, Depends, Query
@@ -43,6 +43,7 @@ from backend.util.instance_names import arr_kind, name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 from backend.util.public_error import public_reason
+from backend.util.shared_names import edit_config, edit_overrides, list_edits
 
 
 def _log_base_dir() -> str:
@@ -92,14 +93,18 @@ def _rename_config_instance_refs(node: Any, old: str, new: str) -> int:
 
 
 def _move_records(db: ChubDB, old: str, new: str, service: str, holds_name: bool, only_one: bool, logger: Any) -> None:
-    """Move the cached rows to the new name, and the lists in stored runs if ``only_one`` instance had the old name."""
+    """Move the cached rows and the stored runs to the new name; not ``only_one``: another instance keeps the old one."""
+
+    def edit(module: str, overrides: Dict[str, Any]) -> None:
+        if only_one:
+            _rename_config_instance_refs(overrides, old, new)
+        else:
+            edit_overrides(list_edits(service, old, new), module, overrides)
+
     try:
         with db.media.get_connection() as conn:
             migrated = db.rename_instance(conn, old, new, service, holds_name=holds_name)
-            if only_one:
-                db.worker.edit_run_overrides(
-                    conn, lambda _module, overrides: _rename_config_instance_refs(overrides, old, new)
-                )
+            db.worker.edit_run_overrides(conn, edit)
             conn.commit()
         logger.info(f"Migrated {migrated} cached row(s) from '{old}' to '{new}'")
     except Exception as e:
@@ -1304,15 +1309,13 @@ def update_instance(
             del service_instances[instance_id]
             logger.info(f"Renaming instance from '{instance_id}' to '{new_name}'")
 
-            # Rewrite module cross-references (upgradinatorr/labelarr/nestarr/…
-            # instance pointers) — but only when the old name is unambiguous, so
-            # a same-named instance of another service isn't caught by the
-            # exact-name rewrite.
+            # Only an unambiguous old name is replaced: it can mean the other service's instance.
             if shared:
                 logger.warning(
-                    f"'{instance_id}' is also another service's instance name; "
-                    f"skipping config cross-reference rewrite to avoid touching it"
+                    f"'{instance_id}' is also another service's instance name, so the modules "
+                    f"that list '{instance_id}' keep it"
                 )
+                edit_config(list_edits(service, instance_id, new_name), config)
                 # Counted on a copy: the old name still stands for the other instance.
                 refs_kept = _rename_config_instance_refs(
                     config.model_copy(deep=True), instance_id, new_name
@@ -1352,8 +1355,7 @@ def update_instance(
         if refs_kept:
             message += (
                 f". Another instance is still named '{instance_id}', so the modules that list "
-                f"'{instance_id}' were not changed. Select '{new_name}' in each one that should "
-                "use it."
+                f"'{instance_id}' keep it. Check that each one lists '{new_name}' where you want it."
             )
         return ok(message, {"service": service, "name": new_name, "refs_kept": refs_kept})
 
