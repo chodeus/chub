@@ -292,7 +292,11 @@ describe('InstancesPage with a Radarr and a Sonarr of one name', () => {
         const dialog = await screen.findByRole('dialog');
         fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
 
-        await waitFor(() => expect(screen.queryByText(/not synced/)).toBeNull());
+        await waitFor(() => {
+            // One card named Main is left: neither the loading view nor the old pair passes.
+            expect(screen.getAllByText('Main')).toHaveLength(1);
+            expect(screen.queryByText(/not synced/)).toBeNull();
+        });
     });
 
     it('warns when modules still list the old name', async () => {

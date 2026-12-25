@@ -396,16 +396,7 @@ class ChubDB:
     def rename_instance(
         self, old_name: str, new_name: str, service: str, *, holds_name: bool = True
     ) -> int:
-        """Migrate cached rows from one instance name to another after a config
-        rename, so the rename is invisible to stats/freshness/progress.
-
-        Type-scoped: tables that record the service (media_cache.source,
-        system_health_snapshots.service, sync_state.scope) only have their
-        rows for ``service`` touched, and single-service tables are gated by
-        service — a same-named instance of another service is left untouched.
-        ``holds_name`` False: Upgradinatorr's rows, stored by bare name, are another *arr's.
-        Returns the number of rows migrated.
-        """
+        """Move the ``service`` instance's cached rows to its new name; pass ``holds_name`` False when the bare name stands for another *arr."""
         self._ensure_initialized()
         if not old_name or not new_name or old_name == new_name:
             return 0
