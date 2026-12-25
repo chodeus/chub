@@ -1522,6 +1522,50 @@ const CORE_SETTINGS_SCHEMA = [
     },
 
     {
+        key: 'queue_cleanarr',
+        label: 'Queue Cleanarr',
+        fields: [
+            {
+                key: 'instances',
+                label: 'Instances',
+                type: 'instances',
+                section: 'Scope',
+                required: true,
+                add_posters_option: false,
+                instance_types: ['radarr', 'sonarr', 'lidarr'],
+                // Backend: QueueCleanarrConfig.instances is Optional[List[str]].
+                valueFormat: 'string',
+            },
+            {
+                key: 'min_age_hours',
+                label: 'Minimum Age (hours)',
+                type: 'number',
+                section: 'Scope',
+                required: true,
+                min: 0,
+                placeholder: '24',
+                description:
+                    'A download grabbed less than this many hours ago stays in the queue. The time counts from the grab, not from the end of the download. 0 = no wait.',
+            },
+            {
+                key: 'dry_run',
+                label: 'Dry Run',
+                type: 'check_box',
+                description: 'List what would be moved without moving it.',
+            },
+            {
+                key: 'log_level',
+                label: 'Log Level',
+                type: 'dropdown',
+                section: 'Logging',
+                options: ['info', 'debug'],
+                required: true,
+                description: 'Set the logging verbosity for Queue Cleanarr.',
+            },
+        ],
+    },
+
+    {
         key: 'jduparr',
         label: 'Jduparr',
         fields: [
@@ -2129,6 +2173,12 @@ const CORE_SETTINGS_MODULES = [
         name: 'Health Checkarr',
         key: 'health_checkarr',
         description: 'Remove Radarr/Sonarr entries that are no longer in sync with TMDb/TVDb',
+    },
+    {
+        name: 'Queue Cleanarr',
+        key: 'queue_cleanarr',
+        description:
+            'Move stuck torrents your library does not need to their post-import category: they leave the Radarr/Sonarr/Lidarr queue and stay in your download client. Everything else is only listed, Usenet and Soulseek downloads included.',
     },
     { name: 'Jduparr', key: 'jduparr', description: 'Find and handle duplicates in your files.' },
     {

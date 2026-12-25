@@ -20,6 +20,7 @@ const ROUTE_TITLES = {
     '/media/manage': 'Library',
     '/media/statistics': 'Statistics',
     '/media/labelarr': 'Label Sync',
+    '/media/queue': 'Stuck Downloads',
     '/poster/search/assets': 'Assets',
     '/poster/search/gdrive': 'GDrive',
     '/poster/cleanarr': 'Poster Cleanarr',

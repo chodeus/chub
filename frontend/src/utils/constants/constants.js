@@ -14,5 +14,6 @@ export const moduleOrder = [
     'nestarr',
     'labelarr',
     'health_checkarr',
+    'queue_cleanarr',
     'jduparr',
 ];

@@ -20,6 +20,7 @@ const CORE_CONFIG_MODULE_KEYS = [
     'nohl',
     'labelarr',
     'health_checkarr',
+    'queue_cleanarr',
     'jduparr',
     'nestarr',
     'poster_cleanarr',

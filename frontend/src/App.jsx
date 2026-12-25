@@ -50,6 +50,7 @@ const MediaSearchPage = React.lazy(() => import('./pages/media/MediaSearchPage.j
 const MediaManagePage = React.lazy(() => import('./pages/media/MediaManagePage.jsx'));
 const MediaStatsPage = React.lazy(() => import('./pages/media/MediaStatsPage.jsx'));
 const LabelarrPage = React.lazy(() => import('./pages/media/LabelarrPage.jsx'));
+const StuckDownloadsPage = React.lazy(() => import('./pages/media/StuckDownloadsPage.jsx'));
 
 // Lazy-loaded pages - poster
 const PosterGDriveSearchPage = React.lazy(
@@ -303,6 +304,18 @@ const App = () => {
                                                                     pageDescription="Sync labels between services"
                                                                 >
                                                                     <LabelarrPage />
+                                                                </PageErrorBoundary>
+                                                            }
+                                                        />
+
+                                                        <Route
+                                                            path="media/queue"
+                                                            element={
+                                                                <PageErrorBoundary
+                                                                    pageName="Stuck Downloads"
+                                                                    pageDescription="Downloads the *arrs won't import"
+                                                                >
+                                                                    <StuckDownloadsPage />
                                                                 </PageErrorBoundary>
                                                             }
                                                         />

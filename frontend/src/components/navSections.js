@@ -29,6 +29,7 @@ const CORE_NAV_SECTIONS = [
                     { id: 'media-manage', label: 'Manage', path: '/media/manage' },
                     { id: 'media-statistics', label: 'Statistics', path: '/media/statistics' },
                     { id: 'media-labelarr', label: 'Label Sync', path: '/media/labelarr' },
+                    { id: 'media-queue', label: 'Stuck Downloads', path: '/media/queue' },
                 ],
             },
         ],
