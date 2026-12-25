@@ -1,9 +1,4 @@
-"""Tests for backend/util/job_processor.py — the process_job dispatch engine.
-
-Covers the routing safety net: an unknown job type returns a structured error
-(not a crash), and any handler exception is wrapped as JOB_EXCEPTION rather
-than propagating out of the worker.
-"""
+"""Tests for the process_job dispatch in backend/util/job_processor.py and the jobs in poster_jobs.py."""
 
 import json
 import os

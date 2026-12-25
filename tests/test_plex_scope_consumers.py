@@ -1,11 +1,4 @@
-"""Tests for plex_scope consumer migration (Task 3b).
-
-Covers:
-* AssetRenamerr._enabled_plex_instances reads from plex_scope (not old dict
-  instances shape).
-* _check_plex_upload_enabled (poster_jobs) returns True/False based on
-  plex_scope.add_posters, False when plex_scope is absent.
-"""
+"""plex_scope as AssetRenamerr._enabled_plex_instances and poster_jobs._check_plex_upload_enabled read it."""
 
 from types import SimpleNamespace
 

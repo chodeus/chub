@@ -33,9 +33,7 @@ def _process_poster_rename_job(
         }
 
     renamer = PosterRenamerr(logger=logger)
-    # apply_staging() + post-rename actions (border + plex/kometa upload policy)
-    # are handled inside the helper. It notifies only on the actual outcome
-    # (poster uploaded / written), so upload retries don't re-notify.
+    # A failed upload sends no notification, so its retry doesn't repeat one.
     result = _adhoc_rename_and_post(renamer, media_items, logger, job_id)
     up = result.get("upload_result")
     if result.get("success") and up and not up.get("success"):
@@ -79,11 +77,7 @@ def _process_upload_posters_job(
     force = bool(payload.get("force", False))
     targeted = bool(payload.get("targeted", False))
     with ChubDB(logger=logger) as db:
-        # Targeted (webhook) uploads reuse the cached Plex snapshot to avoid a
-        # full library rebuild on every webhook — but only when a snapshot
-        # already exists; otherwise fall back to a full refresh so fresh
-        # installs still work. (The "wait for Plex to scan the new item/season"
-        # retry lives upstream in webhook_processor.wait_for_plex_availability.)
+        # A targeted (webhook) upload reuses the cached Plex snapshot; a fresh install has none, so it refreshes.
         refresh_plex = True
         if targeted and db.plex.count() > 0:
             refresh_plex = False
@@ -118,11 +112,7 @@ def _process_upload_posters_job(
 def _adhoc_rename_and_post(
     renamer, media_items, logger, job_id: int, force_upload: bool = False
 ) -> Dict[str, Any]:
-    """Run the webhook/adhoc rename + post-rename actions under the apply_staging
-    context so the plex path's temp staging dir lives across rename → border →
-    (synchronous) upload and is cleaned up afterwards. On the kometa path
-    apply_staging() is a no-op and files are written to destination_dir.
-    """
+    """Rename, then border and upload, inside one apply_staging() so the Plex path's temp folder outlives the upload."""
     with renamer.apply_staging():
         result = renamer.run_poster_rename_adhoc(media_items)
         if result.get("success") and result.get("output"):
@@ -151,9 +141,8 @@ def _handle_post_rename_actions(
         renamer: PosterRenamerr instance
         logger: Logger instance
         job_id: Job ID for tracking
-        force_upload: When True, queues the upload job with `force=True` so
-            the uploader skips its hash-equal short-circuit. Webhook flows
-            set this from the *arr instance's `webhook_force_reupload`.
+        force_upload: Passes `force=True` to the uploader, which then skips its
+            hash-equal short-circuit; a webhook sets it from `webhook_force_reupload`.
 
     Returns the synchronous plex-path upload result dict, or a POST_RENAME_FAILED
     result when the border or upload step raised (None on the kometa path when it
@@ -173,16 +162,8 @@ def _handle_post_rename_actions(
             renamer.run_border_replacerr(manifest)
             log.info(f"[JOB:{job_id}] Border replacer completed")
 
-        # Strict either/or (PosterRenamerrConfig.apply_method):
-        #   - "kometa": files were written to destination_dir; do NOT upload.
-        #   - "plex": posters were staged in a temp dir by apply_staging(); they
-        #     must be uploaded SYNCHRONOUSLY here (a queued async upload job
-        #     would run after the staging dir is cleaned up). The uploader still
-        #     gates per-instance on add_posters. Targeted: reuse the cached Plex
-        #     snapshot when one exists to avoid a full rebuild per webhook.
-        # `landed` records the real OUTCOME so the notification below fires only
-        # on success (poster in Plex / written to disk), never on a failed upload
-        # — terminal failures are reported by the on-failure error handler.
+        # "plex" must upload here, not in a queued job: apply_staging() deletes the staged files on exit.
+        # `landed` gates the notification below: a failed upload must not send one.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
             log.info(f"[JOB:{job_id}] apply_method=kometa - no Plex upload")
@@ -213,8 +194,7 @@ def _handle_post_rename_actions(
             "error_code": "POST_RENAME_FAILED",
         }
 
-    # Notify once, only after the poster landed (Plex upload or kometa write);
-    # never on the intermediate rename or a failed/retried upload.
+    # The one notification, after the last step; a failed upload sends none.
     if landed and any(output.values()):
         try:
             from backend.util.notification import NotificationManager
@@ -253,12 +233,7 @@ def _apply_failure(up: Dict[str, Any]) -> Tuple[str, str, str]:
 
 
 def _instance_force_reupload(instance_info: Dict[str, Any]) -> bool:
-    """
-    Return the configured `webhook_force_reupload` for a Sonarr/Radarr/Lidarr
-    instance identified by `instance_info`. Falls back to False on any
-    config-loading or attribute-lookup error so a malformed config can never
-    silently force-upload everything.
-    """
+    """The *arr instance's `webhook_force_reupload`; False when the config can't be read, so nothing is forced."""
     try:
         from backend.util.config import load_config
 
