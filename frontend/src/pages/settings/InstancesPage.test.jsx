@@ -61,8 +61,16 @@ const stubServer = server => {
             if (path.endsWith('/instances/Music/stats')) {
                 return json({ success: true, data: server.musicStats });
             }
+            if (/\/instances\/\w+$/.test(path) && init.method === 'PATCH') {
+                return json({ success: true });
+            }
+            if (path.endsWith('/instances') && init.method === 'POST') {
+                server.added = JSON.parse(init.body);
+                return json({ success: true });
+            }
             if (path.endsWith('/instances')) {
                 if (server.listDown) return json({ success: false, message: 'list down' }, 500);
+                await server.listAnswer;
                 return json({ success: true, data: instanceList(server) });
             }
             return json({ success: true, data: {} });
@@ -331,6 +339,75 @@ describe('InstancesPage that fails to load', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
         expect(await screen.findByText('Chodeus')).toBeInTheDocument();
+    });
+});
+
+describe('InstancesPage add and edit form', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        apiCore.clearCache();
+    });
+
+    const type = (dialog, field, value) =>
+        fireEvent.change(within(dialog).getByLabelText(field), { target: { value } });
+
+    it('adds an instance once every required field is filled in', async () => {
+        const server = { tokenWorks: true };
+        stubServer(server);
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: '+ Add Radarr' }));
+        const dialog = await screen.findByRole('dialog');
+        type(dialog, /Instance Name/, 'Movies');
+        type(dialog, /URL/, 'http://radarr:7878');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add Instance' }));
+        expect(await within(dialog).findByText('API Key is required')).toBeInTheDocument();
+        expect(server.added).toBeUndefined();
+
+        type(dialog, /API Key/, 'token');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add Instance' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(server.added).toEqual({
+            service: 'radarr',
+            name: 'Movies',
+            url: 'http://radarr:7878',
+            api: 'token',
+            webhook_force_reupload: false,
+        });
+        expect(toast.success).toHaveBeenCalledWith('Instance added successfully: Movies');
+    });
+
+    it('keeps the form open, with its text, when the save fails', async () => {
+        stubServer({ tokenWorks: false });
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit instance' }));
+        const dialog = await screen.findByRole('dialog');
+        type(dialog, /Instance Name/, 'Renamed');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalled());
+        expect(within(dialog).getByRole('button', { name: 'Save Changes' })).toBeEnabled();
+        expect(within(dialog).getByLabelText(/Instance Name/)).toHaveValue('Renamed');
+    });
+
+    it('keeps a half-typed form when the list reloads under it', async () => {
+        const server = { tokenWorks: true };
+        stubServer(server);
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit instance' }));
+        type(await screen.findByRole('dialog'), /Instance Name/, 'Half');
+        let answerList;
+        server.listAnswer = new Promise(resolve => (answerList = resolve));
+        // As when the switch was used just before Edit; the dialog covers it by now.
+        fireEvent.click(screen.getByLabelText('Enable Chodeus'));
+        await screen.findByText('Loading instances...');
+
+        answerList();
+
+        await screen.findByText('Chodeus');
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByLabelText(/Instance Name/)).toHaveValue('Half');
     });
 });
 
