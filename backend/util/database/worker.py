@@ -1,6 +1,7 @@
 # util/database/worker.py
 import datetime
 import json
+import sqlite3
 import threading
 import time
 from dataclasses import dataclass
@@ -300,6 +301,17 @@ class DBWorker(DatabaseBase):
             (job_id,),
         )
         return updated == 1
+
+    def edit_run_overrides(self, conn: sqlite3.Connection, edit: Callable[[str, Dict[str, Any]], None]) -> None:
+        """Pass each module run's module and overrides to ``edit`` and keep what it changes; the caller commits."""
+        # Finished runs too: a retry runs one again as it is stored.
+        rows = conn.execute(
+            "SELECT id, payload FROM jobs WHERE type = 'module_run' AND json_type(payload, '$.overrides') = 'object'"
+        ).fetchall()
+        for row in rows:
+            payload = json.loads(row["payload"])
+            edit(payload.get("module_name"), payload["overrides"])
+            conn.execute("UPDATE jobs SET payload = ? WHERE id = ?", (json.dumps(payload), row["id"]))
 
     def claim_next_job(self, table_name: str, job_type_filter: str = None):
         """Claim the next available job"""

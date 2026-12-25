@@ -73,6 +73,14 @@ def plex_config(**servers):
     return SimpleNamespace(instances=SimpleNamespace(plex=servers))
 
 
+def rename_instance(db, *args):
+    """``db.rename_instance`` in a transaction of its own, as Settings runs it."""
+    with db.media.get_connection() as conn:
+        moved = db.rename_instance(conn, *args)
+        conn.commit()
+    return moved
+
+
 class StubLogger:
     """Minimal logger that satisfies the interface used across modules."""
 

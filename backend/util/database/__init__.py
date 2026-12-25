@@ -394,9 +394,9 @@ class ChubDB:
             raise
 
     def rename_instance(
-        self, old_name: str, new_name: str, service: str, *, holds_name: bool = True
+        self, conn: sqlite3.Connection, old_name: str, new_name: str, service: str, *, holds_name: bool = True
     ) -> int:
-        """Move the ``service`` instance's cached rows to its new name; pass ``holds_name`` False when the bare name stands for another *arr."""
+        """Move the ``service`` instance's cached rows to its new name; the caller commits. ``holds_name`` False: the bare name stands for another *arr."""
         self._ensure_initialized()
         if not old_name or not new_name or old_name == new_name:
             return 0
@@ -428,6 +428,7 @@ class ChubDB:
             "upgradinatorr_inflight": upgradinatorr,
         }
 
+        # Never commit part of it: with rows under both names, the orphan pass removes posters still in use.
         total = 0
         for table, type_col in tables:
             allowed = single_service.get(table)
@@ -448,14 +449,8 @@ class ChubDB:
             else:
                 sql = f"UPDATE OR REPLACE {table} SET instance_name = ? WHERE instance_name = ?"  # noqa: S608
                 params = (new_name, old_name)
-            total += self.media.execute_query(sql, params) or 0
-        self.media.rekey_instance(new_name)
-
-        if not self.quiet:
-            self.logger.get_adapter("DATABASE").info(
-                f"rename_instance: migrated {total} cached row(s) from "
-                f"'{old_name}' to '{new_name}' ({service})"
-            )
+            total += conn.execute(sql, params).rowcount
+        self.media.rekey_instance(new_name, conn)
         return total
 
     def drop_instance(self, name: str, service: str) -> int:

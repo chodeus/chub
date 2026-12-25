@@ -1,5 +1,6 @@
 """Instance names must differ, even across service types: lookups by bare name rely on it."""
 
+import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -44,6 +45,16 @@ def name_taken(
 def arr_kind(instances: Any, name: str) -> Optional[str]:
     """The *arr type a bare ``name`` stands for: the first type that has it, switched off or not."""
     return next((k for k in ARR_TYPES if name in (getattr(instances, k, None) or {})), None)
+
+
+def own_name(name: str, kind: str, number: Optional[int] = None) -> str:
+    """What CHUB renames a ``kind`` instance to when ``name`` stands for another one."""
+    return f"{name} ({kind.capitalize()}{f' {number}' if number else ''})"
+
+
+def renamed_from(name: str, old: str, kind: str) -> bool:
+    """Whether ``name`` is one that CHUB gives a ``kind`` instance called ``old`` (see own_name)."""
+    return re.fullmatch(rf"{re.escape(old)} \({kind}( \d+)?\)", name, re.IGNORECASE) is not None
 
 
 def shadowed(instances: Any, name: str, kind: str) -> Optional[str]:

@@ -32,6 +32,7 @@ from backend.util.config import (
 from backend.util.database import ChubDB
 from backend.util.path_safety import get_browse_roots, is_path_allowed
 from backend.util.public_error import public_reason
+from backend.util.shared_names import rename_shared_names
 from backend.util.version import check_for_update, get_version
 from backend.util.writable import writable_error
 
@@ -712,6 +713,7 @@ def list_backups(logger: Any = Depends(get_logger)) -> JSONResponse:
 async def restore_backup(
     file: UploadFile = File(...),
     logger: Any = Depends(get_logger),
+    db: ChubDB = Depends(get_database),
 ) -> JSONResponse:
     """
     Restore from a backup zip.
@@ -809,6 +811,7 @@ async def restore_backup(
                     # Restore config.yml (atomic write)
                     restored_config = ChubConfig.model_validate(parsed)
                     save_config(restored_config)
+                rename_shared_names(db, logger)
                 restored_items = ["config.yml"]
 
                 # If DB dump is included, save it for reference

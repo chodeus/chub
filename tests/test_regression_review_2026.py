@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from backend.util.config import ChubConfig, ConfigError, ConfigParseError
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
+from tests.conftest import rename_instance
 
 
 def _logger():
@@ -280,7 +281,7 @@ def test_rename_instance_migrates_title_cased_source(db):
     # Simulate a pre-normalization row whose source is title-cased.
     db.media.execute_query("UPDATE media_cache SET source='Radarr'")
 
-    migrated = db.rename_instance("radarr", "Radarr", "radarr")
+    migrated = rename_instance(db, "radarr", "Radarr", "radarr")
     assert migrated >= 1
 
     names = {

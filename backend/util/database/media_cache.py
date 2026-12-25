@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from typing import Any, List, Optional, Set
 
 from backend.util.helper import parse_search_id
@@ -614,7 +615,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             (instance_name, asset_type),
         )
 
-    def rekey_instance(self, instance_name: str) -> None:
+    def rekey_instance(self, instance_name: str, conn: Optional[sqlite3.Connection] = None) -> None:
         """Give rows that a rename left with the old name in their identity key the new one."""
         new_key = (
             "instance_name || "
@@ -630,10 +631,12 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             f"DELETE FROM media_cache {left} AND {new_key} IN "
             f"(SELECT identity_key FROM media_cache WHERE NOT ({_NOT_CURATED}))",
             (instance_name,),
+            conn=conn,
         )
         self.execute_query(
             f"UPDATE OR REPLACE media_cache SET identity_key = {new_key} {left}",
             (instance_name,),
+            conn=conn,
         )
 
     def delete_uncurated(self, kind: str, instance_name: str) -> int:

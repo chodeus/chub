@@ -443,7 +443,7 @@ class ChubScheduler:
 
         try:
             while self.running:
-                # Live per tick: main._on_config_changed swaps self.config on reload.
+                # Live per tick: _tick and main._on_config_changed swap self.config.
                 self._tick(self.config.schedule)
                 self._system_tick()
                 time.sleep(SCHEDULER_POLL_INTERVAL_SECONDS)
@@ -489,7 +489,8 @@ class ChubScheduler:
 
             inst_sync_schedule = ""
             try:
-                cfg = load_config()
+                # The watcher that sets self.config starts late, and drops the second of two quick saves.
+                self.config = cfg = load_config()
                 disabled = set(getattr(cfg.general, "disabled_modules", None) or [])
                 inst_sync_schedule = getattr(cfg.instances, "sync_schedule", "") or ""
             except Exception:

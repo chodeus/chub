@@ -8,8 +8,9 @@ retrieval for Plex, Radarr, Sonarr, and Lidarr integrations.
 import os
 import time
 from collections import deque
+from functools import partial
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 import requests
 from fastapi import APIRouter, Depends, Query
@@ -42,6 +43,7 @@ from backend.util.instance_names import arr_kind, name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 from backend.util.public_error import public_reason
+from backend.util.shared_names import edit_config, edit_overrides, list_edits
 
 
 def _log_base_dir() -> str:
@@ -66,43 +68,47 @@ _REF_STR_FIELDS = {"instance", "app_instance", "arr_instance"}
 _REF_LIST_FIELDS = {"instances", "orphan_instances"}
 
 
-def _rename_config_instance_refs(config: ChubConfig, old: str, new: str) -> int:
-    """Recursively rewrite instance-name references across the config tree so a
-    rename doesn't strand the modules that point at the instance by name.
+def _rename_config_instance_refs(node: Any, old: str, new: str) -> int:
+    """Point each reference to instance ``old``, one that no other service has, at ``new``; return how many."""
+    if isinstance(node, list):
+        return sum(_rename_config_instance_refs(item, old, new) for item in node)
+    if isinstance(node, BaseModel):
+        fields = {name: getattr(node, name, None) for name in type(node).model_fields}
+        put = partial(setattr, node)
+    elif isinstance(node, dict):  # a schedule block's overrides are plain dicts
+        fields, put = dict(node), node.__setitem__
+    else:
+        return 0
+    count = 0
+    for name, value in fields.items():
+        if name in _REF_STR_FIELDS and value == old:
+            put(name, new)
+            count += 1
+        elif name in _REF_LIST_FIELDS and isinstance(value, list) and old in value:
+            put(name, [new if x == old else x for x in value])
+            count += value.count(old)
+        else:
+            count += _rename_config_instance_refs(value, old, new)
+    return count
 
-    Walks pydantic models only; the ``instances`` Dict on InstancesConfig is a
-    mapping (not a list of names) so it's skipped — the key rename is handled by
-    the caller. Returns the number of references updated. The caller must ensure
-    ``old`` is unambiguous (not also another service's instance) before calling,
-    since matching is by exact name across every service's references.
-    """
 
-    def walk(node: Any) -> int:
-        if not isinstance(node, BaseModel):
-            return 0
-        n = 0
-        for fname in type(node).model_fields:
-            val = getattr(node, fname, None)
-            if fname in _REF_STR_FIELDS and isinstance(val, str):
-                if val == old:
-                    setattr(node, fname, new)
-                    n += 1
-            elif (
-                fname in _REF_LIST_FIELDS
-                and isinstance(val, list)
-                and all(isinstance(x, str) for x in val)
-            ):
-                if old in val:
-                    setattr(node, fname, [new if x == old else x for x in val])
-                    n += val.count(old)
-            elif isinstance(val, BaseModel):
-                n += walk(val)
-            elif isinstance(val, list):
-                for item in val:
-                    n += walk(item)
-        return n
+def _move_records(db: ChubDB, old: str, new: str, service: str, holds_name: bool, only_one: bool, logger: Any) -> None:
+    """Move the cached rows and the stored runs to the new name; not ``only_one``: another instance keeps the old one."""
 
-    return walk(config)
+    def edit(module: str, overrides: Dict[str, Any]) -> None:
+        if only_one:
+            _rename_config_instance_refs(overrides, old, new)
+        else:
+            edit_overrides(list_edits(service, old, new), module, overrides)
+
+    try:
+        with db.media.get_connection() as conn:
+            migrated = db.rename_instance(conn, old, new, service, holds_name=holds_name)
+            db.worker.edit_run_overrides(conn, edit)
+            conn.commit()
+        logger.info(f"Migrated {migrated} cached row(s) from '{old}' to '{new}'")
+    except Exception as e:
+        logger.error(f"Cache migration after rename failed: {e}")
 
 
 def _prune_module_library_refs(
@@ -1281,6 +1287,11 @@ def update_instance(
         # Handle renaming: if new name differs from instance_id
         renaming = new_name != instance_id
         holds_name = arr_kind(config.instances, instance_id) == service
+        shared = any(
+            instance_id in getattr(config.instances, t)
+            for t in ("plex", "radarr", "sonarr", "lidarr")
+            if t != service
+        )
         refs_kept = 0
         if renaming:
             # Check if new name already exists
@@ -1298,16 +1309,13 @@ def update_instance(
             del service_instances[instance_id]
             logger.info(f"Renaming instance from '{instance_id}' to '{new_name}'")
 
-            # Rewrite module cross-references (upgradinatorr/labelarr/nestarr/…
-            # instance pointers) — but only when the old name is unambiguous, so
-            # a same-named instance of another service isn't caught by the
-            # exact-name rewrite.
-            others = [t for t in ("plex", "radarr", "sonarr", "lidarr") if t != service]
-            if any(instance_id in getattr(config.instances, t) for t in others):
+            # Only an unambiguous old name is replaced: it can mean the other service's instance.
+            if shared:
                 logger.warning(
-                    f"'{instance_id}' is also another service's instance name; "
-                    f"skipping config cross-reference rewrite to avoid touching it"
+                    f"'{instance_id}' is also another service's instance name, so the modules "
+                    f"that list '{instance_id}' keep it"
                 )
+                edit_config(list_edits(service, instance_id, new_name), config)
                 # Counted on a copy: the old name still stands for the other instance.
                 refs_kept = _rename_config_instance_refs(
                     config.model_copy(deep=True), instance_id, new_name
@@ -1337,29 +1345,17 @@ def update_instance(
         save_config(config)
         plex_library_cache.invalidate()
 
-        # Migrate cached DB rows (stats/freshness/progress) to the new name so
-        # the rename is seamless. Config is the source of truth and already
-        # saved, so a migration hiccup is logged but doesn't fail the request
-        # (a re-sync would repopulate under the new name).
+        # Config is the source of truth and already saved, so a migration hiccup
+        # is logged but doesn't fail the request (a re-sync repopulates the rows).
         if renaming:
-            try:
-                migrated = db.rename_instance(
-                    instance_id, new_name, service, holds_name=holds_name
-                )
-                logger.info(
-                    f"Migrated {migrated} cached row(s) from '{instance_id}' to "
-                    f"'{new_name}'"
-                )
-            except Exception as e:
-                logger.error(f"Cache migration after rename failed: {e}")
+            _move_records(db, instance_id, new_name, service, holds_name, not shared, logger)
 
         logger.info(f"Successfully updated {service} instance: {new_name}")
         message = f"Instance '{new_name}' updated successfully"
         if refs_kept:
             message += (
                 f". Another instance is still named '{instance_id}', so the modules that list "
-                f"'{instance_id}' were not changed. Select '{new_name}' in each one that should "
-                "use it."
+                f"'{instance_id}' keep it. Check that each one lists '{new_name}' where you want it."
             )
         return ok(message, {"service": service, "name": new_name, "refs_kept": refs_kept})
 

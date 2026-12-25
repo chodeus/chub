@@ -12,6 +12,7 @@ from backend.util.arr import COMMAND_TIMEOUT, RadarrClient, RetryHandler
 from backend.util.database import ChubDB
 from backend.util.upgradinatorr_notification import build_upgradinatorr_embeds
 
+from tests.conftest import rename_instance
 from tests.test_config import FakeARR, StubLogger, make_upgradinatorr
 
 
@@ -234,7 +235,7 @@ def test_the_inflight_row_follows_an_instance_rename(tmp_path):
     path = str(tmp_path / "chub.db")
     with ChubDB(logger=StubLogger(), db_path=path) as db:
         db.upgradinatorr_inflight.stage("old", 1, None, 5, "Movie 1")
-        db.rename_instance("old", "new", "radarr")
+        rename_instance(db, "old", "new", "radarr")
         assert db.upgradinatorr_inflight.get("old") is None
         assert db.upgradinatorr_inflight.get("new")["command_id"] == 5
 

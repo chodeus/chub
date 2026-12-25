@@ -41,7 +41,7 @@ def client(tmp_path, monkeypatch):
     # Isolate get_config_path() and _get_backup_dir() from the real config.
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     app = FastAPI()
-    app.state.logger = StubLogger()
+    app.state.logger, app.state.db = StubLogger(), None
     app.include_router(system_router.router)
     return TestClient(app)
 

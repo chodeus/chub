@@ -325,6 +325,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 log.error(f"Failed to create shared database: {e}")
             raise
 
+        # Before the workers: no job may run on a name that is about to change.
+        try:
+            from backend.util.shared_names import rename_shared_names
+
+            if log:
+                rename_shared_names(app.state.db, log)
+        except ConfigError as exc:
+            if log:
+                log.warning(f"Check for instances that share a name skipped: {exc}")
+
         try:
             from backend.util.gdrive_presets import announce_new_presets
 
