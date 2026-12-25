@@ -1691,7 +1691,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'Protection',
                 placeholder: 'Off',
                 description:
-                    'Radarr only. The name of a quality profile with Upgrades Allowed turned off. CHUB puts every movie with a full layer in it, so Radarr keeps that file, and puts the movie back in its old profile when the file is gone. Nohl leaves these movies alone too. To turn this off, empty this field and run Tagarr once more, with the instance still picked: that puts the movies back. Radarr can still take a PROPER or REPACK, unless Propers and Repacks is set to Do Not Prefer.',
+                    'Radarr only. The name of a quality profile with Upgrades Allowed turned off. CHUB moves every movie with a full layer into it, so Radarr keeps that file, and moves it back once the layer is gone. A PROPER or REPACK can still replace it, unless Propers and Repacks is set to Do Not Prefer. To turn this off, empty the field and run Tagarr once more with the instance still picked.',
             },
             { ...PATH_MAPPING_FIELD, section: 'Files' },
             {
