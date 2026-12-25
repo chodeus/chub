@@ -1525,7 +1525,6 @@ const CORE_SETTINGS_SCHEMA = [
         key: 'queue_cleanarr',
         label: 'Queue Cleanarr',
         fields: [
-            // ─── Scope ─────────────────────────────────────────────────
             {
                 key: 'instances',
                 label: 'Instances',
@@ -1554,7 +1553,6 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'check_box',
                 description: 'List what would be moved without moving it.',
             },
-            // ─── Logging ───────────────────────────────────────────────
             {
                 key: 'log_level',
                 label: 'Log Level',
