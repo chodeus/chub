@@ -49,9 +49,9 @@ export const TagInput = React.memo(
         const [inputValue, setInputValue] = useState('');
         const [showSuggestions, setShowSuggestions] = useState(false);
         const [focusedSuggestionIndex, setFocusedSuggestionIndex] = useState(-1);
-        const uid = useId();
-        const listboxId = `${uid}-suggestions`;
-        const descriptionId = `${uid}-description`;
+        const baseId = useId();
+        const listboxId = `${baseId}-suggestions`;
+        const descriptionId = `${baseId}-description`;
 
         // Refs for DOM interaction and focus management
         const inputRef = useRef(null);
@@ -292,6 +292,7 @@ export const TagInput = React.memo(
                                 aria-label="Selected items"
                             >
                                 {items.map((item, index) => (
+                                    // eslint-disable-next-line @eslint-react/no-array-index-key -- config.yml can repeat a value
                                     <div key={`${item}-${index}`} role="listitem">
                                         <Badge
                                             onRemove={
