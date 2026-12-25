@@ -38,7 +38,7 @@ from backend.util import plex_library_cache
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.arr import arr_api_version
-from backend.util.instance_names import name_taken
+from backend.util.instance_names import arr_kind, name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 from backend.util.public_error import public_reason
@@ -1280,6 +1280,8 @@ def update_instance(
 
         # Handle renaming: if new name differs from instance_id
         renaming = new_name != instance_id
+        holds_name = arr_kind(config.instances, instance_id) == service
+        refs_kept = 0
         if renaming:
             # Check if new name already exists
             if new_name in service_instances:
@@ -1305,6 +1307,10 @@ def update_instance(
                 logger.warning(
                     f"'{instance_id}' is also another service's instance name; "
                     f"skipping config cross-reference rewrite to avoid touching it"
+                )
+                # Counted on a copy: the old name still stands for the other instance.
+                refs_kept = _rename_config_instance_refs(
+                    config.model_copy(deep=True), instance_id, new_name
                 )
             else:
                 refs = _rename_config_instance_refs(config, instance_id, new_name)
@@ -1337,7 +1343,9 @@ def update_instance(
         # (a re-sync would repopulate under the new name).
         if renaming:
             try:
-                migrated = db.rename_instance(instance_id, new_name, service)
+                migrated = db.rename_instance(
+                    instance_id, new_name, service, holds_name=holds_name
+                )
                 logger.info(
                     f"Migrated {migrated} cached row(s) from '{instance_id}' to "
                     f"'{new_name}'"
@@ -1346,10 +1354,14 @@ def update_instance(
                 logger.error(f"Cache migration after rename failed: {e}")
 
         logger.info(f"Successfully updated {service} instance: {new_name}")
-        return ok(
-            f"Instance '{new_name}' updated successfully",
-            {"service": service, "name": new_name},
-        )
+        message = f"Instance '{new_name}' updated successfully"
+        if refs_kept:
+            message += (
+                f". Another instance is still named '{instance_id}', so the modules that list "
+                f"'{instance_id}' were not changed. Select '{new_name}' in each one that should "
+                "use it."
+            )
+        return ok(message, {"service": service, "name": new_name, "refs_kept": refs_kept})
 
     except ConfigError:
         raise
@@ -1740,13 +1752,16 @@ def get_instance_stats(
             # No live wanted/missing here — the Instances page doesn't show it,
             # and Library Statistics is the place for library-health counts. The
             # live per-instance *arr call was removed to keep this page light.
-            not_cached = uncached_lidarr(load_config()).get(instance_id)
+            config = load_config()
+            not_cached = shadowed(
+                config.instances, instance_id, service_type
+            ) or uncached_lidarr(config).get(instance_id)
             return ok(
                 f"Stats for instance '{instance_id}'",
                 {
                     "instance": instance_id,
                     "total_media": total,
-                    # A Lidarr the cache leaves out has no snapshot to age.
+                    # An instance the cache leaves out has no snapshot to age.
                     "snapshot_age_seconds": None if not_cached else snapshot_age,
                     "not_cached": not_cached,
                 },

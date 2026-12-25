@@ -1,6 +1,7 @@
 """POST /api/auth/disable: turning the login off, behind AuthMiddleware."""
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,13 +12,13 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import backend.api.auth as auth_api  # noqa: E402
 import backend.api.main as apimain  # noqa: E402
+from backend.util import rate_limiter  # noqa: E402
 from backend.util.auth import (  # noqa: E402
     create_access_token,
     generate_jwt_secret,
     hash_password,
 )
 from backend.util.config import ChubConfig, ConfigError  # noqa: E402
-from backend.util.rate_limiter import login_limiter  # noqa: E402
 
 PASSWORD = "correct-horse-battery"
 
@@ -55,8 +56,8 @@ def store(monkeypatch):
     monkeypatch.setattr(auth_api, "load_config", s.load)
     monkeypatch.setattr(auth_api, "save_config", s.save)
     monkeypatch.setattr(apimain, "load_config", s.load)
-    with login_limiter._lock:
-        login_limiter._buckets.clear()
+    with rate_limiter.login_limiter._lock:
+        rate_limiter.login_limiter._buckets.clear()
     return s
 
 
@@ -115,7 +116,9 @@ def test_disable_needs_a_session_even_with_the_right_password(client, store):
     assert store.saves == 0
 
 
-def test_disable_is_rate_limited(client, store):
+def test_disable_is_rate_limited(client, store, monkeypatch):
+    # A stopped clock: the limiter gives an attempt back every 5 s, which slow password checks can take
+    monkeypatch.setattr(rate_limiter, "time", SimpleNamespace(monotonic=lambda: 0.0))
     headers = _bearer(store)
     codes = [
         client.post(

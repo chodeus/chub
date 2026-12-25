@@ -13,7 +13,8 @@ const json = (body, status = 200) =>
         headers: { 'content-type': 'application/json' },
     });
 
-const instanceList = ({ musicStats, failingService }) => {
+const instanceList = ({ list: configured, musicStats, failingService }) => {
+    if (configured) return configured;
     const list = { plex: { Chodeus: { url: 'http://plex:32400', api: '***' } } };
     if (musicStats) list.lidarr = { Music: { url: 'http://lidarr:8686', api: '***' } };
     if (failingService) list[failingService] = { Chodeus: { url: 'http://s:8989', api: '***' } };
@@ -41,15 +42,21 @@ const stubServer = server => {
                     ? json({ success: true, message: 'Connection successful' })
                     : json({ success: false, message: 'Invalid credentials' }, 401);
             }
-            if (/\/instances\/(Chodeus|Music)\/health$/.test(path)) {
+            if (/\/instances\/\w+\/health$/.test(path)) {
                 return healthReply(server, url);
             }
-            if (/\/instances\/(Chodeus|Music)$/.test(path) && init.method === 'PUT') {
+            if (/\/instances\/\w+$/.test(path) && init.method === 'PUT') {
                 server.saved = JSON.parse(init.body);
-                return json({ success: true, message: 'updated' });
+                server.onChange?.();
+                return json({ success: true, message: 'updated', ...server.updated });
             }
-            if (/\/instances\/Chodeus$/.test(path) && init.method === 'DELETE') {
+            if (/\/instances\/\w+$/.test(path) && init.method === 'DELETE') {
+                server.onChange?.();
                 return json({ success: true, ...server.deleted });
+            }
+            if (path.endsWith('/instances/Main/stats')) {
+                const kind = new URL(url, 'http://chub').searchParams.get('service_type');
+                return json({ success: true, data: server.mainStats(kind) });
             }
             if (path.endsWith('/instances/Music/stats')) {
                 return json({ success: true, data: server.musicStats });
@@ -229,6 +236,79 @@ describe('InstancesPage Lidarr sync state', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /Save Changes/ }));
 
         expect(await (await musicCard()).findByText('not synced')).toBeInTheDocument();
+    });
+});
+
+describe('InstancesPage with a Radarr and a Sonarr of one name', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        apiCore.clearCache();
+    });
+
+    const renderPair = async (radarrAfter, answers) => {
+        const app = { url: 'http://app', api: '***' };
+        const plex = { Chodeus: app };
+        const server = {
+            tokenWorks: true,
+            list: { radarr: { Main: app }, sonarr: { Main: app }, plex },
+            // Like the backend: the Sonarr is left out while a Radarr has its name.
+            mainStats: kind => ({
+                not_cached: kind === 'sonarr' && server.list.radarr.Main ? 'Same name.' : null,
+            }),
+            onChange: () => {
+                server.list = { radarr: radarrAfter(app), sonarr: { Main: app }, plex };
+            },
+            ...answers,
+        };
+        stubServer(server);
+        await renderPage();
+        expect(await screen.findAllByText(/not synced/)).toHaveLength(1);
+    };
+
+    const renameRadarr = async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Edit instance' })[0]);
+        const dialog = await screen.findByRole('dialog');
+        const name = within(dialog).getByLabelText(/Instance Name/);
+        fireEvent.change(name, { target: { value: 'Movies' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: /Save Changes/ }));
+        await screen.findByText('Movies');
+    };
+
+    it('no longer says the Sonarr is not synced once the Radarr is renamed', async () => {
+        await renderPair(app => ({ Movies: app }));
+
+        await renameRadarr();
+
+        await waitFor(() => expect(screen.queryByText(/not synced/)).toBeNull());
+        expect(toast.success).toHaveBeenCalledWith('Instance updated successfully: Movies');
+        expect(toast.warning).not.toHaveBeenCalled();
+    });
+
+    it('no longer says so once the Radarr is deleted', async () => {
+        await renderPair(() => ({}), { deleted: { data: { cache_cleared: true } } });
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'Delete instance' })[0]);
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
+
+        await waitFor(() => {
+            // One card named Main is left: neither the loading view nor the old pair passes.
+            expect(screen.getAllByText('Main')).toHaveLength(1);
+            expect(screen.queryByText(/not synced/)).toBeNull();
+        });
+    });
+
+    it('warns when modules still list the old name', async () => {
+        const message = "Instance 'Movies' updated. Select 'Movies' in each module.";
+        await renderPair(app => ({ Movies: app }), {
+            updated: { message, data: { refs_kept: 2 } },
+        });
+
+        await renameRadarr();
+
+        expect(toast.warning).toHaveBeenCalledWith(message);
+        expect(toast.success).not.toHaveBeenCalled();
     });
 });
 

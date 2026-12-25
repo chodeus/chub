@@ -391,10 +391,10 @@ def test_a_sync_that_ends_during_a_rename_keeps_the_locked_match(
     config_saved, sync_ended = threading.Event(), threading.Event()
     move_rows = ChubDB.rename_instance
 
-    def move_rows_late(*args):
+    def move_rows_late(*args, **kwargs):
         config_saved.set()
         sync_ended.wait(0.5)
-        return move_rows(*args)
+        return move_rows(*args, **kwargs)
 
     monkeypatch.setattr(ChubDB, "rename_instance", move_rows_late)
     renamed = dict(RADARR, name="Cinema")

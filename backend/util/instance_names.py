@@ -3,6 +3,8 @@
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.util.arr_instances import ARR_TYPES
+
 Entry = Tuple[str, str]  # (service type, instance name)
 
 
@@ -37,6 +39,32 @@ def name_taken(
         e for e in _entries(instances).get(_key(name), []) if e != (kind, current)
     ]
     return _clash(name, others) if others else None
+
+
+def arr_kind(instances: Any, name: str) -> Optional[str]:
+    """The *arr type a bare ``name`` stands for: the first type that has it, switched off or not."""
+    return next((k for k in ARR_TYPES if name in (getattr(instances, k, None) or {})), None)
+
+
+def shadowed(instances: Any, name: str, kind: str) -> Optional[str]:
+    """Why the media sync leaves this ``kind`` instance out: its name stands for another one; else None."""
+    first = arr_kind(instances, name)
+    if kind not in ARR_TYPES or first in (None, kind):
+        return None
+    return (
+        f"The {first.capitalize()} instance is also named '{name}', so CHUB does not sync this "
+        "one and its media is missing. Rename one of the two."
+    )
+
+
+def shadowed_instances(instances: Any) -> List[str]:
+    """Each switched-on instance the media sync leaves out for its name, with why."""
+    return [
+        f"{kind.capitalize()} '{name}': {why}"
+        for kind in ARR_TYPES
+        for name, detail in (getattr(instances, kind, None) or {}).items()
+        if getattr(detail, "enabled", True) and (why := shadowed(instances, name, kind))
+    ]
 
 
 def new_shared_name(before: Any, after: Any) -> Optional[str]:

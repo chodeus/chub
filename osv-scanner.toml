@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-02-23T00:00:00Z
+reason = "Pillow <= 13.0.0 has no fixed release. The crash needs an integer divide or modulo in ImageMath: CHUB does not use ImageMath, and Pillow's GIF writer and psd-tools, which do, never divide integers with it. Re-check when this expires."
