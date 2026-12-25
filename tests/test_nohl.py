@@ -527,8 +527,9 @@ def test_a_renamed_profile_stays_excluded_when_the_first_read_of_the_run_fails(m
 
     run({"Main": 1})
     answers = iter([None, {"Renamed": 1}])
+    replaced = run(lambda: next(answers))
 
-    assert run(lambda: next(answers)) == []
+    assert replaced == []
     assert not list(answers)
 
 
