@@ -174,10 +174,16 @@ class WebhookProcessor:
             webhook_data.get("applicationUrl"),
         )
         if not instance_info["found"]:
-            log.error("No matching ARR instance found")
+            message = (
+                "Webhook ignored: the instance that sent it is turned off "
+                "in Settings → Instances"
+                if instance_info.get("turned_off")
+                else "No matching ARR instance found"
+            )
+            log.error(message)
             return {
                 "success": False,
-                "message": "No matching ARR instance found",
+                "message": message,
                 "error_code": "NO_INSTANCE",
             }
 
@@ -296,36 +302,43 @@ class WebhookProcessor:
             buckets = ("radarr", "sonarr", "lidarr")
 
         instances_config = self.config.instances
-        pool = []
+        pool, off = [], []
         for bucket in buckets:
             for name, info in getattr(instances_config, bucket, {}).items():
-                if not info.url or getattr(info, "enabled", True) is False:
-                    continue
-                pool.append((name, bucket, info))
-
-        def _resolved(name, bucket, info):
-            return {
-                "found": True,
-                "name": name,
-                "type": bucket,
-                "api": info.api,
-                "url": info.url,
-            }
+                if info.url:
+                    (pool if info.enabled else off).append((name, bucket, info))
 
         # 1) Explicit override — fail closed if it names nothing eligible.
         if override:
             picked = self._match_by_override(pool, override)
-            if picked is not None:
-                return _resolved(*picked)
-            return {
-                "found": False,
-                "error": f"instance override {override!r} not found",
-            }
+            error = f"instance override {override!r} not found"
+            turned_off = picked is None and bool(self._match_by_override(off, override))
+        else:
+            picked, error = self._match_by_sender(
+                pool, peer_host, application_url, instance_name
+            )
+            turned_off = self._sent_by_an_off_one(
+                picked, pool, off, peer_host, application_url, instance_name
+            )
+        if turned_off:
+            return {"found": False, "error": "instance turned off", "turned_off": True}
+        if picked is None:
+            return {"found": False, "error": error}
+        name, bucket, info = picked
+        return {
+            "found": True,
+            "name": name,
+            "type": bucket,
+            "api": info.api,
+            "url": info.url,
+        }
 
+    def _match_by_sender(self, pool, peer_host, application_url, instance_name):
+        """Steps 2 on of ``_find_arr_instance``: (the pool entry or None, why none)."""
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]
         if len(matches) == 1:
-            return _resolved(*matches[0])
+            return matches[0], None
 
         # 3) Same IP, several instances (different ports): the listen port isn't
         # in the connection, but the payload's applicationUrl carries host+port,
@@ -334,9 +347,7 @@ class WebhookProcessor:
             picked = self._match_by_application_url(
                 matches, application_url
             ) or self._disambiguate_by_name(matches, instance_name)
-            if picked is not None:
-                return _resolved(*picked)
-            return {"found": False, "error": "peer IP matched multiple instances"}
+            return picked, "peer IP matched multiple instances"
 
         # 4) No peer-IP match. Docker published-port NAT collapses every arr to
         # the bridge gateway IP (and a reverse proxy masks the peer too), so the
@@ -349,14 +360,32 @@ class WebhookProcessor:
         picked = self._match_by_application_url(
             pool, application_url
         ) or self._disambiguate_by_name(pool, instance_name)
-        if picked is not None:
-            return _resolved(*picked)
-
         # 5) Exactly one instance of this media type → unambiguous target.
-        if len(pool) == 1:
-            return _resolved(*pool[0])
+        if picked is None and len(pool) == 1:
+            picked = pool[0]
+        return picked, "No matching instance"
 
-        return {"found": False, "error": "No matching instance"}
+    def _sent_by_an_off_one(
+        self, picked, pool, off, peer_host, application_url, instance_name
+    ) -> bool:
+        """Whether one of ``off`` sent the webhook: by its URL, its address, then its name."""
+        if not off:
+            return False
+        sender = self._match_by_application_url([*pool, *off], application_url)
+        if sender is not None:
+            return sender in off
+        here, off_here = (
+            any(_host_matches(c[2].url, peer_host) for c in group)
+            for group in (pool, off)
+        )
+        if here != off_here:
+            return off_here
+        if picked is None:
+            return False
+        # Not the CHUB label: an app still called "Radarr" may be labelled otherwise.
+        live = self._live_instance_name(picked[2].url, picked[2].api)
+        sent, live = ((n or "").strip().lower() for n in (instance_name, live))
+        return bool(sent and live) and sent != live
 
     def _match_by_override(self, pool, override):
         """The pool entry that the webhook URL's ``instance`` names, or None."""
