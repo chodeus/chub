@@ -41,8 +41,8 @@ _LOSSY_CODECS = {
 }  # fmt: skip
 
 VIDEO_VALUES = [*_RANGES.values(), "sdr", *dict.fromkeys(_VIDEO_CODECS.values())]
-# No *arr names the Dolby Vision profile: CHUB reads it from the film itself
-PROFILE_VALUES = {"5": "dv-p5", "7": "dv-p7", "8": "dv-p8"}
+# Every Dolby Vision profile there is. No *arr names it: CHUB reads it from the film itself
+PROFILE_VALUES = {str(number): f"dv-p{number}" for number in (*range(11), 20)}
 AUDIO_VALUES = ["lossless", "lossy", *dict.fromkeys(v for found in _AUDIO_CODECS.values() for v in found)]
 
 

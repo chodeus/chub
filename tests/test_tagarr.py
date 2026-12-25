@@ -13,6 +13,7 @@ import requests
 from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
+from backend.util.file_values import PROFILE_VALUES
 from backend.util.notification_formatting import format_for_discord
 from tests.conftest import StubLogger
 from tests.test_poster_cleanarr_run_fails import _run_job_once
@@ -265,6 +266,25 @@ def test_a_picked_profile_tag_follows_the_film(radarr, reads, run):
     run(dolby_vision=False, video_tags=["dv-p5"], tag_prefix="chub-")
 
     assert [radarr.tags_of(f) for f in films] == [["chub-dv-p5"], ["chub-dv-p5", "keep"], [], [], []]
+
+
+@pytest.mark.parametrize(
+    "named, tag",
+    [
+        ("0.2", "dv-p0"),
+        ("4.2 (MEL)", "dv-p4"),
+        ("9.2", "dv-p9"),
+        ("10", "dv-p10"),
+        ("10.4", "dv-p10"),
+        ("20.0", "dv-p20"),
+    ],
+)
+def test_every_profile_hdrprobe_names_has_a_tag(radarr, reads, run, named, tag):
+    film = radarr.film("Film", named)
+
+    run(dolby_vision=False, video_tags=list(PROFILE_VALUES.values()))
+
+    assert radarr.tags_of(film) == [tag]
 
 
 def test_a_film_that_cannot_be_read_keeps_its_profile_tag(radarr, reads, run):
