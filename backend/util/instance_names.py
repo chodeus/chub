@@ -57,6 +57,16 @@ def shadowed(instances: Any, name: str, kind: str) -> Optional[str]:
     )
 
 
+def shadowed_instances(instances: Any) -> List[str]:
+    """Each switched-on instance the media sync leaves out for its name, with why."""
+    return [
+        f"{kind.capitalize()} '{name}': {why}"
+        for kind in ARR_TYPES
+        for name, detail in (getattr(instances, kind, None) or {}).items()
+        if getattr(detail, "enabled", True) and (why := shadowed(instances, name, kind))
+    ]
+
+
 def new_shared_name(before: Any, after: Any) -> Optional[str]:
     """Why ``after`` instances must not be saved: an instance newly sharing a name, or None."""
     # Only a new clash is refused, so a config that already has one still saves.

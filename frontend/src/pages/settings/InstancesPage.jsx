@@ -468,17 +468,18 @@ export const InstancesPage = () => {
                             webhook_force_reupload: !!formData.webhook_force_reupload,
                         };
 
-                        if (isEdit) {
-                            // Update existing instance
-                            await instancesAPI.updateInstance(modalInstanceData.name, instanceData);
-                        } else {
-                            // Create new instance
-                            await instancesAPI.createInstance(instanceData);
-                        }
+                        const saved = isEdit
+                            ? await instancesAPI.updateInstance(
+                                  modalInstanceData.name,
+                                  instanceData
+                              )
+                            : await instancesAPI.createInstance(instanceData);
 
-                        toast.success(
-                            `Instance ${isEdit ? 'updated' : 'added'} successfully: ${formData.name}`
-                        );
+                        if (saved?.data?.refs_kept) toast.warning(saved.message);
+                        else
+                            toast.success(
+                                `Instance ${isEdit ? 'updated' : 'added'} successfully: ${formData.name}`
+                            );
                         setIsSaving(false);
 
                         // Close modal and refresh (bypass cache to show updated data)
@@ -486,7 +487,6 @@ export const InstancesPage = () => {
                         setEditModalOpen(false);
                         refreshInstances({ useCache: false });
                         handleTest(modalServiceType, formData.name, formData, true);
-                        loadStats(modalServiceType, formData.name);
                     } catch (saveError) {
                         setIsSaving(false);
                         console.error('Instance save error:', saveError);
@@ -510,7 +510,6 @@ export const InstancesPage = () => {
             toast,
             refreshInstances,
             handleTest,
-            loadStats,
         ]
     );
 
@@ -605,11 +604,15 @@ export const InstancesPage = () => {
         instancesToTest.forEach(({ serviceType, instanceName, instanceData }) => {
             handleTest(serviceType, instanceName, instanceData, true);
         });
+    }, [instances, handleTest, services]);
 
-        instancesToTest.forEach(({ serviceType, instanceName }) => {
-            loadStats(serviceType, instanceName);
+    // After each change, for every instance: a rename or delete can let another one sync.
+    useEffect(() => {
+        Object.entries(instances || {}).forEach(([serviceType, named]) => {
+            if (!named || typeof named !== 'object') return; // sync_schedule
+            Object.keys(named).forEach(name => loadStats(serviceType, name));
         });
-    }, [instances, handleTest, loadStats, services]);
+    }, [instances, loadStats]);
 
     // Loading state
     if (isLoading) {

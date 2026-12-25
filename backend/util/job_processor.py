@@ -1393,6 +1393,7 @@ def _process_cache_refresh_job(
     try:
         from backend.util.config import load_config
         from backend.util.connector import Connector
+        from backend.util.instance_names import shadowed_instances
         from backend.util.lidarr_cache_scope import drop_uncached_lidarr, uncached_lidarr
 
         # Extract refresh configuration from payload
@@ -1467,6 +1468,7 @@ def _process_cache_refresh_job(
                 message = f"Cache refresh completed: {total_successful}/{total_attempted} instances successful"
                 if nothing_to_sync:
                     reasons = [f"{name}: {why}" for name, why in left_out.items()]
+                    reasons += shadowed_instances(cfg.instances)
                     message = " ".join(["Cache refresh: no instance to sync.", *reasons])
 
                 # Convert SyncResult objects to dictionaries for JSON serialization

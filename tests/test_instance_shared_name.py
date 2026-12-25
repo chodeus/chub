@@ -10,6 +10,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.api import instances as inst  # noqa: E402
+from backend.util import job_processor  # noqa: E402
 from backend.util.config import ChubConfig, InstanceDetail  # noqa: E402
 from backend.util.connector import Connector, build_sync_instance_map  # noqa: E402
 from backend.util.database import ChubDB  # noqa: E402
@@ -55,8 +56,8 @@ class _App:
 
 
 @pytest.fixture
-def sync(db, monkeypatch):
-    """Sync apps of these types, all named Main: the titles cached, and the warnings."""
+def configure(monkeypatch):
+    """Configure apps of these types, all named Main; a save changes this config."""
 
     def run(*kinds, off=()):
         config = ChubConfig()
@@ -67,6 +68,18 @@ def sync(db, monkeypatch):
         config.poster_renamerr.instances = ["Main"]  # else the cache leaves a Lidarr out
         for module in ("backend.util.config", "backend.util.connector", "backend.api.instances"):
             monkeypatch.setattr(f"{module}.load_config", lambda *_a: config)
+        monkeypatch.setattr(inst, "save_config", lambda _config: None)
+        return config
+
+    return run
+
+
+@pytest.fixture
+def sync(db, configure, monkeypatch):
+    """Sync apps of these types, all named Main: the titles cached, and the warnings."""
+
+    def run(*kinds, off=()):
+        config = configure(*kinds, off=off)
         log = StubLogger()
         instance_map = build_sync_instance_map(config, log)
         connector = Connector(db=db, logger=StubLogger(), instance_map=instance_map)
@@ -107,15 +120,68 @@ def test_an_app_switched_off_still_holds_its_name(sync):
     assert warnings == [f"Skipping sonarr 'Main': {WHY.format('Radarr')}"]
 
 
-@pytest.mark.parametrize("kind, why", [("radarr", None), ("sonarr", WHY.format("Radarr"))], ids=["first", "second"])
-def test_the_instances_page_gets_the_reason_for_the_second_app_only(db, sync, kind, why):
-    sync("radarr", "sonarr")
-    db.sync_state.mark_synced("sonarr", "Main")  # from before the Radarr took the name
+def test_a_refresh_with_nothing_else_to_sync_says_why(db, configure, monkeypatch):
+    configure("radarr", "sonarr", off=["radarr"])
+    monkeypatch.setattr(job_processor, "ChubDB", lambda **_kw: contextlib.nullcontext(db))
+
+    result = job_processor._process_cache_refresh_job({}, StubLogger(), 1)
+
+    why = f"Sonarr 'Main': {WHY.format('Radarr')}"
+    assert result["message"] == f"Cache refresh: no instance to sync. {why}"
+
+
+@pytest.fixture
+def client(db):
     app = FastAPI()
     app.state.logger, app.state.db = StubLogger(), db
     app.include_router(inst.router)
+    return TestClient(app)
 
-    stats = TestClient(app).get("/api/instances/Main/stats", params={"service_type": kind})
+
+def _rename(client, kind, name):
+    body = {"service": kind, "name": name, "url": f"http://{kind}", "api": "k"}
+    return client.put("/api/instances/Main", json=body).json()
+
+
+@pytest.mark.parametrize("renamed, left", [("sonarr", "radarr"), ("radarr", "sonarr")])
+def test_renaming_one_of_the_two_says_which_settings_keep_the_old_name(
+    client, configure, renamed, left
+):
+    config = configure("radarr", "sonarr")
+    config.poster_cleanarr.orphan_instances = ["Main"]
+
+    saved = _rename(client, renamed, "New")
+
+    assert list(getattr(config.instances, renamed)) == ["New"]
+    assert list(getattr(config.instances, left)) == ["Main"]
+    assert config.poster_renamerr.instances == ["Main"]
+    assert config.poster_cleanarr.orphan_instances == ["Main"]
+    assert saved["data"]["refs_kept"] == 2
+    assert saved["message"] == (
+        "Instance 'New' updated successfully. Another instance is still named 'Main', so the "
+        "modules that list 'Main' were not changed. Select 'New' in each one that should use it."
+    )
+
+
+def test_a_rename_with_no_setting_left_on_the_old_name_gives_no_warning(client, configure):
+    config = configure("radarr", "sonarr")
+    config.poster_renamerr.instances = []
+    unlisted = _rename(client, "sonarr", "TV")
+    config.poster_renamerr.instances = ["Main"]
+    only_one = _rename(client, "radarr", "Movies")
+
+    for saved, name in ((unlisted, "TV"), (only_one, "Movies")):
+        assert saved["message"] == f"Instance '{name}' updated successfully"
+        assert saved["data"]["refs_kept"] == 0
+    assert config.poster_renamerr.instances == ["Movies"]
+
+
+@pytest.mark.parametrize("kind, why", [("radarr", None), ("sonarr", WHY.format("Radarr"))], ids=["first", "second"])
+def test_the_instances_page_gets_the_reason_for_the_second_app_only(db, client, sync, kind, why):
+    sync("radarr", "sonarr")
+    db.sync_state.mark_synced("sonarr", "Main")  # from before the Radarr took the name
+
+    stats = client.get("/api/instances/Main/stats", params={"service_type": kind})
 
     data = stats.json()["data"]
     assert data["not_cached"] == why

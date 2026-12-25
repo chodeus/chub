@@ -1280,6 +1280,7 @@ def update_instance(
 
         # Handle renaming: if new name differs from instance_id
         renaming = new_name != instance_id
+        refs_kept = 0
         if renaming:
             # Check if new name already exists
             if new_name in service_instances:
@@ -1305,6 +1306,10 @@ def update_instance(
                 logger.warning(
                     f"'{instance_id}' is also another service's instance name; "
                     f"skipping config cross-reference rewrite to avoid touching it"
+                )
+                # Counted on a copy: the old name still stands for the other instance.
+                refs_kept = _rename_config_instance_refs(
+                    config.model_copy(deep=True), instance_id, new_name
                 )
             else:
                 refs = _rename_config_instance_refs(config, instance_id, new_name)
@@ -1346,10 +1351,14 @@ def update_instance(
                 logger.error(f"Cache migration after rename failed: {e}")
 
         logger.info(f"Successfully updated {service} instance: {new_name}")
-        return ok(
-            f"Instance '{new_name}' updated successfully",
-            {"service": service, "name": new_name},
-        )
+        message = f"Instance '{new_name}' updated successfully"
+        if refs_kept:
+            message += (
+                f". Another instance is still named '{instance_id}', so the modules that list "
+                f"'{instance_id}' were not changed. Select '{new_name}' in each one that should "
+                "use it."
+            )
+        return ok(message, {"service": service, "name": new_name, "refs_kept": refs_kept})
 
     except ConfigError:
         raise
