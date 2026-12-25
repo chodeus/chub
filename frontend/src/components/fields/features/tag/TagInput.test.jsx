@@ -98,6 +98,27 @@ describe('TagInput', () => {
         expect(chips()).toEqual(['hdr10plus']);
     });
 
+    it('offers only values that are not picked yet', () => {
+        render(<ListOnly items={['HDR10plus']} />);
+        const input = screen.getByRole('combobox');
+        fireEvent.focus(input);
+        expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['hdr10', 'sdr']);
+
+        fireEvent.keyDown(input, { key: 'ArrowDown' });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(chips()).toEqual(['HDR10plus', 'hdr10']);
+    });
+
+    it('opens no empty list once every value is picked', () => {
+        render(<ListOnly items={['hdr10plus', 'hdr10', 'sdr']} />);
+        const input = screen.getByRole('combobox');
+        fireEvent.focus(input);
+
+        expect(screen.queryByRole('listbox')).toBeNull();
+        expect(input).toHaveAttribute('aria-expanded', 'false');
+        expect(input).not.toHaveAttribute('aria-controls');
+    });
+
     it('still adds typed text as it is where any value is allowed', () => {
         render(<ListOnly allowCustom />);
         const input = screen.getByRole('combobox');

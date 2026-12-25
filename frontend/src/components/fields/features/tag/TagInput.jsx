@@ -67,8 +67,13 @@ export const TagInput = React.memo(
             const suggestionArray = Array.isArray(suggestions) ? suggestions : [];
             // Dedupe here, not at render: the keyboard index addresses this same array.
             const unique = [...new Set(suggestionArray)];
+            const compareItems = caseSensitive ? items : items.map(item => item.toLowerCase());
+            const unpicked = unique.filter(
+                suggestion =>
+                    !compareItems.includes(caseSensitive ? suggestion : suggestion.toLowerCase())
+            );
 
-            if (!inputValue.trim()) return unique;
+            if (!inputValue.trim()) return unpicked;
 
             // Suggestion filtering logic
             const filterFn =
@@ -79,17 +84,10 @@ export const TagInput = React.memo(
                     return suggestionText.includes(inputText);
                 });
 
-            return unique
-                .filter(suggestion => filterFn(suggestion, inputValue))
-                .filter(suggestion => {
-                    // Exclude already selected items
-                    const compareItems = caseSensitive
-                        ? items
-                        : items.map(item => item.toLowerCase());
-                    const compareSuggestion = caseSensitive ? suggestion : suggestion.toLowerCase();
-                    return !compareItems.includes(compareSuggestion);
-                });
+            return unpicked.filter(suggestion => filterFn(suggestion, inputValue));
         }, [inputValue, suggestions, items, filterFunction, caseSensitive, showSuggestions]);
+
+        const listOpen = showSuggestions && (filteredSuggestions.length > 0 || inputValue !== '');
 
         // Item management with duplicate prevention
         const addItem = useCallback(
@@ -332,12 +330,12 @@ export const TagInput = React.memo(
                                 .filter(Boolean)
                                 .join(' ')}
                             role="combobox"
-                            aria-expanded={showSuggestions}
+                            aria-expanded={listOpen}
                             aria-haspopup="listbox"
                             aria-autocomplete="both"
-                            aria-controls={showSuggestions ? listboxId : undefined}
+                            aria-controls={listOpen ? listboxId : undefined}
                             aria-activedescendant={
-                                showSuggestions &&
+                                listOpen &&
                                 filteredSuggestions[focusedSuggestionIndex] !== undefined
                                     ? `${listboxId}-option-${focusedSuggestionIndex}`
                                     : undefined
@@ -362,7 +360,7 @@ export const TagInput = React.memo(
                     </div>
 
                     {/* Suggestions dropdown with ARIA listbox pattern */}
-                    {showSuggestions && (
+                    {listOpen && (
                         <div
                             className={suggestionsClasses}
                             role="listbox"
