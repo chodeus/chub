@@ -16,6 +16,14 @@ def _commonpath_reference(child, parent):
         return False
 
 
+def _nested(child, parent):
+    from backend.modules.nestarr import _NestScanner
+
+    return _NestScanner._is_nested_norm(
+        _NestScanner._norm(child), _NestScanner._norm(parent)
+    )
+
+
 @pytest.mark.parametrize(
     "child,parent,expected",
     [
@@ -31,18 +39,14 @@ def _commonpath_reference(child, parent):
     ],
 )
 def test_nesting_matches_the_commonpath_reference(child, parent, expected):
-    from backend.modules.nestarr import _NestScanner
-
-    assert _NestScanner._is_nested_path(child, parent) is expected
+    assert _nested(child, parent) is expected
     assert _commonpath_reference(child, parent) is expected
 
 
 def test_double_slash_prefix_is_detected():
     """A leading '//' must nest like '/'."""
-    from backend.modules.nestarr import _NestScanner
-
-    assert _NestScanner._is_nested_path("//media/data", "//media") is True
-    assert _NestScanner._is_nested_path("/mnt/Title (2019)", "//mnt") is True
+    assert _nested("//media/data", "//media") is True
+    assert _nested("/mnt/Title (2019)", "//mnt") is True
     # the commonpath oracle misses every leading-'//' parent
     assert _commonpath_reference("//media/data", "//media") is False
 

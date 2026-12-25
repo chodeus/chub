@@ -641,12 +641,6 @@ class _NestScanner(FileChecks):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _is_nested_path(child_path: str, parent_path: str) -> bool:
-        return _NestScanner._is_nested_norm(
-            _NestScanner._norm(child_path), _NestScanner._norm(parent_path)
-        )
-
-    @staticmethod
     def _norm(path: str) -> str:
         """normpath that also collapses the "//" it keeps, so both sides agree."""
         norm = os.path.normpath(path)
