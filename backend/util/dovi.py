@@ -77,7 +77,7 @@ def _sample(path: str, frames: int) -> str:
 
 
 def read_layer(path: str) -> str:
-    """``fel``, ``mel``, or ``none`` for Dolby Vision without an enhancement layer."""
+    """``fel``, ``mel``, or ``none`` for Dolby Vision that is neither."""
     # dovi_tool fails the same way on a file without Dolby Vision, so never read that as ``none``.
     if not os.path.isfile(path):
         raise DoviError(f"CHUB cannot see a file at {path}")

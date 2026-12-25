@@ -110,7 +110,7 @@ def queue_status_messages(record: Dict[str, Any]) -> List[str]:
             out.extend(messages)
         elif entry.get("title"):
             out.append(str(entry["title"]).strip())
-    # Every file in a release repeats the same rejection, so collapse them.
+    # Files in a release often share a rejection, so list each one once.
     return list(dict.fromkeys(_IMPORT_TIME.sub(r"\1", m) for m in out))
 
 
