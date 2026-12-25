@@ -60,6 +60,23 @@ RUN set -eux; \
     rclone --version; \
     rm -f "/tmp/${zip}" /tmp/SHA256SUMS
 
+# dovi_tool tells a full Dolby Vision enhancement layer from a minimal one.
+# A new version needs both digests, from its GitHub release page.
+ARG DOVI_TOOL_VERSION=2.3.4
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+        amd64) arch=x86_64; sha=1844258e13c26607b32224bf1fa82b595d3b35949f5467405fda560daad32b3f ;; \
+        arm64) arch=aarch64; sha=b4f22a7db56954efe4ed8d02276d0f991799e84602f3584711be6c9df950cb15 ;; \
+        *) echo "no dovi_tool build for this architecture" >&2; exit 1 ;; \
+    esac; \
+    tgz="dovi_tool-${DOVI_TOOL_VERSION}-${arch}-unknown-linux-musl.tar.gz"; \
+    curl -fsSL -o "/tmp/${tgz}" "https://github.com/quietvoid/dovi_tool/releases/download/${DOVI_TOOL_VERSION}/${tgz}"; \
+    echo "${sha}  /tmp/${tgz}" | sha256sum -c -; \
+    tar -xzf "/tmp/${tgz}" -C /usr/bin --no-same-owner ./dovi_tool; \
+    chmod 0755 /usr/bin/dovi_tool; \
+    dovi_tool --version; \
+    rm -f "/tmp/${tgz}"
+
 # Copy full app source (including frontend)
 COPY . .
 
@@ -106,8 +123,9 @@ RUN echo "packages as of ${PACKAGES_DATE}" && \
 # stage's own pip so its older dist-info isn't left beside the builder's.
 RUN python3 -m pip uninstall -y pip
 
-# rclone was downloaded and checksum-verified in the builder stage.
-COPY --from=builder /usr/bin/rclone /usr/bin/rclone
+# rclone and dovi_tool were downloaded and checksum-verified in the builder stage.
+COPY --from=builder /usr/bin/rclone /usr/bin/dovi_tool /usr/bin/
+COPY deploy/docker/licenses/ /usr/share/doc/chub/licenses/
 
 # Includes frontend/dist. --chown=0:0 states the ownership invariant the
 # assertion below enforces.
