@@ -1075,6 +1075,20 @@ class Nohl(ChubModule):
             apps.append((name, instance_type, app))
         return apps
 
+    @staticmethod
+    def _moved_profiles(instance, excluded, known, current, logger) -> Dict[str, int]:
+        """The ids of the excluded profiles that have another name now, by the old one; warns when the new one isn't excluded."""
+        names = {profile_id: profile for profile, profile_id in current.items()}
+        # By id, even when a new profile has the old name: the films stay on the renamed one.
+        moved = {p: known[p] for p in excluded if names.get(known.get(p), p) != p}
+        for profile, profile_id in moved.items():
+            if names[profile_id] not in excluded:
+                logger.warning(
+                    f"{instance} renamed the excluded quality profile '{profile}' to '{names[profile_id]}'. "
+                    "Nohl still leaves it alone. Add the new name in Exclude Profiles."
+                )
+        return moved
+
     @classmethod
     def _renamed_profile_ids(cls, config, apps, logger) -> Dict[str, set]:
         """Per instance, the ids of the excluded profiles it renamed, or may have, since an earlier run; raises when one is found nowhere."""
@@ -1091,16 +1105,7 @@ class Nohl(ChubModule):
                     found |= known.keys()
                     renamed[name] = {known[p] for p in excluded if p in known}
                     continue
-                names = {profile_id: profile for profile, profile_id in current.items()}
-                # By id, even when a new profile has the old name: the films stay on the renamed one.
-                moved = {p: known[p] for p in excluded if names.get(known.get(p), p) != p}
-                for profile, profile_id in moved.items():
-                    if names[profile_id] in excluded:
-                        continue
-                    logger.warning(
-                        f"{name} renamed the excluded quality profile '{profile}' to '{names[profile_id]}'. "
-                        "Nohl still leaves it alone. Add the new name in Exclude Profiles."
-                    )
+                moved = cls._moved_profiles(name, excluded, known, current, logger)
                 ids = {p: current[p] for p in excluded if p in current} | moved
                 db.nohl_profiles.replace(kind, name, ids)
                 renamed[name] = set(moved.values())
