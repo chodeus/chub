@@ -49,47 +49,61 @@ export const TagInput = React.memo(
         const [inputValue, setInputValue] = useState('');
         const [showSuggestions, setShowSuggestions] = useState(false);
         const [focusedSuggestionIndex, setFocusedSuggestionIndex] = useState(-1);
-        const uid = useId();
-        const listboxId = `${uid}-suggestions`;
-        const descriptionId = `${uid}-description`;
+        const baseId = useId();
+        const listboxId = `${baseId}-suggestions`;
+        const descriptionId = `${baseId}-description`;
 
         // Refs for DOM interaction and focus management
         const inputRef = useRef(null);
+        const listRef = useRef(null);
         const containerRef = useRef(null);
         const blurTimerRef = useRef(null);
 
         useEffect(() => () => clearTimeout(blurTimerRef.current), []);
 
+        const typed = inputValue.trim();
+        const comparable = useCallback(
+            text => (caseSensitive ? text : text.toLowerCase()),
+            [caseSensitive]
+        );
+        const isPicked = useCallback(
+            value => items.some(item => comparable(item) === comparable(value)),
+            [items, comparable]
+        );
+
         // Generate suggestions based on input value
         const filteredSuggestions = useMemo(() => {
-            if (!inputValue.trim() && !showSuggestions) return [];
+            if (!typed && !showSuggestions) return [];
 
             const suggestionArray = Array.isArray(suggestions) ? suggestions : [];
             // Dedupe here, not at render: the keyboard index addresses this same array.
             const unique = [...new Set(suggestionArray)];
+            const unpicked = unique.filter(suggestion => !isPicked(suggestion));
 
-            if (!inputValue.trim()) return unique;
+            if (!typed) return unpicked;
 
             // Suggestion filtering logic
             const filterFn =
                 filterFunction ||
-                ((suggestion, input) => {
-                    const suggestionText = caseSensitive ? suggestion : suggestion.toLowerCase();
-                    const inputText = caseSensitive ? input : input.toLowerCase();
-                    return suggestionText.includes(inputText);
-                });
+                ((suggestion, input) => comparable(suggestion).includes(comparable(input)));
 
-            return unique
-                .filter(suggestion => filterFn(suggestion, inputValue))
-                .filter(suggestion => {
-                    // Exclude already selected items
-                    const compareItems = caseSensitive
-                        ? items
-                        : items.map(item => item.toLowerCase());
-                    const compareSuggestion = caseSensitive ? suggestion : suggestion.toLowerCase();
-                    return !compareItems.includes(compareSuggestion);
+            return unpicked.filter(suggestion => filterFn(suggestion, typed));
+        }, [typed, suggestions, isPicked, filterFunction, comparable, showSuggestions]);
+
+        const listOpen = showSuggestions && (filteredSuggestions.length > 0 || typed !== '');
+
+        const noMatchText = () => {
+            if (isPicked(typed)) return `"${typed}" is already added`;
+            return allowCustom ? `Press Enter to add "${typed}"` : 'No matching suggestions';
+        };
+
+        useEffect(() => {
+            if (listOpen && focusedSuggestionIndex >= 0) {
+                listRef.current.children[focusedSuggestionIndex]?.scrollIntoView({
+                    block: 'nearest',
                 });
-        }, [inputValue, suggestions, items, filterFunction, caseSensitive, showSuggestions]);
+            }
+        }, [listOpen, focusedSuggestionIndex]);
 
         // Item management with duplicate prevention
         const addItem = useCallback(
@@ -103,13 +117,7 @@ export const TagInput = React.memo(
                     return false;
                 }
 
-                // Check for duplicates (case-sensitive or not)
-                const compareItems = caseSensitive ? items : items.map(item => item.toLowerCase());
-                const compareNew = caseSensitive ? trimmedItem : trimmedItem.toLowerCase();
-
-                if (compareItems.includes(compareNew)) {
-                    return false; // Duplicate found
-                }
+                if (isPicked(trimmedItem)) return false;
 
                 // Check max items limit
                 if (maxItems && items.length >= maxItems) {
@@ -121,7 +129,7 @@ export const TagInput = React.memo(
                 onItemsChange?.(newItems);
                 return true;
             },
-            [items, onItemsChange, caseSensitive, maxItems, validateItem]
+            [items, onItemsChange, isPicked, maxItems, validateItem]
         );
 
         const removeItem = useCallback(
@@ -140,33 +148,23 @@ export const TagInput = React.memo(
             setShowSuggestions(value.length > 0 || suggestions.length > 0);
         };
 
+        const findListed = () =>
+            suggestions.find(listed => comparable(listed) === comparable(typed));
+
         const handleInputSubmit = () => {
-            if (!inputValue.trim()) return;
-
-            // If a suggestion is focused, use it
-            if (focusedSuggestionIndex >= 0 && filteredSuggestions[focusedSuggestionIndex]) {
-                const suggestionToAdd = filteredSuggestions[focusedSuggestionIndex];
-                if (addItem(suggestionToAdd)) {
-                    setInputValue('');
-                    setShowSuggestions(false);
-                    setFocusedSuggestionIndex(-1);
-                }
-                return;
-            }
-
-            // Otherwise, add custom input (if allowed)
-            if (allowCustom) {
-                if (addItem(inputValue)) {
-                    setInputValue('');
-                    setShowSuggestions(false);
-                    setFocusedSuggestionIndex(-1);
-                }
+            const value =
+                filteredSuggestions[focusedSuggestionIndex] ?? (allowCustom ? typed : findListed());
+            if (addItem(value)) {
+                setInputValue('');
+                setShowSuggestions(false);
+                setFocusedSuggestionIndex(-1);
             }
         };
 
         // Comprehensive keyboard navigation
         const handleKeyDown = e => {
-            if (disabled) return;
+            // A key that confirms an input method's text is not for this field; Safari only sends 229.
+            if (disabled || e.nativeEvent.isComposing || e.keyCode === 229) return;
 
             switch (e.key) {
                 case 'ArrowDown':
@@ -300,6 +298,7 @@ export const TagInput = React.memo(
                                 aria-label="Selected items"
                             >
                                 {items.map((item, index) => (
+                                    // eslint-disable-next-line @eslint-react/no-array-index-key -- config.yml can repeat a value
                                     <div key={`${item}-${index}`} role="listitem">
                                         <Badge
                                             onRemove={
@@ -339,12 +338,12 @@ export const TagInput = React.memo(
                                 .filter(Boolean)
                                 .join(' ')}
                             role="combobox"
-                            aria-expanded={showSuggestions}
+                            aria-expanded={listOpen}
                             aria-haspopup="listbox"
                             aria-autocomplete="both"
-                            aria-controls={showSuggestions ? listboxId : undefined}
+                            aria-controls={listOpen ? listboxId : undefined}
                             aria-activedescendant={
-                                showSuggestions &&
+                                listOpen &&
                                 filteredSuggestions[focusedSuggestionIndex] !== undefined
                                     ? `${listboxId}-option-${focusedSuggestionIndex}`
                                     : undefined
@@ -369,18 +368,17 @@ export const TagInput = React.memo(
                     </div>
 
                     {/* Suggestions dropdown with ARIA listbox pattern */}
-                    {showSuggestions && (
+                    {listOpen && (
                         <div
+                            ref={listRef}
                             className={suggestionsClasses}
                             role="listbox"
                             id={listboxId}
                             aria-label="Available suggestions"
                         >
-                            {filteredSuggestions.length === 0 && inputValue && (
+                            {filteredSuggestions.length === 0 && (
                                 <div className="px-3 py-2 text-sm text-fg-muted" role="status">
-                                    {allowCustom
-                                        ? `Press Enter to add "${inputValue}"`
-                                        : 'No matching suggestions'}
+                                    {noMatchText()}
                                 </div>
                             )}
 
