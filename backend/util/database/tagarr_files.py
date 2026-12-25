@@ -19,24 +19,32 @@ class _RowPerItem(DatabaseBase):
 
 
 class TagarrFiles(_RowPerItem):
-    """The Dolby Vision layer Tagarr read from each item's file, so a file is read once."""
+    """The Dolby Vision layer and profiles Tagarr read from each item's file, so a file is read once."""
 
     TABLE = "tagarr_files"
 
     def record(
-        self, arr_type: str, instance_name: str, media_id: int, file_id: int, file_size: int, layer: str
+        self,
+        arr_type: str,
+        instance_name: str,
+        media_id: int,
+        file_id: int,
+        file_size: int,
+        layer: str,
+        profiles: str,
     ) -> None:
         self.execute_query(
             """
             INSERT INTO tagarr_files
-                (arr_type, instance_name, media_id, file_id, file_size, layer)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (arr_type, instance_name, media_id, file_id, file_size, layer, profiles)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(arr_type, instance_name, media_id) DO UPDATE SET
                 file_id = excluded.file_id,
                 file_size = excluded.file_size,
-                layer = excluded.layer
+                layer = excluded.layer,
+                profiles = excluded.profiles
             """,
-            (arr_type, instance_name, media_id, file_id, file_size, layer),
+            (arr_type, instance_name, media_id, file_id, file_size, layer, profiles),
         )
 
 

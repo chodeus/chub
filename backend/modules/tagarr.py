@@ -8,8 +8,17 @@ from backend.util.arr_instances import wrong_client
 from backend.util.base_module import ChubModule
 from backend.util.constants import counted, plural
 from backend.util.database import ChubDB
-from backend.util.dovi import FEL, MEL, NONE, DoviError, DoviToolMissing, read_layer
+from backend.util.dovi import (
+    FEL,
+    MEL,
+    NOT_DOLBY_VISION,
+    DolbyVision,
+    DoviError,
+    DoviToolMissing,
+    read_dolby_vision,
+)
 from backend.util.file_values import (
+    PROFILE_VALUES,
     file_values,
     group_value,
     possible_values,
@@ -73,31 +82,35 @@ def _title(item: Dict[str, Any]) -> str:
 class Tagarr(ChubModule):
     """Tags movies, series and artists with what their files hold."""
 
-    def _known_layers(
+    def _known_films(
         self, db: ChubDB, name: str, movies: List[Dict[str, Any]]
-    ) -> Tuple[Dict[int, str], List[Dict[str, Any]]]:
-        """Each movie's layer by movie id, as far as it is known, and the movies still to read."""
+    ) -> Tuple[Dict[int, DolbyVision], List[Dict[str, Any]]]:
+        """Each movie's Dolby Vision by movie id, as far as it is known, and the movies still to read."""
         stored = db.tagarr_files.for_instance("radarr", name)
-        layers: Dict[int, str] = {}
+        films: Dict[int, DolbyVision] = {}
         to_read = []
         for movie in movies:
             file = movie.get("movieFile") or {}
             media_info = file.get("mediaInfo")
             row = stored.get(movie["id"])
             if not movie.get("hasFile"):
-                layers[movie["id"]] = NONE
+                films[movie["id"]] = NOT_DOLBY_VISION
             elif not media_info:
                 self.logger.info(f"{_title(movie)}: Radarr has not analysed the file yet.")
             elif "DV" not in (media_info.get("videoDynamicRangeType") or ""):
-                layers[movie["id"]] = NONE
-            elif row and (row["file_id"], row["file_size"]) == (file["id"], file["size"]):
-                layers[movie["id"]] = row["layer"]
+                films[movie["id"]] = NOT_DOLBY_VISION
+            elif (
+                row
+                and row["profiles"] is not None
+                and (row["file_id"], row["file_size"]) == (file["id"], file["size"])
+            ):
+                films[movie["id"]] = DolbyVision(row["profiles"], row["layer"])
             else:
                 to_read.append(movie)
-        return layers, to_read
+        return films, to_read
 
-    def _read_layers(self, db: ChubDB, name: str, movies: List[Dict[str, Any]]) -> bool:
-        """Read and store the layer of each movie; False when CHUB can't see any file of a new instance."""
+    def _read_films(self, db: ChubDB, name: str, movies: List[Dict[str, Any]]) -> bool:
+        """Read and store each movie's Dolby Vision; False when CHUB can't see any file of a new instance."""
         self.logger.info(f"{name}: {plural(len(movies), 'Dolby Vision movie')} to read")
         mappings = self.config.path_mapping or []
         paths = [translate_path(movie["movieFile"]["path"], mappings) for movie in movies]
@@ -112,15 +125,20 @@ class Tagarr(ChubModule):
                 break
             self._report_progress(100 * done // len(movies))
             try:
-                layer = read_layer(path)
+                film = read_dolby_vision(path)
             except DoviToolMissing:
                 raise
             except DoviError as e:
                 self.logger.warning(f"{_title(movie)} was not read: {e}")
                 continue
             file = movie["movieFile"]
-            db.tagarr_files.record("radarr", name, movie["id"], file["id"], file["size"], layer)
-            self.logger.info(f"[{done + 1}/{len(movies)}] {_title(movie)}: {layer}")
+            db.tagarr_files.record(
+                "radarr", name, movie["id"], file["id"], file["size"], film.layer, film.profiles
+            )
+            self.logger.info(
+                f"[{done + 1}/{len(movies)}] {_title(movie)}: "
+                f"profile {film.profiles}, layer {film.layer}"
+            )
         return True
 
     def _picked_tags(self, kind: str) -> Dict[str, Set[str]]:
@@ -128,7 +146,10 @@ class Tagarr(ChubModule):
         config = self.config
         picked: Dict[str, Set[str]] = {}
         # Lidarr has no video, and its release groups are words like WEB
-        for value in [*([] if kind == "lidarr" else config.video_tags), *config.audio_tags]:
+        video = [] if kind == "lidarr" else config.video_tags
+        if kind != "radarr":  # only a movie's file is opened
+            video = [value for value in video if value not in PROFILE_VALUES.values()]
+        for value in [*video, *config.audio_tags]:
             picked.setdefault(tag_label(config.tag_prefix + value), set()).add(value)
         for group in [] if kind == "lidarr" else config.release_groups:
             if not tag_label(group):
@@ -138,7 +159,7 @@ class Tagarr(ChubModule):
         return picked
 
     def _item_values(
-        self, target: _Target, items: List[Dict[str, Any]]
+        self, target: _Target, items: List[Dict[str, Any]], films: Optional[Dict[int, DolbyVision]]
     ) -> Tuple[Dict[int, Set[str]], Dict[int, Set[str]], bool]:
         """What each item's files share by item id, what they may still share, and whether all were read."""
         if target.kind == "radarr":
@@ -166,25 +187,39 @@ class Tagarr(ChubModule):
             self.logger.error(
                 f"{target.name}: the files of {counted(failed, target.kind)} could not be read"
             )
+        if films is not None:
+            self._add_profiles(films, values, possible)
         return values, possible, not failed
 
+    @staticmethod
+    def _add_profiles(
+        films: Dict[int, DolbyVision], values: Dict[int, Set[str]], possible: Dict[int, Set[str]]
+    ) -> None:
+        """Add each movie's Dolby Vision profiles; one that was not read may still have any of them."""
+        for movie_id in values:
+            if movie_id not in films:
+                possible[movie_id].update(PROFILE_VALUES.values())
+            else:
+                held = films[movie_id].profiles.split(" + ")
+                values[movie_id].update(PROFILE_VALUES[p] for p in held if p in PROFILE_VALUES)
+
     def _rules(
-        self, target: _Target, items: List[Dict[str, Any]], layers: Optional[Dict[int, str]]
+        self, target: _Target, items: List[Dict[str, Any]], films: Optional[Dict[int, DolbyVision]]
     ) -> Tuple[List[_Rule], int, bool]:
         """The tags to keep, how many items could not be judged, and whether every read went well."""
         ids = {item["id"] for item in items}
         rules: List[_Rule] = []
         judged = ids
         complete = True
-        if layers is not None:
-            judged = judged & layers.keys()
+        if films is not None:
+            judged = judged & films.keys()
             for tag in (FEL, MEL) if self.config.dolby_vision else ():
-                rules.append(_Rule(tag, {i for i in layers if layers[i] == tag}, set(layers)))
+                rules.append(_Rule(tag, {i for i in films if films[i].layer == tag}, set(films)))
         picked = self._picked_tags(target.kind)
         values: Dict[int, Set[str]] = {}
         possible: Dict[int, Set[str]] = {}
         if picked:
-            values, possible, complete = self._item_values(target, items)
+            values, possible, complete = self._item_values(target, items, films)
         waiting: Set[int] = set()
         added = target.db.tagarr_tags.for_instance(target.kind, target.name)
         # fel and mel follow the layer alone, whatever a release group is called
@@ -197,7 +232,7 @@ class Tagarr(ChubModule):
             known = values.keys() - open_items if tag in picked else ids
             judged = judged & known
             rules.append(_Rule(tag, wanted, added.get(tag, set()) & known))
-        if waiting:
+        if waiting and films is None:  # with films, the log already says what was not read
             titles = ", ".join(_title(item) for item in items if item["id"] in waiting)
             self.logger.info(
                 f"{target.name}: {target.app.instance_type} has no media info yet for a file of {titles}"
@@ -350,6 +385,12 @@ class Tagarr(ChubModule):
                 table.forget(*where, [m["id"] for m in group if m["id"] not in plan.old_profiles])
         return changes, complete
 
+    def _needs_films(self) -> bool:
+        """Whether a setting needs what only the movie files themselves tell."""
+        config = self.config
+        picked = set(PROFILE_VALUES.values()).intersection(config.video_tags)
+        return bool(config.dolby_vision or config.fel_profile.strip() or picked)
+
     def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:
         """One instance's tag changes and unread count, and whether all of it went well."""
         result: Dict[str, Any] = {"changes": [], "unread": 0}
@@ -358,19 +399,19 @@ class Tagarr(ChubModule):
         if items is None:
             return result, False
         complete = True
-        layers = None
-        if target.kind == "radarr" and (self.config.dolby_vision or self.config.fel_profile.strip()):
-            layers, to_read = self._known_layers(target.db, name, items)
+        films = None
+        if target.kind == "radarr" and self._needs_films():
+            films, to_read = self._known_films(target.db, name, items)
             if to_read:
-                complete = self._read_layers(target.db, name, to_read)
+                complete = self._read_films(target.db, name, to_read)
                 if self.is_cancelled():
                     return result, True
-                # Reading can take hours, and Radarr refuses a whole edit over one deleted movie
+                # Reading takes a while, and Radarr refuses a whole edit over one deleted movie
                 items = app.get_media()
                 if items is None:
                     return result, False
-                layers, _ = self._known_layers(target.db, name, items)
-        rules, result["unread"], all_read = self._rules(target, items, layers)
+                films, _ = self._known_films(target.db, name, items)
+        rules, result["unread"], all_read = self._rules(target, items, films)
         tags = app.get_all_tags()
         if tags is None:
             return result, False
@@ -385,7 +426,8 @@ class Tagarr(ChubModule):
             result["changes"] += changes
             complete = complete and went_well
         if target.kind == "radarr" and not self.is_cancelled():
-            changes, went_well = self._protect(target, items, layers or {})
+            layers = {movie_id: film.layer for movie_id, film in (films or {}).items()}
+            changes, went_well = self._protect(target, items, layers)
             result["changes"] += changes
             complete = complete and went_well
         if result["unread"]:

@@ -1,6 +1,6 @@
+import json
 import os
 import shutil
-import stat
 import tempfile
 from pathlib import Path
 
@@ -10,10 +10,14 @@ from backend.util import dovi
 from backend.util.public_error import public_reason
 
 SAMPLES = Path(__file__).parent / "fixtures" / "dolby_vision"
+# As hdrprobe 1.1.0 prints it, as far as these tests need it.
+FEL_VISION = {"profile": "7.6 (FEL)", "el_present": True, "rpu_present": True, "el_type": "FEL", "rpu_count": 16}
+MEL_VISION = {**FEL_VISION, "profile": "7.6 (MEL)", "el_type": "MEL"}
+WEB_VISION = {"profile": "8.1", "el_present": False, "rpu_present": True, "rpu_count": 16}
 # As dovi_tool 2.3.4 prints it.
 SUMMARY = """Parsing RPU file...
 Summary:
-  Frames: 240
+  Frames: 10000
   Profile: {profile}
   DM version: 1 (CM v2.9)
   Scene/shot count: 2
@@ -34,24 +38,31 @@ def film(tmp_path):
 
 
 @pytest.fixture
-def tool(tmp_path, monkeypatch):
-    """Put a stand-in dovi_tool on PATH; each call's arguments land in `calls`."""
+def tools(tmp_path, monkeypatch):
+    """Put stand-ins for both tools on PATH; each call's name and arguments land in the returned file."""
     folder = tmp_path / "bin"
     folder.mkdir()
     calls = tmp_path / "calls"
 
-    def install(extract="printf rpu > \"$7\"", info=":"):
-        script = folder / "dovi_tool"
-        script.write_text(
-            "#!/bin/sh\n"
-            f'echo "$*" >> "{calls}"\n'
-            f'if [ "$1" = extract-rpu ]; then\n{extract}\nelse\n{info}\nfi\n'
-        )
-        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    def install(probe=":", extract='printf rpu > "$7"', info=":"):
+        bodies = {
+            "hdrprobe": probe,
+            "dovi_tool": f'if [ "$1" = extract-rpu ]; then\n{extract}\nelse\n{info}\nfi',
+        }
+        for name, body in bodies.items():
+            script = folder / name
+            script.write_text(f'#!/bin/sh\necho "{name} $*" >> "{calls}"\n{body}\n')
+            script.chmod(0o755)
         monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
         return calls
 
     return install
+
+
+def _reports(*visions):
+    """hdrprobe's one line for a film with one video track per item; None is a track without Dolby Vision."""
+    tracks = [{"codec": "HEVC", **({"dolby_vision": vision} if vision else {})} for vision in visions]
+    return f"cat <<'EOF'\n{json.dumps({'hdrprobe_schema_version': '3.1', 'video_tracks': tracks})}\nEOF"
 
 
 def _prints(profile):
@@ -59,64 +70,101 @@ def _prints(profile):
 
 
 @pytest.mark.parametrize(
-    "profile, layer",
+    "vision, found",
     [
-        ("7 (FEL)", dovi.FEL),
-        ("7 (MEL)", dovi.MEL),
-        ("7 (FEL, MEL)", dovi.FEL),
-        ("8", dovi.NONE),
-        ("5", dovi.NONE),
+        (FEL_VISION, ("7", dovi.FEL)),
+        (WEB_VISION, ("8", dovi.NONE)),
+        ({**WEB_VISION, "profile": "5.0"}, ("5", dovi.NONE)),
+        ({**WEB_VISION, "profile": "10"}, ("10", dovi.NONE)),
+        # Its frames hold two profiles, and the container names one of them or none
+        ({**FEL_VISION, "mixed": {"rpu_profile": [7, 8]}}, ("7 + 8", dovi.FEL)),
+        ({**WEB_VISION, "profile": "5 + 8", "mixed": {"rpu_profile": [5, 8]}}, ("5 + 8", dovi.NONE)),
+        ({**WEB_VISION, "mixed": {"cm_version": ["CM v2.9", "CM v4.0"]}}, ("8", dovi.NONE)),
+        # A disc's data left in a file that has no second layer any more
+        ({**WEB_VISION, "el_type": "FEL", "unconverted_dual_layer_rpu": True}, ("8", dovi.NONE)),
     ],
 )
-def test_the_layer_comes_from_the_profile_line(tool, film, profile, layer):
-    tool(info=_prints(profile))
+def test_one_look_names_the_profile_and_the_layer(tools, film, vision, found):
+    calls = tools(probe=_reports(vision))
 
-    found = dovi.read_layer(film)
+    seen = dovi.read_dolby_vision(film)
+    assert seen == found
 
-    assert found == layer
-
-
-def test_two_profiles_in_one_file_still_name_the_layer(tool, film):
-    tool(info=_prints("7 (FEL), 8").replace("Profile:", "Profiles:"))
-
-    found = dovi.read_layer(film)
-
-    assert found == dovi.FEL
+    assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {film}"]
 
 
-def test_the_film_is_sampled_and_nothing_is_left_behind(tool, film):
-    calls = tool(info=_prints("8"))
+def test_the_track_with_dolby_vision_is_the_one_that_counts(tools, film):
+    tools(probe=_reports(None, WEB_VISION))
 
-    dovi.read_layer(film)
+    seen = dovi.read_dolby_vision(film)
+    assert seen == ("8", dovi.NONE)
 
-    extract, info = calls.read_text().splitlines()
+
+@pytest.mark.parametrize(
+    "profile, layer",
+    [
+        ("7 (MEL)", dovi.MEL),
+        ("7 (FEL, MEL)", dovi.FEL),
+        ("7 (FEL), 8", dovi.FEL),
+        ("8", dovi.MEL),  # hdrprobe met the layer later in the film
+    ],
+)
+def test_a_mel_answer_is_checked_over_more_of_the_film(tools, film, profile, layer):
+    calls = tools(probe=_reports(MEL_VISION), info=_prints(profile))
+
+    seen = dovi.read_dolby_vision(film)
+    assert seen == ("7", layer)
+
+    _probe, extract, info = calls.read_text().splitlines()
     rpu = extract.rsplit(" -o ", 1)[1]
-    assert extract == f"extract-rpu -i {film} -l 240 -o {rpu}"
-    assert info == f"info -i {rpu} -s"
+    assert extract == f"dovi_tool extract-rpu -i {film} -l 10000 -o {rpu}"
+    assert info == f"dovi_tool info -i {rpu} -s"
     assert not os.path.exists(os.path.dirname(rpu))
 
 
-def test_a_film_that_opens_with_mel_frames_is_read_further(tool, film):
-    calls = tool(
-        extract='printf %s "$5" > "$7"',
-        info=f'if [ "$(cat "$3")" = 240 ]; then\n{_prints("7 (MEL)")}\nelse\n{_prints("7 (FEL, MEL)")}\nfi',
-    )
-
-    found = dovi.read_layer(film)
-
-    assert found == dovi.FEL
-    assert [line.split(" -l ")[1].split()[0] for line in calls.read_text().splitlines()[::2]] == ["240", "10000"]
-
-
 @pytest.mark.parametrize("name", ["Film.2020.H.265.mp4", "Film.MKV", "Film.m2ts"])
-def test_a_file_the_tool_cannot_open_is_named_as_such(tool, tmp_path, name):
-    calls = tool(info=_prints("8"))
-    (tmp_path / name).write_bytes(b"film")
+@pytest.mark.parametrize("vision, layer", [(FEL_VISION, dovi.FEL), (MEL_VISION, dovi.MEL)])
+def test_a_film_dovi_tool_cannot_open_is_read_too(tools, tmp_path, name, vision, layer):
+    path = tmp_path / name
+    path.write_bytes(b"film")
+    calls = tools(probe=_reports(vision))
 
-    with pytest.raises(dovi.DoviError, match="only .mkv files can be read"):
-        dovi.read_layer(str(tmp_path / name))
+    seen = dovi.read_dolby_vision(str(path))
+    assert seen == ("7", layer)
 
-    assert not calls.exists()
+    assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {path}"]
+
+
+@pytest.mark.parametrize(
+    "profile, layer",
+    [("8", dovi.NONE), ("7 (FEL)", dovi.FEL), ("7 (MEL)", dovi.MEL), ("7 (FEL), 8", dovi.FEL)],
+)
+def test_dovi_tool_finds_the_layer_when_only_the_container_names_one(tools, film, profile, layer):
+    tools(probe=_reports({"profile": "7.6", "el_present": True}), info=_prints(profile))
+
+    seen = dovi.read_dolby_vision(film)
+    assert seen == ("7", layer)
+
+
+@pytest.mark.parametrize(
+    "probe, reason",
+    [
+        ("echo 'error: /f.mkv: demux failed: no Segment element' >&2; exit 2", "no Segment element"),
+        ("exit 3", "hdrprobe exit code 3"),
+        (":", "hdrprobe gave no report"),
+        ("echo '{\"video_tracks\": [{\"dolby_vision\": {}}]}'", "hdrprobe gave no report"),
+        (_reports(None), "no Dolby Vision found in it"),
+        (_reports({**WEB_VISION, "profile": "new"}), "hdrprobe names no profile: new"),
+    ],
+)
+def test_a_failed_look_is_an_error_never_none(tools, film, probe, reason):
+    tools(probe=probe)
+
+    with pytest.raises(dovi.DoviError) as error:
+        dovi.read_dolby_vision(film)
+
+    assert reason in str(error.value)
+    assert not isinstance(error.value, dovi.DoviToolMissing)
 
 
 @pytest.mark.parametrize(
@@ -129,61 +177,77 @@ def test_a_file_the_tool_cannot_open_is_named_as_such(tool, tmp_path, name):
         ("exit 3", ":", "dovi_tool exit code 3"),
         ("true", "echo 'Error: bad RPU' >&2; exit 1", "Error: bad RPU"),
         ("true", "echo 'Summary:'", "no profile line"),
-        ("true", "echo '  Profile: 7 ()'", "7 ()"),
+        ("true", "echo '  Profile: 7'", "named no layer: 7"),
     ],
 )
-def test_a_failed_read_is_an_error_never_none(tool, film, extract, info, reason):
-    tool(extract=extract, info=info)
+def test_a_mel_answer_that_cannot_be_checked_is_an_error(tools, film, extract, info, reason):
+    tools(probe=_reports(MEL_VISION), extract=extract, info=info)
 
     with pytest.raises(dovi.DoviError) as error:
-        dovi.read_layer(film)
+        dovi.read_dolby_vision(film)
 
     assert reason in str(error.value)
     assert str(error.value) == str(error.value).strip()
     assert not isinstance(error.value, dovi.DoviToolMissing)
 
 
-def test_a_tool_that_hangs_is_stopped(tool, film, monkeypatch):
-    tool(extract="exec sleep 30")
+def test_a_tool_that_hangs_is_stopped(tools, film, monkeypatch):
+    tools(probe="exec sleep 30")
     monkeypatch.setattr(dovi, "TIMEOUT_SECONDS", 0.2)
 
-    with pytest.raises(dovi.DoviError, match="took over 0.2 seconds"):
-        dovi.read_layer(film)
+    with pytest.raises(dovi.DoviError, match="hdrprobe took over 0.2 seconds"):
+        dovi.read_dolby_vision(film)
 
 
-def test_a_film_chub_cannot_see_is_named(tool, tmp_path):
-    calls = tool(info=_prints("8"))
+def test_a_film_chub_cannot_see_is_named(tools, tmp_path):
+    calls = tools(probe=_reports(WEB_VISION))
     missing = str(tmp_path / "gone.mkv")
 
     with pytest.raises(dovi.DoviError, match="cannot see a file at .*gone.mkv"):
-        dovi.read_layer(missing)
+        dovi.read_dolby_vision(missing)
 
     assert not calls.exists()
 
 
-def test_a_temp_folder_chub_cannot_use_is_not_a_missing_film(tool, film, tmp_path, monkeypatch):
-    tool(info=_prints("8"))
+def test_a_temp_folder_chub_cannot_use_is_not_a_missing_film(tools, film, tmp_path, monkeypatch):
+    tools(probe=_reports(MEL_VISION), info=_prints("7 (MEL)"))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "gone"))
 
     with pytest.raises(dovi.DoviError, match="cannot use its temp folder") as error:
-        dovi.read_layer(film)
+        dovi.read_dolby_vision(film)
 
-    assert public_reason(error.value) == "the Dolby Vision layer could not be read"
-
-
-def test_a_missing_tool_is_told_apart_from_a_bad_film(film, tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", str(tmp_path))
-
-    with pytest.raises(dovi.DoviToolMissing) as error:
-        dovi.read_layer(film)
-
-    assert public_reason(error.value) == "dovi_tool did not start"
+    assert public_reason(error.value) == "the Dolby Vision data could not be read"
 
 
-# The image's smoke test reads the same samples with the tool it ships.
-@pytest.mark.skipif(not shutil.which("dovi_tool"), reason="dovi_tool is not installed")
-@pytest.mark.parametrize("sample, layer", [("fel", "fel"), ("mel", "mel"), ("p8", "none")])
-def test_real_samples(sample, layer):
-    found = dovi.read_layer(str(SAMPLES / f"{sample}.mkv"))
+@pytest.mark.parametrize("missing, named", [(("hdrprobe", "dovi_tool"), "hdrprobe"), (("dovi_tool",), "dovi_tool")])
+def test_a_missing_tool_is_told_apart_from_a_bad_film(tools, film, tmp_path, monkeypatch, missing, named):
+    tools(probe=f"/bin/{_reports(MEL_VISION)}")
+    for name in missing:
+        (tmp_path / "bin" / name).unlink()
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
 
-    assert found == layer
+    with pytest.raises(dovi.DoviToolMissing, match=f"{named} did not start") as error:
+        dovi.read_dolby_vision(film)
+
+    assert public_reason(error.value) == "a Dolby Vision tool did not start"
+
+
+# The image's smoke test reads the same samples with the tools it ships.
+@pytest.mark.skipif(
+    not (shutil.which("hdrprobe") and shutil.which("dovi_tool")), reason="hdrprobe and dovi_tool are not installed"
+)
+@pytest.mark.parametrize(
+    "sample, found",
+    [
+        ("fel", ("7", "fel")),
+        ("mel", ("7", "mel")),
+        ("mel_then_fel", ("7", "fel")),
+        ("fel_then_p8", ("7 + 8", "fel")),
+        ("fel_then_p8_named_p7", ("7 + 8", "fel")),
+        ("p8", ("8", "none")),
+        ("p8_named_p7", ("7", "none")),
+    ],
+)
+def test_real_samples(sample, found):
+    seen = dovi.read_dolby_vision(str(SAMPLES / f"{sample}.mkv"))
+    assert seen == found

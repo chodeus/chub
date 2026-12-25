@@ -380,7 +380,7 @@ def _nohl_on_films(
     with ChubDB(logger=logger) as db:
         db.tagarr_profiles.record("radarr", "films", {i: (1, 1) for i in moved}, 2)
         for media_id, (file_id, layer) in (layers or {}).items():
-            db.tagarr_files.record("radarr", "films", media_id, file_id, 1000, layer)
+            db.tagarr_files.record("radarr", "films", media_id, file_id, 1000, layer, "7")
     root = tmp_path / "movies"
     media = []
     for i, title in enumerate(films, 1):
@@ -439,7 +439,7 @@ def test_a_full_layer_read_while_nohl_runs_keeps_the_file(monkeypatch, tmp_path)
     def refresh(_media_ids):
         with ChubDB(logger=CapturingLogger()) as db:
             for i in (1, 2):
-                db.tagarr_files.record("radarr", "films", i, i, 1000, "fel")
+                db.tagarr_files.record("radarr", "films", i, i, 1000, "fel", "7")
         return True
 
     radarr = {

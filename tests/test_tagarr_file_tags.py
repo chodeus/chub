@@ -12,7 +12,7 @@ import requests
 from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
-from backend.util.file_values import AUDIO_VALUES, VIDEO_VALUES
+from backend.util.file_values import AUDIO_VALUES, PROFILE_VALUES, VIDEO_VALUES
 from backend.util.notification_formatting import format_for_discord
 from tests.conftest import StubLogger
 
@@ -238,6 +238,15 @@ def test_video_tags_alone_give_an_artist_nothing(arrs, run):
     out = run("lidarr", video_tags=VIDEO_VALUES)
 
     assert "Main: no tag is picked for Lidarr in the settings" in out.info
+
+
+def test_a_dolby_vision_profile_is_for_movies_only(arrs, run):
+    arrs.add("sonarr", "Show", file(dynamic_range="DV", analysed=False))
+
+    out = run("sonarr", video_tags=list(PROFILE_VALUES.values()))
+
+    assert "Main: no tag is picked for Sonarr in the settings" in out.info
+    assert "could not be fully checked" not in out.info
 
 
 def test_a_release_group_is_not_taken_for_a_codec_of_its_name(arrs, run):
@@ -536,7 +545,9 @@ def test_a_codec_and_a_release_group_of_one_name_share_their_tag(arrs, run):
     assert [arrs.tags_of("radarr", movie) for movie in (codec, group, neither)] == [["dts"], ["dts"], []]
 
 
-@pytest.mark.parametrize("key, values", [("video_tags", VIDEO_VALUES), ("audio_tags", AUDIO_VALUES)])
+@pytest.mark.parametrize(
+    "key, values", [("video_tags", [*VIDEO_VALUES, *PROFILE_VALUES.values()]), ("audio_tags", AUDIO_VALUES)]
+)
 def test_the_settings_page_offers_every_value(key, values):
     schema = Path(__file__).parents[1] / "frontend/src/utils/constants/settings_schema.js"
     found = re.search(rf"key: '{key}'.*?suggestions: \[(.*?)\]", schema.read_text(), re.S)
