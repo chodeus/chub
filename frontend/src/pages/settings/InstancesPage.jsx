@@ -94,10 +94,9 @@ export const InstancesPage = () => {
         [syncSchedule, toast]
     );
 
-    // Health, stats, logs, and libraries state
+    // Health, stats and libraries state
     const [healthData, setHealthData] = useState({});
     const [statsData, setStatsData] = useState({});
-    const [logsData, setLogsData] = useState({});
     const [librariesData, setLibrariesData] = useState({});
 
     /** Load one instance's stats into statsData (best-effort, no toasts). */
@@ -120,19 +119,6 @@ export const InstancesPage = () => {
             .fetchHealthStatus(instanceName, serviceType)
             .catch(() => null);
         setHealthData(prev => ({ ...prev, [`${serviceType}:${instanceName}`]: res?.data }));
-    }, []);
-
-    const handleFetchLogs = useCallback((service, instanceName) => {
-        const key = `${service}:${instanceName}`;
-        instancesAPI
-            .fetchInstanceLogs(instanceName, { limit: 50 })
-            .then(res => {
-                setLogsData(prev => ({
-                    ...prev,
-                    [key]: res?.data?.logs || [],
-                }));
-            })
-            .catch(() => {});
     }, []);
 
     const handleFetchLibraries = useCallback((service, instanceName) => {
@@ -190,18 +176,6 @@ export const InstancesPage = () => {
             }
         },
         [toast, refreshInstances]
-    );
-
-    const handleRefreshInstance = useCallback(
-        async instanceName => {
-            try {
-                await instancesAPI.refreshInstance(instanceName);
-                toast.success(`${instanceName} data refreshed`);
-            } catch {
-                toast.error(`Failed to refresh ${instanceName}`);
-            }
-        },
-        [toast]
     );
 
     // Track if bulk testing has been performed for this page load
@@ -262,35 +236,13 @@ export const InstancesPage = () => {
         ];
     }, [supportedTypesData]);
 
-    // Cache type schemas as they're requested
-    const [typeSchemas, setTypeSchemas] = useState({});
-    const loadTypeSchema = useCallback(
-        async instanceType => {
-            if (typeSchemas[instanceType]) return typeSchemas[instanceType];
-            try {
-                const result = await instancesAPI.fetchTypeSchema(instanceType);
-                const schema = result?.data || null;
-                setTypeSchemas(prev => ({ ...prev, [instanceType]: schema }));
-                return schema;
-            } catch {
-                return null;
-            }
-        },
-        [typeSchemas]
-    );
-
     /**
      * Handle add instance action
      * @param {string} serviceType - Service type (radarr|sonarr|plex)
      */
-    const handleAdd = useCallback(
-        serviceType => {
-            setDialog({ kind: 'form', serviceType, saved: null });
-            // Pre-load schema for this service type
-            loadTypeSchema(serviceType);
-        },
-        [loadTypeSchema]
-    );
+    const handleAdd = useCallback(serviceType => {
+        setDialog({ kind: 'form', serviceType, saved: null });
+    }, []);
 
     /**
      * Handle edit instance action
@@ -594,7 +546,6 @@ export const InstancesPage = () => {
                                 connectionStatus={connectionStatus[`${service.type}:${name}`]}
                                 healthStatus={healthData[`${service.type}:${name}`]}
                                 instanceStats={statsData[`${service.type}:${name}`]}
-                                instanceLogs={logsData[`${service.type}:${name}`]}
                                 plexLibraries={librariesData[`${service.type}:${name}`]}
                                 isTesting={isTesting(`${service.type}:${name}`)}
                                 isSyncing={isSyncing(`${service.type}:${name}`)}
@@ -602,14 +553,12 @@ export const InstancesPage = () => {
                                 onSync={() => handleSync(service.type, name)}
                                 onEdit={() => handleEdit(service.type, name, data.url)}
                                 onDelete={() => handleDelete(service.type, name, data.url)}
-                                onFetchLogs={() => handleFetchLogs(service.type, name)}
                                 onFetchLibraries={() => handleFetchLibraries(service.type, name)}
                                 onSaveLibraries={titles =>
                                     handleSaveLibraries(service.type, name, titles)
                                 }
                                 isSavingLibraries={isSavingLibraries(`${service.type}:${name}`)}
                                 onToggle={handleToggleInstance}
-                                onRefresh={handleRefreshInstance}
                             />
                         ))}
                     </div>
