@@ -3542,7 +3542,7 @@ def test_an_arr_instance_it_could_not_reach_fails_the_line(tmp_path, monkeypatch
     monkeypatch.setattr("backend.util.connector.load_config", lambda *a, **k: m.full_config)
     monkeypatch.setattr("backend.modules.poster_renamerr.Connector", Connector)
     # create_arr_client returns None for an instance it cannot reach.
-    monkeypatch.setattr("backend.util.connector.create_arr_client", lambda url, api, logger: None)
+    monkeypatch.setattr("backend.util.instance_connections.create_arr_client", lambda url, api, logger: None)
     m.run()
     [warned] = [w for w in m.logger.messages["warning"] if "Failed to sync radarr1: " in w]
     error = warned.split("Failed to sync radarr1: ", 1)[1]

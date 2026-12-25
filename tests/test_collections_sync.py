@@ -8,8 +8,9 @@ from plexapi.exceptions import NotFound
 
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import ChubConfig, InstanceDetail
-from backend.util.connector import Connector, InstanceConfig
+from backend.util.connector import Connector
 from backend.util.database import ChubDB
+from backend.util.instance_connections import InstanceConfig
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
 from tests.conftest import StubLogger

@@ -1,16 +1,12 @@
-"""Tests for backend/util/connector.py — InstanceParser parsing logic."""
+"""InstanceParser (instance_connections.py), build_instance_map and gather_media_and_collections (connector.py)."""
 
 from types import SimpleNamespace
 
 import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig
-from backend.util.connector import (
-    InstanceConfigError,
-    InstanceParser,
-    build_instance_map,
-    gather_media_and_collections,
-)
+from backend.util.connector import build_instance_map, gather_media_and_collections
+from backend.util.instance_connections import InstanceConfigError, InstanceParser
 
 
 def make_config():
