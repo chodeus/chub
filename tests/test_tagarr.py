@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import sqlite3
 import threading
 from types import SimpleNamespace
 
@@ -36,7 +37,7 @@ class Radarr:
         self.answers_late = False
 
     def film(self, title, content, tags=(), dynamic_range="DV HDR10", **fields):
-        """A film whose file holds ``content``, the profile dovi_tool will name (None: no file on disk)."""
+        """A film whose file holds ``content``, the profile the tools will name (None: no file on disk)."""
         film_id = len(self.films) + 1
         path = self.folder / f"{title}.mkv"
         if content is not None:
@@ -119,22 +120,30 @@ def radarr(tmp_path, monkeypatch):
 
 @pytest.fixture
 def reads(tmp_path, monkeypatch):
-    """A stand-in dovi_tool that names the profile written in the film file; returns the films it read."""
+    """Stand-ins for both tools, naming the profile written in the film file; returns the films they read."""
     log = tmp_path / "reads"
     folder = tmp_path / "bin"
     folder.mkdir()
-    script = folder / "dovi_tool"
-    script.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = extract-rpu ]; then\n'
-        f'  [ "$5" = 240 ] && basename "$3" .mkv >> "{log}"\n'
-        '  grep -q bad "$3" && { echo "Error: Invalid PPS index" >&2; exit 1; }\n'
-        '  cp "$3" "$7"\n'
-        "else\n"
-        '  printf "Summary:\\n  Frames: 240\\n  Profile: %s\\n" "$(cat "$3")"\n'
-        "fi\n"
-    )
-    script.chmod(0o755)
+    scripts = {
+        "hdrprobe": (
+            f'basename "$3" .mkv >> "{log}"\n'
+            'profile=$(cat "$3")\n'
+            'case "$profile" in\n'
+            '  bad) echo "error: $3: demux failed" >&2; exit 2 ;;\n'
+            '  *FEL*) layer=\'"el_present": true, "el_type": "FEL"\' ;;\n'
+            '  *MEL*) layer=\'"el_present": true, "el_type": "MEL"\' ;;\n'
+            '  *) layer=\'"el_present": false\' ;;\n'
+            "esac\n"
+            'printf \'{"video_tracks": [{"dolby_vision": {"profile": "%s", %s}}]}\\n\' "$profile" "$layer"\n'
+        ),
+        "dovi_tool": (
+            '[ "$1" = extract-rpu ] && exec cp "$3" "$7"\n'
+            'printf "Summary:\\n  Frames: 10000\\n  Profile: %s\\n" "$(cat "$3")"\n'
+        ),
+    }
+    for name, body in scripts.items():
+        (folder / name).write_text(f"#!/bin/sh\n{body}")
+        (folder / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     return lambda: log.read_text().splitlines() if log.exists() else []
 
@@ -172,9 +181,9 @@ def run(tmp_path, monkeypatch):
 
 
 def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads, run):
-    fel = radarr.film("Fel", "7 (FEL)", tags=["keep"])
-    mel = radarr.film("Mel", "7 (MEL)")
-    plain = radarr.film("Web", "8", tags=["keep"])
+    fel = radarr.film("Fel", "7.6 (FEL)", tags=["keep"])
+    mel = radarr.film("Mel", "7.6 (MEL)")
+    plain = radarr.film("Web", "8.1", tags=["keep"])
     hdr = radarr.film("Hdr", "bad", dynamic_range="HDR10")
 
     out = run()
@@ -189,8 +198,8 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
 
 def test_dry_run_is_the_default_and_changes_no_tag(radarr, reads, run):
     assert ChubConfig().tagarr.dry_run is True
-    radarr.film("Fel", "7 (FEL)")
-    radarr.film("Old", "8", tags=["mel"])
+    radarr.film("Fel", "7.6 (FEL)")
+    radarr.film("Old", "8.1", tags=["mel"])
 
     out = run(dry_run=True)
 
@@ -200,14 +209,14 @@ def test_dry_run_is_the_default_and_changes_no_tag(radarr, reads, run):
 
 
 def test_a_file_is_read_once_until_it_is_replaced(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run()
 
     out = run()
     assert reads() == ["Film"]
     assert (len(radarr.edits), out.sent) == (1, [])
 
-    (radarr.folder / "Film.mkv").write_text("7 (MEL)")
+    (radarr.folder / "Film.mkv").write_text("7.6 (MEL)")
     film["movieFile"].update(id=99, size=200)
     out = run()
 
@@ -221,13 +230,60 @@ def test_a_file_is_read_once_until_it_is_replaced(radarr, reads, run):
 
 @pytest.mark.parametrize("change", [{"id": 99}, {"size": 200}])
 def test_a_new_file_id_or_size_means_a_new_read(radarr, reads, run, change):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run()
     film["movieFile"].update(change)
 
     run()
 
     assert reads() == ["Film", "Film"]
+
+
+def test_a_picked_profile_tag_follows_the_film(radarr, reads, run):
+    streamed = radarr.film("Streamed", "5.0", dynamic_range="DV")
+    web = radarr.film("Web", "8.1", tags=["keep"])
+    disc = radarr.film("Disc", "7.6 (FEL)")
+    hdr = radarr.film("Hdr", "bad", dynamic_range="HDR10")
+    films = (streamed, web, disc, hdr)
+
+    out = run(dolby_vision=False, video_tags=["dv-p5", "dv-p7", "dv-p8"])
+
+    assert [radarr.tags_of(f) for f in films] == [["dv-p5"], ["dv-p8", "keep"], ["dv-p7"], []]
+    assert reads() == ["Streamed", "Web", "Disc"]
+    assert out.sent[0][1]["Films (Radarr)"]["unread"] == 0
+
+    (radarr.folder / "Web.mkv").write_text("5.0")
+    web["movieFile"].update(id=99)
+    run(dolby_vision=False, video_tags=["dv-p5"], tag_prefix="chub-")
+
+    assert [radarr.tags_of(f) for f in films] == [["chub-dv-p5"], ["chub-dv-p5", "keep"], [], []]
+
+
+def test_a_film_that_cannot_be_read_keeps_its_profile_tag(radarr, reads, run):
+    film = radarr.film("Film", "8.1")
+    radarr.film("Good", "8.1")
+    run(video_tags=["dv-p5", "dv-p8", "hdr10"])
+    _replace_file(film, "bad")
+
+    out = run(video_tags=["dv-p5", "dv-p8", "hdr10"])
+
+    assert radarr.tags_of(film) == ["dv-p8", "hdr10"]
+    assert "1 movie could not be fully checked" in out.info
+    assert "no media info yet" not in out.info  # Radarr has it; CHUB could not read the file
+
+
+def test_a_film_read_before_chub_kept_profiles_is_read_again(radarr, reads, run, tmp_path):
+    film = radarr.film("Film", "8.1")
+    run()
+    with sqlite3.connect(tmp_path / "chub.db") as db:
+        db.execute("UPDATE tagarr_files SET profile = NULL")
+    db.close()
+
+    run(video_tags=["dv-p8"])
+    run(video_tags=["dv-p8"])
+
+    assert reads() == ["Film", "Film"]
+    assert radarr.tags_of(film) == ["dv-p8"]
 
 
 def test_a_tag_goes_when_its_file_is_gone_or_no_longer_dolby_vision(radarr, reads, run):
@@ -241,17 +297,17 @@ def test_a_tag_goes_when_its_file_is_gone_or_no_longer_dolby_vision(radarr, read
 
 
 def test_a_film_that_cannot_be_read_keeps_its_tag_and_is_tried_again(radarr, reads, run):
-    radarr.film("Good", "7 (FEL)")
+    radarr.film("Good", "7.6 (FEL)")
     bad = radarr.film("Bad", "bad", tags=["mel"])
     unseen = radarr.film("Unseen", None, tags=["fel"])
-    fresh = radarr.film("Fresh", "8", tags=["fel"])
+    fresh = radarr.film("Fresh", "8.1", tags=["fel"])
     fresh["movieFile"]["mediaInfo"] = None
 
     out = run()
 
     assert [radarr.tags_of(f) for f in (bad, unseen, fresh)] == [["mel"], ["fel"], ["fel"]]
     assert out.sent[0][1]["Films (Radarr)"]["unread"] == 3
-    assert "Bad (2002) was not read: Error: Invalid PPS index" in out.warning
+    assert "Bad (2002) was not read: error: " in out.warning
     assert "Unseen (2003) was not read: CHUB cannot see a file at" in out.warning
     assert "Fresh (2004): Radarr has not analysed the file yet." in out.info
     assert out.error == ""
@@ -273,7 +329,7 @@ def test_when_chub_sees_no_file_at_all_the_run_fails_and_says_why(radarr, reads,
 
 
 def test_one_missing_file_does_not_fail_an_instance_that_was_read_before(radarr, reads, run):
-    radarr.film("Good", "8")
+    radarr.film("Good", "8.1")
     run()
     radarr.film("Missing", None)
 
@@ -294,10 +350,10 @@ def test_files_the_tool_refuses_do_not_fail_the_run(radarr, reads, run):
 
 
 def test_a_movie_deleted_or_replaced_while_others_are_read_is_left_out(radarr, reads, run, monkeypatch):
-    kept = radarr.film("Kept", "7 (FEL)")
-    deleted = radarr.film("Deleted", "7 (FEL)")
-    replaced = radarr.film("Replaced", "7 (FEL)")
-    real = module_file.read_layer
+    kept = radarr.film("Kept", "7.6 (FEL)")
+    deleted = radarr.film("Deleted", "7.6 (FEL)")
+    replaced = radarr.film("Replaced", "7.6 (FEL)")
+    real = module_file.read_dolby_vision
 
     def read_then_change(path):
         layer = real(path)
@@ -306,14 +362,14 @@ def test_a_movie_deleted_or_replaced_while_others_are_read_is_left_out(radarr, r
             replaced["movieFile"].update(id=99, size=200)
         return layer
 
-    monkeypatch.setattr(module_file, "read_layer", read_then_change)
+    monkeypatch.setattr(module_file, "read_dolby_vision", read_then_change)
     run()
 
     assert [edit["movieIds"] for edit in radarr.edits] == [[kept["id"]]]
 
 
 def test_a_path_mapping_finds_the_film(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     film["movieFile"]["path"] = "/radarr/films/Film.mkv"
 
     run(path_mapping=[{"arr_path": " /radarr/films ", "local_path": str(radarr.folder)}, {"arr_path": "/x", "local_path": ""}])
@@ -322,18 +378,18 @@ def test_a_path_mapping_finds_the_film(radarr, reads, run):
 
 
 def test_without_the_tool_nothing_is_tagged(radarr, run, monkeypatch, tmp_path):
-    radarr.film("Film", "7 (FEL)", tags=["mel"])
+    radarr.film("Film", "7.6 (FEL)", tags=["mel"])
     monkeypatch.setenv("PATH", str(tmp_path))
 
     out = run(error=TagarrIncomplete)
 
     assert radarr.edits == []
-    assert "Films (Radarr) was not tagged: dovi_tool did not start" in out.error
+    assert "Films (Radarr) was not tagged: hdrprobe did not start" in out.error
 
 
 @pytest.mark.parametrize("down", [("GET", "movie"), ("GET", "tag"), ("GET", "system/status")])
 def test_a_failed_radarr_read_fails_the_run_and_tags_nothing(radarr, reads, run, down):
-    radarr.film("Film", "7 (FEL)")
+    radarr.film("Film", "7.6 (FEL)")
     radarr.down.add(down)
 
     out = run(error=TagarrIncomplete)
@@ -343,7 +399,7 @@ def test_a_failed_radarr_read_fails_the_run_and_tags_nothing(radarr, reads, run,
 
 
 def test_a_refused_removal_is_reported_and_fails_the_run(radarr, reads, run):
-    radarr.film("Film", "8", tags=["fel"])
+    radarr.film("Film", "8.1", tags=["fel"])
     radarr.down.add(("PUT", "movie/editor"))
 
     out = run(error=TagarrIncomplete)
@@ -354,7 +410,7 @@ def test_a_refused_removal_is_reported_and_fails_the_run(radarr, reads, run):
 
 @pytest.mark.parametrize("down", [("PUT", "movie/editor"), ("POST", "tag")])
 def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, down):
-    radarr.film("Film", "7 (FEL)")
+    radarr.film("Film", "7.6 (FEL)")
     radarr.down.add(down)
 
     out = run(error=TagarrIncomplete)
@@ -364,19 +420,19 @@ def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, 
 
 def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run, monkeypatch):
     for title in ("A", "B", "C"):
-        radarr.film(title, "7 (FEL)")
+        radarr.film(title, "7.6 (FEL)")
     stop = threading.Event()
-    real = module_file.read_layer
+    real = module_file.read_dolby_vision
 
     def read_then_cancel(path):
         stop.set()
         return real(path)
 
-    monkeypatch.setattr(module_file, "read_layer", read_then_cancel)
+    monkeypatch.setattr(module_file, "read_dolby_vision", read_then_cancel)
     run(cancel=stop)
     assert (reads(), radarr.edits) == (["A"], [])
 
-    monkeypatch.setattr(module_file, "read_layer", real)
+    monkeypatch.setattr(module_file, "read_dolby_vision", real)
     run()
     assert reads() == ["A", "B", "C"]
     assert len(radarr.edits[0]["movieIds"]) == 3
@@ -426,9 +482,9 @@ def _profiles(*films):
 
 
 def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, run):
-    fel = radarr.film("Fel", "7 (FEL)")
-    mel = radarr.film("Mel", "7 (MEL)")
-    plain = radarr.film("Web", "8")
+    fel = radarr.film("Fel", "7.6 (FEL)")
+    mel = radarr.film("Mel", "7.6 (MEL)")
+    plain = radarr.film("Web", "8.1")
 
     out = run(fel_profile=" fel ")
 
@@ -442,13 +498,13 @@ def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, r
 
 
 def test_a_movie_goes_back_to_its_own_profile_when_the_layer_is_gone(radarr, reads, run):
-    replaced = radarr.film("Replaced", "7 (FEL)")
-    deleted = radarr.film("Deleted", "7 (FEL)", qualityProfileId=3)
-    kept = radarr.film("Kept", "7 (FEL)")
+    replaced = radarr.film("Replaced", "7.6 (FEL)")
+    deleted = radarr.film("Deleted", "7.6 (FEL)", qualityProfileId=3)
+    kept = radarr.film("Kept", "7.6 (FEL)")
     run(fel_profile="FEL")
     assert _profiles(replaced, deleted, kept) == [2, 2, 2]
 
-    _replace_file(replaced, "8")
+    _replace_file(replaced, "8.1")
     deleted.update(hasFile=False, movieFile=None)
     out = run(fel_profile="FEL")
 
@@ -458,7 +514,7 @@ def test_a_movie_goes_back_to_its_own_profile_when_the_layer_is_gone(radarr, rea
 
 
 def test_an_empty_setting_puts_every_movie_back_without_reading_a_file(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     _replace_file(film, "bad")
 
@@ -468,7 +524,7 @@ def test_an_empty_setting_puts_every_movie_back_without_reading_a_file(radarr, r
 
 
 def test_a_movie_that_cannot_be_read_stays_protected(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     _replace_file(film, "bad")
 
@@ -478,8 +534,8 @@ def test_a_movie_that_cannot_be_read_stays_protected(radarr, reads, run):
 
 
 def test_a_profile_the_user_chose_is_not_undone(radarr, reads, run):
-    already_there = radarr.film("Already", "7 (FEL)", qualityProfileId=2)
-    changed = radarr.film("Changed", "7 (FEL)")
+    already_there = radarr.film("Already", "7.6 (FEL)", qualityProfileId=2)
+    changed = radarr.film("Changed", "7.6 (FEL)")
     run(fel_profile="FEL")
     changed["qualityProfileId"] = 3
 
@@ -491,7 +547,7 @@ def test_a_profile_the_user_chose_is_not_undone(radarr, reads, run):
 
 @pytest.mark.parametrize("chosen", [1, 3], ids=["put back by CHUB", "moved out by the user"])
 def test_a_movie_chub_is_done_with_can_be_put_in_the_profile_by_hand(radarr, reads, run, chosen):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     if chosen == 3:
         film["qualityProfileId"] = 3
@@ -505,7 +561,7 @@ def test_a_movie_chub_is_done_with_can_be_put_in_the_profile_by_hand(radarr, rea
 
 
 def test_a_protected_movie_the_user_moves_goes_back_to_that_newer_profile(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     film["qualityProfileId"] = 3
 
@@ -517,7 +573,7 @@ def test_a_protected_movie_the_user_moves_goes_back_to_that_newer_profile(radarr
 
 
 def test_protection_works_with_the_layer_tags_off(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
 
     run(fel_profile="FEL", dolby_vision=False)
 
@@ -525,11 +581,11 @@ def test_protection_works_with_the_layer_tags_off(radarr, reads, run):
 
 
 def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(radarr, reads, run):
-    film = radarr.film("Film", "8")
+    film = radarr.film("Film", "8.1")
     unneeded = run(fel_profile="Typo")
     assert "quality profile" not in unneeded.error
 
-    _replace_file(film, "7 (FEL)")
+    _replace_file(film, "7.6 (FEL)")
     out = run(fel_profile="Typo", error=TagarrIncomplete)
 
     assert "Films has no quality profile named Typo" in out.error
@@ -538,7 +594,7 @@ def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(rad
 
 
 def test_a_profile_that_allows_upgrades_is_named_in_a_warning(radarr, reads, run):
-    radarr.film("Film", "7 (FEL)")
+    radarr.film("Film", "7.6 (FEL)")
 
     out = run(fel_profile="Other")
 
@@ -546,7 +602,7 @@ def test_a_profile_that_allows_upgrades_is_named_in_a_warning(radarr, reads, run
 
 
 def test_a_dry_run_moves_no_movie_and_remembers_none(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)", tags=["fel"])
+    film = radarr.film("Film", "7.6 (FEL)", tags=["fel"])
 
     out = run(fel_profile="FEL", dry_run=True)
     assert out.sent[0][1]["Films (Radarr)"]["changes"][0]["tally"] == "1 movie would be moved to quality profile FEL"
@@ -558,7 +614,7 @@ def test_a_dry_run_moves_no_movie_and_remembers_none(radarr, reads, run):
 
 
 def test_a_dry_run_forgets_no_movie_it_would_put_back(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
 
     run(dry_run=True)
@@ -570,7 +626,7 @@ def test_a_dry_run_forgets_no_movie_it_would_put_back(radarr, reads, run):
 
 @pytest.mark.parametrize("applied", [False, True], ids=["refused", "applied but answered late"])
 def test_an_unconfirmed_move_is_reported_and_the_old_profile_is_kept(radarr, reads, run, applied):
-    film = radarr.film("Film", "7 (FEL)", tags=["fel"], qualityProfileId=3)
+    film = radarr.film("Film", "7.6 (FEL)", tags=["fel"], qualityProfileId=3)
     radarr.answers_late = applied
     radarr.down = set() if applied else {("PUT", "movie/editor")}
 
@@ -587,7 +643,7 @@ def test_an_unconfirmed_move_is_reported_and_the_old_profile_is_kept(radarr, rea
 
 
 def test_a_refused_move_back_is_tried_again(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     radarr.down = {("PUT", "movie/editor")}
     run(error=TagarrIncomplete)
@@ -599,7 +655,7 @@ def test_a_refused_move_back_is_tried_again(radarr, reads, run):
 
 
 def test_another_chosen_profile_keeps_the_first_one_as_the_way_back(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
 
     run(fel_profile="Other")
@@ -612,7 +668,7 @@ def test_another_chosen_profile_keeps_the_first_one_as_the_way_back(radarr, read
 @pytest.mark.parametrize("applied", [False, True], ids=["refused", "applied but answered late"])
 @pytest.mark.parametrize("retried", [False, True], ids=["then emptied", "then tried again"])
 def test_an_unconfirmed_move_to_another_chosen_profile_keeps_the_way_back(radarr, reads, run, applied, retried):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     radarr.answers_late = applied
     radarr.down = set() if applied else {("PUT", "movie/editor")}
@@ -628,7 +684,7 @@ def test_an_unconfirmed_move_to_another_chosen_profile_keeps_the_way_back(radarr
 
 
 def test_a_movie_the_user_put_back_is_left_there(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     film["qualityProfileId"] = 1
 
@@ -638,17 +694,17 @@ def test_a_movie_the_user_put_back_is_left_there(radarr, reads, run):
 
 
 def test_a_protected_movie_that_left_radarr_is_not_looked_for(radarr, reads, run):
-    radarr.film("Film", "7 (FEL)")
+    radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     radarr.films.clear()
-    radarr.film("New", "8", id=77)
+    radarr.film("New", "8.1", id=77)
     radarr.down = {("GET", "qualityprofile")}
 
     run()
 
 
 def test_a_movie_whose_old_profile_was_deleted_stays_and_is_named_once(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     run(fel_profile="FEL")
     radarr.profiles.pop(0)
 
@@ -661,7 +717,7 @@ def test_a_movie_whose_old_profile_was_deleted_stays_and_is_named_once(radarr, r
 
 
 def test_a_cancel_while_the_tags_change_moves_no_movie(radarr, reads, run, monkeypatch):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     stop = threading.Event()
     answer = radarr.request
 
@@ -677,7 +733,7 @@ def test_a_cancel_while_the_tags_change_moves_no_movie(radarr, reads, run, monke
 
 
 def test_an_unread_profile_list_fails_the_run(radarr, reads, run):
-    film = radarr.film("Film", "7 (FEL)")
+    film = radarr.film("Film", "7.6 (FEL)")
     radarr.down = {("GET", "qualityprofile")}
 
     out = run(fel_profile="FEL", error=TagarrIncomplete)
@@ -687,7 +743,7 @@ def test_an_unread_profile_list_fails_the_run(radarr, reads, run):
 
 
 def test_the_profile_list_is_not_read_when_no_movie_needs_it(radarr, reads, run):
-    radarr.film("Film", "8")
+    radarr.film("Film", "8.1")
     radarr.down = {("GET", "qualityprofile")}
 
     run(fel_profile="FEL")

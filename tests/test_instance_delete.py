@@ -104,7 +104,7 @@ def test_deleting_a_radarr_drops_what_the_modules_recorded_for_it_only(db, clien
     """A new Radarr of the name reuses the ids: CHUB would move, untag or skip the wrong movies."""
     names = ["Films", "Other"]
     for name in names:
-        db.tagarr_files.record("radarr", name, 42, 7, 100, "fel")
+        db.tagarr_files.record("radarr", name, 42, 7, 100, "fel", 7)
         db.tagarr_tags.own("radarr", name, "atmos", [42])
         db.tagarr_profiles.record("radarr", name, {42: (1, 1)}, 2)
         db.upgradinatorr_progress.record_processed_child(name, 42, "1")

@@ -60,8 +60,26 @@ RUN set -eux; \
     rclone --version; \
     rm -f "/tmp/${zip}" /tmp/SHA256SUMS
 
-# dovi_tool tells a full Dolby Vision enhancement layer from a minimal one.
-# A new version needs both digests, from its GitHub release page.
+# hdrprobe names a film's Dolby Vision profile and layer; dovi_tool, below, confirms a minimal layer.
+# A new version of either needs both digests, from its GitHub release page.
+ARG HDRPROBE_VERSION=1.1.0
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+        amd64) arch=x64; sha=0545dcf044e55277de96e78a5fc3376567548cf21fae4c132635721f1f4cb065 ;; \
+        arm64) arch=arm64; sha=d1cf143ac5a695593f1e950ae48411510c4a3ab2bdc2d56525172b8b2228b293 ;; \
+        *) echo "no hdrprobe build for this architecture" >&2; exit 1 ;; \
+    esac; \
+    name="hdrprobe-${HDRPROBE_VERSION}-linux-${arch}-static"; \
+    curl -fsSL -o /tmp/hdrprobe.tar.gz "https://github.com/matthane/hdrprobe/releases/download/v${HDRPROBE_VERSION}/${name}.tar.gz"; \
+    echo "${sha}  /tmp/hdrprobe.tar.gz" | sha256sum -c -; \
+    mkdir -p /licenses/hdrprobe; \
+    tar -xzf /tmp/hdrprobe.tar.gz -C /usr/bin --no-same-owner --strip-components=1 "${name}/hdrprobe"; \
+    tar -xzf /tmp/hdrprobe.tar.gz -C /licenses/hdrprobe --no-same-owner --strip-components=1 \
+        "${name}/LICENSE" "${name}/THIRD-PARTY-LICENSES.md"; \
+    chmod 0755 /usr/bin/hdrprobe; \
+    hdrprobe --version; \
+    rm -f /tmp/hdrprobe.tar.gz
+
 ARG DOVI_TOOL_VERSION=2.3.4
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
@@ -123,8 +141,9 @@ RUN echo "packages as of ${PACKAGES_DATE}" && \
 # stage's own pip so its older dist-info isn't left beside the builder's.
 RUN python3 -m pip uninstall -y pip
 
-# rclone and dovi_tool were downloaded and checksum-verified in the builder stage.
-COPY --from=builder /usr/bin/rclone /usr/bin/dovi_tool /usr/bin/
+# These tools were downloaded and checksum-verified in the builder stage.
+COPY --from=builder /usr/bin/rclone /usr/bin/hdrprobe /usr/bin/dovi_tool /usr/bin/
+COPY --from=builder /licenses/ /usr/share/doc/chub/licenses/
 COPY deploy/docker/licenses/ /usr/share/doc/chub/licenses/
 
 # Includes frontend/dist. --chown=0:0 states the ownership invariant the

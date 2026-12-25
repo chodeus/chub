@@ -1621,7 +1621,7 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'check_box',
                 section: 'Tags',
                 description:
-                    'Radarr only. CHUB opens each Dolby Vision movie once to look, so the first run is slow; only .mkv files can be read. These two tags belong to CHUB: it also takes them off a movie that has no file or no such layer in it, even where you set them by hand. Off: they stay as they are.',
+                    'Radarr only. CHUB opens the Dolby Vision movies to look. These two tags belong to CHUB: it also takes them off a movie that has no file or no such layer in it, even where you set them by hand. Off: they stay as they are.',
             },
             {
                 key: 'video_tags',
@@ -1637,11 +1637,14 @@ const CORE_SETTINGS_SCHEMA = [
                     'hevc',
                     'avc',
                     'av1',
+                    'dv-p5',
+                    'dv-p7',
+                    'dv-p8',
                 ],
                 allowCustom: false,
                 placeholder: 'Add a video tag…',
                 description:
-                    'Movies and series. A series gets a tag only when all its files have it.',
+                    'Movies and series. A series gets a tag only when all its files have it. The Dolby Vision profiles (dv-p5, dv-p7, dv-p8) are for movies only: CHUB opens the Dolby Vision movies to look.',
             },
             {
                 key: 'audio_tags',

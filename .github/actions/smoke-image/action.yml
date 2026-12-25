@@ -1,5 +1,5 @@
 name: Smoke test a built image
-description: Wait for the image to report healthy, then read a film sample with the tool it ships.
+description: Wait for the image to report healthy, then read film samples with the tools it ships.
 inputs:
   image-ref:
     description: Image to start, a local tag or a registry digest.
@@ -60,7 +60,7 @@ runs:
           fi
           exit 1
         fi
-    # dovi_tool is called only when a film is read, so a broken one would still start healthy.
+    # Both tools are called only when a film is read, so a broken one would still start healthy.
     - name: Read the Dolby Vision samples
       shell: bash
       env:
@@ -70,8 +70,12 @@ runs:
         set -euo pipefail
         docker run --rm --platform "$PLATFORM" --entrypoint python3 \
           -v "$GITHUB_WORKSPACE/tests/fixtures/dolby_vision:/samples:ro" "$IMAGE" -c '
-        from backend.util.dovi import read_layer
-        got = {name: read_layer(f"/samples/{name}.mkv") for name in ("fel", "mel", "p8")}
+        from backend.util.dovi import read_dolby_vision
+        want = {
+            "fel": (7, "fel"), "mel": (7, "mel"), "mel_then_fel": (7, "fel"),
+            "fel_then_p8": (0, "fel"), "p8": (8, "none"), "p8_named_p7": (8, "none"),
+        }
+        got = {name: read_dolby_vision(f"/samples/{name}.mkv") for name in want}
         print(got)
-        assert got == {"fel": "fel", "mel": "mel", "p8": "none"}
+        assert got == want
         '

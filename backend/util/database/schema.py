@@ -785,7 +785,7 @@ class SchemaManager:
         )
         self._add_table(upgradinatorr_inflight)
 
-        # A film's Dolby Vision layer, read again only when its file id or size changes.
+        # A film's Dolby Vision layer and profile, read again only when its file id or size changes.
         tagarr_files = TableDefinition(
             name="tagarr_files",
             columns=[
@@ -796,6 +796,8 @@ class SchemaManager:
                 ColumnDefinition("file_id", "INTEGER", nullable=False),
                 ColumnDefinition("file_size", "INTEGER", nullable=False),
                 ColumnDefinition("layer", "TEXT", nullable=False),
+                # NULL in a row from before CHUB kept it, which is then read again.
+                ColumnDefinition("profile", "INTEGER"),
             ],
             constraints=[
                 "UNIQUE (arr_type, instance_name, media_id)",
