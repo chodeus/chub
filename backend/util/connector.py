@@ -21,7 +21,7 @@ from backend.util.config import (
 from backend.util.database import ChubDB
 from backend.util.database.sync_state import COLLECTIONS_SCOPE
 from backend.util.helper import as_list
-from backend.util.instance_names import name_taken
+from backend.util.instance_names import arr_kind, name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
 from backend.util.plex import PlexClient
@@ -126,24 +126,12 @@ class InstanceParser:
         instances = []
 
         for instance_name in arr_names:
-            # Check in both Radarr and Sonarr configs
-            instance_config = None
-            instance_type = None
-
-            if instance_name in config.instances.radarr:
-                instance_config = config.instances.radarr[instance_name]
-                instance_type = "radarr"
-            elif instance_name in config.instances.sonarr:
-                instance_config = config.instances.sonarr[instance_name]
-                instance_type = "sonarr"
-            elif instance_name in config.instances.lidarr:
-                instance_config = config.instances.lidarr[instance_name]
-                instance_type = "lidarr"
-
-            if not instance_config:
+            instance_type = arr_kind(config.instances, instance_name)
+            if not instance_type:
                 raise InstanceConfigError(
                     f"ARR instance '{instance_name}' not found in config"
                 )
+            instance_config = getattr(config.instances, instance_type)[instance_name]
 
             if not getattr(instance_config, "enabled", True):
                 continue
@@ -1516,6 +1504,11 @@ def build_sync_instance_map(config: ChubConfig, logger: Any = None) -> Dict[str,
     for kind in ("radarr", "sonarr", "lidarr", "plex"):
         for name, detail in (getattr(instances, kind, {}) or {}).items():
             if not getattr(detail, "enabled", True):
+                continue
+            same_name = shadowed(instances, name, kind)
+            if same_name:
+                if logger:
+                    logger.warning(f"Skipping {kind} '{name}': {same_name}")
                 continue
             if kind == "lidarr" and name in left_out:
                 if logger:

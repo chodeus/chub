@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional, Set
 
 from backend.util.arr import create_arr_client
 from backend.util.arr_instances import (
-    ARR_TYPES,
     WHOLE_ITEM_TYPES,
     instance_detail,
     row_kind,
@@ -17,6 +16,7 @@ from backend.util.base_module import ChubModule
 from backend.util.connector import Connector, resync_media
 from backend.util.database import ChubDB
 from backend.util.helper import create_table, print_settings
+from backend.util.instance_names import arr_kind
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex import PlexClient
@@ -206,10 +206,7 @@ class Labelarr(ChubModule):
         """The Plex types the instance's items are; none when nothing is cached for it."""
         # Names are unique only within a type: the first is the one Connector syncs.
         instances = self.full_config.instances
-        kind = next(
-            (k for k in ARR_TYPES if app_instance in (getattr(instances, k, None) or {})),
-            None,
-        )
+        kind = arr_kind(instances, app_instance)
         rows = db.media.get_by_instance(app_instance) or []
         if not any(row_kind(row) == kind and whole_item(row) for row in rows):
             return set()

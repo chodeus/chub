@@ -38,7 +38,7 @@ from backend.util import plex_library_cache
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.arr import arr_api_version
-from backend.util.instance_names import name_taken
+from backend.util.instance_names import name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 from backend.util.public_error import public_reason
@@ -1740,13 +1740,16 @@ def get_instance_stats(
             # No live wanted/missing here — the Instances page doesn't show it,
             # and Library Statistics is the place for library-health counts. The
             # live per-instance *arr call was removed to keep this page light.
-            not_cached = uncached_lidarr(load_config()).get(instance_id)
+            config = load_config()
+            not_cached = shadowed(
+                config.instances, instance_id, service_type
+            ) or uncached_lidarr(config).get(instance_id)
             return ok(
                 f"Stats for instance '{instance_id}'",
                 {
                     "instance": instance_id,
                     "total_media": total,
-                    # A Lidarr the cache leaves out has no snapshot to age.
+                    # An instance the cache leaves out has no snapshot to age.
                     "snapshot_age_seconds": None if not_cached else snapshot_age,
                     "not_cached": not_cached,
                 },

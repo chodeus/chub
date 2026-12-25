@@ -137,7 +137,7 @@ export const InstanceCard = ({
                 : 'text-fg-muted';
     const ping = healthStatus?.response_time_ms;
 
-    // The backend's reason why this Lidarr is left out of the media cache, if it is.
+    // The backend's reason why this instance is left out of the media cache, if it is.
     const notSynced = instanceStats?.not_cached;
     const healthMeta = healthMetaText(ping, notSynced);
 
