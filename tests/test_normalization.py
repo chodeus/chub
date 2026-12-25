@@ -202,6 +202,8 @@ def test_normalize_titles_returns_lowercase():
         ("Up", None, False),
         (None, ["Up"], False),
         ("★", ["♥"], False),
+        ("★", [" ★ "], True),
+        (" ", ["", " "], False),
     ],
 )
 def test_title_listed_ignores_case_and_accents_only(title, typed, listed):

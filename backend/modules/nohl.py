@@ -1077,7 +1077,7 @@ class Nohl(ChubModule):
 
     @classmethod
     def _renamed_profile_ids(cls, config, apps, logger) -> Dict[str, set]:
-        """Per instance, the ids of the excluded profiles it renamed since an earlier run; raises when one is found nowhere."""
+        """Per instance, the ids of the excluded profiles it renamed, or may have, since an earlier run; raises when one is found nowhere."""
         excluded = cls._config_list(getattr(config, "exclude_profiles", []))
         renamed: Dict[str, set] = {}
         if not excluded:
@@ -1089,10 +1089,14 @@ class Nohl(ChubModule):
                 current = app and app.get_quality_profile_names()
                 if current is None:
                     found |= known.keys()
+                    renamed[name] = {known[p] for p in excluded if p in known}
                     continue
                 names = {profile_id: profile for profile, profile_id in current.items()}
-                moved = {p: known[p] for p in excluded if p not in current and known.get(p) in names}
+                # By id, even when a new profile has the old name: the films stay on the renamed one.
+                moved = {p: known[p] for p in excluded if names.get(known.get(p), p) != p}
                 for profile, profile_id in moved.items():
+                    if names[profile_id] in excluded:
+                        continue
                     logger.warning(
                         f"{name} renamed the excluded quality profile '{profile}' to '{names[profile_id]}'. "
                         "Nohl still leaves it alone. Add the new name in Exclude Profiles."

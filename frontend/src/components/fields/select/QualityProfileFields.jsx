@@ -35,14 +35,16 @@ const useQualityProfiles = (field, instances, keyOf) => {
         if (error) problem = "CHUB couldn't read the quality profiles.";
         else if (unread.length)
             problem = `CHUB couldn't read the profiles of ${unread.join(', ')}. Check that ${unread.length > 1 ? 'they are' : 'it is'} enabled and running.`;
+        let placeholder = null;
+        if (isLoading) placeholder = 'Loading…';
+        else if (!error && !picked.length) placeholder = 'Pick an instance first';
+        else if (!found.size) placeholder = 'No profiles to pick from';
         return {
             profiles: [...found.values()].sort((a, b) => a.name.localeCompare(b.name)),
             readable: readable.map(([instance]) => instance),
             ready: !isLoading && picked.length > 0,
             problem,
-            placeholder: isLoading
-                ? 'Loading…'
-                : !error && !picked.length && 'Pick an instance first',
+            placeholder,
         };
     }, [data, isLoading, error, instances, types, orAll, keyOf]);
 };

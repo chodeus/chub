@@ -867,7 +867,7 @@ def get_quality_profiles(
         for kind in kinds
         for name, detail in (getattr(config.instances, kind) or {}).items()
     ]
-    # Together, so instances that are down cost one timeout and not one each.
+    # Up to eight at once, so one that is down doesn't hold up the others.
     with ThreadPoolExecutor(max_workers=8) as pool:
         answers = list(pool.map(lambda one: _quality_profiles(*one, logger), asked))
     profiles: Dict[str, dict] = {kind: {} for kind in kinds}

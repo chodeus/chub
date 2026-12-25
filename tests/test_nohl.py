@@ -376,9 +376,7 @@ def _nohl_on_films(
     monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, logger=None,
     tv=None, disabled=(), **settings
 ):
-    """A run (dry by default) on ``films``, none hardlinked: what it replaces, and its log. Film 1 has file 1, and so on.
-
-    ``tv`` is the answer of a second picked instance, a Sonarr: its profiles, or "down"."""
+    """What a run (dry by default) on ``films``, none hardlinked, replaces, and its log; ``tv`` adds a Sonarr, "down" or by its profiles."""
     monkeypatch.setattr("backend.util.database.get_db_path", lambda: str(tmp_path / "chub.db"))
     logger = logger or CapturingLogger()
     with ChubDB(logger=logger) as db:
@@ -394,7 +392,7 @@ def _nohl_on_films(
         connect_status=True,
         get_instance_name=lambda: "Films",
         get_all_media=lambda: media,
-        get_quality_profile_names=lambda: profiles,
+        get_quality_profile_names=profiles if callable(profiles) else lambda: profiles,
         **(radarr or {}),
     )
     sonarr = SimpleNamespace(connect_status=tv != "down", get_instance_name=lambda: "TV", get_quality_profile_names=lambda: tv)
@@ -505,7 +503,8 @@ def test_an_excluded_profile_no_instance_has_stops_the_run(monkeypatch, tmp_path
     assert "it found the excluded quality profile 'Main' in no picked instance." in error
 
 
-def test_a_profile_renamed_after_a_run_stays_excluded(monkeypatch, tmp_path):
+@pytest.mark.parametrize("other", ["Any", "HD-1080p"], ids=["old name gone", "old name taken by a new profile"])
+def test_a_profile_renamed_after_a_run_stays_excluded(monkeypatch, tmp_path, other):
     """Sonarr has a profile of the old name, as the apps' own default profiles do."""
 
     def run(profiles):
@@ -515,11 +514,33 @@ def test_a_profile_renamed_after_a_run_stays_excluded(monkeypatch, tmp_path):
     assert first == []
 
     for _run in range(2):
-        replaced, log = run({"Films HD": 1, "Any": 2})
+        replaced, log = run({"Films HD": 1, other: 2})
 
         assert replaced == []
         [warning] = [m for level, m in log if level == "warning"]
         assert "films renamed the excluded quality profile 'HD-1080p' to 'Films HD'." in warning
+
+
+def test_a_renamed_profile_stays_excluded_when_the_first_read_of_the_run_fails(monkeypatch, tmp_path):
+    def run(profiles):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], profiles, exclude_profiles=["Main"])[0]
+
+    run({"Main": 1})
+    answers = iter([None, {"Renamed": 1}])
+
+    assert run(lambda: next(answers)) == []
+    assert not list(answers)
+
+
+def test_a_renamed_profile_whose_new_name_is_excluded_too_gives_no_warning(monkeypatch, tmp_path):
+    def run(profiles, *excluded):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], profiles, exclude_profiles=excluded)
+
+    run({"Main": 1}, "Main")
+    replaced, log = run({"Renamed": 1}, "Main", "Renamed")
+
+    assert replaced == []
+    assert not [m for level, m in log if level == "warning"]
 
 
 @pytest.mark.parametrize("off", [{"tv": "down"}, {"tv": {}, "disabled": ["tv"]}], ids=["unreachable", "disabled"])

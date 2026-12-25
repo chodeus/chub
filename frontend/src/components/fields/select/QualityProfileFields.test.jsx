@@ -175,6 +175,12 @@ describe('QualityProfilesField', () => {
         expect(page.queryByText(/No picked instance has/)).toBeNull();
     });
 
+    it('does not call the list complete when it has no profile to offer', async () => {
+        const { options } = await showList({ radarr: { Radarr: null }, sonarr: {} }, []);
+
+        expect(options()).toEqual(['No profiles to pick from']);
+    });
+
     it('asks for an instance when none is picked', async () => {
         const { options } = await showList(PROFILES, [], []);
 

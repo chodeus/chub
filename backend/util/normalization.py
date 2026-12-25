@@ -194,7 +194,8 @@ def stored_title_key(title: Optional[str]) -> str:
 
 
 def _plain(text: str) -> str:
-    return unidecode(text).strip().lower()
+    # A title of symbols only ("★") has no ASCII form.
+    return unidecode(text).strip().lower() or text.strip()
 
 
 @lru_cache(maxsize=8)
