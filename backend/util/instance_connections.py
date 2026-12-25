@@ -47,7 +47,7 @@ class InstanceConfig:
     """Validated instance configuration"""
 
     name: str
-    type: str  # 'radarr', 'sonarr', 'plex'
+    type: str  # 'radarr', 'sonarr', 'lidarr' or 'plex'
     url: str
     api_key: str
     libraries: Optional[List[str]] = None  # For Plex instances
@@ -60,14 +60,7 @@ class InstanceParser:
     def parse_instance_map(
         instance_map: Dict[str, Any], config: ChubConfig
     ) -> Dict[str, List[InstanceConfig]]:
-        """
-        Parse instance_map into validated InstanceConfig objects.
-
-        Expected formats:
-        - {'arrs': ['Radarr Test', 'Sonarr Test'], 'plex': {'plex_1': ['Test Movies', 'Test TV Shows']}}
-        - {'plex': {'plex_1': {'library_names': ['Test Movies', 'Test TV Shows']}}}
-        - {'arrs': ['Radarr Test']}
-        """
+        """Parse ``{"arrs": [name], "plex": {name: libraries}}``, either key left out, into InstanceConfig objects."""
         parsed_instances = {"arr": [], "plex": []}
         # Parse ARR instances
         arr_names = instance_map.get("arrs", [])
@@ -122,13 +115,7 @@ class InstanceParser:
     def _parse_plex_instances(
         plex_map: Dict[str, Union[List[str], Dict[str, List[str]]]], config: ChubConfig
     ) -> List[InstanceConfig]:
-        """
-        Parse Plex instance map into InstanceConfig objects.
-
-        Supports two formats:
-        - {'plex_1': ['Test Movies', 'Test TV Shows']}  # Simple list
-        - {'plex_1': {'library_names': ['Test Movies', 'Test TV Shows']}}  # Dict format
-        """
+        """Parse each Plex name's libraries, a list or ``{"library_names": list}``, into InstanceConfig objects."""
         instances = []
         for instance_name, plex_config in plex_map.items():
             if instance_name not in config.instances.plex:
@@ -173,7 +160,7 @@ class InstanceParser:
 
 
 class ConnectionManager:
-    """Manages connections with connection pooling and retry logic"""
+    """Keeps one client per instance; one whose connection fails is dropped, so the next use reconnects."""
 
     def __init__(self, logger: Logger):
         self.logger = logger
