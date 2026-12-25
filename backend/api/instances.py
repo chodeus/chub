@@ -826,7 +826,9 @@ def get_plex_libraries(
 def _quality_profiles(
     kind: str, name: str, detail: InstanceDetail, logger: Any
 ) -> Optional[list]:
-    """One *arr's quality profiles, ``[{name, upgrades_allowed}]``; None when they can't be read."""
+    """One *arr's quality profiles, ``[{name, upgrades_allowed}]``; None when it is disabled or can't be read."""
+    if not detail.enabled:
+        return None
     url = f"{(detail.url or '').rstrip('/')}/api/{arr_api_version(kind)}/qualityprofile"
     try:
         safe, reason = is_safe_url(url)
@@ -837,10 +839,10 @@ def _quality_profiles(
         )
         res.raise_for_status()
         return [
-            {"name": p["name"], "upgrades_allowed": p["upgradeAllowed"]}
+            {"name": p["name"].strip(), "upgrades_allowed": p["upgradeAllowed"]}
             for p in res.json()
         ]
-    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
         logger.warning("Could not read the quality profiles of %s '%s': %s", kind, name, exc)
         return None
 
@@ -849,8 +851,8 @@ def _quality_profiles(
     "/quality-profiles",
     summary="Get every *arr's quality profiles",
     description=(
-        "The quality profiles of each enabled Radarr, Sonarr and Lidarr, by type and "
-        "instance, or null for one that could not be read. Backs the profile pickers "
+        "The quality profiles of each Radarr, Sonarr and Lidarr, by type and instance, "
+        "or null for one that is disabled or could not be read. Backs the profile pickers "
         "in the module settings."
     ),
 )
@@ -864,7 +866,6 @@ def get_quality_profiles(
         (kind, name, detail)
         for kind in kinds
         for name, detail in (getattr(config.instances, kind) or {}).items()
-        if detail.enabled
     ]
     # Together, so instances that are down cost one timeout and not one each.
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -872,9 +873,7 @@ def get_quality_profiles(
     profiles: Dict[str, dict] = {kind: {} for kind in kinds}
     for (kind, name, _detail), answer in zip(asked, answers):
         profiles[kind][name] = answer
-    return ok(
-        f"Read the quality profiles of {len(asked)} instance(s)", {"profiles": profiles}
-    )
+    return ok("Read the quality profiles", {"profiles": profiles})
 
 
 class UpdateLibrariesRequest(BaseModel):

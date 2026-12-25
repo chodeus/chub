@@ -1394,7 +1394,7 @@ const CORE_SETTINGS_SCHEMA = [
                 profile_types: ['radarr', 'sonarr'],
                 section: 'Detection',
                 description:
-                    'Nohl leaves movies and series in these quality profiles alone. If one is renamed or deleted, Nohl stops until you pick again.',
+                    'Nohl leaves movies and series in these quality profiles alone. If one is in none of the picked instances, Nohl stops and replaces nothing.',
             },
             {
                 key: 'exclude_movies',
@@ -1723,7 +1723,7 @@ const CORE_SETTINGS_SCHEMA = [
                 label: 'Quality Profile',
                 type: 'quality_profile',
                 profile_types: ['radarr'],
-                unpicked_message: 'Pick a profile: without one, no movie is moved.',
+                unpicked_message: 'Pick a profile: without one, no movie is protected.',
                 section: 'Protection',
                 conditional: { field: 'protect_fel', condition: 'equals', value: true },
                 description:
@@ -2236,6 +2236,7 @@ const CORE_SETTINGS_SCHEMA = [
                 label: 'Ignore Profiles',
                 type: 'quality_profiles',
                 profile_types: ['radarr', 'sonarr', 'lidarr'],
+                none_picked_is_all: true,
                 section: 'Ignore rules',
                 description:
                     'Skip everything in these quality profiles. A change of profile counts from the next media sync.',

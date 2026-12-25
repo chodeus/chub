@@ -1,4 +1,4 @@
-"""The profile pickers' endpoint: each *arr's quality profiles, None for one that can't be read."""
+"""The profile pickers' endpoint: each *arr's quality profiles, None for one that is disabled or can't be read."""
 
 import json
 
@@ -10,7 +10,7 @@ from backend.util.config import ChubConfig, InstanceDetail
 
 PROFILES = [
     {"id": 1, "name": "Main", "upgradeAllowed": True, "items": []},
-    {"id": 2, "name": "FEL", "upgradeAllowed": False, "items": []},
+    {"id": 2, "name": "FEL ", "upgradeAllowed": False, "items": []},
 ]
 
 
@@ -49,7 +49,7 @@ def ask(monkeypatch):
     return go
 
 
-def test_each_enabled_instance_lists_its_profiles_under_its_type(ask):
+def test_each_instance_lists_its_profiles_under_its_type_and_a_disabled_one_is_not_asked(ask):
     profiles, asked, _log = ask(
         lambda _url: _answer(),
         radarr={
@@ -64,7 +64,7 @@ def test_each_enabled_instance_lists_its_profiles_under_its_type(ask):
         {"name": "Main", "upgrades_allowed": True},
         {"name": "FEL", "upgrades_allowed": False},
     ]
-    assert profiles == {"radarr": {"Main": listed}, "sonarr": {"Main": listed}, "lidarr": {"Music": listed}}
+    assert profiles == {"radarr": {"Main": listed, "Old": None}, "sonarr": {"Main": listed}, "lidarr": {"Music": listed}}
     assert sorted(asked) == [
         ("http://10.0.0.1:7878/api/v3/qualityprofile", "k1"),
         ("http://10.0.0.3:8989/api/v3/qualityprofile", "k3"),
@@ -84,8 +84,9 @@ def _unreachable(_url):
         lambda _url: _answer(302, b""),
         lambda _url: _answer(200, b"<html>login</html>"),
         lambda _url: _answer(200, {"error": "no"}),
+        lambda _url: _answer(200, [{"name": None, "upgradeAllowed": True}]),
     ],
-    ids=["unreachable", "wrong key", "redirect", "a proxy's page", "not a list"],
+    ids=["unreachable", "wrong key", "redirect", "a proxy's page", "not a list", "no name"],
 )
 def test_an_instance_that_cannot_be_read_is_none_and_the_others_still_answer(ask, get):
     profiles, _asked, log = ask(

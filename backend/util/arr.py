@@ -1055,8 +1055,9 @@ class BaseARRClient:
         return normalize_arr_media(result, tags, arr_type=arr_type, logger=self.logger)
 
     def get_quality_profiles(self) -> Optional[List[Dict[str, Any]]]:
-        """Every quality profile, whole; None when the read failed."""
-        return self._get_list(f"{self.api_base}/qualityprofile")
+        """Every quality profile, with no spaces around its name; None when the read failed."""
+        profiles = self._get_list(f"{self.api_base}/qualityprofile")
+        return profiles and [{**profile, "name": profile["name"].strip()} for profile in profiles]
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """

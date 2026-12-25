@@ -21,7 +21,9 @@ const { QualityProfileField, QualityProfilesField } = await import('./QualityPro
 const main = { name: 'Main', upgrades_allowed: true };
 const fel = { name: 'FEL', upgrades_allowed: false };
 const other = { name: 'A Sonarr of the same name', upgrades_allowed: false };
-const UNPICKED = 'Pick a profile: without one, no movie is moved.';
+const UNPICKED = 'Pick a profile: without one, no movie is protected.';
+
+const UNREAD = "CHUB couldn't read the profiles of Radarr. Check that it is enabled and running.";
 
 const show = async (profiles, { value = '', instances = ['Radarr', 'Radarr4k'] } = {}) => {
     api.profiles = profiles && { radarr: profiles, sonarr: { Radarr: [other] } };
@@ -86,8 +88,14 @@ describe('QualityProfileField', () => {
     it('names the instance it could not read and keeps the saved name', async () => {
         const { select } = await show({ Radarr: null, Radarr4k: [fel] }, { value: 'FEL' });
 
-        expect(screen.getByText("CHUB couldn't read the profiles of Radarr.")).toBeVisible();
+        expect(screen.getByText(UNREAD)).toBeVisible();
         expect(select.selectedOptions[0].textContent).toBe('FEL');
+    });
+
+    it('names every instance it could not read', async () => {
+        await show({ Radarr: null, Radarr4k: null });
+
+        expect(screen.getByText(/of Radarr, Radarr4k. Check that they are enabled/)).toBeVisible();
     });
 
     it('says so when CHUB itself does not answer', async () => {
@@ -106,10 +114,15 @@ describe('QualityProfileField', () => {
 
 const TYPES = ['radarr', 'sonarr', 'lidarr'];
 
-const showList = async (profiles, value, instances = ['Radarr', 'TV']) => {
+const showList = async (profiles, value, instances = ['Radarr', 'TV'], flags = {}) => {
     api.profiles = profiles;
     const onChange = vi.fn();
-    const field = { key: 'exclude_profiles', label: 'Exclude Profiles', profile_types: TYPES };
+    const field = {
+        key: 'exclude_profiles',
+        label: 'Exclude Profiles',
+        profile_types: TYPES,
+        ...flags,
+    };
     const { container } = render(
         <QualityProfilesField
             field={field}
@@ -148,7 +161,7 @@ describe('QualityProfilesField', () => {
         const { page } = await showList(PROFILES, ['Old Name', 'Main']);
 
         expect(
-            page.getByText('No picked instance has Old Name. Remove it, or add its new name.')
+            page.getByText('No picked instance has Old Name. Add its new name, or remove it.')
         ).toBeVisible();
         expect(page.getByRole('button', { name: 'Remove Old Name' })).toBeVisible();
     });
@@ -158,7 +171,7 @@ describe('QualityProfilesField', () => {
             'FEL',
         ]);
 
-        expect(page.getByText("CHUB couldn't read the profiles of Radarr.")).toBeVisible();
+        expect(page.getByText(UNREAD)).toBeVisible();
         expect(page.queryByText(/No picked instance has/)).toBeNull();
     });
 
@@ -166,5 +179,24 @@ describe('QualityProfilesField', () => {
         const { options } = await showList(PROFILES, [], []);
 
         expect(options()).toEqual(['Pick an instance first']);
+    });
+
+    it('offers every instance to a module that covers all when none is picked', async () => {
+        const all = { none_picked_is_all: true };
+        const { options } = await showList(PROFILES, [], [], all);
+
+        expect(options()).toEqual([
+            'Add a profile…',
+            'A Sonarr of the same name (Off)',
+            'FEL (Radarr)',
+            'Main (Radarr; TV)',
+        ]);
+    });
+
+    it('offers only the picked ones to that module once it has some', async () => {
+        const all = { none_picked_is_all: true };
+        const { options } = await showList(PROFILES, [], ['TV'], all);
+
+        expect(options()).toEqual(['Add a profile…', 'Main (TV)']);
     });
 });

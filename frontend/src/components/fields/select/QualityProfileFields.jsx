@@ -9,15 +9,17 @@ const exact = name => name;
 const anyCase = name => name.trim().toLowerCase();
 
 /** The chosen instances' profiles by name, and what to tell the user when some are missing. */
-const useQualityProfiles = (instances, types, keyOf) => {
+const useQualityProfiles = (field, instances, keyOf) => {
+    const { profile_types: types, none_picked_is_all: orAll } = field;
     const { data, isLoading, error } = useApiData({
         apiFunction: instancesAPI.fetchQualityProfiles,
         options: { showErrorToast: false },
     });
     return useMemo(() => {
+        const all = orAll && !instances?.length;
         const picked = types
             .flatMap(type => Object.entries(data?.data?.profiles?.[type] || {}))
-            .filter(([name]) => instances?.includes(name));
+            .filter(([name]) => all || instances?.includes(name));
         const readable = picked.filter(([, profiles]) => profiles);
         const unread = picked.filter(([, profiles]) => !profiles).map(([name]) => name);
         const found = new Map();
@@ -32,7 +34,7 @@ const useQualityProfiles = (instances, types, keyOf) => {
         let problem = null;
         if (error) problem = "CHUB couldn't read the quality profiles.";
         else if (unread.length)
-            problem = `CHUB couldn't read the profiles of ${unread.join(', ')}.`;
+            problem = `CHUB couldn't read the profiles of ${unread.join(', ')}. Check that ${unread.length > 1 ? 'they are' : 'it is'} enabled and running.`;
         return {
             profiles: [...found.values()].sort((a, b) => a.name.localeCompare(b.name)),
             readable: readable.map(([instance]) => instance),
@@ -42,7 +44,7 @@ const useQualityProfiles = (instances, types, keyOf) => {
                 ? 'Loading…'
                 : !error && !picked.length && 'Pick an instance first',
         };
-    }, [data, isLoading, error, instances, types, keyOf]);
+    }, [data, isLoading, error, instances, types, orAll, keyOf]);
 };
 
 const labelOf = (name, notes) => {
@@ -52,8 +54,8 @@ const labelOf = (name, notes) => {
 
 export const QualityProfileField = ({ field, value, instances, errorMessage, ...props }) => {
     const { profiles, readable, ready, problem, placeholder } = useQualityProfiles(
+        field,
         instances,
-        field.profile_types,
         anyCase
     );
     const options = useMemo(() => {
@@ -86,11 +88,7 @@ export const QualityProfileField = ({ field, value, instances, errorMessage, ...
 };
 
 export const QualityProfilesField = ({ field, value, instances, errorMessage, ...props }) => {
-    const { profiles, ready, problem, placeholder } = useQualityProfiles(
-        instances,
-        field.profile_types,
-        exact
-    );
+    const { profiles, ready, problem, placeholder } = useQualityProfiles(field, instances, exact);
     const options = useMemo(
         () => profiles.map(({ name, has }) => ({ value: name, label: labelOf(name, has) })),
         [profiles]
@@ -114,7 +112,7 @@ export const QualityProfilesField = ({ field, value, instances, errorMessage, ..
                 errorMessage ||
                 problem ||
                 (ready && gone.length > 0
-                    ? `No picked instance has ${gone.join(', ')}. Remove it, or add its new name.`
+                    ? `No picked instance has ${gone.join(', ')}. Add its new name, or remove it.`
                     : null)
             }
         />

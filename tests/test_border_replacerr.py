@@ -403,7 +403,7 @@ def test_collect_matched_assets_applies_exclusion_and_ignore_filters():
         {"title": "ByTitle", "folder": "okdir", "matched": 1},
         {"title": "ByFolder", "folder": "skipdir", "matched": 1},
     ]
-    br = _make_br_with_config(exclusion_list=["ByTitle"], ignore_folders=["skipdir"])
+    br = _make_br_with_config(exclusion_list=["Bytítle"], ignore_folders=["skipdir"])
     assets, excluded = br._collect_matched_assets(_StubDB(media, []))
     assert [a["title"] for a in assets] == ["Keep"]
     assert [a["title"] for a in excluded] == ["ByTitle", "ByFolder"]

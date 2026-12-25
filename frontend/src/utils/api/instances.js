@@ -141,7 +141,7 @@ export const instancesAPI = {
         });
     },
 
-    /** Quality profiles of every enabled *arr, by type and instance name; null for one CHUB can't read. */
+    /** Quality profiles of every *arr, by type and instance name; null for one that is disabled or CHUB can't read. */
     fetchQualityProfiles: () => apiCore.get('/quality-profiles', { useCache: false }),
 
     /** Replace a Plex instance's opted-in library allow-list. Omitted libraries are

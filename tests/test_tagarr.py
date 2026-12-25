@@ -31,7 +31,7 @@ class Radarr:
         self.edits = []
         self.profiles = [
             {"id": 1, "name": "Main", "upgradeAllowed": True},
-            {"id": 2, "name": "FEL", "upgradeAllowed": False},
+            {"id": 2, "name": "FEL ", "upgradeAllowed": False},  # Radarr keeps a space at the end
             {"id": 3, "name": "Other", "upgradeAllowed": True},
         ]
         self.down = set()

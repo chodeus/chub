@@ -2,7 +2,8 @@ import html
 import os
 import re
 import unicodedata
-from typing import Optional
+from functools import lru_cache
+from typing import FrozenSet, Iterable, Optional, Tuple
 
 from unidecode import unidecode
 
@@ -190,6 +191,20 @@ def normalize_titles(title: str) -> str:
 def stored_title_key(title: Optional[str]) -> str:
     """One key for a title as Plex has it and as an *arr sync stores it, in ASCII."""
     return normalize_titles(unidecode(html.unescape(title or "")))
+
+
+def _plain(text: str) -> str:
+    return unidecode(text).strip().lower()
+
+
+@lru_cache(maxsize=8)
+def _plain_set(texts: Tuple[str, ...]) -> FrozenSet[str]:
+    return frozenset(map(_plain, texts)) - {""}
+
+
+def title_listed(title: Optional[str], typed: Optional[Iterable[str]]) -> bool:
+    """Whether a list typed in the settings names ``title``, in any letter case, with or without accents."""
+    return bool(title and typed) and _plain(title) in _plain_set(tuple(typed))
 
 
 def title_prefix(title: str, length: int = 3) -> str:

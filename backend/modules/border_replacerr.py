@@ -33,6 +33,7 @@ from backend.util.file_ops import already_in_place, copy_into_place
 from backend.util.helper import create_table, print_settings, progress
 from backend.util.paths import get_config_dir
 from backend.util.logger import Logger
+from backend.util.normalization import title_listed
 from backend.util.notification import NotificationManager
 from backend.util.public_error import PublicError
 from backend.util.scheduler import md_range_window
@@ -687,7 +688,7 @@ class BorderReplacerr(ChubModule):
         """True if this asset should be skipped per exclusion_list /
         ignore_folders. Logs a debug line so the user can see why."""
         title = asset.get("title")
-        if self.config.exclusion_list and title in self.config.exclusion_list:
+        if title_listed(title, self.config.exclusion_list):
             self.logger.debug(f"Skipping '{title}' (in exclusion_list).")
             return True
         if (

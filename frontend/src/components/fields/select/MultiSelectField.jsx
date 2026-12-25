@@ -6,7 +6,8 @@
  * numbered chips above an "add" dropdown of the not-yet-selected options.
  * Selecting from the dropdown appends to the end (lowest priority); removing
  * a chip drops it. Used for asset_renamerr's `tmdb_language` (preferred
- * languages, first = highest priority).
+ * languages, first = highest priority). With `unordered` the chips have no
+ * numbers, for a list whose order means nothing.
  */
 
 import React, { useCallback, useMemo } from 'react';
