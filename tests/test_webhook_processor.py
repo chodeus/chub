@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig
+from backend.util.database import ChubDB
+from backend.util.job_processor import _process_webhook_job
 from backend.util.webhook_processor import (
     WebhookProcessor,
     _peer_is_trusted,
@@ -345,22 +347,30 @@ def test_find_arr_instance_disabled_instance_skipped(monkeypatch):
     assert result["found"] is False
 
 
-def _off_radarr_job(monkeypatch, on_url, off_url, client, live="Radarr", **payload):
-    """A movie webhook with ``HD`` on and ``4K`` off; returns the validation result."""
+OFF = "Webhook ignored: the instance that sent it is turned off in Settings → Instances"
+NAT = {"client_host": "172.18.0.1"}
+HOST = {"client_host": "192.168.2.206"}
+ONE_HOST = ("http://192.168.2.206:7878", "http://192.168.2.206:7879")
+TWO_HOSTS = ("http://10.200.10.26:7878", "http://10.200.10.27:7878")
+
+
+def _radarr_webhook(monkeypatch, off_url, on, client, **payload):
+    """Validate a movie webhook with ``4K`` off; ``on`` holds each running one's label, URL and own name."""
     cfg = ChubConfig(
         instances=InstancesConfig(
-            radarr={
-                "4K": InstanceDetail(url=off_url, api="b", enabled=False),
-                "HD": InstanceDetail(url=on_url, api="a"),
-            }
+            radarr={"4K": InstanceDetail(url=off_url, api="k", enabled=False)}
+            | {label: InstanceDetail(url=url, api="k") for label, url, _own in on}
         ),
     )
+    own_names = {url: own for _label, url, own in on}
     asked = []
 
     def client_for(url, _api, _logger):
         asked.append(url)
         return SimpleNamespace(
-            instance_name=live, session=SimpleNamespace(close=lambda: None)
+            instance_name=own_names.get(url),
+            get_instance_name=lambda: None,
+            session=SimpleNamespace(close=lambda: None),
         )
 
     monkeypatch.setattr("backend.util.webhook_processor.load_config", lambda: cfg)
@@ -373,51 +383,49 @@ def _off_radarr_job(monkeypatch, on_url, off_url, client, live="Radarr", **paylo
     return result
 
 
-ONE_HOST = ("http://192.168.2.206:7878", "http://192.168.2.206:7879")
-TWO_HOSTS = ("http://10.200.10.26:7878", "http://10.200.10.27:7878")
-
-
 @pytest.mark.parametrize(
     "urls, client, payload",
     [
-        (
-            ONE_HOST,
-            {"client_host": "192.168.2.206"},
-            {"applicationUrl": ONE_HOST[1], "instanceName": "Radarr"},
-        ),
-        (ONE_HOST, {"client_host": "192.168.2.206"}, {"instanceName": "Radarr 4K"}),
-        (ONE_HOST, {"client_host": "172.18.0.1"}, {"instanceName": "Radarr 4K"}),
+        (ONE_HOST, HOST, {"applicationUrl": ONE_HOST[1], "instanceName": "Radarr"}),
+        (ONE_HOST, HOST, {"instanceName": "Radarr 4K"}),
+        (ONE_HOST, NAT, {"instanceName": "Radarr 4K"}),
         (TWO_HOSTS, {"client_host": "10.200.10.27"}, {"instanceName": "Radarr"}),
-        (ONE_HOST, {"client_host": "172.18.0.1", "instance_override": "4k"}, {}),
+        (ONE_HOST, {**NAT, "instance_override": "4k"}, {}),
     ],
     ids=["app-url", "name-same-address", "name-behind-nat", "address", "override"],
 )
 def test_a_webhook_from_an_instance_turned_off_is_not_taken_for_another(
     monkeypatch, urls, client, payload
 ):
-    result = _off_radarr_job(monkeypatch, *urls, client, **payload)
-
-    assert result["success"] is False
-    assert (
-        result["message"]
-        == "Webhook ignored: the instance that sent it is turned off in Settings → Instances"
+    on_url, off_url = urls
+    result = _radarr_webhook(
+        monkeypatch, off_url, [("HD", on_url, "Radarr")], client, **payload
     )
+
+    assert (result["success"], result["message"]) == (False, OFF)
 
 
 @pytest.mark.parametrize(
-    "urls, client, live, payload",
+    "urls, client, own_name, payload",
     [
-        (
-            ONE_HOST,
-            {"client_host": "192.168.2.206"},
-            "Radarr",
-            {"applicationUrl": ONE_HOST[0], "instanceName": "Renamed"},
-        ),
-        (ONE_HOST, {"client_host": "192.168.2.206"}, "4K", {"instanceName": "4K"}),
-        (ONE_HOST, {"client_host": "192.168.2.206"}, None, {"instanceName": "Radarr"}),
-        (ONE_HOST, {"client_host": "192.168.2.206"}, "Radarr", {}),
+        (ONE_HOST, HOST, "Radarr", {"applicationUrl": ONE_HOST[0], "instanceName": "Renamed"}),
+        (ONE_HOST, HOST, "4K", {"instanceName": "4K"}),
+        (ONE_HOST, HOST, None, {"instanceName": "Radarr"}),
+        (ONE_HOST, HOST, "Radarr", {}),
         (TWO_HOSTS, {"client_host": "10.200.10.26"}, "Radarr", {"instanceName": "X"}),
-        (ONE_HOST, {"client_host": "172.18.0.1"}, "Radarr", {"instanceName": "radarr"}),
+        (ONE_HOST, NAT, "Radarr", {"instanceName": "radarr"}),
+        (
+            ("http://192.168.2.206:7878", "http://localhost:7879"),
+            {"client_host": "127.0.0.1"},
+            "Radarr HD",
+            {"instanceName": "Radarr HD"},
+        ),
+        (
+            ("http://10.200.10.26:7878", "http://192.168.2.206:7879"),
+            {"client_host": "10.200.10.26"},
+            "Radarr",
+            {"applicationUrl": "https://192.168.2.206", "instanceName": "Radarr"},
+        ),
     ],
     ids=[
         "app-url",
@@ -426,15 +434,65 @@ def test_a_webhook_from_an_instance_turned_off_is_not_taken_for_another(
         "no-name-sent",
         "address",
         "name-behind-nat",
+        "own-name-from-the-off-ones-address",
+        "app-url-of-a-proxy-beside-the-off-one",
     ],
 )
 def test_an_instance_turned_off_does_not_hide_the_one_that_is_on(
-    monkeypatch, urls, client, live, payload
+    monkeypatch, urls, client, own_name, payload
 ):
-    result = _off_radarr_job(monkeypatch, *urls, client, live=live, **payload)
+    on_url, off_url = urls
+    result = _radarr_webhook(
+        monkeypatch, off_url, [("HD", on_url, own_name)], client, **payload
+    )
 
     assert result["success"] is True
     assert result["instance_info"]["name"] == "HD"
+
+
+@pytest.mark.parametrize(
+    "sent, kids_name, picked, message",
+    [
+        ("Radarr Kids", "Radarr Kids", "Kids", "Webhook validated successfully"),
+        ("Radarr 4K", "Radarr Kids", None, OFF),
+        ("Radarr 4K", None, None, "No matching ARR instance found"),
+    ],
+    ids=["one that is on", "the off one", "one name not readable"],
+)
+def test_one_turned_off_beside_two_that_are_on(
+    monkeypatch, sent, kids_name, picked, message
+):
+    host = "http://192.168.2.206"
+    on = [("HD", f"{host}:7878", "Radarr HD"), ("Kids", f"{host}:7880", kids_name)]
+
+    result = _radarr_webhook(monkeypatch, f"{host}:7879", on, HOST, instanceName=sent)
+
+    assert result["message"] == message
+    assert result.get("instance_info", {}).get("name") == picked
+
+
+def test_a_webhook_with_every_instance_turned_off(monkeypatch):
+    result = _radarr_webhook(monkeypatch, ONE_HOST[1], [], NAT)
+
+    assert result["message"] == OFF
+
+
+def test_an_ignored_webhook_is_no_failed_job(monkeypatch, tmp_path):
+    """Its instance may stay off for months: each import would leave a failed job, after two retries."""
+    monkeypatch.setattr(
+        "backend.util.webhook_processor.load_config",
+        lambda: ChubConfig(
+            instances=InstancesConfig(
+                radarr={"4K": InstanceDetail(url=ONE_HOST[1], api="k", enabled=False)}
+            )
+        ),
+    )
+    job = {"webhook_data": {"movie": {"id": 7}}, "client_info": HOST}
+
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db"), quiet=True) as db:
+        result = _process_webhook_job(job, StubLogger(), 1, db)
+
+    assert (result["success"], result["message"]) == (True, OFF)
 
 
 # --- reverse proxy: trusted proxies + X-Forwarded-For ---

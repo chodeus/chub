@@ -174,16 +174,13 @@ class WebhookProcessor:
             webhook_data.get("applicationUrl"),
         )
         if not instance_info["found"]:
-            message = (
-                "Webhook ignored: the instance that sent it is turned off "
-                "in Settings → Instances"
-                if instance_info.get("turned_off")
-                else "No matching ARR instance found"
-            )
-            log.error(message)
+            if instance_info.get("disabled"):
+                message = "Webhook ignored: the instance that sent it is turned off in Settings → Instances"
+                return {"success": False, "disabled": True, "message": message}
+            log.error("No matching ARR instance found")
             return {
                 "success": False,
-                "message": message,
+                "message": "No matching ARR instance found",
                 "error_code": "NO_INSTANCE",
             }
 
@@ -302,29 +299,26 @@ class WebhookProcessor:
             buckets = ("radarr", "sonarr", "lidarr")
 
         instances_config = self.config.instances
-        pool, off = [], []
-        for bucket in buckets:
-            for name, info in getattr(instances_config, bucket, {}).items():
-                if info.url:
-                    (pool if info.enabled else off).append((name, bucket, info))
+        pool = [
+            (name, bucket, info)
+            for bucket in buckets
+            for name, info in getattr(instances_config, bucket, {}).items()
+            if info.url
+        ]
 
         # 1) Explicit override — fail closed if it names nothing eligible.
         if override:
             picked = self._match_by_override(pool, override)
             error = f"instance override {override!r} not found"
-            turned_off = picked is None and bool(self._match_by_override(off, override))
         else:
             picked, error = self._match_by_sender(
                 pool, peer_host, application_url, instance_name
             )
-            turned_off = self._sent_by_an_off_one(
-                picked, pool, off, peer_host, application_url, instance_name
-            )
-        if turned_off:
-            return {"found": False, "error": "instance turned off", "turned_off": True}
         if picked is None:
             return {"found": False, "error": error}
         name, bucket, info = picked
+        if not info.enabled:
+            return {"found": False, "error": f"{name} is turned off", "disabled": True}
         return {
             "found": True,
             "name": name,
@@ -334,21 +328,15 @@ class WebhookProcessor:
         }
 
     def _match_by_sender(self, pool, peer_host, application_url, instance_name):
-        """Steps 2 on of ``_find_arr_instance``: (the pool entry or None, why none)."""
+        """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]
         if len(matches) == 1:
-            return matches[0], None
+            return self._named_elsewhere(pool, matches[0], instance_name) or matches[0], None
 
         # 3) Same IP, several instances (different ports): the listen port isn't
         # in the connection, but the payload's applicationUrl carries host+port,
         # so try that first, then the arr's own instanceName.
-        if len(matches) > 1:
-            picked = self._match_by_application_url(
-                matches, application_url
-            ) or self._disambiguate_by_name(matches, instance_name)
-            return picked, "peer IP matched multiple instances"
-
         # 4) No peer-IP match. Docker published-port NAT collapses every arr to
         # the bridge gateway IP (and a reverse proxy masks the peer too), so the
         # connection can't identify the sender — but the webhook PAYLOAD still
@@ -357,35 +345,34 @@ class WebhookProcessor:
         # tools like PosterFlow use; it runs ONLY when the IP match found nothing,
         # so distinct-IP (service-name) setups keep their existing behaviour.
         # _disambiguate_by_name is unique-match-only and fails closed on a tie.
+        group = matches or pool
+        on = [c for c in group if c[2].enabled]
+        off = [c for c in group if not c[2].enabled]
         picked = self._match_by_application_url(
-            pool, application_url
-        ) or self._disambiguate_by_name(pool, instance_name)
+            group, application_url
+        ) or self._disambiguate_by_name(on, instance_name)
+        if picked is None and off and self._sent_by_none_of(on, instance_name):
+            picked = off[0]
         # 5) Exactly one instance of this media type → unambiguous target.
-        if picked is None and len(pool) == 1:
-            picked = pool[0]
-        return picked, "No matching instance"
+        if picked is None and len(on) == 1:
+            picked = on[0]
+        return picked, "peer IP matched multiple instances" if matches else "No matching instance"
 
-    def _sent_by_an_off_one(
-        self, picked, pool, off, peer_host, application_url, instance_name
-    ) -> bool:
-        """Whether one of ``off`` sent the webhook: by its URL, its address, then its name."""
-        if not off:
-            return False
-        sender = self._match_by_application_url([*pool, *off], application_url)
-        if sender is not None:
-            return sender in off
-        here, off_here = (
-            any(_host_matches(c[2].url, peer_host) for c in group)
-            for group in (pool, off)
-        )
-        if here != off_here:
-            return off_here
-        if picked is None:
-            return False
-        # Not the CHUB label: an app still called "Radarr" may be labelled otherwise.
-        live = self._live_instance_name(picked[2].url, picked[2].api)
-        sent, live = ((n or "").strip().lower() for n in (instance_name, live))
-        return bool(sent and live) and sent != live
+    def _named_elsewhere(self, pool, matched, instance_name):
+        """The instance that is on and goes by ``instanceName``, when the address matched one turned off; else None."""
+        default_name = (instance_name or "").strip().lower() == matched[1]
+        if matched[2].enabled or default_name:
+            return None
+        return self._disambiguate_by_name([c for c in pool if c[2].enabled], instance_name)
+
+    def _sent_by_none_of(self, candidates, instance_name) -> bool:
+        """Whether no candidate goes by ``instanceName``; False when one's own name can't be read."""
+        sent = (instance_name or "").strip().lower()
+        names = [
+            (self._live_instance_name(c[2].url, c[2].api) or "").strip().lower()
+            for c in candidates
+        ]
+        return not names or bool(sent and all(names) and sent not in names)
 
     def _match_by_override(self, pool, override):
         """The pool entry that the webhook URL's ``instance`` names, or None."""
