@@ -464,14 +464,25 @@ class ChubDB:
         return total
 
     def drop_instance(self, name: str, service: str) -> int:
-        """Delete every cached library row under ``name``, which no configured instance has."""
+        """Delete everything read from or recorded for ``name``, which no configured instance has."""
         self._ensure_initialized()
         # First: the orphan check refuses a listed name by this record once the rows are gone.
         self.sync_state.forget(service, name)
+        # The modules' records too: a new instance of the name reuses the media ids.
         # Table names are fixed literals.
         return sum(
             self.media.execute_query(f"DELETE FROM {table} WHERE instance_name=?", (name,)) or 0  # noqa: S608
-            for table in ("media_cache", "plex_media_cache", "collections_cache")
+            for table in (
+                "media_cache",
+                "plex_media_cache",
+                "collections_cache",
+                "tagarr_files",
+                "tagarr_tags",
+                "tagarr_profiles",
+                "upgradinatorr_progress",
+                "upgradinatorr_grabs",
+                "upgradinatorr_inflight",
+            )
         )
 
     def records_placed_path(self, path: str, own: Optional[Tuple[str, int, str]] = None) -> bool:
