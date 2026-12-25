@@ -195,10 +195,7 @@ class PlexMapping:
         media_title = stored_title_key(media_item.get("title"))
         media_year = self._clean_year(media_item.get("year"))
 
-        # Build (or reuse) the normalized index, then examine only plausible
-        # candidates (rows sharing an ID or the exact title) rather than every
-        # Plex row. Membership is identical to the old full scan because the
-        # predicate requires id_match OR title_match, both of which are indexed.
+        # Only rows sharing an id or the title can match, and the index holds both.
         if prepared_index is None:
             prepared_index = self._prepare_plex_index(plex_items)
         prepared, id_index, title_index = prepared_index
@@ -213,11 +210,8 @@ class PlexMapping:
         by_id, by_title, others = [], [], []
         for idx in sorted(cand_idx):
             entry = prepared[idx]
-            # ±1 tolerance, and a missing year on either side does not block —
-            # exact string equality wrongly dropped TV titles where ARR's
-            # release year and Plex's first-air year differ, and yearless ARR
-            # rows (e.g. "House of Anubis") never matched their yeared Plex
-            # counterpart. Mirrors helper.is_match's year gate.
+            # The *arr's release year and Plex's first-air year can differ by one, and either can be missing.
+            # Mirrors helper.is_match's year gate.
             year_match = (
                 media_year is None
                 or entry["year"] is None
@@ -303,12 +297,7 @@ class PlexMapping:
         return plex_item.get("id")
 
     def _parse_plex_guids(self, guids_str):
-        """Parse Plex GUID string into structured data.
-
-        Handles both formats:
-        - New (dict): {"tmdb": "12345", "tvdb": "67890", "imdb": "tt12345"}
-        - Old (list of URIs): ["com.plexapp.agents.themoviedb://12345", ...]
-        """
+        """The ids in a stored guids string: a {"tmdb": id} dict, or a list of guid URIs."""
         import json
 
         guids = {}
