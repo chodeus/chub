@@ -18,7 +18,8 @@ from backend.util.dovi import (
     read_dolby_vision,
 )
 from backend.util.file_values import (
-    PROFILE_VALUES,
+    DOLBY_VISION_VALUES,
+    dolby_vision_values,
     file_values,
     group_value,
     possible_values,
@@ -101,10 +102,10 @@ class Tagarr(ChubModule):
                 films[movie["id"]] = NOT_DOLBY_VISION
             elif (
                 row
-                and row["profiles"] is not None
+                and row["cm_versions"] is not None
                 and (row["file_id"], row["file_size"]) == (file["id"], file["size"])
             ):
-                films[movie["id"]] = DolbyVision(row["profiles"], row["layer"])
+                films[movie["id"]] = DolbyVision(*(row[field] for field in DolbyVision._fields))
             else:
                 to_read.append(movie)
         return films, to_read
@@ -132,12 +133,11 @@ class Tagarr(ChubModule):
                 self.logger.warning(f"{_title(movie)} was not read: {e}")
                 continue
             file = movie["movieFile"]
-            db.tagarr_files.record(
-                "radarr", name, movie["id"], file["id"], file["size"], film.layer, film.profiles
-            )
+            db.tagarr_files.record("radarr", name, movie["id"], file["id"], file["size"], film)
             self.logger.info(
                 f"[{done + 1}/{len(movies)}] {_title(movie)}: "
-                f"profile {film.profiles}, layer {film.layer}"
+                f"profile {film.profiles}, layer {film.layer}{' (brighter)' if film.brighter else ''}, "
+                f"CM version {film.cm_versions or 'unknown'}"
             )
         return True
 
@@ -148,7 +148,7 @@ class Tagarr(ChubModule):
         # Lidarr has no video, and its release groups are words like WEB
         video = [] if kind == "lidarr" else config.video_tags
         if kind != "radarr":  # only a movie's file is opened
-            video = [value for value in video if value not in PROFILE_VALUES.values()]
+            video = [value for value in video if value not in DOLBY_VISION_VALUES]
         for value in [*video, *config.audio_tags]:
             picked.setdefault(tag_label(config.tag_prefix + value), set()).add(value)
         for group in [] if kind == "lidarr" else config.release_groups:
@@ -188,20 +188,19 @@ class Tagarr(ChubModule):
                 f"{target.name}: the files of {counted(failed, target.kind)} could not be read"
             )
         if films is not None:
-            self._add_profiles(films, values, possible)
+            self._add_dolby_vision(films, values, possible)
         return values, possible, not failed
 
     @staticmethod
-    def _add_profiles(
+    def _add_dolby_vision(
         films: Dict[int, DolbyVision], values: Dict[int, Set[str]], possible: Dict[int, Set[str]]
     ) -> None:
-        """Add each movie's Dolby Vision profiles; one that was not read may still have any of them."""
+        """Add what each movie's Dolby Vision holds; one that was not read may still hold anything."""
         for movie_id in values:
             if movie_id not in films:
-                possible[movie_id].update(PROFILE_VALUES.values())
+                possible[movie_id].update(DOLBY_VISION_VALUES)
             else:
-                held = films[movie_id].profiles.split(" + ")
-                values[movie_id].update(PROFILE_VALUES[p] for p in held if p in PROFILE_VALUES)
+                values[movie_id].update(dolby_vision_values(films[movie_id]))
 
     def _rules(
         self, target: _Target, items: List[Dict[str, Any]], films: Optional[Dict[int, DolbyVision]]
@@ -388,7 +387,7 @@ class Tagarr(ChubModule):
     def _needs_films(self) -> bool:
         """Whether a setting needs what only the movie files themselves tell."""
         config = self.config
-        picked = set(PROFILE_VALUES.values()).intersection(config.video_tags)
+        picked = set(DOLBY_VISION_VALUES).intersection(config.video_tags)
         return bool(config.dolby_vision or config.fel_profile.strip() or picked)
 
     def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:

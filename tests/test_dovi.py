@@ -14,6 +14,7 @@ SAMPLES = Path(__file__).parent / "fixtures" / "dolby_vision"
 FEL_VISION = {"profile": "7.6 (FEL)", "el_present": True, "rpu_present": True, "el_type": "FEL", "rpu_count": 16}
 MEL_VISION = {**FEL_VISION, "profile": "7.6 (MEL)", "el_type": "MEL"}
 WEB_VISION = {"profile": "8.1", "el_present": False, "rpu_present": True, "rpu_count": 16}
+BRIGHTER = {"bl_max_nits": 1000.0, "rpu_max_nits": 4000.0}
 # As dovi_tool 2.3.4 prints it.
 SUMMARY = """Parsing RPU file...
 Summary:
@@ -72,23 +73,31 @@ def _prints(profile):
 @pytest.mark.parametrize(
     "vision, found",
     [
-        (FEL_VISION, ("7", dovi.FEL)),
-        (WEB_VISION, ("8", dovi.NONE)),
-        ({**WEB_VISION, "profile": "5.0"}, ("5", dovi.NONE)),
+        (FEL_VISION, ("7.6", dovi.FEL)),
+        (WEB_VISION, ("8.1", dovi.NONE)),
+        ({**WEB_VISION, "profile": "5.0"}, ("5.0", dovi.NONE)),
         ({**WEB_VISION, "profile": "10"}, ("10", dovi.NONE)),
         # Its frames hold two profiles, and the container names one of them or none
-        ({**FEL_VISION, "mixed": {"rpu_profile": [7, 8]}}, ("7 + 8", dovi.FEL)),
+        ({**FEL_VISION, "mixed": {"rpu_profile": [7, 8]}}, ("7.6 + 8", dovi.FEL)),
         ({**WEB_VISION, "profile": "5 + 8", "mixed": {"rpu_profile": [5, 8]}}, ("5 + 8", dovi.NONE)),
-        ({**WEB_VISION, "mixed": {"cm_version": ["CM v2.9", "CM v4.0"]}}, ("8", dovi.NONE)),
+        # The .1 of the first is hdrprobe's guess
+        ({**WEB_VISION, "compat_source": "assumed"}, ("8", dovi.NONE)),
+        ({**WEB_VISION, "compat_source": "inferred"}, ("8.1", dovi.NONE)),
+        ({**WEB_VISION, "cm_version": "CM v4.0"}, ("8.1", dovi.NONE, "4.0")),
+        ({**WEB_VISION, "cm_version": "CM v2.9 + v4.0"}, ("8.1", dovi.NONE, "2.9 + 4.0")),
+        ({**FEL_VISION, "fel_brightness_expansion": BRIGHTER}, ("7.6", dovi.FEL, "", True)),
         # A disc's data left in a file that has no second layer any more
-        ({**WEB_VISION, "el_type": "FEL", "unconverted_dual_layer_rpu": True}, ("8", dovi.NONE)),
+        (
+            {**WEB_VISION, "el_type": "FEL", "fel_brightness_expansion": BRIGHTER},
+            ("8.1", dovi.NONE),
+        ),
     ],
 )
-def test_one_look_names_the_profile_and_the_layer(tools, film, vision, found):
+def test_one_look_tells_what_the_film_holds(tools, film, vision, found):
     calls = tools(probe=_reports(vision))
 
     seen = dovi.read_dolby_vision(film)
-    assert seen == found
+    assert seen == dovi.DolbyVision(*found)
 
     assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {film}"]
 
@@ -97,7 +106,7 @@ def test_the_track_with_dolby_vision_is_the_one_that_counts(tools, film):
     tools(probe=_reports(None, WEB_VISION))
 
     seen = dovi.read_dolby_vision(film)
-    assert seen == ("8", dovi.NONE)
+    assert seen == dovi.DolbyVision("8.1", dovi.NONE)
 
 
 @pytest.mark.parametrize(
@@ -113,7 +122,7 @@ def test_a_mel_answer_is_checked_over_more_of_the_film(tools, film, profile, lay
     calls = tools(probe=_reports(MEL_VISION), info=_prints(profile))
 
     seen = dovi.read_dolby_vision(film)
-    assert seen == ("7", layer)
+    assert seen == dovi.DolbyVision("7.6", layer)
 
     _probe, extract, info = calls.read_text().splitlines()
     rpu = extract.rsplit(" -o ", 1)[1]
@@ -130,7 +139,7 @@ def test_a_film_dovi_tool_cannot_open_is_read_too(tools, tmp_path, name, vision,
     calls = tools(probe=_reports(vision))
 
     seen = dovi.read_dolby_vision(str(path))
-    assert seen == ("7", layer)
+    assert seen == dovi.DolbyVision("7.6", layer)
 
     assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {path}"]
 
@@ -143,7 +152,7 @@ def test_dovi_tool_finds_the_layer_when_only_the_container_names_one(tools, film
     tools(probe=_reports({"profile": "7.6", "el_present": True}), info=_prints(profile))
 
     seen = dovi.read_dolby_vision(film)
-    assert seen == ("7", layer)
+    assert seen == dovi.DolbyVision("7.6", layer)
 
 
 @pytest.mark.parametrize(
@@ -239,13 +248,14 @@ def test_a_missing_tool_is_told_apart_from_a_bad_film(tools, film, tmp_path, mon
 @pytest.mark.parametrize(
     "sample, found",
     [
-        ("fel", ("7", "fel")),
-        ("mel", ("7", "mel")),
-        ("mel_then_fel", ("7", "fel")),
-        ("fel_then_p8", ("7 + 8", "fel")),
-        ("fel_then_p8_named_p7", ("7 + 8", "fel")),
-        ("p8", ("8", "none")),
-        ("p8_named_p7", ("7", "none")),
+        ("fel", ("7.6", "fel", "2.9", False)),
+        ("fel_brighter", ("7.6", "fel", "2.9", True)),
+        ("mel", ("7.6", "mel", "4.0", False)),
+        ("mel_then_fel", ("7.6", "fel", "2.9 + 4.0", False)),
+        ("fel_then_p8", ("7 + 8", "fel", "2.9 + 4.0", False)),
+        ("fel_then_p8_named_p7", ("7.6 + 8", "fel", "2.9 + 4.0", False)),
+        ("p8", ("8.1", "none", "4.0", False)),
+        ("p8_named_p7", ("7.6", "none", "4.0", False)),
     ],
 )
 def test_real_samples(sample, found):

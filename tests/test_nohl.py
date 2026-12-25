@@ -13,6 +13,7 @@ from backend.util.config import (
     TagarrConfig,
 )
 from backend.util.database import ChubDB
+from backend.util.dovi import DolbyVision
 from backend.util.helper import normalize_titles
 
 
@@ -380,7 +381,7 @@ def _nohl_on_films(
     with ChubDB(logger=logger) as db:
         db.tagarr_profiles.record("radarr", "films", {i: (1, 1) for i in moved}, 2)
         for media_id, (file_id, layer) in (layers or {}).items():
-            db.tagarr_files.record("radarr", "films", media_id, file_id, 1000, layer, "7")
+            db.tagarr_files.record("radarr", "films", media_id, file_id, 1000, DolbyVision("7", layer))
     root = tmp_path / "movies"
     media = []
     for i, title in enumerate(films, 1):
@@ -439,7 +440,7 @@ def test_a_full_layer_read_while_nohl_runs_keeps_the_file(monkeypatch, tmp_path)
     def refresh(_media_ids):
         with ChubDB(logger=CapturingLogger()) as db:
             for i in (1, 2):
-                db.tagarr_files.record("radarr", "films", i, i, 1000, "fel", "7")
+                db.tagarr_files.record("radarr", "films", i, i, 1000, DolbyVision("7", "fel"))
         return True
 
     radarr = {
