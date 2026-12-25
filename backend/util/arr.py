@@ -1056,7 +1056,7 @@ class BaseARRClient:
 
     def get_quality_profiles(self) -> Optional[List[Dict[str, Any]]]:
         """Every quality profile, whole; None when the read failed."""
-        return self.make_get_request(f"{self.api_base}/qualityprofile", headers=self.headers)
+        return self._get_list(f"{self.api_base}/qualityprofile")
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """
