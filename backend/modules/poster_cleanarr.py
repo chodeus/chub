@@ -14,7 +14,7 @@ from backend.modules.asset_passes import AssetPasses
 from backend.util.base_module import ChubModule
 from backend.util.confined_fs import ConfinedFS
 from backend.util.helper import create_table, format_bytes
-from backend.util.instance_names import turned_off
+from backend.util.instance_names import PLEX_TURNED_OFF, turned_off
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.poster_cleanarr_settings import VALID_MODES, selected_plex_instance
@@ -168,7 +168,7 @@ class PlexBusyAssetsLeft(PlexBusy):
 class PlexTurnedOff(PlexUnreadable):
     """The Plex server picked is turned off, so CHUB asks nothing of it."""
 
-    public = "its Plex server is turned off in Settings → Instances"
+    public = PLEX_TURNED_OFF
 
 
 class PlexTurnedOffAssetsLeft(PlexTurnedOff):

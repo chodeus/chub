@@ -1,10 +1,11 @@
 """Asset Renamerr's direct apply: upload art straight to the Plex items that hold it."""
 
+from functools import partial
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
-from backend.util.instance_names import turned_off
+from backend.util.instance_names import PLEX_TURNED_OFF
 from backend.util.plex import PlexClient
 from backend.util.plex_index import distinct_copies
 from backend.util.plex_identity import (
@@ -16,9 +17,9 @@ from backend.util.plex_identity import (
     rematch_note,
 )
 from backend.util.upload_posters import (
-    log_turned_off,
+    only_on_servers_off,
     upload_enabled_instances,
-    upload_scopes,
+    upload_servers_off,
 )
 
 # image_type -> PlexClient method for the direct-upload path. Banner has no
@@ -38,25 +39,33 @@ class DirectApply:
         plex = self.full_config.instances.plex
         return list(upload_enabled_instances(self.config.plex_scope, plex).items())
 
-    def _servers_turned_off(self, media: dict, is_collection: bool) -> bool:
-        """Whether every Plex server ``media``'s art would go to is turned off."""
-        plex = self.full_config.instances.plex
-        servers = (
-            [media.get("instance_name")]
-            if is_collection
-            else upload_scopes(self.config.plex_scope)
+    def _servers_off(self) -> List[str]:
+        """The Plex servers art would go to if they weren't turned off."""
+        return upload_servers_off(
+            self.config.plex_scope, self.full_config.instances.plex
         )
-        return bool(servers) and all(turned_off(plex, name) for name in servers)
 
-    def _with_a_server_on(self, all_media: List[dict]) -> List[dict]:
-        """``all_media`` less the items whose every Plex server is turned off; logs what that leaves out."""
-        plex = self.full_config.instances.plex
-        log_turned_off(self.logger, self.config.plex_scope, plex)
+    def _only_on_servers_off(
+        self, db: ChubDB, media: dict, is_collection: bool
+    ) -> bool:
+        """See only_on_servers_off."""
+        return only_on_servers_off(
+            media,
+            is_collection,
+            self.config.plex_scope,
+            self.full_config.instances.plex,
+            partial(self._get_plex_index, db),
+        )
+
+    def _with_a_server_on(self, db: ChubDB, all_media: List[dict]) -> List[dict]:
+        """``all_media`` less the items only on Plex servers turned off; logs what that leaves out."""
+        for name in self._servers_off():
+            self.logger.info(f"{name}: disabled; skipping.")
         kept = [
             media
             for media in all_media
-            if not self._servers_turned_off(
-                media, media.get("asset_type") == "collection"
+            if not self._only_on_servers_off(
+                db, media, media.get("asset_type") == "collection"
             )
         ]
         if len(kept) < len(all_media):
@@ -104,7 +113,7 @@ class DirectApply:
         media_title = media.get("title")
         media_year = self._media_year(media)
         if is_collection:
-            if self._servers_turned_off(media, is_collection):
+            if self._only_on_servers_off(db, media, is_collection):
                 return []
             return [
                 (
@@ -269,8 +278,9 @@ class DirectApply:
             self.logger.info(
                 rematch_note(media, gone, image_type, self.config.dry_run)
             )
-        # Only libraries still targeted count: a library dropped from plex_scope must not linger
-        done = (recorded & set(targets)) - gone
+        # Only libraries still targeted, or on a server turned off, count: one dropped from plex_scope must not linger
+        off = tuple(f"{name}/" for name in self._servers_off())
+        done = {k for k in recorded if k in targets or k.startswith(off)} - gone
         applied, detail, new = self._apply_direct(
             db, media, image_type, file, url, is_collection, skip_libs=done
         )
@@ -297,8 +307,8 @@ class DirectApply:
         # Index-first (guid-matched, only libraries that actually hold the item);
         # live type-filtered fallback when the snapshot is missing or lacks the item.
         targets = self._resolve_apply_targets(db, media, is_collection)
-        if not targets and self._servers_turned_off(media, is_collection):
-            return False, "its Plex server is turned off in Settings → Instances", []
+        if not targets and self._only_on_servers_off(db, media, is_collection):
+            return False, PLEX_TURNED_OFF, []
 
         # Every matching library, not just the first: a 1080p and a 4K copy both get it.
         applied_to: List[str] = []

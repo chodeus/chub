@@ -261,6 +261,8 @@ def art(db, plexes, monkeypatch):
     def client(url, *_a):
         return SimpleNamespace(
             is_connected=lambda: True,
+            section_type=lambda _library: "movie",
+            find_live=lambda *_a: ([], []),
             upload_logo=lambda *_a, **_k: sent.append(url.removeprefix("http://")) or True,
         )
 
@@ -315,6 +317,40 @@ def test_art_for_a_plex_turned_off_is_not_recorded_as_failed(plexes, art):
     ) in said
 
 
+@pytest.fixture
+def dune_only_on_plex2(db, plexes):
+    """Dune's one copy is on plex2, which is turned off; plex1 is on and holds another film."""
+    _refresh(db, "Movies", _plex_row("9", title="Alien", guids={"tmdb": "348"}))
+    plexes.turn("plex2", False)
+
+
+def test_art_for_a_film_only_on_a_plex_turned_off_is_not_recorded_as_failed(
+    art, dune_only_on_plex2
+):
+    said = art.run()
+
+    assert (art.sent, art.row()) == ([], None)
+    assert (
+        "Did not apply art to 1 item(s): their Plex server is turned off in "
+        "Settings → Instances"
+    ) in said
+
+
+def test_art_a_plex_turned_off_holds_is_not_sent_to_it_again(db, plexes, art):
+    """Its record outlasts an upload to a server that is on meanwhile."""
+    for scope in plexes.cfg.asset_renamerr.plex_scope:
+        scope.library_names = []
+    art.run()
+    plexes.turn("plex2", False)
+    _refresh(db, "4K", _plex_row("70", library_name="4K"))
+    art.run()
+    plexes.turn("plex2", True)
+
+    art.run()
+
+    assert art.sent == ["plex1", "plex2", "plex1"]
+
+
 def test_a_collection_of_a_plex_turned_off_gets_no_art(plexes, art):
     """A collection's art goes to its own server, whatever the others are."""
     art.media[0].update(asset_type="collection", instance_name="plex2", library_name="Movies")
@@ -325,9 +361,9 @@ def test_a_collection_of_a_plex_turned_off_gets_no_art(plexes, art):
     assert (art.sent, art.row("collection")) == ([], None)
 
 
-def test_art_picked_for_a_plex_turned_off_says_why_it_did_not_land(db, plexes, art, tmp_path):
-    plexes.turn("plex1", False)
-    plexes.turn("plex2", False)
+def test_art_picked_for_a_plex_turned_off_says_why_it_did_not_land(
+    db, art, dune_only_on_plex2, tmp_path
+):
     logo = tmp_path / "logo.png"
     logo.write_bytes(b"logo")
 

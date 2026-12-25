@@ -636,8 +636,6 @@ class AssetRenamerr(DirectApply, ChubModule):
         if not all_media:
             self.logger.warning("No media or collections found for asset matching.")
             return output
-        if apply_method == "plex":
-            all_media = self._with_a_server_on(all_media)
 
         # Clear logos are show-level only (see the season skip in the media
         # loop). Purge any season+logo rows recorded by older runs so existing
@@ -670,6 +668,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                 self.logger.warning(
                     f"Plex cache refresh skipped ({exc}); using existing snapshot."
                 )
+        if apply_method == "plex":
+            all_media = self._with_a_server_on(db, all_media)
 
         # fanart.tv is a PLEX-ONLY source: its art is streamed straight to Plex
         # (Plex fetches the URL) and is never written to disk. Kometa needs

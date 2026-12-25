@@ -156,6 +156,33 @@ def test_a_match_no_plex_can_take_does_not_promise_the_next_run(
     assert reply["message"] == f"Match saved and locked, but nothing was uploaded: {why}"
 
 
+@pytest.mark.parametrize("kind", ["media", "collection"])
+def test_a_match_for_a_plex_turned_off_beside_one_that_is_on_says_so(
+    module, plex_path, tmp_path, kind
+):
+    cfg = module.full_config
+    cfg.instances.plex["plex2"] = InstanceDetail(url="http://p2", api="t", enabled=False)
+    cfg.poster_renamerr.plex_scope.append(
+        PlexScope(instance="plex2", add_posters=True, match_collections=True)
+    )
+    plex_path(_client(_Section("Movies", "movie", [])))
+    media_id = 1
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        dune = _plex_item("7", "Movies", "movie", "Dune", {"tmdb": "438631"})
+        _refresh(db, "Movies", {**dune, "instance_name": "plex2"}, server="plex2")
+        if kind == "collection":
+            db.collection.upsert({"title": "Dune", "library_name": "Movies"}, "plex2")
+            media_id = db.collection.get_by_instance("plex2")[0]["id"]
+
+    _picked, reply = _apply_dune_pick(tmp_path, media_id=media_id, kind=kind)
+
+    assert not reply["data"]["applied"]
+    assert reply["message"] == (
+        "Match saved and locked, but nothing was uploaded: its Plex server is turned "
+        "off in Settings → Instances"
+    )
+
+
 SCOPES = {
     "library named": (PlexScope(instance="plex1", library_names=["Movies"], match_collections=True), True),
     "no library named": (PlexScope(instance="plex1", match_collections=True), True),

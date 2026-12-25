@@ -6,7 +6,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Dict, Generator, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.connector import Connector
@@ -84,13 +84,31 @@ def upload_enabled_instances(
     }
 
 
-def log_turned_off(
-    logger: Any, plex_scope, plex_instances: Mapping[str, Any]
-) -> None:
-    """Name each server an upload leaves out because it is turned off."""
-    for name in upload_scopes(plex_scope):
-        if turned_off(plex_instances, name):
-            logger.info(f"{name}: disabled; skipping.")
+def upload_servers_off(plex_scope, plex_instances: Mapping[str, Any]) -> List[str]:
+    """The servers ``upload_enabled_instances`` leaves out."""
+    return [n for n in upload_scopes(plex_scope) if turned_off(plex_instances, n)]
+
+
+def only_on_servers_off(
+    row: Dict[str, Any],
+    is_collection: bool,
+    plex_scope,
+    plex_instances: Mapping[str, Any],
+    index_of: Callable[[str], Optional[PlexMediaIndex]],
+) -> bool:
+    """Whether ``row``'s image has no server on to go to: its own if a collection, else each whose snapshot holds it."""
+    if is_collection:
+        return turned_off(plex_instances, row.get("instance_name"))
+    off = upload_servers_off(plex_scope, plex_instances)
+    on = upload_enabled_instances(plex_scope, plex_instances)
+    if not off or not on:
+        return bool(off)
+
+    def holds(name: str) -> bool:
+        index = index_of(name)
+        return index is not None and bool(index.resolve_row(row)[0])
+
+    return any(map(holds, off)) and not any(map(holds, on))
 
 
 def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
@@ -267,7 +285,8 @@ class PosterUploader:
         """Get enabled Plex instances with their library names"""
         plex = self.full_config.instances.plex
         enabled_instances = upload_enabled_instances(self.config.plex_scope, plex)
-        log_turned_off(self.logger, self.config.plex_scope, plex)
+        for name in upload_servers_off(self.config.plex_scope, plex):
+            self.logger.info(f"{name}: disabled; skipping.")
         disabled_instances = [
             scope.instance
             for scope in self.config.plex_scope or []

@@ -47,6 +47,9 @@ def arr_kind(instances: Any, name: str) -> Optional[str]:
     return next((k for k in ARR_TYPES if name in (getattr(instances, k, None) or {})), None)
 
 
+PLEX_TURNED_OFF = "its Plex server is turned off in Settings → Instances"
+
+
 def turned_off(named: Mapping[str, Any], name: str) -> bool:
     """Whether ``name`` is one of ``named`` and switched off in Settings → Instances."""
     detail = named.get(name)
