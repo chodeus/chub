@@ -1,5 +1,6 @@
 """The *arr download queue: read it whole, and judge what its stuck downloads need."""
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
@@ -18,6 +19,9 @@ REDUNDANT = "redundant"
 WAITING = "waiting"
 NEEDS_YOU = "needs_you"
 FAILED = "failed"
+
+# Each file carries its own import time, which would keep one reason from matching the next
+_IMPORT_TIME = re.compile(r"( already imported) at .+$")
 
 # Every profile lists it, lowest: the *arr could not tell what the file is
 _UNKNOWN_QUALITY = 0
@@ -106,8 +110,8 @@ def queue_status_messages(record: Dict[str, Any]) -> List[str]:
             out.extend(messages)
         elif entry.get("title"):
             out.append(str(entry["title"]).strip())
-    # Every track in a release repeats the same rejection, so collapse them.
-    return list(dict.fromkeys(out))
+    # Every file in a release repeats the same rejection, so collapse them.
+    return list(dict.fromkeys(_IMPORT_TIME.sub(r"\1", m) for m in out))
 
 
 def read_queue(app: BaseARRClient, logger: Any) -> Optional[List[Dict[str, Any]]]:

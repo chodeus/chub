@@ -96,6 +96,21 @@ def test_status_messages_flatten_and_dedupe():
     ]
 
 
+@pytest.mark.parametrize("what", ["Episode file", "Movie file", "Album"])
+def test_already_imported_shows_once_for_files_imported_seconds_apart(what):
+    row = _queue_row(
+        statusMessages=[
+            {"title": "e1.mkv", "messages": [f"{what} already imported at 12/12/2026 4:47:02 AM"]},
+            {"title": "e2.mkv", "messages": [f"{what} already imported at 12/12/2026 4:47:03 AM"]},
+            {"title": "e3.mkv", "messages": ["Not an upgrade for existing file(s)"]},
+        ]
+    )
+    assert queue_status_messages(row) == [
+        f"{what} already imported",
+        "Not an upgrade for existing file(s)",
+    ]
+
+
 def test_unparseable_added_is_unknown_not_old():
     assert queue_row_age_hours({"added": "not-a-date"}, NOW) is None
     assert queue_row_age_hours({}, NOW) is None
