@@ -91,6 +91,18 @@ def test_rename_migrates_only_matching_service(db):
     assert ("sonarr", "main") in scopes
 
 
+def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
+    db.tagarr_files.record("radarr", "main", 1, 10, 100, "fel")
+    db.tagarr_files.record("sonarr", "main", 1, 20, 200, "none")
+    db.tagarr_files.record("radarr", "Main", 1, 30, 300, "mel")  # left by a deleted "Main"
+
+    db.rename_instance("main", "Main", "radarr")
+
+    assert db.tagarr_files.for_instance("radarr", "Main")[1]["layer"] == "fel"
+    assert db.tagarr_files.for_instance("radarr", "main") == {}
+    assert db.tagarr_files.for_instance("sonarr", "main")[1]["file_id"] == 20
+
+
 def test_rename_noop_when_names_equal(db):
     db.media.upsert(_item("Movie A"), "movie", "radarr", "main")
     assert db.rename_instance("main", "main", "radarr") == 0

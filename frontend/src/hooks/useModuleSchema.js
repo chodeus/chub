@@ -21,6 +21,7 @@ const CORE_CONFIG_MODULE_KEYS = [
     'labelarr',
     'health_checkarr',
     'queue_cleanarr',
+    'tagarr',
     'jduparr',
     'nestarr',
     'poster_cleanarr',

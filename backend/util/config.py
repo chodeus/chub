@@ -611,6 +611,31 @@ class JduparrConfig(BaseModel):
     )
 
 
+def _whole_mappings(
+    mappings: Optional[List[Dict[str, str]]],
+) -> Optional[List[Dict[str, str]]]:
+    """The path mappings with both sides filled in, trimmed."""
+    if mappings is None:
+        return None
+    pairs = [
+        (entry.get("arr_path", "").strip(), entry.get("local_path", "").strip())
+        for entry in mappings
+    ]
+    return [{"arr_path": a, "local_path": b} for a, b in pairs if a and b]
+
+
+class TagarrConfig(BaseModel):
+    log_level: str = "info"
+    dry_run: bool = True
+    instances: Optional[List[str]] = None
+    path_mapping: Optional[List[Dict[str, str]]] = None
+
+    @model_validator(mode="after")
+    def normalize_mappings(self):
+        self.path_mapping = _whole_mappings(self.path_mapping)
+        return self
+
+
 class NestarrPlexInstance(BaseModel):
     instance: str = ""
     library_names: List[str] = Field(default_factory=list)
@@ -655,19 +680,7 @@ class NestarrConfig(BaseModel):
 
         self.library_mappings = valid_mappings
 
-        if self.path_mapping is not None:
-            self.path_mapping = [
-                {
-                    "arr_path": entry["arr_path"].strip(),
-                    "local_path": entry["local_path"].strip(),
-                }
-                for entry in self.path_mapping
-                if isinstance(entry, dict)
-                and isinstance(entry.get("arr_path"), str)
-                and isinstance(entry.get("local_path"), str)
-                and entry["arr_path"].strip()
-                and entry["local_path"].strip()
-            ]
+        self.path_mapping = _whole_mappings(self.path_mapping)
         return self
 
 
@@ -959,6 +972,7 @@ class ChubConfig(BaseModel):
     labelarr: LabelarrConfig = Field(default_factory=LabelarrConfig)
     health_checkarr: HealthCheckarrConfig = Field(default_factory=HealthCheckarrConfig)
     queue_cleanarr: QueueCleanarrConfig = Field(default_factory=QueueCleanarrConfig)
+    tagarr: TagarrConfig = Field(default_factory=TagarrConfig)
     jduparr: JduparrConfig = Field(default_factory=JduparrConfig)
     nestarr: NestarrConfig = Field(default_factory=NestarrConfig)
     poster_cleanarr: PosterCleanarrConfig = Field(default_factory=PosterCleanarrConfig)

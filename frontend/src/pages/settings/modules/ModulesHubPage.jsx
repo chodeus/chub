@@ -40,6 +40,7 @@ const MODULE_ICONS = {
     labelarr: 'label',
     health_checkarr: 'health_and_safety',
     queue_cleanarr: 'playlist_remove',
+    tagarr: 'sell',
     jduparr: 'difference',
 };
 
