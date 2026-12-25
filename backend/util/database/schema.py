@@ -785,7 +785,7 @@ class SchemaManager:
         )
         self._add_table(upgradinatorr_inflight)
 
-        # What a film's Dolby Vision is, read again only when its file id or size changes.
+        # What a film's Dolby Vision is; file_id and file_size say which file it was read from.
         tagarr_files = TableDefinition(
             name="tagarr_files",
             columns=[

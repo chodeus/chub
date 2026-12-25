@@ -21,7 +21,7 @@ class _RowPerItem(DatabaseBase):
 
 
 class TagarrFiles(_RowPerItem):
-    """The Dolby Vision Tagarr read from each item's file, so a file is read once."""
+    """The Dolby Vision Tagarr read from each item's file, kept so the next run need not open it."""
 
     TABLE = "tagarr_files"
 
