@@ -140,27 +140,19 @@ export const TagInput = React.memo(
             setShowSuggestions(value.length > 0 || suggestions.length > 0);
         };
 
+        const findListed = typed => {
+            const comparable = text => (caseSensitive ? text : text.toLowerCase());
+            return suggestions.find(listed => comparable(listed) === comparable(typed.trim()));
+        };
+
         const handleInputSubmit = () => {
-            if (!inputValue.trim()) return;
-
-            // If a suggestion is focused, use it
-            if (focusedSuggestionIndex >= 0 && filteredSuggestions[focusedSuggestionIndex]) {
-                const suggestionToAdd = filteredSuggestions[focusedSuggestionIndex];
-                if (addItem(suggestionToAdd)) {
-                    setInputValue('');
-                    setShowSuggestions(false);
-                    setFocusedSuggestionIndex(-1);
-                }
-                return;
-            }
-
-            // Otherwise, add custom input (if allowed)
-            if (allowCustom) {
-                if (addItem(inputValue)) {
-                    setInputValue('');
-                    setShowSuggestions(false);
-                    setFocusedSuggestionIndex(-1);
-                }
+            const value =
+                filteredSuggestions[focusedSuggestionIndex] ??
+                (allowCustom ? inputValue : findListed(inputValue));
+            if (addItem(value)) {
+                setInputValue('');
+                setShowSuggestions(false);
+                setFocusedSuggestionIndex(-1);
             }
         };
 

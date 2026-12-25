@@ -236,7 +236,7 @@ def test_a_redundant_movie_torrent_is_moved_and_stays_in_the_client(arr, run):
 
     assert arr.writes == _moved(arr, "radarr", 850431386)
     assert "[MOVED] Some Movie 1990: the library already has as good a file for all of it" in out.log
-    assert "Radarr says: Not an upgrade for existing file(s)" in out.log
+    assert "My radarr says: Not an upgrade for existing file(s)" in out.log
 
 
 def test_dry_run_is_the_default_and_changes_nothing(arr, run):
@@ -279,8 +279,8 @@ def test_the_library_file_must_be_as_good(arr, run, have, offer, scores, moved):
     "row, reason",
     [
         ({"protocol": "usenet"}, "not a torrent"),
-        ({"downloadClientHasPostImportCategory": False}, "qBittorrent has no post-import category set in Radarr"),
-        ({"added": None}, "Radarr doesn't say when it was grabbed"),
+        ({"downloadClientHasPostImportCategory": False}, "qBittorrent has no post-import category set in My radarr"),
+        ({"added": None}, "My radarr doesn't say when it was grabbed"),
     ],
 )
 def test_a_download_chub_must_not_move_needs_you(arr, run, row, reason):
@@ -324,11 +324,11 @@ def test_a_movie_without_a_file_needs_you(arr, run):
 @pytest.mark.parametrize(
     "path, answer, label, reason",
     [
-        ("manualimport/HASH1", 500, "FAILED", "Radarr couldn't read its files"),
-        ("manualimport/HASH1", [], "NEEDS YOU", "Radarr finds no files in it"),
-        ("movie/5", 500, "FAILED", "the Radarr library couldn't be read"),
-        ("moviefile?movieId=5", 500, "FAILED", "the Radarr library couldn't be read"),
-        ("qualityprofile/7", 500, "FAILED", "its Radarr quality profile couldn't be read"),
+        ("manualimport/HASH1", 500, "FAILED", "My radarr couldn't read its files"),
+        ("manualimport/HASH1", [], "NEEDS YOU", "My radarr finds no files in it"),
+        ("movie/5", 500, "FAILED", "the My radarr library couldn't be read"),
+        ("moviefile?movieId=5", 500, "FAILED", "the My radarr library couldn't be read"),
+        ("qualityprofile/7", 500, "FAILED", "its My radarr quality profile couldn't be read"),
         ("manualimport/HASH1", [{"relativePath": "x.mkv", "movie": {"id": 5}, "quality": _quality(REMUX_1080P)}],
          "NEEDS YOU", "x.mkv (Q30, score None) may beat your file (Q30, score 100)"),
         ("manualimport/HASH1", [{"relativePath": "x.mkv", "quality": _quality(SD)}], "NEEDS YOU", "x.mkv matches no movie in the library"),
@@ -387,7 +387,7 @@ def test_a_row_that_names_no_episode_needs_you(arr, run):
     out = run("sonarr")
 
     assert arr.writes == []
-    assert "Sonarr doesn't say which episode it is for" in out.log
+    assert "My sonarr doesn't say which episode it is for" in out.log
 
 
 def test_a_redundant_album_torrent_is_moved(arr, run):
@@ -541,7 +541,7 @@ def test_tracks_of_another_edition_are_not_called_missing(arr, run):
     out = run("lidarr")
 
     assert arr.writes == []
-    assert "[NEEDS YOU] Artist - Album: Lidarr matches 2 tracks of it to another edition or title" in out.log
+    assert "[NEEDS YOU] Artist - Album: My lidarr matches 2 tracks of it to another edition or title" in out.log
 
 
 def test_an_unread_queue_fails_the_run_after_the_other_instances(arr, run):
@@ -578,7 +578,7 @@ def test_a_move_the_arr_does_not_confirm_is_reported_as_failed(arr, run):
 
     out = run("radarr")
 
-    assert "[FAILED] Some Movie 1990: Radarr didn't confirm the move" in out.log
+    assert "[FAILED] Some Movie 1990: My radarr didn't confirm the move" in out.log
     assert "[MOVED]" not in out.log
 
 

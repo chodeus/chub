@@ -79,6 +79,7 @@ class QueueCleanarr(ChubModule):
         if not app or not app.is_connected():
             self.logger.warning(f"{name}: connection failed.")
             return None
+        app.instance_name = name  # CHUB's name for it, not the one it gives itself
         try:
             records = read_queue(app, self.logger)
             if records is None:

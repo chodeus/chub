@@ -1,4 +1,5 @@
-/** Guards per-instance ids, array suggestions, and that TagInputField's label and ARIA reach the input. */
+/** Guards per-instance ids, array suggestions, which value a key adds, and that TagInputField's label and ARIA reach the input. */
+import { useState } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TagInput } from './TagInput.jsx';
 import { TagInputField } from '../../custom/TagInputField.jsx';
@@ -36,6 +37,74 @@ describe('TagInput', () => {
         fireEvent.click(screen.getByRole('option', { name: 'background' }));
 
         expect(onItemsChange).toHaveBeenCalledWith(['background']);
+    });
+
+    // Keeps its own items, as the settings form does.
+    function ListOnly({ items: start = [], ...props }) {
+        const [items, setItems] = useState(start);
+        return (
+            <TagInput
+                items={items}
+                onItemsChange={setItems}
+                suggestions={['hdr10plus', 'hdr10', 'sdr']}
+                allowCustom={false}
+                {...props}
+            />
+        );
+    }
+    const chips = () =>
+        screen.queryAllByRole('button', { name: /^Remove item: / }).map(b => b.ariaLabel.slice(13));
+
+    it.each([
+        ['Enter', 'hdr10'],
+        [',', 'hdr10'],
+        ['Enter', ' HDR10 '],
+    ])('adds the listed value on "%s" when "%s" is its name', (key, typed) => {
+        render(<ListOnly />);
+        const input = screen.getByRole('combobox');
+        fireEvent.change(input, { target: { value: typed } });
+        fireEvent.keyDown(input, { key });
+
+        expect(chips()).toEqual(['hdr10']);
+        expect(input).toHaveValue('');
+    });
+
+    it.each(['hdr', 'hdr11'])('adds nothing for "%s", which is no listed value', typed => {
+        render(<ListOnly />);
+        const input = screen.getByRole('combobox');
+        fireEvent.change(input, { target: { value: typed } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+
+        expect(chips()).toEqual([]);
+        expect(input).toHaveValue(typed);
+    });
+
+    it('matches the case of a listed value where the field asks for it', () => {
+        render(<ListOnly caseSensitive />);
+        const input = screen.getByRole('combobox');
+        fireEvent.change(input, { target: { value: 'SDR' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+
+        expect(chips()).toEqual([]);
+    });
+
+    it('adds the option ArrowDown focuses when nothing is typed', () => {
+        render(<ListOnly />);
+        const input = screen.getByRole('combobox');
+        fireEvent.focus(input);
+        fireEvent.keyDown(input, { key: 'ArrowDown' });
+        fireEvent.keyDown(input, { key: 'Enter' });
+
+        expect(chips()).toEqual(['hdr10plus']);
+    });
+
+    it('still adds typed text as it is where any value is allowed', () => {
+        render(<ListOnly allowCustom />);
+        const input = screen.getByRole('combobox');
+        fireEvent.change(input, { target: { value: 'HDR10 ' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+
+        expect(chips()).toEqual(['HDR10']);
     });
 
     it('points aria-controls at the listbox only while it is rendered', () => {
