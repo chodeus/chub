@@ -2,7 +2,11 @@ import datetime
 import os
 from typing import Any, Dict, List, Tuple, Union
 
-from backend.util.constants import NOTIFICATION_ITEM_CAP, SUMMARY_PART_THRESHOLD
+from backend.util.constants import (
+    NOTIFICATION_ITEM_CAP,
+    SUMMARY_PART_THRESHOLD,
+    plural,
+)
 from backend.util.rename_checks import HELD_FILES_HINT, shown_path
 from backend.util.upgradinatorr_notification import build_upgradinatorr_embeds
 
@@ -391,6 +395,28 @@ def format_for_discord(
             else:
                 summary = "🧹 The following items were deleted as they were removed from TMDB/TVDB."
             fields.insert(0, {"name": "Summary", "value": f"```{summary}```"})
+        return fields
+
+    def fmt_queue_cleanarr(o: Any) -> List[Dict[str, Any]]:
+        """Queue Cleanarr's moves and failures per instance; downloads that need the user are a count."""
+        verbs = {
+            "moved": "moved to the post-import category",
+            "would_move": "would be moved to the post-import category",
+            "failed": "could not be checked or moved",
+        }
+        fields: List[Dict[str, Any]] = []
+        for instance, results in o.items():
+            for status, verb in verbs.items():
+                blocks = [[r["title"]] for r in results if r["status"] == status]
+                if blocks:
+                    tally = f"{plural(len(blocks), 'stuck torrent')} {verb}"
+                    fields += chunk_code_fields(
+                        instance, "\n".join(capped_lines(blocks, tally))
+                    )
+        needs_you = sum(r["status"] == "needs_you" for f in o.values() for r in f)
+        if needs_you:
+            left = f"{plural(needs_you, 'stuck download')} left in the queue: see the server log"
+            fields.append({"name": "Needs you", "value": f"```{left}```"})
         return fields
 
     def fmt_nohl(o: Any) -> List[Dict[str, Any]]:
@@ -789,6 +815,7 @@ def format_for_discord(
         "asset_renamerr": {"formatter": fmt_asset_renamerr, "type": "embedded"},
         "renameinatorr": {"formatter": fmt_renameinatorr, "type": "embedded"},
         "health_checkarr": {"formatter": fmt_health_checkarr, "type": "embedded"},
+        "queue_cleanarr": {"formatter": fmt_queue_cleanarr, "type": "embedded"},
         "nohl": {"formatter": fmt_nohl, "type": "embedded"},
         "upgradinatorr": {"formatter": build_upgradinatorr_embeds, "type": "embeds"},
         "labelarr": {"formatter": fmt_labelarr, "type": "embedded"},

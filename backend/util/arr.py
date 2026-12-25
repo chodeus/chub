@@ -1088,6 +1088,24 @@ class BaseARRClient:
         )
         return bool(resp is not None and getattr(resp, "status_code", 500) < 300)
 
+    def get_import_candidates(self, download_id: str) -> Optional[List[Dict[str, Any]]]:
+        """Each file of a finished download as the *arr would import it; None when the read fails."""
+        params = {"downloadId": download_id, "filterExistingFiles": "false"}
+        files = self.make_get_request(f"{self.api_base}/manualimport", params=params)
+        return files if isinstance(files, list) else None
+
+    def move_queue_item_to_category(self, queue_id: int) -> bool:
+        """Give the download its post-import category and drop it from the queue; the client keeps it."""
+        # removeFromClient defaults to true and wins over changeCategory, so send every flag
+        params = {
+            "removeFromClient": "false",
+            "changeCategory": "true",
+            "blocklist": "false",
+            "skipRedownload": "true",
+        }
+        endpoint = f"{self.api_base}/queue/{queue_id}"
+        return self.make_delete_request(endpoint, params=params) is not None
+
     def get_history_since(self, date: str, event_type: int) -> Any:
         """Every history record of one event type since ``date`` (ISO-8601 UTC).
 
