@@ -38,7 +38,7 @@ from backend.util import plex_library_cache
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.arr import arr_api_version
-from backend.util.instance_names import name_taken, shadowed
+from backend.util.instance_names import arr_kind, name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 from backend.util.public_error import public_reason
@@ -1280,6 +1280,7 @@ def update_instance(
 
         # Handle renaming: if new name differs from instance_id
         renaming = new_name != instance_id
+        holds_name = arr_kind(config.instances, instance_id) == service
         refs_kept = 0
         if renaming:
             # Check if new name already exists
@@ -1342,7 +1343,9 @@ def update_instance(
         # (a re-sync would repopulate under the new name).
         if renaming:
             try:
-                migrated = db.rename_instance(instance_id, new_name, service)
+                migrated = db.rename_instance(
+                    instance_id, new_name, service, holds_name=holds_name
+                )
                 logger.info(
                     f"Migrated {migrated} cached row(s) from '{instance_id}' to "
                     f"'{new_name}'"

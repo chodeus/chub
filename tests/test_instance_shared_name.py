@@ -176,6 +176,30 @@ def test_a_rename_with_no_setting_left_on_the_old_name_gives_no_warning(client, 
     assert config.poster_renamerr.instances == ["Movies"]
 
 
+@pytest.mark.parametrize("renamed, holder", [("lidarr", "Main"), ("sonarr", "New")], ids=["second", "first"])
+def test_a_rename_moves_upgradinatorrs_records_only_with_the_app_they_are_of(
+    client, configure, db, renamed, holder
+):
+    configure("sonarr", "lidarr")  # Upgradinatorr reads the name as the Sonarr
+    db.upgradinatorr_progress.record_processed_child("Main", 7, "2")
+    db.upgradinatorr_inflight.stage("Main", 7, "3", 5, "Severance S3")
+    db.upgradinatorr_grabs.record("Main", [{"download_id": "abc", "media_id": 7}])
+
+    saved = _rename(client, renamed, "New")
+
+    assert saved["data"]["name"] == "New"
+    held = {
+        name: (
+            db.upgradinatorr_progress.get_processed_children(name, 7),
+            db.upgradinatorr_inflight.get(name) is not None,
+            [grab["download_id"] for grab in db.upgradinatorr_grabs.pending(name)],
+        )
+        for name in ("Main", "New")
+    }
+    other = "New" if holder == "Main" else "Main"
+    assert held == {holder: ({"2"}, True, ["abc"]), other: (set(), False, [])}
+
+
 @pytest.mark.parametrize("kind, why", [("radarr", None), ("sonarr", WHY.format("Radarr"))], ids=["first", "second"])
 def test_the_instances_page_gets_the_reason_for_the_second_app_only(db, client, sync, kind, why):
     sync("radarr", "sonarr")

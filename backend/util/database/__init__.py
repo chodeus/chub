@@ -393,7 +393,9 @@ class ChubDB:
             )
             raise
 
-    def rename_instance(self, old_name: str, new_name: str, service: str) -> int:
+    def rename_instance(
+        self, old_name: str, new_name: str, service: str, *, holds_name: bool = True
+    ) -> int:
         """Migrate cached rows from one instance name to another after a config
         rename, so the rename is invisible to stats/freshness/progress.
 
@@ -401,6 +403,7 @@ class ChubDB:
         system_health_snapshots.service, sync_state.scope) only have their
         rows for ``service`` touched, and single-service tables are gated by
         service — a same-named instance of another service is left untouched.
+        ``holds_name`` False: Upgradinatorr's rows, stored by bare name, are another *arr's.
         Returns the number of rows migrated.
         """
         self._ensure_initialized()
@@ -425,12 +428,13 @@ class ChubDB:
         ]
         # Upgradinatorr runs against all three *arrs — omitting one here orphans
         # its rows under the old instance name on rename.
+        upgradinatorr = {"radarr", "sonarr", "lidarr"} if holds_name else set()
         single_service = {
             "plex_media_cache": {"plex"},
             "collections_cache": {"plex"},
-            "upgradinatorr_progress": {"radarr", "sonarr", "lidarr"},
-            "upgradinatorr_grabs": {"radarr", "sonarr", "lidarr"},
-            "upgradinatorr_inflight": {"radarr", "sonarr", "lidarr"},
+            "upgradinatorr_progress": upgradinatorr,
+            "upgradinatorr_grabs": upgradinatorr,
+            "upgradinatorr_inflight": upgradinatorr,
         }
 
         total = 0
