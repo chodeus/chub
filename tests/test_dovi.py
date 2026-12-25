@@ -72,15 +72,16 @@ def _prints(profile):
 @pytest.mark.parametrize(
     "vision, found",
     [
-        (FEL_VISION, (7, dovi.FEL)),
-        (WEB_VISION, (8, dovi.NONE)),
-        ({**WEB_VISION, "profile": "5.0"}, (5, dovi.NONE)),
-        ({**WEB_VISION, "profile": "10"}, (10, dovi.NONE)),
-        # Its frames name two profiles and the container none
-        ({**FEL_VISION, "profile": "7 + 8"}, (0, dovi.FEL)),
-        ({**WEB_VISION, "profile": "5 + 8"}, (0, dovi.NONE)),
+        (FEL_VISION, ("7", dovi.FEL)),
+        (WEB_VISION, ("8", dovi.NONE)),
+        ({**WEB_VISION, "profile": "5.0"}, ("5", dovi.NONE)),
+        ({**WEB_VISION, "profile": "10"}, ("10", dovi.NONE)),
+        # Its frames hold two profiles, and the container names one of them or none
+        ({**FEL_VISION, "mixed": {"rpu_profile": [7, 8]}}, ("7 + 8", dovi.FEL)),
+        ({**WEB_VISION, "profile": "5 + 8", "mixed": {"rpu_profile": [5, 8]}}, ("5 + 8", dovi.NONE)),
+        ({**WEB_VISION, "mixed": {"cm_version": ["CM v2.9", "CM v4.0"]}}, ("8", dovi.NONE)),
         # A disc's data left in a file that has no second layer any more
-        ({**WEB_VISION, "el_type": "FEL", "unconverted_dual_layer_rpu": True}, (8, dovi.NONE)),
+        ({**WEB_VISION, "el_type": "FEL", "unconverted_dual_layer_rpu": True}, ("8", dovi.NONE)),
     ],
 )
 def test_one_look_names_the_profile_and_the_layer(tools, film, vision, found):
@@ -94,7 +95,7 @@ def test_one_look_names_the_profile_and_the_layer(tools, film, vision, found):
 def test_the_track_with_dolby_vision_is_the_one_that_counts(tools, film):
     tools(probe=_reports(None, WEB_VISION))
 
-    assert dovi.read_dolby_vision(film) == (8, dovi.NONE)
+    assert dovi.read_dolby_vision(film) == ("8", dovi.NONE)
 
 
 @pytest.mark.parametrize(
@@ -109,7 +110,7 @@ def test_the_track_with_dolby_vision_is_the_one_that_counts(tools, film):
 def test_a_mel_answer_is_checked_over_more_of_the_film(tools, film, profile, layer):
     calls = tools(probe=_reports(MEL_VISION), info=_prints(profile))
 
-    assert dovi.read_dolby_vision(film) == (7, layer)
+    assert dovi.read_dolby_vision(film) == ("7", layer)
 
     _probe, extract, info = calls.read_text().splitlines()
     rpu = extract.rsplit(" -o ", 1)[1]
@@ -125,18 +126,19 @@ def test_a_film_dovi_tool_cannot_open_is_read_too(tools, tmp_path, name, vision,
     path.write_bytes(b"film")
     calls = tools(probe=_reports(vision))
 
-    assert dovi.read_dolby_vision(str(path)) == (7, layer)
+    assert dovi.read_dolby_vision(str(path)) == ("7", layer)
 
     assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {path}"]
 
 
 @pytest.mark.parametrize(
-    "profile, found", [("8", (8, dovi.NONE)), ("7 (FEL)", (7, dovi.FEL)), ("7 (MEL)", (7, dovi.MEL))]
+    "profile, layer",
+    [("8", dovi.NONE), ("7 (FEL)", dovi.FEL), ("7 (MEL)", dovi.MEL), ("7 (FEL), 8", dovi.FEL)],
 )
-def test_the_frames_count_when_only_the_container_names_a_layer(tools, film, profile, found):
+def test_dovi_tool_finds_the_layer_when_only_the_container_names_one(tools, film, profile, layer):
     tools(probe=_reports({"profile": "7.6", "el_present": True}), info=_prints(profile))
 
-    assert dovi.read_dolby_vision(film) == found
+    assert dovi.read_dolby_vision(film) == ("7", layer)
 
 
 @pytest.mark.parametrize(
@@ -147,7 +149,7 @@ def test_the_frames_count_when_only_the_container_names_a_layer(tools, film, pro
         (":", "hdrprobe gave no report"),
         ("echo '{\"video_tracks\": [{\"dolby_vision\": {}}]}'", "hdrprobe gave no report"),
         (_reports(None), "no Dolby Vision found in it"),
-        (_reports({**WEB_VISION, "profile": "new"}), "no Dolby Vision profile named: new"),
+        (_reports({**WEB_VISION, "profile": "new"}), "hdrprobe names no profile: new"),
     ],
 )
 def test_a_failed_look_is_an_error_never_none(tools, film, probe, reason):
@@ -232,12 +234,13 @@ def test_a_missing_tool_is_told_apart_from_a_bad_film(tools, film, tmp_path, mon
 @pytest.mark.parametrize(
     "sample, found",
     [
-        ("fel", (7, "fel")),
-        ("mel", (7, "mel")),
-        ("mel_then_fel", (7, "fel")),
-        ("fel_then_p8", (0, "fel")),
-        ("p8", (8, "none")),
-        ("p8_named_p7", (8, "none")),
+        ("fel", ("7", "fel")),
+        ("mel", ("7", "mel")),
+        ("mel_then_fel", ("7", "fel")),
+        ("fel_then_p8", ("7 + 8", "fel")),
+        ("fel_then_p8_named_p7", ("7 + 8", "fel")),
+        ("p8", ("8", "none")),
+        ("p8_named_p7", ("7", "none")),
     ],
 )
 def test_real_samples(sample, found):

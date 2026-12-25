@@ -72,8 +72,9 @@ runs:
           -v "$GITHUB_WORKSPACE/tests/fixtures/dolby_vision:/samples:ro" "$IMAGE" -c '
         from backend.util.dovi import read_dolby_vision
         want = {
-            "fel": (7, "fel"), "mel": (7, "mel"), "mel_then_fel": (7, "fel"),
-            "fel_then_p8": (0, "fel"), "p8": (8, "none"), "p8_named_p7": (8, "none"),
+            "fel": ("7", "fel"), "mel": ("7", "mel"), "mel_then_fel": ("7", "fel"),
+            "fel_then_p8": ("7 + 8", "fel"), "fel_then_p8_named_p7": ("7 + 8", "fel"),
+            "p8": ("8", "none"), "p8_named_p7": ("7", "none"),
         }
         got = {name: read_dolby_vision(f"/samples/{name}.mkv") for name in want}
         print(got)

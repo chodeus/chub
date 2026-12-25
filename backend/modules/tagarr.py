@@ -101,10 +101,10 @@ class Tagarr(ChubModule):
                 films[movie["id"]] = NOT_DOLBY_VISION
             elif (
                 row
-                and row["profile"] is not None
+                and row["profiles"] is not None
                 and (row["file_id"], row["file_size"]) == (file["id"], file["size"])
             ):
-                films[movie["id"]] = DolbyVision(row["profile"], row["layer"])
+                films[movie["id"]] = DolbyVision(row["profiles"], row["layer"])
             else:
                 to_read.append(movie)
         return films, to_read
@@ -133,11 +133,11 @@ class Tagarr(ChubModule):
                 continue
             file = movie["movieFile"]
             db.tagarr_files.record(
-                "radarr", name, movie["id"], file["id"], file["size"], film.layer, film.profile
+                "radarr", name, movie["id"], file["id"], file["size"], film.layer, film.profiles
             )
             self.logger.info(
                 f"[{done + 1}/{len(movies)}] {_title(movie)}: "
-                f"profile {film.profile or 'mixed'}, layer {film.layer}"
+                f"profile {film.profiles}, layer {film.layer}"
             )
         return True
 
@@ -195,12 +195,13 @@ class Tagarr(ChubModule):
     def _add_profiles(
         films: Dict[int, DolbyVision], values: Dict[int, Set[str]], possible: Dict[int, Set[str]]
     ) -> None:
-        """Add each movie's Dolby Vision profile; one that was not read may still have any of them."""
+        """Add each movie's Dolby Vision profiles; one that was not read may still have any of them."""
         for movie_id in values:
             if movie_id not in films:
                 possible[movie_id].update(PROFILE_VALUES.values())
-            elif films[movie_id].profile in PROFILE_VALUES:
-                values[movie_id].add(PROFILE_VALUES[films[movie_id].profile])
+            else:
+                held = films[movie_id].profiles.split(" + ")
+                values[movie_id].update(PROFILE_VALUES[p] for p in held if p in PROFILE_VALUES)
 
     def _rules(
         self, target: _Target, items: List[Dict[str, Any]], films: Optional[Dict[int, DolbyVision]]

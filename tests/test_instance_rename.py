@@ -96,9 +96,9 @@ def test_rename_migrates_only_matching_service(db):
 
 
 def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
-    db.tagarr_files.record("radarr", "main", 1, 10, 100, "fel", 7)
-    db.tagarr_files.record("sonarr", "main", 1, 20, 200, "none", 8)
-    db.tagarr_files.record("radarr", "Main", 1, 30, 300, "mel", 7)  # left by a deleted "Main"
+    db.tagarr_files.record("radarr", "main", 1, 10, 100, "fel", "7")
+    db.tagarr_files.record("sonarr", "main", 1, 20, 200, "none", "8")
+    db.tagarr_files.record("radarr", "Main", 1, 30, 300, "mel", "7")  # left by a deleted "Main"
 
     db.tagarr_tags.own("radarr", "main", "atmos", [1, 2])
     db.tagarr_tags.own("radarr", "Main", "atmos", [2, 3])
@@ -110,7 +110,7 @@ def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
     assert db.tagarr_profiles.for_instance("radarr", "Main")[1]["old_profile_id"] == 4
     assert db.tagarr_tags.for_instance("radarr", "Main") == {"atmos": {1, 2, 3}}
     kept = db.tagarr_files.for_instance("radarr", "Main")[1]
-    assert (kept["layer"], kept["profile"]) == ("fel", 7)
+    assert (kept["layer"], kept["profiles"]) == ("fel", "7")
     assert db.tagarr_files.for_instance("radarr", "main") == {}
     assert db.tagarr_files.for_instance("sonarr", "main")[1]["file_id"] == 20
 

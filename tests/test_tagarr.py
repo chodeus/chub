@@ -243,20 +243,28 @@ def test_a_picked_profile_tag_follows_the_film(radarr, reads, run):
     streamed = radarr.film("Streamed", "5.0", dynamic_range="DV")
     web = radarr.film("Web", "8.1", tags=["keep"])
     disc = radarr.film("Disc", "7.6 (FEL)")
+    both = radarr.film("Both", "7 + 8 FEL")
     hdr = radarr.film("Hdr", "bad", dynamic_range="HDR10")
-    films = (streamed, web, disc, hdr)
+    films = (streamed, web, disc, both, hdr)
 
     out = run(dolby_vision=False, video_tags=["dv-p5", "dv-p7", "dv-p8"])
 
-    assert [radarr.tags_of(f) for f in films] == [["dv-p5"], ["dv-p8", "keep"], ["dv-p7"], []]
-    assert reads() == ["Streamed", "Web", "Disc"]
+    assert [radarr.tags_of(f) for f in films] == [
+        ["dv-p5"],
+        ["dv-p8", "keep"],
+        ["dv-p7"],
+        ["dv-p7", "dv-p8"],
+        [],
+    ]
+    assert reads() == ["Streamed", "Web", "Disc", "Both"]
+    assert "[4/4] Both (2004): profile 7 + 8, layer fel" in out.info
     assert out.sent[0][1]["Films (Radarr)"]["unread"] == 0
 
     (radarr.folder / "Web.mkv").write_text("5.0")
     web["movieFile"].update(id=99)
     run(dolby_vision=False, video_tags=["dv-p5"], tag_prefix="chub-")
 
-    assert [radarr.tags_of(f) for f in films] == [["chub-dv-p5"], ["chub-dv-p5", "keep"], [], []]
+    assert [radarr.tags_of(f) for f in films] == [["chub-dv-p5"], ["chub-dv-p5", "keep"], [], [], []]
 
 
 def test_a_film_that_cannot_be_read_keeps_its_profile_tag(radarr, reads, run):
@@ -276,7 +284,7 @@ def test_a_film_read_before_chub_kept_profiles_is_read_again(radarr, reads, run,
     film = radarr.film("Film", "8.1")
     run()
     with sqlite3.connect(tmp_path / "chub.db") as db:
-        db.execute("UPDATE tagarr_files SET profile = NULL")
+        db.execute("UPDATE tagarr_files SET profiles = NULL")
     db.close()
 
     run(video_tags=["dv-p8"])
