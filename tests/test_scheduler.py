@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import backend.util.scheduler as scheduler
+from backend.util.config import InstanceDetail
 
 # Re-exports kept as module-level names so the test bodies stay readable;
 # they all live on `scheduler` so monkeypatching `scheduler.datetime` is
@@ -581,7 +582,7 @@ def test_a_probe_error_records_only_its_kind(tmp_path, monkeypatch):
     cfg = SimpleNamespace(
         instances=SimpleNamespace(
             plex={},
-            radarr={"Radarr": SimpleNamespace(url="http://radarr:7878", api="k")},
+            radarr={"Radarr": InstanceDetail(url="http://radarr:7878", api="k")},
             sonarr={},
             lidarr={},
         )

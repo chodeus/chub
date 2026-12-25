@@ -786,7 +786,7 @@ class ChubScheduler:
             for name, details in instances.items():
                 url = details.url.rstrip("/") if details.url else ""
                 api = details.api or ""
-                if not url:
+                if not url or not details.enabled:
                     continue
                 if service == "plex":
                     test_url = f"{url}/library/sections"

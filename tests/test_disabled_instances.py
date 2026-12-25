@@ -22,6 +22,7 @@ from backend.util import upload_posters
 from backend.util.config import ChubConfig, InstanceDetail, PlexScope
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
+from backend.util.scheduler import ChubScheduler
 from backend.util.webhook_processor import WebhookProcessor
 from tests.conftest import StubLogger
 from tests.test_poster_plex_identity import _dune, _items, _Plex, _plex_row, _refresh
@@ -373,6 +374,43 @@ def test_art_picked_for_a_plex_turned_off_says_why_it_did_not_land(
 
     assert (applied, art.sent) == (False, [])
     assert detail == "its Plex server is turned off in Settings → Instances"
+
+
+def test_art_picked_for_a_collection_of_a_plex_turned_off_says_why(
+    db, plexes, art, tmp_path
+):
+    db.collection.upsert({"title": "Dune", "library_name": "Movies"}, "plex2")
+    plexes.turn("plex2", False)
+    logo = tmp_path / "logo.png"
+    logo.write_bytes(b"logo")
+
+    applied, detail = art.module().apply_chosen_asset(
+        db, "collection", db.collection.get_by_instance("plex2")[0], "logo", str(logo)
+    )
+
+    assert (applied, art.sent) == (False, [])
+    assert detail == "its Plex server is turned off in Settings → Instances"
+
+
+def test_the_scheduled_health_check_leaves_an_instance_turned_off_alone(
+    tmp_path, monkeypatch
+):
+    cfg = _config(off=["plex1", "sonarr1"], plex=["plex1"], radarr=["radarr1"], sonarr=["sonarr1"])
+    asked = []
+    monkeypatch.setattr("backend.util.config.load_config", lambda: cfg)
+    monkeypatch.setattr("backend.util.ssrf_guard.is_safe_url", lambda _url: (True, "ok"))
+    monkeypatch.setattr(
+        "requests.get",
+        lambda url, **_k: asked.append(url) or SimpleNamespace(ok=True, status_code=200),
+    )
+    real_db = ChubDB(StubLogger(), db_path=str(tmp_path / "health.db"), quiet=True)
+    monkeypatch.setattr("backend.util.database.ChubDB", lambda **_k: real_db)
+    scheduler = object.__new__(ChubScheduler)
+    scheduler.logger = StubLogger()
+
+    scheduler._write_health_snapshot()
+
+    assert asked == ["http://radarr1/api/v3/system/status"]
 
 
 def _maintenance(tmp_path, off=()):
