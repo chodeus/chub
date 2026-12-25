@@ -116,7 +116,8 @@ def test_rename_keeps_what_tagarr_read_over_a_deleted_instances_rows(db):
 
 def test_rename_noop_when_names_equal(db):
     db.media.upsert(_item("Movie A"), "movie", "radarr", "main")
-    assert rename_instance(db, "main", "main", "radarr") == 0
+    moved = rename_instance(db, "main", "main", "radarr")
+    assert moved == 0
 
 
 def _library(db):
@@ -366,7 +367,10 @@ def test_a_rename_keeps_the_apps_posters_in_the_next_run_and_in_a_retried_one(db
     assert list(load_config().instances.radarr) == ["kids", "Films"]
     # The old name stays while another instance has it: the run can mean that one.
     assert retried == (["movies", "kids", "Films"] if shared_with else ["Films", "kids"])
+    unused = tmp_path / "assets" / "No Such Film"
     for names in (retried, load_config().poster_cleanarr.orphan_instances):
+        unused.mkdir(exist_ok=True)
+        (unused / "poster.png").write_bytes(b"x")
         AssetPasses(StubLogger())._run_orphan_pass(db, names, [str(tmp_path / "assets")], "remove", False, StubLogger())
         left = sorted(p.parent.name for p in (tmp_path / "assets").glob("*/poster.png"))
         assert left == ["Film kids", "Film movies"]

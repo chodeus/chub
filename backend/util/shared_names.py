@@ -121,7 +121,7 @@ def _split(config: ChubConfig) -> List[_Renamed]:
 
 
 def _save(db: ChubDB, config: ChubConfig, done: List[_Renamed]) -> str:
-    """Save the config, the rows and the stored runs with the new names, all or none; return the old config's copy."""
+    """Save the new names in the config, the rows and the stored runs; a failed write undoes all. Return the old config's copy."""
     path = get_config_path()
     backup = f"{path}.before-rename-{datetime.now():%Y%m%dT%H%M%S}.yml"
     edits = [edit for kind, old, new, _holder in done for edit in list_edits(kind, old, new)]
