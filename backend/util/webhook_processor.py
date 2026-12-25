@@ -612,6 +612,8 @@ class WebhookProcessor:
             # Validate the configured Plex targets once.
             targets = []
             for name, details in plex_instances.items():
+                if not details.enabled:
+                    continue
                 url = details.url
                 token = details.api
                 if not url or not token:

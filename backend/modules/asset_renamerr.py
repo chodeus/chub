@@ -636,6 +636,8 @@ class AssetRenamerr(DirectApply, ChubModule):
         if not all_media:
             self.logger.warning("No media or collections found for asset matching.")
             return output
+        if apply_method == "plex":
+            all_media = self._with_a_server_on(all_media)
 
         # Clear logos are show-level only (see the season skip in the media
         # loop). Purge any season+logo rows recorded by older runs so existing

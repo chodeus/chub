@@ -602,11 +602,15 @@ def get_match_candidates(
 
 
 def _unplaced_message(
-    row: dict, kind: str, hidden: str, covered: bool, uploads: bool
+    row: dict, kind: str, upload: dict, covered: bool, uploads: bool
 ) -> str:
     """Why a saved match put no poster in place now, and what will."""
+    not_uploaded = "Match saved and locked, but nothing was uploaded"
+    hidden = hidden_only(upload)
     if hidden:
-        return f"Match saved and locked, but nothing was uploaded: {HIDDEN} ({hidden})"
+        return f"{not_uploaded}: {HIDDEN} ({hidden})"
+    if covered and upload.get("error_code") == "NO_ENABLED_INSTANCES":
+        return f"{not_uploaded}: {upload['message']}"
     if covered:
         return "Match saved and locked — it will be applied on the next poster_renamerr run"
     saved = "Match saved and locked, but Poster Renamerr does not cover this"
@@ -767,7 +771,7 @@ def apply_match(
             message = _unplaced_message(
                 row,
                 kind,
-                hidden_only(upload),
+                upload,
                 renamer.covers(item, kind),
                 uploads=apply_method == "plex",
             )

@@ -135,6 +135,27 @@ def test_a_match_says_applied_only_when_plex_took_the_poster(plex_path, library,
     )
 
 
+@pytest.mark.parametrize(
+    "turned_off, why",
+    [
+        (True, "Every Plex server to upload to is turned off in Settings → Instances"),
+        (False, "No Plex instances enabled for poster upload"),
+    ],
+    ids=["plex-turned-off", "no-uploads"],
+)
+def test_a_match_no_plex_can_take_does_not_promise_the_next_run(
+    module, plex_path, tmp_path, turned_off, why
+):
+    cfg = module.full_config
+    cfg.instances.plex["plex1"].enabled = not turned_off
+    cfg.poster_renamerr.plex_scope[0].add_posters = turned_off
+
+    _picked, reply = _apply_dune_pick(tmp_path)
+
+    assert not reply["data"]["applied"]
+    assert reply["message"] == f"Match saved and locked, but nothing was uploaded: {why}"
+
+
 SCOPES = {
     "library named": (PlexScope(instance="plex1", library_names=["Movies"], match_collections=True), True),
     "no library named": (PlexScope(instance="plex1", match_collections=True), True),

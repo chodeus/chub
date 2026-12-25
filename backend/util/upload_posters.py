@@ -6,13 +6,14 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Dict, Generator, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Generator, Iterable, List, Mapping, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.file_ops import copy_into_place, source_mtime
 from backend.util.helper import progress, YEAR_MATCH_TOLERANCE
+from backend.util.instance_names import turned_off
 from backend.util.logger import Logger
 from backend.util.public_error import PublicError, failure_text
 from backend.util.plex_index import (
@@ -55,7 +56,7 @@ def upload_skip_reason(result: Optional[Dict[str, Any]]) -> str:
     return (result or {}).get("message") or "upload did not run"
 
 
-def upload_enabled_instances(plex_scope) -> Dict[str, List[str]]:
+def upload_scopes(plex_scope) -> Dict[str, List[str]]:
     """add_posters scopes merged per instance; [] (all libraries) wins over a list."""
     enabled: Dict[str, List[str]] = {}
     for scope in plex_scope or []:
@@ -70,6 +71,26 @@ def upload_enabled_instances(plex_scope) -> Dict[str, List[str]]:
         else:
             current.extend(lib for lib in libraries if lib not in current)
     return enabled
+
+
+def upload_enabled_instances(
+    plex_scope, plex_instances: Mapping[str, Any]
+) -> Dict[str, List[str]]:
+    """``upload_scopes`` without the servers turned off in Settings → Instances."""
+    return {
+        name: libraries
+        for name, libraries in upload_scopes(plex_scope).items()
+        if not turned_off(plex_instances, name)
+    }
+
+
+def log_turned_off(
+    logger: Any, plex_scope, plex_instances: Mapping[str, Any]
+) -> None:
+    """Name each server an upload leaves out because it is turned off."""
+    for name in upload_scopes(plex_scope):
+        if turned_off(plex_instances, name):
+            logger.info(f"{name}: disabled; skipping.")
 
 
 def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
@@ -202,11 +223,17 @@ class PosterUploader:
             # Parse instance configuration
             enabled_instances = self._get_enabled_instances()
 
+            scoped = upload_scopes(self.config.plex_scope)
             if not enabled_instances:
-                self.logger.info("No Plex instances enabled for poster upload")
+                message = (
+                    "Every Plex server to upload to is turned off in Settings → Instances"
+                    if scoped
+                    else "No Plex instances enabled for poster upload"
+                )
+                self.logger.info(message)
                 return self._create_result(
                     success=False,
-                    message="No Plex instances enabled for poster upload",
+                    message=message,
                     error_code="NO_ENABLED_INSTANCES",
                 )
 
@@ -214,7 +241,8 @@ class PosterUploader:
             # interactive single-item apply, which reuses the cached snapshot).
             if self.refresh_plex:
                 self._update_plex_database(enabled_instances)
-            self._holders = library_holders(self.db, enabled_instances)
+            # Every scoped server: a legacy name may be one that is turned off.
+            self._holders = library_holders(self.db, scoped)
 
             # Process each enabled instance
             instance_results = []
@@ -237,7 +265,9 @@ class PosterUploader:
 
     def _get_enabled_instances(self) -> Dict[str, List[str]]:
         """Get enabled Plex instances with their library names"""
-        enabled_instances = upload_enabled_instances(self.config.plex_scope)
+        plex = self.full_config.instances.plex
+        enabled_instances = upload_enabled_instances(self.config.plex_scope, plex)
+        log_turned_off(self.logger, self.config.plex_scope, plex)
         disabled_instances = [
             scope.instance
             for scope in self.config.plex_scope or []

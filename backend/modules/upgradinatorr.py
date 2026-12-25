@@ -2553,6 +2553,9 @@ class Upgradinatorr(ChubModule):
                         f"Instance '{instance_name}' not found in config!"
                     )
                     continue
+                if not instance_cfg.enabled:
+                    self.logger.info(f"{instance_name}: disabled; skipping.")
+                    continue
 
                 app = create_arr_client(
                     instance_cfg.url,

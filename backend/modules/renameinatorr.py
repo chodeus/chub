@@ -1011,16 +1011,20 @@ class Renameinatorr(ChubModule):
             for instance_type in ["radarr", "sonarr", "lidarr"]:
                 instance_dict = getattr(self.full_config.instances, instance_type, {})
                 for instance_name, instance_cfg in instance_dict.items():
-                    if instance_name in self.config.instances:
-                        app = create_arr_client(
-                            instance_cfg.url,
-                            instance_cfg.api,
-                            self.logger,
+                    if instance_name not in self.config.instances:
+                        continue
+                    if not instance_cfg.enabled:
+                        self.logger.info(f"{instance_name}: disabled; skipping.")
+                        continue
+                    app = create_arr_client(
+                        instance_cfg.url,
+                        instance_cfg.api,
+                        self.logger,
+                    )
+                    if app and app.connect_status:
+                        output[instance_name] = self._instance_report(
+                            app, instance_type
                         )
-                        if app and app.connect_status:
-                            output[instance_name] = self._instance_report(
-                                app, instance_type
-                            )
             if any(value["data"] or value["stopped"] for value in output.values()):
                 self.print_output(output, self.logger)
                 manager = NotificationManager(

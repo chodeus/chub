@@ -72,6 +72,7 @@ from backend.util.upload_posters import (
     library_holders,
     upload_enabled_instances,
     upload_index,
+    upload_scopes,
     upload_skip_reason,
 )
 from backend.util.file_ops import (
@@ -1018,7 +1019,9 @@ class PosterRenamerr(ChubModule):
         Instances with no snapshot contribute nothing (the coverage check then
         degrades to today's hash-only skip rather than re-staging everything).
         """
-        enabled = upload_enabled_instances(self.config.plex_scope)
+        enabled = upload_enabled_instances(
+            self.config.plex_scope, self.full_config.instances.plex
+        )
         if enabled:
             # The uploader refreshes later; refresh now so the skip sees that snapshot
             from backend.util.plex_refresh import refresh_plex_cache_if_stale
@@ -1032,10 +1035,8 @@ class PosterRenamerr(ChubModule):
                     exc_info=True,
                 )
         indexes: List[PlexMediaIndex] = []
-        for scope in self.config.plex_scope or []:
-            if not scope.add_posters:
-                continue
-            index = upload_index(db, scope.instance)
+        for name in enabled:
+            index = upload_index(db, name)
             if index is not None:
                 indexes.append(index)
         return indexes
@@ -1448,9 +1449,7 @@ class PosterRenamerr(ChubModule):
             self.config, "skip_unchanged_uploads", True
         ):
             lib_indexes = self._build_upload_lib_indexes(db)
-            holders = library_holders(
-                db, upload_enabled_instances(self.config.plex_scope)
-            )
+            holders = library_holders(db, upload_scopes(self.config.plex_scope))
 
         held = self._held_items(db)
         held_back = 0

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.modules.poster_renamerr import PosterRenamerr
-from backend.util.config import PlexScope, PosterRenamerrConfig
+from backend.util.config import InstanceDetail, PlexScope, PosterRenamerrConfig
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
 from backend.util.plex_index import PlexMediaIndex
@@ -483,7 +483,7 @@ def _renamerr(dry_run=False):
     noop = lambda *a, **k: None  # noqa: E731
     m.logger = SimpleNamespace(debug=noop, info=noop, warning=noop, error=noop)
     m._cancel_event = None
-    m.full_config = SimpleNamespace()
+    m.full_config = plex_config()
     m.config = PosterRenamerrConfig(
         instances=["radarr_main"],
         apply_method="plex",
@@ -628,8 +628,8 @@ def _run(db, plexes, manifest, force=False, infos=None, **config):
         plex_scope=[PlexScope(instance=name, add_posters=True) for name in plexes],
         **config,
     )
-    servers = {name: SimpleNamespace(url=name, api="key") for name in plexes}
-    up.full_config = SimpleNamespace(instances=SimpleNamespace(plex=servers))
+    servers = {name: InstanceDetail(url=name, api="key") for name in plexes}
+    up.full_config = plex_config(**servers)
     up._plex_clients = dict(plexes)
     return up.run()
 

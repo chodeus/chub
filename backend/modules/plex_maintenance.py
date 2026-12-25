@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 from backend.util.base_module import ChubModule
 from backend.util.helper import create_table, format_bytes
+from backend.util.instance_names import turned_off
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 
@@ -82,13 +83,12 @@ class PlexMaintenance(ChubModule):
             # The other three tasks all call Plex's REST API, so we need a
             # PlexServer connection.
             maintenance_results: Dict[str, Any] = {}
-            if any(
-                [
-                    self.config.empty_trash,
-                    self.config.clean_bundles,
-                    self.config.optimize_db,
-                ]
-            ):
+            server_tasks = [t for t in tasks_selected if t != "PhotoTranscoder"]
+            if server_tasks and self._server_turned_off():
+                self.logger.info(
+                    f"{self.config.instances[0]}: disabled; skipping {', '.join(server_tasks)}."
+                )
+            elif server_tasks:
                 plex_server = self._get_plex_server()
                 if plex_server is None:
                     self.logger.error("Failed to connect to Plex server. Aborting.")
@@ -126,6 +126,11 @@ class PlexMaintenance(ChubModule):
     # ------------------------------------------------------------------
     # Plex connection
     # ------------------------------------------------------------------
+
+    def _server_turned_off(self) -> bool:
+        """Whether the Plex server _get_plex_server would use is turned off."""
+        picked = self.config.instances[:1]
+        return bool(picked) and turned_off(self.full_config.instances.plex, picked[0])
 
     def _get_plex_server(self):
         """Select the configured Plex instance and connect (with retry).

@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from backend.util.arr_instances import ARR_TYPES
 
@@ -45,6 +45,18 @@ def name_taken(
 def arr_kind(instances: Any, name: str) -> Optional[str]:
     """The *arr type a bare ``name`` stands for: the first type that has it, switched off or not."""
     return next((k for k in ARR_TYPES if name in (getattr(instances, k, None) or {})), None)
+
+
+def turned_off(named: Mapping[str, Any], name: str) -> bool:
+    """Whether ``name`` is one of ``named`` and switched off in Settings → Instances."""
+    detail = named.get(name)
+    return detail is not None and not detail.enabled
+
+
+def arr_turned_off(instances: Any, name: str) -> bool:
+    """Whether the *arr a bare ``name`` stands for is switched off (see arr_kind)."""
+    kind = arr_kind(instances, name)
+    return kind is not None and turned_off(getattr(instances, kind), name)
 
 
 def own_name(name: str, kind: str, number: Optional[int] = None) -> str:

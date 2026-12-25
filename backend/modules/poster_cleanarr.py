@@ -14,6 +14,7 @@ from backend.modules.asset_passes import AssetPasses
 from backend.util.base_module import ChubModule
 from backend.util.confined_fs import ConfinedFS
 from backend.util.helper import create_table, format_bytes
+from backend.util.instance_names import turned_off
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.poster_cleanarr_settings import VALID_MODES, selected_plex_instance
@@ -164,6 +165,18 @@ class PlexBusyAssetsLeft(PlexBusy):
     public = f"{PlexBusy.public}, and {AssetsLeft.public}"
 
 
+class PlexTurnedOff(PlexUnreadable):
+    """The Plex server picked is turned off, so CHUB asks nothing of it."""
+
+    public = "its Plex server is turned off in Settings → Instances"
+
+
+class PlexTurnedOffAssetsLeft(PlexTurnedOff):
+    """PlexTurnedOff, and an orphan or stale-duplicate pass fell short too."""
+
+    public = f"{PlexTurnedOff.public}, and {AssetsLeft.public}"
+
+
 class FilesAndAssetsLeft(FilesLeft):
     """FilesLeft, and an orphan or stale-duplicate pass fell short too."""
 
@@ -174,6 +187,7 @@ class FilesAndAssetsLeft(FilesLeft):
 _AND_ASSETS_LEFT = {
     PlexUnreadable: PlexUnreadableAssetsLeft,
     PlexBusy: PlexBusyAssetsLeft,
+    PlexTurnedOff: PlexTurnedOffAssetsLeft,
     FilesLeft: FilesAndAssetsLeft,
 }
 
@@ -430,6 +444,7 @@ class PosterCleanarr(ChubModule):
         """The Plex database to scan, None once cancelled; PlexUnreadable once the reason is logged."""
         from backend.util.plex_metadata import off_local_disk, plex_db_file
 
+        self._refuse_turned_off()
         working_db = os.path.join(self.working_dir, PLEX_DB_NAME)
         if self.config.use_existing_db:
             usable, age_str = self._check_db_age(working_db)
@@ -457,6 +472,16 @@ class PosterCleanarr(ChubModule):
             self.logger.error("Failed to retrieve Plex database. Aborting image scan.")
             raise PlexUnreadable()
         return db_path
+
+    def _refuse_turned_off(self) -> None:
+        """PlexTurnedOff when the picked server is off; another's database would call every image bloat."""
+        plex = self.full_config.instances.plex
+        name = selected_plex_instance(self.config.instances, plex)
+        if name is not None and turned_off(plex, name):
+            self.logger.error(
+                f"{name}: disabled in Settings → Instances; skipping the bloat image pass."
+            )
+            raise PlexTurnedOff()
 
     def _get_plex_server(self):
         """Select the configured Plex instance and connect (with retry).
