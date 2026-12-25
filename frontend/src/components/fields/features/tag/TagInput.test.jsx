@@ -165,6 +165,36 @@ describe('TagInput', () => {
         expect(chips()).toEqual(['HDR10']);
     });
 
+    it('offers a listed value typed with spaces around it', () => {
+        render(<ListOnly />);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: ' SDR ' } });
+
+        expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['sdr']);
+        expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it.each([
+        ['an unlisted value', false, 'dv', 'No matching suggestions'],
+        ['a picked value', false, 'SDR ', '"SDR" is already added'],
+        ['a new value where any is allowed', true, ' dv', 'Press Enter to add "dv"'],
+        ['a picked value where any is allowed', true, 'SDR', '"SDR" is already added'],
+    ])('says what Enter does with %s', (_name, allowCustom, value, text) => {
+        render(<ListOnly items={['sdr']} allowCustom={allowCustom} />);
+        const input = screen.getByRole('combobox');
+        fireEvent.change(input, { target: { value } });
+        expect(screen.getByRole('status')).toHaveTextContent(text);
+
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(chips()).toEqual(text.startsWith('Press') ? ['sdr', 'dv'] : ['sdr']);
+    });
+
+    it('says nothing about a typed space once every value is picked', () => {
+        render(<ListOnly items={['hdr10plus', 'hdr10', 'sdr']} allowCustom />);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: ' ' } });
+
+        expect(screen.queryByRole('listbox')).toBeNull();
+    });
+
     it('points aria-controls at the listbox only while it is rendered', () => {
         render(<TagInput items={[]} suggestions={['logo']} />);
         const input = screen.getByRole('combobox');
