@@ -384,7 +384,7 @@ class Tagarr(ChubModule):
             changes, went_well = self._apply(target, rule, items, ids.get(rule.tag))
             result["changes"] += changes
             complete = complete and went_well
-        if target.kind == "radarr":
+        if target.kind == "radarr" and not self.is_cancelled():
             changes, went_well = self._protect(target, items, layers or {})
             result["changes"] += changes
             complete = complete and went_well

@@ -660,6 +660,22 @@ def test_a_movie_whose_old_profile_was_deleted_stays_and_is_named_once(radarr, r
     assert _profiles(film) == [2]
 
 
+def test_a_cancel_while_the_tags_change_moves_no_movie(radarr, reads, run, monkeypatch):
+    film = radarr.film("Film", "7 (FEL)")
+    stop = threading.Event()
+    answer = radarr.request
+
+    def cancel_on_edit(method, url, **kw):
+        if method == "PUT":
+            stop.set()
+        return answer(method, url, **kw)
+
+    monkeypatch.setattr(radarr, "request", cancel_on_edit)
+    run(fel_profile="FEL", cancel=stop)
+
+    assert (radarr.tags_of(film), _profiles(film)) == (["fel"], [1])
+
+
 def test_an_unread_profile_list_fails_the_run(radarr, reads, run):
     film = radarr.film("Film", "7 (FEL)")
     radarr.down = {("GET", "qualityprofile")}
