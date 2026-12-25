@@ -12,8 +12,7 @@ from backend.util.dovi import FEL, MEL, NONE, DoviError, DoviToolMissing, read_l
 from backend.util.file_values import (
     file_values,
     group_value,
-    is_analysed,
-    needs_media_info,
+    possible_values,
     shared_values,
     tag_label,
 )
@@ -127,14 +126,14 @@ class Tagarr(ChubModule):
 
     def _item_values(
         self, target: _Target, items: List[Dict[str, Any]]
-    ) -> Tuple[Dict[int, Set[str]], Set[int], bool]:
-        """What each item's files share by item id, the ids analysed in full, and whether all were read."""
+    ) -> Tuple[Dict[int, Set[str]], Dict[int, Set[str]], bool]:
+        """What each item's files share by item id, what they may still share, and whether all were read."""
         if target.kind == "radarr":
             files = {m["id"]: [m.get("movieFile") or {}] if m.get("hasFile") else [] for m in items}
         else:
             files = target.app.get_files_by_item([item["id"] for item in items])
         values: Dict[int, Set[str]] = {}
-        analysed: Set[int] = set()
+        possible: Dict[int, Set[str]] = {}
         seen: Set[str] = set()
         for item_id, records in files.items():
             if records is None:
@@ -142,8 +141,7 @@ class Tagarr(ChubModule):
             found = [file_values(record) for record in records]
             values[item_id] = shared_values(found)
             seen.update(*found)
-            if all(map(is_analysed, records)):
-                analysed.add(item_id)
+            possible[item_id] = shared_values([possible_values(record) for record in records])
         if target.kind != "lidarr":
             for group in self.config.release_groups:
                 if group_value(group) not in seen:
@@ -155,7 +153,7 @@ class Tagarr(ChubModule):
             self.logger.error(
                 f"{target.name}: the files of {counted(failed, target.kind)} could not be read"
             )
-        return values, analysed, not failed
+        return values, possible, not failed
 
     def _rules(
         self, target: _Target, items: List[Dict[str, Any]]
@@ -172,25 +170,26 @@ class Tagarr(ChubModule):
                 rules.append(_Rule(tag, {i for i in layers if layers[i] == tag}, set(layers)))
         picked = self._picked_tags(target.kind)
         values: Dict[int, Set[str]] = {}
-        analysed: Set[int] = set()
+        possible: Dict[int, Set[str]] = {}
         if picked:
-            values, analysed, complete = self._item_values(target, items)
-        blank = values.keys() - analysed
-        if blank and any(map(needs_media_info, picked.values())):
-            titles = ", ".join(_title(item) for item in items if item["id"] in blank)
-            self.logger.info(
-                f"{target.name}: {target.app.instance_type} has no media info yet for a file of {titles}"
-            )
+            values, possible, complete = self._item_values(target, items)
+        waiting: Set[int] = set()
         added = target.db.tagarr_tags.for_instance(target.kind, target.name)
         # fel and mel follow the layer alone, whatever a release group is called
         for tag in sorted((picked.keys() | added.keys()) - {FEL, MEL}):
             earned_by = picked.get(tag, set())
-            known = ids  # a tag no longer picked comes off every item CHUB put it on
-            if tag in picked:
-                known = analysed if needs_media_info(earned_by) else values.keys()
+            wanted = {i for i in values if values[i] & earned_by}
+            open_items = {i for i in possible if possible[i] & earned_by} - wanted
+            waiting |= open_items
+            # A tag no longer picked comes off every item CHUB put it on
+            known = values.keys() - open_items if tag in picked else ids
             judged = judged & known
-            wanted = {i for i in known if values.get(i, set()) & earned_by}
             rules.append(_Rule(tag, wanted, added.get(tag, set()) & known))
+        if waiting:
+            titles = ", ".join(_title(item) for item in items if item["id"] in waiting)
+            self.logger.info(
+                f"{target.name}: {target.app.instance_type} has no media info yet for a file of {titles}"
+            )
         return rules, len(ids - judged), complete
 
     def _edit(

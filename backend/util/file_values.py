@@ -54,11 +54,6 @@ def group_value(name: str) -> str:
     return f"group:{tag_label(name)}"
 
 
-def needs_media_info(values: Set[str]) -> bool:
-    """Whether any of the values can only be known from an analysed file."""
-    return any(not value.startswith("group:") for value in values)
-
-
 def is_analysed(file: Dict[str, Any]) -> bool:
     """Whether the *arr could read the file; Lidarr calls the codec of one it could not Unknown."""
     info = file.get("mediaInfo")
@@ -88,6 +83,11 @@ def file_values(file: Dict[str, Any]) -> Set[str]:
     if codec in _VIDEO_CODECS:
         values.add(_VIDEO_CODECS[codec])
     return values
+
+
+def possible_values(file: Dict[str, Any]) -> Set[str]:
+    """Every value one file may turn out to hold: any video or audio value until it is analysed."""
+    return file_values(file) | (set() if is_analysed(file) else {*VIDEO_VALUES, *AUDIO_VALUES})
 
 
 def shared_values(files: List[Set[str]]) -> Set[str]:

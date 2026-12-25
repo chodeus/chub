@@ -365,9 +365,9 @@ def test_a_release_group_called_fel_does_not_touch_the_layer_tags(arrs, run):
 def test_an_item_with_an_unanalysed_file_keeps_its_tags(arrs, run):
     show = arrs.add("sonarr", "Show", file("FLAC"))
     run("sonarr", audio_tags=["lossless"])
-    arrs.files["sonarr"][show["id"]] = [file("AC3"), file(analysed=False)]
+    arrs.files["sonarr"][show["id"]] = [file("FLAC"), file(analysed=False)]
 
-    out = run("sonarr", audio_tags=["lossless"])
+    out = run("sonarr", audio_tags=["lossless", "lossy"])
 
     assert arrs.tags_of("sonarr", show) == ["lossless"]
     assert "Main: 1 series could not be fully checked; the tags in doubt were left as they were" in out.info
@@ -383,6 +383,35 @@ def test_a_track_lidarr_could_not_read_leaves_the_artist_as_it_was(arrs, run):
 
     assert arrs.tags_of("lidarr", artist) == ["lossless"]
     assert "Main: Lidarr has no media info yet for a file of Artist" in out.info
+
+
+def test_one_lossy_track_is_enough_while_another_is_not_analysed(arrs, run):
+    artist = arrs.add("lidarr", "Artist", track("MP3"), track("Unknown"))
+
+    out = run("lidarr", audio_tags=["lossy"])
+
+    assert arrs.tags_of("lidarr", artist) == ["lossy"]
+    assert out.sent[0]["Main (Lidarr)"]["unread"] == 0
+
+
+def test_a_known_file_that_rules_a_tag_out_takes_it_off_while_another_is_not_analysed(arrs, run):
+    artist = arrs.add("lidarr", "Artist", track("FLAC"))
+    run("lidarr", audio_tags=["flac", "lossless", "lossy"])
+    assert arrs.tags_of("lidarr", artist) == ["flac", "lossless"]
+    arrs.files["lidarr"][artist["id"]] = [track("MP3"), track("Unknown")]
+
+    out = run("lidarr", audio_tags=["flac", "lossless", "lossy"])
+
+    assert arrs.tags_of("lidarr", artist) == ["lossy"]
+    assert "media info" not in out.info
+
+
+def test_a_release_group_tag_is_not_held_back_by_a_codec_of_the_same_name(arrs, run):
+    movie = arrs.add("radarr", "Movie", file(group="DTS", analysed=False))
+
+    run("radarr", audio_tags=["dts"], release_groups=["DTS"])
+
+    assert arrs.tags_of("radarr", movie) == ["dts"]
 
 
 def test_a_release_group_needs_no_analysed_file(arrs, run):
