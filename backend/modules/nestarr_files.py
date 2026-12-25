@@ -37,13 +37,7 @@ class FileChecks:
 
     @staticmethod
     def _normalize_fs_name(name: str) -> str:
-        """Normalize a folder/file basename for cross-source comparison.
-
-        ARR-API paths are typically NFC while os.listdir() can return NFD on
-        some filesystems, so a byte-for-byte `==` flags accented or
-        special-character folders as stray even when ARR tracks them. NFC +
-        whitespace trim makes the two comparable.
-        """
+        """NFC and trimmed: os.listdir() can return an accented name as NFD, which would then look stray."""
         return unicodedata.normalize("NFC", name).strip()
 
     @staticmethod
@@ -174,13 +168,7 @@ class FileChecks:
     def _detect_stray_files(
         self, media_by_type: Dict[str, List[Dict[str, Any]]]
     ) -> List[Dict[str, Any]]:
-        """
-        Phase 3: Walk ARR root folders on the filesystem and detect:
-        - Directories not tracked by any media item (stray_folder)
-        - Video files sitting directly in a root folder (stray_file)
-        - Video files in a tracked movie/series folder the ARR has no record of (extra_video_in_folder)
-        - ARR file records whose file is gone from disk (missing_file)
-        """
+        """The stray_folder, stray_file, extra_video_in_folder and missing_file issues of the *arr root folders."""
         issues: List[Dict[str, Any]] = []
 
         for media_type, media_items in media_by_type.items():
