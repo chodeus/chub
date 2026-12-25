@@ -1598,7 +1598,6 @@ const CORE_SETTINGS_SCHEMA = [
         key: 'tagarr',
         label: 'Tagarr',
         fields: [
-            // ─── Scope ─────────────────────────────────────────────────
             {
                 key: 'instances',
                 label: 'Instances',
@@ -1616,9 +1615,7 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'check_box',
                 description: 'List the tag changes without making them.',
             },
-            // ─── Files ─────────────────────────────────────────────────
             { ...PATH_MAPPING_FIELD, section: 'Files' },
-            // ─── Logging ───────────────────────────────────────────────
             {
                 key: 'log_level',
                 label: 'Log Level',
