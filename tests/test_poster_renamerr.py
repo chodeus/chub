@@ -2785,7 +2785,7 @@ def test_the_newest_of_two_bordered_picks_at_one_path_wins(tmp_path, monkeypatch
 
 
 def test_a_webhook_for_the_other_instance_leaves_a_bordered_pick(tmp_path, monkeypatch):
-    from backend.util import job_processor as jp
+    from backend.util import poster_jobs as pj
     from backend.util.database import ChubDB
     from tests.conftest import StubLogger
 
@@ -2801,7 +2801,7 @@ def test_a_webhook_for_the_other_instance_leaves_a_bordered_pick(tmp_path, monke
         "backend.util.notification.NotificationManager",
         lambda *a, **k: SimpleNamespace(send_notification=lambda *a, **k: None),
     )
-    result = jp._adhoc_rename_and_post(m, [item], StubLogger(), 1)
+    result = pj._adhoc_rename_and_post(m, [item], StubLogger(), 1)
     assert (result["manifest"], _centre(poster)) == (
         {"media_cache": [], "collections_cache": []},
         "blue",

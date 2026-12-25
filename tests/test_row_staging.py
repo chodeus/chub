@@ -11,7 +11,7 @@ from PIL import Image
 from backend.modules import poster_renamerr
 from backend.util.config import InstanceDetail, PlexScope
 from backend.util.database import ChubDB
-from backend.util.job_processor import _adhoc_rename_and_post
+from backend.util.poster_jobs import _adhoc_rename_and_post
 from backend.util.normalization import normalize_titles
 from tests.conftest import StubLogger
 from tests.test_episode_cards import SHOW, _show_run
@@ -198,7 +198,7 @@ def test_a_new_import_in_the_other_instance_leaves_the_pick(tmp_path, monkeypatc
     )
     plex = _plex_only(tmp_path, monkeypatch, cfg, AGENCY_IN_TV)
     # The webhook's uploader opens the run's database too.
-    monkeypatch.setattr("backend.util.job_processor.ChubDB", poster_renamerr.ChubDB)
+    monkeypatch.setattr("backend.util.poster_jobs.ChubDB", poster_renamerr.ChubDB)
     m.run()
     _pick(tmp_path, "sonarr1")
     picked = _shown(plex)
