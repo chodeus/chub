@@ -3,6 +3,8 @@
 import re
 from typing import Any, Dict, List, Set
 
+from backend.util.dovi import DolbyVision
+
 _RANGES = {"DV": "dolby-vision", "HDR10PLUS": "hdr10plus", "HDR10": "hdr10", "HLG": "hlg"}
 # The *arrs name a codec after the encoder when they know it
 _VIDEO_CODECS = {
@@ -41,8 +43,14 @@ _LOSSY_CODECS = {
 }  # fmt: skip
 
 VIDEO_VALUES = [*_RANGES.values(), "sdr", *dict.fromkeys(_VIDEO_CODECS.values())]
-# Every Dolby Vision profile there is. No *arr names it: CHUB reads it from the film itself
-PROFILE_VALUES = {str(number): f"dv-p{number}" for number in (*range(11), 20)}
+# What no *arr tells: CHUB reads it from the film itself. Only profiles 8, 10 and 20 have more than one variant.
+_PROFILES = "0 1 2 3 4 5 6 7 8 8.1 8.2 8.4 9 10 10.0 10.1 10.2 10.4 20 20.0 20.4".split()
+DOLBY_VISION_VALUES = [
+    *(f"dv-p{profile.replace('.', '-')}" for profile in _PROFILES),
+    "dv-cm2-9",
+    "dv-cm4-0",
+    "dv-fel-brighter",
+]
 AUDIO_VALUES = ["lossless", "lossy", *dict.fromkeys(v for found in _AUDIO_CODECS.values() for v in found)]
 
 
@@ -85,6 +93,17 @@ def file_values(file: Dict[str, Any]) -> Set[str]:
     if codec in _VIDEO_CODECS:
         values.add(_VIDEO_CODECS[codec])
     return values
+
+
+def dolby_vision_values(film: DolbyVision) -> Set[str]:
+    """Every value known to hold for one film's Dolby Vision."""
+    profiles = film.profiles.split(" + ")
+    values = {f"dv-p{profile.split('.')[0]}" for profile in profiles}
+    values.update(tag_label(f"dv-p{profile}") for profile in profiles)
+    values.update(tag_label(f"dv-cm{version}") for version in film.cm_versions.split(" + "))
+    if film.brighter:
+        values.add("dv-fel-brighter")
+    return values.intersection(DOLBY_VISION_VALUES)
 
 
 def possible_values(file: Dict[str, Any]) -> Set[str]:

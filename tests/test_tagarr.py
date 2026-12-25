@@ -13,7 +13,7 @@ import requests
 from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
-from backend.util.file_values import PROFILE_VALUES
+from backend.util.file_values import DOLBY_VISION_VALUES
 from backend.util.notification_formatting import format_for_discord
 from tests.conftest import StubLogger
 from tests.test_poster_cleanarr_run_fails import _run_job_once
@@ -135,7 +135,10 @@ def reads(tmp_path, monkeypatch):
             '  *MEL*) layer=\'"el_present": true, "el_type": "MEL"\' ;;\n'
             '  *) layer=\'"el_present": false\' ;;\n'
             "esac\n"
-            'printf \'{"video_tracks": [{"dolby_vision": {"profile": "%s", %s}}]}\\n\' "$profile" "$layer"\n'
+            'case "$profile" in *bright*) layer="$layer, \\"fel_brightness_expansion\\": {}" ;; esac\n'
+            'versions=$(printf %s "$profile" | grep -o "CM .*")\n'
+            'printf \'{"video_tracks": [{"dolby_vision": {"profile": "%s", "cm_version": "%s", %s}}]}\\n\' '
+            '"${profile%% CM *}" "$versions" "$layer"\n'
         ),
         "dovi_tool": (
             '[ "$1" = extract-rpu ] && exec cp "$3" "$7"\n'
@@ -258,7 +261,7 @@ def test_a_picked_profile_tag_follows_the_film(radarr, reads, run):
         [],
     ]
     assert reads() == ["Streamed", "Web", "Disc", "Both"]
-    assert "[4/4] Both (2004): profile 7 + 8, layer fel" in out.info
+    assert "[4/4] Both (2004): profile 7 + 8, layer fel, CM version unknown" in out.info
     assert out.sent[0][1]["Films (Radarr)"]["unread"] == 0
 
     (radarr.folder / "Web.mkv").write_text("5.0")
@@ -269,22 +272,28 @@ def test_a_picked_profile_tag_follows_the_film(radarr, reads, run):
 
 
 @pytest.mark.parametrize(
-    "named, tag",
+    "named, tags",
     [
-        ("0.2", "dv-p0"),
-        ("4.2 (MEL)", "dv-p4"),
-        ("9.2", "dv-p9"),
-        ("10", "dv-p10"),
-        ("10.4", "dv-p10"),
-        ("20.0", "dv-p20"),
+        ("0.2", ["dv-p0"]),
+        ("4.2 (MEL)", ["dv-p4"]),
+        ("8.1 CM v4.0", ["dv-cm4-0", "dv-p8", "dv-p8-1"]),
+        ("8.2 CM v2.9", ["dv-cm2-9", "dv-p8", "dv-p8-2"]),
+        ("9.2", ["dv-p9"]),
+        ("10", ["dv-p10"]),
+        ("10.4", ["dv-p10", "dv-p10-4"]),
+        ("20.0", ["dv-p20", "dv-p20-0"]),
+        ("7.6 (FEL) CM v2.9 + v4.0", ["dv-cm2-9", "dv-cm4-0", "dv-p7"]),
+        ("7.6 (FEL) bright", ["dv-fel-brighter", "dv-p7"]),
     ],
 )
-def test_every_profile_hdrprobe_names_has_a_tag(radarr, reads, run, named, tag):
+def test_a_film_gets_a_tag_for_all_hdrprobe_tells(radarr, reads, run, named, tags):
     film = radarr.film("Film", named)
 
-    run(dolby_vision=False, video_tags=list(PROFILE_VALUES.values()))
+    for _again in range(2):  # the second run takes it from the database
+        run(dolby_vision=False, video_tags=DOLBY_VISION_VALUES)
 
-    assert radarr.tags_of(film) == [tag]
+        assert radarr.tags_of(film) == tags
+    assert reads() == ["Film"]
 
 
 def test_a_film_that_cannot_be_read_keeps_its_profile_tag(radarr, reads, run):
@@ -300,18 +309,20 @@ def test_a_film_that_cannot_be_read_keeps_its_profile_tag(radarr, reads, run):
     assert "no media info yet" not in out.info  # Radarr has it; CHUB could not read the file
 
 
-def test_a_film_read_before_chub_kept_profiles_is_read_again(radarr, reads, run, tmp_path):
-    film = radarr.film("Film", "8.1")
-    run()
+@pytest.mark.parametrize("missing", ["cm_versions = NULL, brighter = NULL", "profiles = NULL, cm_versions = NULL"])
+def test_a_film_read_before_chub_kept_all_of_it_is_read_again(radarr, reads, run, tmp_path, missing):
+    film = radarr.film("Film", "7.6 (FEL) bright CM v2.9")
+    picked = ["dv-cm2-9", "dv-fel-brighter", "dv-p7"]
+    run(dolby_vision=False, video_tags=["dv-p8"])
     with sqlite3.connect(tmp_path / "chub.db") as db:
-        db.execute("UPDATE tagarr_files SET profiles = NULL")
+        db.execute(f"UPDATE tagarr_files SET {missing}")
     db.close()
 
-    run(video_tags=["dv-p8"])
-    run(video_tags=["dv-p8"])
+    run(dolby_vision=False, video_tags=picked)
+    run(dolby_vision=False, video_tags=picked)
 
     assert reads() == ["Film", "Film"]
-    assert radarr.tags_of(film) == ["dv-p8"]
+    assert radarr.tags_of(film) == picked
 
 
 def test_a_tag_goes_when_its_file_is_gone_or_no_longer_dolby_vision(radarr, reads, run):

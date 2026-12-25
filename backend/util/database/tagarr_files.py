@@ -1,5 +1,7 @@
 from typing import Any, Dict, Iterable, Set, Tuple
 
+from backend.util.dovi import DolbyVision
+
 from .db_base import DatabaseBase
 
 
@@ -19,7 +21,7 @@ class _RowPerItem(DatabaseBase):
 
 
 class TagarrFiles(_RowPerItem):
-    """The Dolby Vision layer and profiles Tagarr read from each item's file, so a file is read once."""
+    """The Dolby Vision Tagarr read from each item's file, kept so the next run need not open it."""
 
     TABLE = "tagarr_files"
 
@@ -30,21 +32,23 @@ class TagarrFiles(_RowPerItem):
         media_id: int,
         file_id: int,
         file_size: int,
-        layer: str,
-        profiles: str,
+        film: DolbyVision,
     ) -> None:
         self.execute_query(
             """
             INSERT INTO tagarr_files
-                (arr_type, instance_name, media_id, file_id, file_size, layer, profiles)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (arr_type, instance_name, media_id, file_id, file_size,
+                 profiles, layer, cm_versions, brighter)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(arr_type, instance_name, media_id) DO UPDATE SET
                 file_id = excluded.file_id,
                 file_size = excluded.file_size,
+                profiles = excluded.profiles,
                 layer = excluded.layer,
-                profiles = excluded.profiles
+                cm_versions = excluded.cm_versions,
+                brighter = excluded.brighter
             """,
-            (arr_type, instance_name, media_id, file_id, file_size, layer, profiles),
+            (arr_type, instance_name, media_id, file_id, file_size, *film),
         )
 
 

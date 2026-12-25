@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
-from typing import NamedTuple, Optional, Tuple
+from typing import Any, Dict, NamedTuple
 
 from backend.util.public_error import PublicError
 
@@ -21,10 +21,12 @@ _PROFILE_RE = re.compile(r"^\s*Profiles?: (.+)$", re.MULTILINE)
 
 
 class DolbyVision(NamedTuple):
-    """``layer`` is ``fel``, ``mel`` or ``none``; ``profiles`` is "8", or "7 + 8" for a film with both."""
+    """``layer`` is ``fel``, ``mel`` or ``none``; a film with two profiles or versions has "7.6 + 8"."""
 
     profiles: str
     layer: str
+    cm_versions: str = ""
+    brighter: bool = False  # by its mastering data, the full layer goes above the base layer
 
 
 NOT_DOLBY_VISION = DolbyVision("", NONE)
@@ -65,24 +67,44 @@ def _run(tool: str, *args: str) -> str:
     return result.stdout
 
 
-def _probe(path: str) -> Tuple[str, Optional[str]]:
-    """The profiles and layer hdrprobe finds; None for a layer that only the container names."""
+def _profiles(found: Dict[str, Any]) -> str:
+    """The profiles in the label, as "7.6 (FEL)" or "7 + 8", and those only the frames hold."""
+    label = found["profile"]
+    if found.get("compat_source") == "assumed":  # an 8.1 by convention: nothing in the film says .1
+        label = label.split(".")[0]
+    named = re.findall(r"\d+(?:\.\d+)?", label)
+    if not named:
+        raise DoviError(f"hdrprobe names no profile: {label}")
+    known = {profile.split(".")[0] for profile in named}
+    in_frames = map(str, found.get("mixed", {}).get("rpu_profile", []))
+    return " + ".join(sorted([*named, *(p for p in in_frames if p not in known)], key=float))
+
+
+def _above_base(track: Dict[str, Any], found: Dict[str, Any]) -> bool:
+    """hdrprobe's own test for a brighter full layer, which it skips when it meets a MEL one first."""
+    if "mastering_display" in found.get("mixed", {}):  # several: no single one to compare
+        return False
+    grade, base = (
+        (part.get("mastering_display") or {}).get("max_luminance") or 0
+        for part in (found, track.get("hdr") or {})
+    )
+    return base > 0 and grade > base * 1.1
+
+
+def _probe(path: str) -> DolbyVision:
+    """What hdrprobe finds; the layer is empty when only the container names one."""
     report = _run("hdrprobe", "--format", "ndjson", path)
     try:
         tracks = json.loads(report)["video_tracks"]
-        found = next((t["dolby_vision"] for t in tracks if "dolby_vision" in t), None)
-        if found is None:
+        track = next((t for t in tracks if "dolby_vision" in t), None)
+        if track is None:
             raise DoviError("no Dolby Vision found in it")
-        # "7.6 (FEL)", or "7 + 8"; frames that hold several are listed apart when the container names one
-        named = [found["profile"], *map(str, found.get("mixed", {}).get("rpu_profile", []))]
-        numbers = {int(n) for n in re.findall(r"(\d+)(?:\.\d+)?", " ".join(named))}
-        if not numbers:
-            raise DoviError(f"hdrprobe names no profile: {found['profile']}")
-        profiles = " + ".join(map(str, sorted(numbers)))
+        found = track["dolby_vision"]
         # A disc's layer data can be left in a film that has no second layer any more
-        if not found["el_present"]:
-            return profiles, NONE
-        return profiles, found["el_type"].lower() if found.get("el_type") else None
+        layer = (found.get("el_type") or "").lower() if found["el_present"] else NONE
+        cm_versions = " + ".join(re.findall(r"\d+\.\d+", found.get("cm_version") or ""))
+        brighter = "fel_brightness_expansion" in found or (layer == MEL and _above_base(track, found))
+        return DolbyVision(_profiles(found), layer, cm_versions, brighter)
     except (ValueError, KeyError, TypeError) as exc:
         raise DoviError(f"hdrprobe gave no report CHUB can use: {exc!r}") from None
 
@@ -109,13 +131,14 @@ def _layer_in_frames(path: str) -> str:
 
 
 def read_dolby_vision(path: str) -> DolbyVision:
-    """The profiles and layer of a film the *arr calls Dolby Vision; an error when it can't be read."""
+    """The Dolby Vision in a film the *arr says has it; an error when it can't be read."""
     if not os.path.isfile(path):
         raise DoviError(f"CHUB cannot see a file at {path}")
-    profiles, layer = _probe(path)
-    if layer is None:
+    film = _probe(path)
+    layer = film.layer
+    if not layer:
         layer = _layer_in_frames(path)
     # dovi_tool opens only .mkv, by its name in lower case
     elif layer == MEL and path.endswith(".mkv") and _layer_in_frames(path) == FEL:
         layer = FEL
-    return DolbyVision(profiles, layer)
+    return film._replace(layer=layer, brighter=film.brighter and layer == FEL)
