@@ -50,6 +50,7 @@ class Arrs:
         self.down = set()
         self.reads = []
         self.on_read = lambda: None
+        self.on_edit = lambda: None
         self.unreadable = set()
 
     def add(self, kind, title, *files, tags=()):
@@ -96,6 +97,7 @@ class Arrs:
             assert re.fullmatch("[a-z0-9-]+", json["label"])  # Radarr and Sonarr refuse any other
             return _response(201, {"id": self.tag(kind, json["label"]), "label": json["label"]})
         assert (method, path) == ("PUT", f"{listing}/editor")
+        self.on_edit()
         for item in self.items[kind]:
             if item["id"] in json[id_field]:
                 old, sent = set(item["tags"]), set(json["tags"])
@@ -403,6 +405,17 @@ def test_a_cancel_while_the_files_are_read_changes_no_tag(arrs, run):
     run("sonarr", cancel=cancel, audio_tags=["lossless"])
 
     assert arrs.tags_of("sonarr", show) == []
+
+
+def test_a_cancel_between_two_tags_leaves_the_rest_unchanged(arrs, run):
+    movie = arrs.add("radarr", "Movie", file("FLAC"))
+    cancel = threading.Event()
+    arrs.on_edit = cancel.set
+
+    out = run("radarr", cancel=cancel, audio_tags=["flac", "lossless"])
+
+    assert arrs.tags_of("radarr", movie) == ["flac"]
+    assert [change["tally"] for change in out.sent[0]["Main (Radarr)"]["changes"]] == ["1 movie tagged flac"]
 
 
 def test_an_app_that_goes_down_is_not_asked_for_every_item(arrs, run):

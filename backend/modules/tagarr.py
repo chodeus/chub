@@ -265,8 +265,6 @@ class Tagarr(ChubModule):
                 if items is None:
                     return result, False
         rules, result["unread"], all_read = self._rules(target, items)
-        if self.is_cancelled():
-            return result, True
         tags = app.get_all_tags()
         if tags is None:
             return result, False
@@ -275,6 +273,8 @@ class Tagarr(ChubModule):
         ids = {t["label"]: t["id"] for t in tags}
         complete = complete and all_read
         for rule in rules:
+            if self.is_cancelled():
+                break
             changes, went_well = self._apply(target, rule, items, ids.get(rule.tag))
             result["changes"] += changes
             complete = complete and went_well
