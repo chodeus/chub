@@ -464,7 +464,7 @@ class ChubDB:
         return total
 
     def drop_instance(self, name: str, service: str) -> int:
-        """Delete everything read from or recorded for ``name``, which no configured instance has."""
+        """Delete the library and the modules' records of ``name``, which no configured instance has."""
         self._ensure_initialized()
         # First: the orphan check refuses a listed name by this record once the rows are gone.
         self.sync_state.forget(service, name)
