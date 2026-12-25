@@ -87,7 +87,8 @@ def _prints(profile):
 def test_one_look_names_the_profile_and_the_layer(tools, film, vision, found):
     calls = tools(probe=_reports(vision))
 
-    assert dovi.read_dolby_vision(film) == found
+    seen = dovi.read_dolby_vision(film)
+    assert seen == found
 
     assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {film}"]
 
@@ -95,7 +96,8 @@ def test_one_look_names_the_profile_and_the_layer(tools, film, vision, found):
 def test_the_track_with_dolby_vision_is_the_one_that_counts(tools, film):
     tools(probe=_reports(None, WEB_VISION))
 
-    assert dovi.read_dolby_vision(film) == ("8", dovi.NONE)
+    seen = dovi.read_dolby_vision(film)
+    assert seen == ("8", dovi.NONE)
 
 
 @pytest.mark.parametrize(
@@ -110,7 +112,8 @@ def test_the_track_with_dolby_vision_is_the_one_that_counts(tools, film):
 def test_a_mel_answer_is_checked_over_more_of_the_film(tools, film, profile, layer):
     calls = tools(probe=_reports(MEL_VISION), info=_prints(profile))
 
-    assert dovi.read_dolby_vision(film) == ("7", layer)
+    seen = dovi.read_dolby_vision(film)
+    assert seen == ("7", layer)
 
     _probe, extract, info = calls.read_text().splitlines()
     rpu = extract.rsplit(" -o ", 1)[1]
@@ -126,7 +129,8 @@ def test_a_film_dovi_tool_cannot_open_is_read_too(tools, tmp_path, name, vision,
     path.write_bytes(b"film")
     calls = tools(probe=_reports(vision))
 
-    assert dovi.read_dolby_vision(str(path)) == ("7", layer)
+    seen = dovi.read_dolby_vision(str(path))
+    assert seen == ("7", layer)
 
     assert calls.read_text().splitlines() == [f"hdrprobe --format ndjson {path}"]
 
@@ -138,7 +142,8 @@ def test_a_film_dovi_tool_cannot_open_is_read_too(tools, tmp_path, name, vision,
 def test_dovi_tool_finds_the_layer_when_only_the_container_names_one(tools, film, profile, layer):
     tools(probe=_reports({"profile": "7.6", "el_present": True}), info=_prints(profile))
 
-    assert dovi.read_dolby_vision(film) == ("7", layer)
+    seen = dovi.read_dolby_vision(film)
+    assert seen == ("7", layer)
 
 
 @pytest.mark.parametrize(
@@ -244,4 +249,5 @@ def test_a_missing_tool_is_told_apart_from_a_bad_film(tools, film, tmp_path, mon
     ],
 )
 def test_real_samples(sample, found):
-    assert dovi.read_dolby_vision(str(SAMPLES / f"{sample}.mkv")) == found
+    seen = dovi.read_dolby_vision(str(SAMPLES / f"{sample}.mkv"))
+    assert seen == found
