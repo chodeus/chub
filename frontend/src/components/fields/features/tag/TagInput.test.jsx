@@ -5,6 +5,14 @@ import { TagInput } from './TagInput.jsx';
 import { TagInputField } from '../../custom/TagInputField.jsx';
 
 describe('TagInput', () => {
+    // jsdom lays nothing out, so it has no scrollIntoView
+    beforeEach(() => {
+        Element.prototype.scrollIntoView = vi.fn();
+    });
+    afterEach(() => {
+        delete Element.prototype.scrollIntoView;
+    });
+
     it('gives each instance its own listbox and description ids', () => {
         render(
             <>
@@ -96,6 +104,35 @@ describe('TagInput', () => {
         fireEvent.keyDown(input, { key: 'Enter' });
 
         expect(chips()).toEqual(['hdr10plus']);
+    });
+
+    it('scrolls the list to the option the arrow keys focus', () => {
+        render(<ListOnly />);
+        const input = screen.getByRole('combobox');
+        fireEvent.focus(input);
+        expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(input, { key: 'ArrowUp' });
+
+        const { mock } = Element.prototype.scrollIntoView;
+        expect(mock.contexts).toEqual([screen.getByRole('option', { name: 'sdr' })]);
+        expect(mock.calls).toEqual([[{ block: 'nearest' }]]);
+    });
+
+    it.each([
+        ['isComposing', { isComposing: true }],
+        ['key code 229, as Safari sends it', { keyCode: 229 }],
+    ])('leaves Enter to an input method that is still composing: %s', (_name, composing) => {
+        render(<ListOnly />);
+        const input = screen.getByRole('combobox');
+        fireEvent.change(input, { target: { value: 'hdr10' } });
+
+        fireEvent.keyDown(input, { key: 'Enter', ...composing });
+        expect(chips()).toEqual([]);
+        expect(input).toHaveValue('hdr10');
+
+        fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+        expect(chips()).toEqual(['hdr10']);
     });
 
     it('offers only values that are not picked yet', () => {

@@ -55,6 +55,7 @@ export const TagInput = React.memo(
 
         // Refs for DOM interaction and focus management
         const inputRef = useRef(null);
+        const listRef = useRef(null);
         const containerRef = useRef(null);
         const blurTimerRef = useRef(null);
 
@@ -88,6 +89,14 @@ export const TagInput = React.memo(
         }, [inputValue, suggestions, items, filterFunction, caseSensitive, showSuggestions]);
 
         const listOpen = showSuggestions && (filteredSuggestions.length > 0 || inputValue !== '');
+
+        useEffect(() => {
+            if (listOpen && focusedSuggestionIndex >= 0) {
+                listRef.current.children[focusedSuggestionIndex]?.scrollIntoView({
+                    block: 'nearest',
+                });
+            }
+        }, [listOpen, focusedSuggestionIndex]);
 
         // Item management with duplicate prevention
         const addItem = useCallback(
@@ -156,7 +165,8 @@ export const TagInput = React.memo(
 
         // Comprehensive keyboard navigation
         const handleKeyDown = e => {
-            if (disabled) return;
+            // A key that confirms an input method's text is not for this field; Safari only sends 229.
+            if (disabled || e.nativeEvent.isComposing || e.keyCode === 229) return;
 
             switch (e.key) {
                 case 'ArrowDown':
@@ -362,6 +372,7 @@ export const TagInput = React.memo(
                     {/* Suggestions dropdown with ARIA listbox pattern */}
                     {listOpen && (
                         <div
+                            ref={listRef}
                             className={suggestionsClasses}
                             role="listbox"
                             id={listboxId}
