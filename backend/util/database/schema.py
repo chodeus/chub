@@ -803,6 +803,22 @@ class SchemaManager:
         )
         self._add_table(tagarr_files)
 
+        # The tags Tagarr added itself: the only ones it may take off again.
+        tagarr_tags = TableDefinition(
+            name="tagarr_tags",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("arr_type", "TEXT", nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("media_id", "INTEGER", nullable=False),
+                ColumnDefinition("tag", "TEXT", nullable=False),
+            ],
+            constraints=[
+                "UNIQUE (arr_type, instance_name, media_id, tag)",
+            ],
+        )
+        self._add_table(tagarr_tags)
+
         # TMDB external-ID lookup cache — maps (tvdb_id|imdb_id, media_type)
         # → tmdb_id resolved via TMDB's /3/find endpoint, and a collection title
         # → its TMDB collection id (source "collection_name"). Negative-cache rows

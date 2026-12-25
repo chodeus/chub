@@ -1,21 +1,29 @@
 # modules/tagarr.py
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client
+from backend.util.arr_instances import wrong_client
 from backend.util.base_module import ChubModule
-from backend.util.constants import plural
+from backend.util.constants import counted, plural
 from backend.util.database import ChubDB
 from backend.util.dovi import FEL, MEL, NONE, DoviError, DoviToolMissing, read_layer
+from backend.util.file_values import (
+    file_values,
+    group_value,
+    possible_values,
+    shared_values,
+    tag_label,
+)
 from backend.util.helper import create_table, print_settings
 from backend.util.notification import NotificationManager
 from backend.util.path_map import translate_path
 from backend.util.public_error import PublicError, log_failure
 
 # Per tag change: done, planned in a dry run, or unconfirmed, as an edit that timed out may have worked
-_ADDED = ("tagged {}", "would be tagged {}", "may not be tagged {}: Radarr didn't confirm it")
-_REMOVED = ("no longer tagged {}", "would no longer be tagged {}", "may still be tagged {}: Radarr didn't confirm it")
+_ADDED = ("tagged {}", "would be tagged {}", "may not be tagged {}: {} didn't confirm it")
+_REMOVED = ("no longer tagged {}", "would no longer be tagged {}", "may still be tagged {}: {} didn't confirm it")
 
 
 class TagarrIncomplete(PublicError):
@@ -26,12 +34,31 @@ class TagarrIncomplete(PublicError):
     already_logged = True  # the instance's own failure is logged as an ERROR
 
 
-def _title(movie: Dict[str, Any]) -> str:
-    return f"{movie.get('title') or 'Untitled'} ({movie.get('year') or 'no year'})"
+class _Rule(NamedTuple):
+    """One tag, the items that should carry it, and the items it may be taken off."""
+
+    tag: str
+    wanted: Set[int]
+    removable: Set[int]
+
+
+class _Target(NamedTuple):
+    """One instance's client, and the names its rows are stored under."""
+
+    app: BaseARRClient
+    db: ChubDB
+    kind: str
+    name: str
+
+
+def _title(item: Dict[str, Any]) -> str:
+    if "artistName" in item:
+        return item["artistName"]
+    return f"{item.get('title') or 'Untitled'} ({item.get('year') or 'no year'})"
 
 
 class Tagarr(ChubModule):
-    """Tags Radarr movies with the Dolby Vision enhancement layer their file carries."""
+    """Tags movies, series and artists with what their files hold."""
 
     def _known_layers(
         self, db: ChubDB, name: str, movies: List[Dict[str, Any]]
@@ -83,101 +110,239 @@ class Tagarr(ChubModule):
             self.logger.info(f"[{done + 1}/{len(movies)}] {_title(movie)}: {layer}")
         return True
 
+    def _picked_tags(self, kind: str) -> Dict[str, Set[str]]:
+        """Each video, audio and release group tag to keep, with the file values that earn it."""
+        config = self.config
+        picked: Dict[str, Set[str]] = {}
+        # Lidarr has no video, and its release groups are words like WEB
+        for value in [*([] if kind == "lidarr" else config.video_tags), *config.audio_tags]:
+            picked.setdefault(tag_label(config.tag_prefix + value), set()).add(value)
+        for group in [] if kind == "lidarr" else config.release_groups:
+            if not tag_label(group):
+                self.logger.warning(f"{group} can't be a tag: a tag holds only a-z, 0-9 and dashes.")
+                continue
+            picked.setdefault(tag_label(config.tag_prefix + group), set()).add(group_value(group))
+        return picked
+
+    def _item_values(
+        self, target: _Target, items: List[Dict[str, Any]]
+    ) -> Tuple[Dict[int, Set[str]], Dict[int, Set[str]], bool]:
+        """What each item's files share by item id, what they may still share, and whether all were read."""
+        if target.kind == "radarr":
+            files = {m["id"]: [m.get("movieFile") or {}] if m.get("hasFile") else [] for m in items}
+        else:
+            files = target.app.get_files_by_item([item["id"] for item in items])
+        values: Dict[int, Set[str]] = {}
+        possible: Dict[int, Set[str]] = {}
+        seen: Set[str] = set()
+        for item_id, records in files.items():
+            if records is None:
+                continue
+            found = [file_values(record) for record in records]
+            values[item_id] = shared_values(found)
+            seen.update(*found)
+            possible[item_id] = shared_values([possible_values(record) for record in records])
+        if target.kind != "lidarr":
+            for group in self.config.release_groups:
+                if group_value(group) not in seen:
+                    self.logger.info(
+                        f"{target.name}: no file CHUB could read is from release group {group}"
+                    )
+        failed = len(files) - len(values)
+        if failed:
+            self.logger.error(
+                f"{target.name}: the files of {counted(failed, target.kind)} could not be read"
+            )
+        return values, possible, not failed
+
+    def _rules(
+        self, target: _Target, items: List[Dict[str, Any]]
+    ) -> Tuple[List[_Rule], int, bool]:
+        """The tags to keep, how many items could not be judged, and whether every read went well."""
+        ids = {item["id"] for item in items}
+        rules: List[_Rule] = []
+        judged = ids
+        complete = True
+        if target.kind == "radarr" and self.config.dolby_vision:
+            layers, _ = self._known_layers(target.db, target.name, items)
+            judged = judged & layers.keys()
+            for tag in (FEL, MEL):
+                rules.append(_Rule(tag, {i for i in layers if layers[i] == tag}, set(layers)))
+        picked = self._picked_tags(target.kind)
+        values: Dict[int, Set[str]] = {}
+        possible: Dict[int, Set[str]] = {}
+        if picked:
+            values, possible, complete = self._item_values(target, items)
+        waiting: Set[int] = set()
+        added = target.db.tagarr_tags.for_instance(target.kind, target.name)
+        # fel and mel follow the layer alone, whatever a release group is called
+        for tag in sorted((picked.keys() | added.keys()) - {FEL, MEL}):
+            earned_by = picked.get(tag, set())
+            wanted = {i for i in values if values[i] & earned_by}
+            open_items = {i for i in possible if possible[i] & earned_by} - wanted
+            waiting |= open_items
+            # A tag no longer picked comes off every item CHUB put it on
+            known = values.keys() - open_items if tag in picked else ids
+            judged = judged & known
+            rules.append(_Rule(tag, wanted, added.get(tag, set()) & known))
+        if waiting:
+            titles = ", ".join(_title(item) for item in items if item["id"] in waiting)
+            self.logger.info(
+                f"{target.name}: {target.app.instance_type} has no media info yet for a file of {titles}"
+            )
+        return rules, len(ids - judged), complete
+
     def _edit(
-        self, edit: Callable[..., Any], movies: List[Dict[str, Any]], tag: str, phrases: Tuple[str, ...]
+        self,
+        edit: Callable[..., Any],
+        target: _Target,
+        items: List[Dict[str, Any]],
+        tag: str,
+        phrases: Tuple[str, ...],
     ) -> Tuple[Dict[str, Any], bool]:
-        """Make one tag change for ``movies``: what to report, and whether it went well."""
+        """Make one tag change for ``items``: what to report, and whether it went well."""
         done, planned, failed = phrases
         outcome = planned
         if not self.config.dry_run:
             try:
-                outcome = done if edit([m["id"] for m in movies], tag) is not None else failed
+                outcome = done if edit([item["id"] for item in items], tag) is not None else failed
             except Exception as e:  # the other tag changes must still run
                 log_failure(self.logger, f"The {tag} tag was not changed: {e}", e)
                 outcome = failed
-        tally = f"{plural(len(movies), 'movie')} {outcome.format(tag)}"
-        titles = [_title(m) for m in movies]
+        tally = f"{counted(len(items), target.kind)} {outcome.format(tag, target.app.instance_type)}"
+        titles = [_title(item) for item in items]
         self.logger.info(f"{tally}: {', '.join(titles)}")
         return {"tally": tally, "titles": titles}, outcome is not failed
 
-    def _tag_instance(self, db: ChubDB, name: str, info: Any) -> Tuple[Dict[str, Any], bool]:
+    def _apply(
+        self, target: _Target, rule: _Rule, items: List[Dict[str, Any]], tag_id: Optional[int]
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """Bring one tag in line with its rule: what changed, and whether it went well."""
+        tagged = {item["id"] for item in items if tag_id in (item.get("tags") or [])}
+        add = [item for item in items if item["id"] in rule.wanted - tagged]
+        remove = [item for item in items if item["id"] in (tagged & rule.removable) - rule.wanted]
+        stored = target.db.tagarr_tags
+        where = (target.kind, target.name, rule.tag)
+        changes = []
+        complete = True
+        # Taken off by the user: if it comes back, it is theirs
+        gone = rule.removable - rule.wanted - tagged
+        if add:
+            if not self.config.dry_run:
+                # Before the edit: a tag CHUB added but didn't record would never come off
+                stored.own(*where, [item["id"] for item in add])
+            change, complete = self._edit(target.app.add_tags_by_name, target, add, rule.tag, _ADDED)
+            changes.append(change)
+        if remove:
+            change, removed = self._edit(
+                target.app.remove_tags_by_name, target, remove, rule.tag, _REMOVED
+            )
+            changes.append(change)
+            if removed:
+                gone |= {item["id"] for item in remove}
+            complete = complete and removed
+        if gone and not self.config.dry_run:
+            stored.disown(*where, gone)
+        return changes, complete
+
+    def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:
         """One instance's tag changes and unread count, and whether all of it went well."""
         result: Dict[str, Any] = {"changes": [], "unread": 0}
-        app: Optional[BaseARRClient] = create_arr_client(info.url, info.api, self.logger)
-        if not app or not app.is_connected():
-            self.logger.warning(f"{name}: connection failed.")
+        app, name = target.app, target.name
+        items = app.get_media()
+        if items is None:
             return result, False
-        try:
-            movies = app.get_media()
-            if movies is None:
-                return result, False
-            complete = True
-            layers, to_read = self._known_layers(db, name, movies)
+        complete = True
+        if target.kind == "radarr" and self.config.dolby_vision:
+            _, to_read = self._known_layers(target.db, name, items)
             if to_read:
-                complete = self._read_layers(db, name, to_read)
+                complete = self._read_layers(target.db, name, to_read)
                 if self.is_cancelled():
                     return result, True
                 # Reading can take hours, and Radarr refuses a whole edit over one deleted movie
-                movies = app.get_media()
-                if movies is None:
+                items = app.get_media()
+                if items is None:
                     return result, False
-                layers, _ = self._known_layers(db, name, movies)
-            tags = app.get_all_tags()
-            if tags is None:
-                return result, False
-            known = [m for m in movies if m["id"] in layers]
-            result["unread"] = len(movies) - len(known)
-            ids = {t["label"]: t["id"] for t in tags}
-            for tag in (FEL, MEL):
-                tagged = [m for m in known if ids.get(tag) in (m.get("tags") or [])]
-                add = [m for m in known if layers[m["id"]] == tag and m not in tagged]
-                remove = [m for m in tagged if layers[m["id"]] != tag]
-                for edit, group, phrases in (
-                    (app.add_tags_by_name, add, _ADDED),
-                    (app.remove_tags_by_name, remove, _REMOVED),
-                ):
-                    if group:
-                        change, went_well = self._edit(edit, group, tag, phrases)
-                        result["changes"].append(change)
-                        complete = complete and went_well
-            if result["unread"]:
-                self.logger.info(
-                    f"{name}: {plural(result['unread'], 'movie')} not read; tags left as they were"
-                )
-            return result, complete
+        rules, result["unread"], all_read = self._rules(target, items)
+        tags = app.get_all_tags()
+        if tags is None:
+            return result, False
+        if not rules:
+            self.logger.info(f"{name}: no tag is picked for {target.kind.capitalize()} in the settings")
+        ids = {t["label"]: t["id"] for t in tags}
+        complete = complete and all_read
+        for rule in rules:
+            if self.is_cancelled():
+                break
+            changes, went_well = self._apply(target, rule, items, ids.get(rule.tag))
+            result["changes"] += changes
+            complete = complete and went_well
+        if result["unread"]:
+            self.logger.info(
+                f"{name}: {counted(result['unread'], target.kind)} could not be fully checked; "
+                "the tags in doubt were left as they were"
+            )
+        return result, complete
+
+    def _tag_instance(
+        self, db: ChubDB, kind: str, name: str, info: Any
+    ) -> Tuple[Dict[str, Any], bool]:
+        """Connect to one instance and tag its items: the outcome, and whether all of it went well."""
+        app: Optional[BaseARRClient] = create_arr_client(info.url, info.api, self.logger)
+        if not app or not app.is_connected():
+            self.logger.warning(f"{name}: connection failed.")
+            return {"changes": [], "unread": 0}, False
+        mismatch = wrong_client(app, kind, name)
+        if mismatch:
+            self.logger.error(f"{mismatch}: check its address on the Instances page.")
+            return {"changes": [], "unread": 0}, False
+        try:
+            return self._tag_items(_Target(app, db, kind, name))
         finally:
             app.session.close()
 
+    def _selected(self) -> List[Tuple[str, str, Any]]:
+        """The picked instances that can be used, as (kind, name, details)."""
+        picked = self.config.instances or []
+        found = [
+            (kind, name, info)
+            for kind in ("radarr", "sonarr", "lidarr")
+            for name, info in getattr(self.full_config.instances, kind).items()
+            if name in picked and info.enabled
+        ]
+        for name in set(picked) - {name for _kind, name, _info in found}:
+            self.logger.warning(f"{name} is not an enabled instance; skipping.")
+        return found
+
     def run(self) -> None:
-        """Tag the movies of each selected Radarr instance ``fel`` or ``mel``."""
+        """Tag the items of each selected instance with what their files hold."""
         try:
             if self.config.log_level.lower() == "debug":
                 print_settings(self.logger, self.config)
             if self.config.dry_run:
                 self.logger.info(create_table([["Dry Run"], ["NO CHANGES WILL BE MADE"]]))
-            picked = self.config.instances or []
-            if not picked:
+            if not self.config.instances:
                 self.logger.warning("No Tagarr instances configured. Skipping run.")
                 return
 
             results: Dict[str, Dict[str, Any]] = {}
             incomplete: List[str] = []
+            selected = self._selected()
             with ChubDB(logger=self.logger) as db:
-                for index, name in enumerate(picked):
+                for index, (kind, name, info) in enumerate(selected):
                     if self.is_cancelled():
                         break
-                    info = self.full_config.instances.radarr.get(name)
-                    if info is None or not info.enabled:
-                        self.logger.warning(f"{name} is not an enabled Radarr instance; skipping.")
-                        continue
-                    self.set_progress_window(100 * index // len(picked), 100 * (index + 1) // len(picked))
+                    label = f"{name} ({kind.capitalize()})"  # two kinds can share a name
+                    self.set_progress_window(
+                        100 * index // len(selected), 100 * (index + 1) // len(selected)
+                    )
                     try:
-                        results[name], complete = self._tag_instance(db, name, info)
+                        results[label], complete = self._tag_instance(db, kind, name, info)
                     except Exception as e:  # one broken instance must not stop the rest
-                        log_failure(self.logger, f"{name} was not tagged: {e}", e)
+                        log_failure(self.logger, f"{label} was not tagged: {e}", e)
                         complete = False
                     if not complete:
-                        incomplete.append(name)
+                        incomplete.append(label)
 
             if any(r["changes"] for r in results.values()):
                 NotificationManager(

@@ -42,7 +42,7 @@ MODULE_DESCRIPTIONS = {
     "renameinatorr": "Rename media files to preferred naming scheme",
     "health_checkarr": "Check Radarr/Sonarr for removed media entries",
     "queue_cleanarr": "Move stuck torrents the library doesn't need out of the Radarr/Sonarr/Lidarr queue",
-    "tagarr": "Tag Radarr movies fel or mel by the Dolby Vision layer in their file",
+    "tagarr": "Tag movies, series and artists with what their files hold",
     "nohl": "Find and re-search non-hardlinked media files",
     "labelarr": "Sync labels between Radarr/Sonarr and Plex",
     "jduparr": "Find and hardlink duplicate media files",

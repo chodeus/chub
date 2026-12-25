@@ -422,14 +422,20 @@ def format_for_discord(
     def fmt_tagarr(o: Any) -> List[Dict[str, Any]]:
         """Tagarr's tag changes, listed per instance."""
         fields: List[Dict[str, Any]] = []
+        # More with titles could pass SUMMARY_PART_THRESHOLD, whose summary would count tags as items
+        counts_only = sum(len(result["changes"]) for result in o.values()) > 8
         for instance, result in o.items():
+            if counts_only and result["changes"]:
+                lines = [*(c["tally"] for c in result["changes"]), "Titles: see the server log"]
+                fields += chunk_code_fields(instance, "\n".join(lines))
+                continue
             for change in result["changes"]:
                 lines = capped_lines([[title] for title in change["titles"]], change["tally"])
                 fields += chunk_code_fields(instance, "\n".join(lines))
         unread = sum(result["unread"] for result in o.values())
         if unread:
-            left = f"{plural(unread, 'movie')} kept their tags as they were: see the server log"
-            fields.append({"name": "Not read", "value": f"```{left}```"})
+            left = f"{plural(unread, 'item')} could not be fully checked: see the server log"
+            fields.append({"name": "Not checked", "value": f"```{left}```"})
         return fields
 
     def fmt_nohl(o: Any) -> List[Dict[str, Any]]:
