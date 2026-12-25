@@ -43,7 +43,8 @@ export const TextareaField = React.memo(
                 <TextareaBase
                     id={inputId}
                     name={field.key}
-                    value={value ?? ''}
+                    // A list setting is edited as one entry per line.
+                    value={Array.isArray(value) ? value.join('\n') : (value ?? '')}
                     placeholder={field.placeholder}
                     disabled={disabled}
                     required={field.required}

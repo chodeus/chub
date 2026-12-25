@@ -1390,23 +1390,25 @@ const CORE_SETTINGS_SCHEMA = [
             {
                 key: 'exclude_profiles',
                 label: 'Exclude Profiles',
-                type: 'textarea',
+                type: 'quality_profiles',
+                profile_types: ['radarr', 'sonarr'],
                 section: 'Detection',
-                description: 'Profiles to exclude from processing.',
+                description:
+                    'Nohl leaves movies and series in these quality profiles alone. If one is renamed or deleted, Nohl stops until you pick again.',
             },
             {
                 key: 'exclude_movies',
                 label: 'Exclude Movies',
                 type: 'textarea',
                 section: 'Detection',
-                description: 'Movies to exclude from processing.',
+                description: 'Movies to exclude from processing (one title per line).',
             },
             {
                 key: 'exclude_series',
                 label: 'Exclude Series',
                 type: 'textarea',
                 section: 'Detection',
-                description: 'Series to exclude from processing.',
+                description: 'Series to exclude from processing (one title per line).',
             },
             // ─── When a non-hardlinked file is found ───────────────────
             {
@@ -1709,13 +1711,23 @@ const CORE_SETTINGS_SCHEMA = [
                     'Put in front of the video, audio and release group tags. A tag you take out of these lists comes off again, but only where CHUB added it.',
             },
             {
-                key: 'fel_profile',
-                label: 'Quality Profile For Full Layers (fel)',
-                type: 'text',
+                key: 'protect_fel',
+                label: 'Keep Full Layers (fel)',
+                type: 'check_box',
                 section: 'Protection',
-                placeholder: 'Off',
                 description:
-                    'Radarr only. The name of a quality profile with Upgrades Allowed turned off. CHUB moves every movie with a full layer into it, so Radarr keeps that file, and moves it back once the layer is gone. A PROPER or REPACK can still replace it, unless Propers and Repacks is set to Do Not Prefer. To turn this off, empty the field and run Tagarr once more with the instance still picked.',
+                    'Radarr only. CHUB moves every movie with a full layer into the quality profile you pick, so Radarr keeps that file, and moves it back once the layer is gone. After you turn this off, run Tagarr once more with the instance still picked: that run moves the movies back.',
+            },
+            {
+                key: 'fel_profile',
+                label: 'Quality Profile',
+                type: 'quality_profile',
+                profile_types: ['radarr'],
+                unpicked_message: 'Pick a profile: without one, no movie is moved.',
+                section: 'Protection',
+                conditional: { field: 'protect_fel', condition: 'equals', value: true },
+                description:
+                    'Pick one with Upgrades Allowed turned off in Radarr. A PROPER or REPACK can still replace the file, unless Propers and Repacks is set to Do Not Prefer.',
             },
             { ...PATH_MAPPING_FIELD, section: 'Files' },
             {
@@ -2222,9 +2234,11 @@ const CORE_SETTINGS_SCHEMA = [
             {
                 key: 'ignore_profiles',
                 label: 'Ignore Profiles',
-                type: 'textarea',
+                type: 'quality_profiles',
+                profile_types: ['radarr', 'sonarr', 'lidarr'],
                 section: 'Ignore rules',
-                description: 'Quality profile names to exclude from scanning (one per line).',
+                description:
+                    'Skip everything in these quality profiles. A change of profile counts from the next media sync.',
             },
             {
                 key: 'ignore_titles',

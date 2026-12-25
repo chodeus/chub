@@ -202,6 +202,9 @@ class _ChangedWhileRead:
         self._while_read()
         return [dict(FILM, seasons=[])]
 
+    def add_profile_names(self, items):
+        pass
+
     def get_libraries(self):
         return ["Films"]
 

@@ -1072,6 +1072,12 @@ class BaseARRClient:
                 dict_of_names_and_ids[profile["name"]] = profile["id"]
             return dict_of_names_and_ids
 
+    def add_profile_names(self, items: List[Dict[str, Any]]) -> None:
+        """Give each item its ``quality_profile_name``; None when the profiles couldn't be read."""
+        names = {i: name for name, i in (self.get_quality_profile_names() or {}).items()}
+        for item in items:
+            item["quality_profile_name"] = names.get(item.get("quality_profile"))
+
     # ---- notification ("Connect") provisioning --------------------------
     # Create/update/remove CHUB's own inbound-webhook Connect entry inside
     # Radarr/Sonarr via the arr's /api/v3/notification API — the same endpoints

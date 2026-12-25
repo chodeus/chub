@@ -1,8 +1,9 @@
+import contextlib
 from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.nohl import Nohl
+from backend.modules.nohl import ExcludedProfileMissing, Nohl
 from backend.util.arr import RadarrClient
 from backend.util.config import (
     ChubConfig,
@@ -373,11 +374,11 @@ def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch)
 
 
 def _nohl_on_films(
-    monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, **settings
+    monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, logger=None, **settings
 ):
     """A run (dry by default) on ``films``, none hardlinked: what it replaces, and its log. Film 1 has file 1, and so on."""
     monkeypatch.setattr("backend.util.database.get_db_path", lambda: str(tmp_path / "chub.db"))
-    logger = CapturingLogger()
+    logger = logger or CapturingLogger()
     with ChubDB(logger=logger) as db:
         db.tagarr_profiles.record("radarr", "films", {i: (1, 1) for i in moved}, 2)
         for media_id, (file_id, layer) in (layers or {}).items():
@@ -467,3 +468,48 @@ def test_profiles_that_cannot_be_read_stop_only_a_run_that_excludes_some(
     assert result == deleted
     error = ("error", "Skipped Films: its quality profiles couldn't be read, so none can be excluded")
     assert (error in log) == (not deleted)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_an_excluded_profile_no_instance_has_stops_the_run(monkeypatch, tmp_path, dry_run):
+    """Renamed in Radarr, it would exclude nothing, and Nohl would delete those files."""
+    deleted = []
+    logger = CapturingLogger()
+
+    with pytest.raises(ExcludedProfileMissing):
+        _nohl_on_films(
+            monkeypatch,
+            tmp_path,
+            ["Film"],
+            {"Renamed": 1},
+            radarr={"delete_movie_file": deleted.append},
+            logger=logger,
+            exclude_profiles=["Main", "Renamed"],
+            dry_run=dry_run,
+        )
+
+    assert deleted == []
+    [error] = [m for level, m in logger.records if level == "error"]
+    assert "no picked instance has the quality profile 'Main'." in error
+
+
+def _profiles_app(names):
+    return SimpleNamespace(get_quality_profile_names=lambda: names)
+
+
+@pytest.mark.parametrize(
+    "apps, missing",
+    [
+        ([_profiles_app({"Main": 1}), _profiles_app({"TV": 1})], False),
+        ([_profiles_app({"Other": 1}), _profiles_app({"TV": 1})], True),
+        ([_profiles_app({"Other": 1}), _profiles_app(None)], False),
+        ([_profiles_app({"Other": 1}), None], False),
+    ],
+    ids=["one instance has it", "none has it", "one could not be read", "one is not connected"],
+)
+def test_an_excluded_profile_is_missing_only_when_every_instance_answered(apps, missing):
+    picked = [(f"app{i}", "radarr", app) for i, app in enumerate(apps)]
+    config = SimpleNamespace(exclude_profiles=["Main"])
+
+    with pytest.raises(ExcludedProfileMissing) if missing else contextlib.nullcontext():
+        Nohl._check_excluded_profiles(config, picked)

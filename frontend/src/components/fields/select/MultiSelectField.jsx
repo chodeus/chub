@@ -73,7 +73,9 @@ export const MultiSelectField = React.memo(
                                 key={v}
                                 className="inline-flex items-center gap-1 min-h-11 px-2 rounded-md bg-primary/20 text-fg text-sm"
                             >
-                                <span className="text-xs text-fg-subtle">{i + 1}.</span>
+                                {!field.unordered && (
+                                    <span className="text-xs text-fg-subtle">{i + 1}.</span>
+                                )}
                                 {labelFor(v)}
                                 {!disabled && (
                                     <button
@@ -99,7 +101,9 @@ export const MultiSelectField = React.memo(
                     invalid={highlightInvalid}
                     options={available}
                     placeholder={
-                        available.length ? field.placeholder || 'Add…' : 'All options added'
+                        available.length
+                            ? field.placeholder || 'Add…'
+                            : field.empty_placeholder || 'All options added'
                     }
                     ariaDescribedby={`${inputId}-desc ${inputId}-error`.trim()}
                 />

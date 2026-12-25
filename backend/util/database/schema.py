@@ -175,6 +175,7 @@ class SchemaManager:
                 ColumnDefinition("parent_title", "TEXT"),
                 ColumnDefinition("folder", "TEXT"),
                 ColumnDefinition("root_folder", "TEXT"),
+                ColumnDefinition("quality_profile_name", "TEXT"),
                 ColumnDefinition(
                     "media_file", "TEXT"
                 ),  # Media filename from the *arr (Radarr movieFile.relativePath)

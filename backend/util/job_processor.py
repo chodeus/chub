@@ -272,6 +272,7 @@ def _process_webhook_job(
                 media, asset_type, failure = _arr_media(client, instance_info, media_id)
                 if failure:
                     return failure
+                client.add_profile_names([media])
 
                 log.debug(
                     f"[JOB:{job_id}] Fetched {media['title']} from {instance_info['name']}"

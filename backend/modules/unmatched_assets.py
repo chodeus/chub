@@ -153,8 +153,7 @@ class UnmatchedAssets(ChubModule):
             and asset.get("folder") in cfg.ignore_folders
         ):
             return False
-        profile = asset.get("profile") or asset.get("quality_profile")
-        if getattr(cfg, "ignore_profiles", []) and profile in cfg.ignore_profiles:
+        if asset.get("quality_profile_name") in getattr(cfg, "ignore_profiles", []):
             return False
         tags = asset.get("tags", [])
         if isinstance(tags, str):

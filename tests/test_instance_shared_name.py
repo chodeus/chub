@@ -54,6 +54,9 @@ class _App:
             }
         ]
 
+    def add_profile_names(self, items):
+        pass
+
 
 @pytest.fixture
 def configure(monkeypatch):

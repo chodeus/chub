@@ -111,9 +111,9 @@ def test_should_include_filters_folders():
 def test_should_include_filters_profile():
     m = make_module()
     m.config.ignore_profiles = ["Trash"]
-    assert m.should_include({"profile": "Trash"}) is False
-    # quality_profile alias
-    assert m.should_include({"quality_profile": "Trash"}) is False
+    assert m.should_include({"quality_profile_name": "Trash"}) is False
+    assert m.should_include({"quality_profile_name": "Main"}) is True
+    assert m.should_include({"quality_profile_name": None}) is True
 
 
 def test_should_include_filters_tags_list():

@@ -540,6 +540,7 @@ def _refused_webhook(tmp_path, monkeypatch, enqueue, in_plex=True, event="Downlo
     arr = NS(
         is_connected=lambda: True,
         get_show=lambda mid: {"title": "Marvel's Daredevil", "year": 2015},
+        add_profile_names=lambda items: None,
         session=NS(close=lambda: None),
     )
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", _Processor)
@@ -743,6 +744,7 @@ def test_webhook_wait_also_looks_under_the_plex_title(monkeypatch):
     arr = NS(
         is_connected=lambda: True,
         get_show=lambda mid: {"title": "Marvel's Daredevil", "year": 2015},
+        add_profile_names=lambda items: None,
         session=NS(close=lambda: None),
     )
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", _Processor)

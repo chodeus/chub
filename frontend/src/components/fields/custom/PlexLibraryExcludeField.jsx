@@ -25,29 +25,12 @@ import { useApiData } from '../../../hooks/useApiData.js';
 import { instancesAPI } from '../../../utils/api';
 import Spinner from '../../ui/Spinner.jsx';
 
-/** Plex instance names this module targets (poster_cleanarr stores List[str]). */
-const selectedPlexNames = moduleConfig => {
-    const raw = moduleConfig?.instances;
-    if (!Array.isArray(raw)) return [];
-    return raw
-        .map(item => {
-            if (typeof item === 'string') return item;
-            if (item && typeof item === 'object') {
-                if (item.instance || item.name) return item.instance || item.name;
-                const keys = Object.keys(item);
-                if (keys.length === 1) return keys[0];
-            }
-            return null;
-        })
-        .filter(Boolean);
-};
-
 export const PlexLibraryExcludeField = React.memo(
     ({
         field,
         value = [],
         onChange,
-        moduleConfig,
+        instances,
         disabled = false,
         highlightInvalid = false,
         errorMessage = null,
@@ -72,10 +55,9 @@ export const PlexLibraryExcludeField = React.memo(
         const libraries = useMemo(() => {
             const byInstance = catalogResponse?.data?.libraries;
             if (!byInstance || typeof byInstance !== 'object') return [];
-            const wanted = selectedPlexNames(moduleConfig);
             const names = new Set();
             Object.entries(byInstance).forEach(([instanceName, list]) => {
-                if (wanted.length && !wanted.includes(instanceName)) return;
+                if (instances?.length && !instances.includes(instanceName)) return;
                 (Array.isArray(list) ? list : []).forEach(lib => {
                     if (typeof lib === 'string') {
                         if (lib) names.add(lib);
@@ -85,7 +67,7 @@ export const PlexLibraryExcludeField = React.memo(
                 });
             });
             return Array.from(names).sort((a, b) => a.localeCompare(b));
-        }, [catalogResponse, moduleConfig]);
+        }, [catalogResponse, instances]);
 
         const toggle = useCallback(
             (name, checked) => {
