@@ -296,8 +296,10 @@ describe('Poster Cleanarr — persisted tree state', () => {
         // bundle. Reverting STATE_KEY to v2 leaves the page with no way out.
         const realMatchMedia = window.matchMedia;
         window.matchMedia = query => ({
-            ...realMatchMedia(query),
             matches: query.includes('max-width: 767px'),
+            media: query,
+            addEventListener() {},
+            removeEventListener() {},
         });
         try {
             localStorage.setItem(
