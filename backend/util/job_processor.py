@@ -752,9 +752,8 @@ def _handle_post_rename_actions(
             landed = _upload_landed(upload_result, log, job_id)
         else:
             log.info(
-                f"[JOB:{job_id}] Plex upload not enabled or no manifest - task complete"
+                f"[JOB:{job_id}] Nothing uploaded: Plex upload not enabled or no manifest"
             )
-            landed = True
     except Exception as e:
         log.error(f"[JOB:{job_id}] Error in post-rename actions: {e}")
         return {
