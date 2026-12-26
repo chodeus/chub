@@ -16,7 +16,8 @@ from backend.api import media_api, system
 from backend.util import public_error
 from backend.util import webhook_provisioner as wp
 from backend.util.arr_delete import ArrDeleter
-from backend.util.connector import Connector, InstanceConfig
+from backend.util.connector import Connector
+from backend.util.instance_connections import InstanceConfig
 from backend.util.module_orchestrator import ModuleOrchestrator
 from backend.util.notification import NotificationManager
 from backend.util.plex_index import PlexMediaIndex
@@ -440,7 +441,11 @@ def _raised(exc, cause=None):
 
 def test_the_deepest_known_cause_names_the_failure():
     from backend.util.arr import ARRAuthenticationError
-    from backend.util.connector import ConnectionPoolError, ConnectorError, DatabaseSyncError
+    from backend.util.instance_connections import (
+        ConnectionPoolError,
+        ConnectorError,
+        DatabaseSyncError,
+    )
 
     wrapped_auth = _raised(ConnectionPoolError("pool"), ARRAuthenticationError(_SECRET))
     wrapped_timeout = _raised(

@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail
-from backend.util.connector import ConnectionManager, Connector, InstanceConfig
+from backend.util.connector import Connector
 from backend.util.database import ChubDB
+from backend.util.instance_connections import ConnectionManager, InstanceConfig
 from backend.util.plex import PlexClient
 from backend.util.plex_refresh import walk_plex_libraries
 from tests.conftest import StubLogger

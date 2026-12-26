@@ -8,8 +8,9 @@ import pytest
 from plexapi.exceptions import NotFound
 
 from backend.util.config import ChubConfig, InstanceDetail
-from backend.util.connector import ConnectionManager, Connector, plex_collections
+from backend.util.connector import Connector, plex_collections
 from backend.util.database import ChubDB
+from backend.util.instance_connections import ConnectionManager
 from backend.util.plex import PlexClient
 
 
