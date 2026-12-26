@@ -141,6 +141,9 @@ export const instancesAPI = {
         });
     },
 
+    /** Quality profiles of every *arr, by type and instance name; null for one that is disabled or CHUB can't read. */
+    fetchQualityProfiles: () => apiCore.get('/quality-profiles', { useCache: false }),
+
     /** Replace a Plex instance's opted-in library allow-list. Omitted libraries are
      *  hidden everywhere, and the backend purges their cached rows. */
     updateInstanceLibraries: async (instanceName, enabledLibraries) => {

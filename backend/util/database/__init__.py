@@ -20,6 +20,7 @@ from .media_metadata import (
     NEVER_POPULATED_FIELDS,
     is_missing_value,
 )
+from .nohl_profiles import NohlProfiles
 from .plex_cache import PlexCache
 from .poster_cache import PosterCache
 from .run_state import RunState
@@ -302,6 +303,11 @@ class ChubDB:
         return self._get_interface("upgradinatorr_inflight", UpgradinatorrInflight)
 
     @property
+    def nohl_profiles(self) -> NohlProfiles:
+        """The quality profiles Nohl leaves out, as each instance last had them."""
+        return self._get_interface("nohl_profiles", NohlProfiles)
+
+    @property
     def tagarr_files(self) -> TagarrFiles:
         """The Dolby Vision layers Tagarr has read."""
         return self._get_interface("tagarr_files", TagarrFiles)
@@ -411,6 +417,7 @@ class ChubDB:
             ("tagarr_files", "arr_type"),
             ("tagarr_tags", "arr_type"),
             ("tagarr_profiles", "arr_type"),
+            ("nohl_profiles", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
             ("upgradinatorr_progress", None),
@@ -469,6 +476,7 @@ class ChubDB:
                 "tagarr_files",
                 "tagarr_tags",
                 "tagarr_profiles",
+                "nohl_profiles",
                 "upgradinatorr_progress",
                 "upgradinatorr_grabs",
                 "upgradinatorr_inflight",

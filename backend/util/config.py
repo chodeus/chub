@@ -5,11 +5,12 @@ import os
 import sys
 import tempfile
 import threading
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 import yaml
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     PrivateAttr,
@@ -29,6 +30,16 @@ from backend.util.public_error import PublicError
 _config_log = logging.getLogger("chub.config")
 
 # ==== SECTION: MODELS FOR CONFIG STRUCTURE ====
+
+
+def _text_lines(value: Any) -> Any:
+    """A settings text box's value as its lines, trimmed and without blank ones."""
+    if not isinstance(value, str):
+        return value
+    return [line.strip() for line in value.splitlines() if line.strip()]
+
+
+TextLines = Annotated[List[str], BeforeValidator(_text_lines)]
 
 
 class GDriveListEntry(BaseModel):
@@ -430,8 +441,8 @@ class BorderReplacerrConfig(BaseModel):
     # poster into a no-op reported as success. 200px is far above any real
     # border and stays valid on normalized poster dimensions.
     border_width: int = Field(default=26, ge=0, le=200)
-    exclusion_list: Optional[List[str]] = None
-    ignore_folders: List[str] = Field(default_factory=list)
+    exclusion_list: Optional[TextLines] = None
+    ignore_folders: TextLines = Field(default_factory=list)
     border_colors: List[str] = Field(default_factory=list)
     # inherit = the poster border (holidays too); remove/colors hold all year.
     season_border_mode: Literal["inherit", "remove", "colors"] = "inherit"
@@ -540,9 +551,9 @@ class NohlConfig(BaseModel):
     searches: int = 10
     print_files: bool = False
     source_dirs: List[Union[str, NohlSourceDir]] = Field(default_factory=list)
-    exclude_profiles: List[str] = Field(default_factory=list)
-    exclude_movies: List[str] = Field(default_factory=list)
-    exclude_series: List[str] = Field(default_factory=list)
+    exclude_profiles: TextLines = Field(default_factory=list)
+    exclude_movies: TextLines = Field(default_factory=list)
+    exclude_series: TextLines = Field(default_factory=list)
     instances: List[str] = Field(default_factory=list)
 
 
@@ -633,12 +644,20 @@ class TagarrConfig(BaseModel):
     audio_tags: List[str] = Field(default_factory=list)
     release_groups: List[str] = Field(default_factory=list)
     tag_prefix: str = ""
+    protect_fel: bool = False
     fel_profile: str = ""
     path_mapping: Optional[List[Dict[str, str]]] = None
 
     @model_validator(mode="after")
     def normalize_mappings(self):
         self.path_mapping = _whole_mappings(self.path_mapping)
+        return self
+
+    @model_validator(mode="after")
+    def keep_protection_on(self):
+        # A config from before the switch: a named profile was what turned it on.
+        if "protect_fel" not in self.model_fields_set:
+            self.protect_fel = bool(self.fel_profile.strip())
         return self
 
 
@@ -804,7 +823,7 @@ class PosterCleanarrConfig(BaseModel):
     include_collections: bool = True
     # Titles that are never flagged as orphans, regardless of whether they
     # match a library entry. Matched on the same normalized key as the scan.
-    orphan_ignore_titles: List[str] = Field(default_factory=list)
+    orphan_ignore_titles: TextLines = Field(default_factory=list)
     # Stale-duplicate cleanup: a Kometa asset folder whose {tvdb/tmdb} id
     # matches a live item but whose name != the item's canonical folder.
     stale_duplicates_enabled: bool = False
@@ -839,11 +858,11 @@ class PlexMaintenanceConfig(BaseModel):
 
 class UnmatchedAssetsConfig(BaseModel):
     log_level: str = "info"
-    ignore_folders: List[str] = Field(default_factory=list)
-    ignore_profiles: List[str] = Field(default_factory=list)
-    ignore_titles: List[str] = Field(default_factory=list)
-    ignore_tags: List[str] = Field(default_factory=list)
-    ignore_collections: List[str] = Field(default_factory=list)
+    ignore_folders: TextLines = Field(default_factory=list)
+    ignore_profiles: TextLines = Field(default_factory=list)
+    ignore_titles: TextLines = Field(default_factory=list)
+    ignore_tags: TextLines = Field(default_factory=list)
+    ignore_collections: TextLines = Field(default_factory=list)
     ignore_unmonitored: bool = False
     instances: List[str] = Field(default_factory=list)
     plex_scope: List[PlexScope] = Field(default_factory=list)

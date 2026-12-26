@@ -46,6 +46,8 @@ const FIELD_RESOLVERS = {
     plex_scope: () => CustomFields.InstancesField,
     plex_library_exclude: () => CustomFields.PlexLibraryExcludeField,
     instance_dropdown: () => SelectFields.DropdownField,
+    quality_profile: () => SelectFields.QualityProfileField,
+    quality_profiles: () => SelectFields.QualityProfilesField,
     schedule: () => CustomFields.ScheduleField,
     tag_input: () => CustomFields.TagInputField,
     tag_display: () => CustomFields.TagInputField,
@@ -130,6 +132,8 @@ const IMPLEMENTED_FIELD_TYPES = new Set([
     'plex_scope',
     'plex_library_exclude',
     'instance_dropdown', // Now implemented using DropdownField
+    'quality_profile',
+    'quality_profiles',
     'tag_input',
     'tag_display',
     'schedule',

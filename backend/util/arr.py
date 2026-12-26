@@ -1055,8 +1055,9 @@ class BaseARRClient:
         return normalize_arr_media(result, tags, arr_type=arr_type, logger=self.logger)
 
     def get_quality_profiles(self) -> Optional[List[Dict[str, Any]]]:
-        """Every quality profile, whole; None when the read failed."""
-        return self._get_list(f"{self.api_base}/qualityprofile")
+        """Every quality profile, with no spaces around its name; None when the read failed."""
+        profiles = self._get_list(f"{self.api_base}/qualityprofile")
+        return profiles and [{**profile, "name": profile["name"].strip()} for profile in profiles]
 
     def get_quality_profile_names(self) -> Optional[Dict[str, int]]:
         """
@@ -1071,6 +1072,12 @@ class BaseARRClient:
             for profile in response:
                 dict_of_names_and_ids[profile["name"]] = profile["id"]
             return dict_of_names_and_ids
+
+    def add_profile_names(self, items: List[Dict[str, Any]]) -> None:
+        """Give each item its ``quality_profile_name``; None when the profiles couldn't be read."""
+        names = {i: name for name, i in (self.get_quality_profile_names() or {}).items()}
+        for item in items:
+            item["quality_profile_name"] = names.get(item.get("quality_profile"))
 
     # ---- notification ("Connect") provisioning --------------------------
     # Create/update/remove CHUB's own inbound-webhook Connect entry inside

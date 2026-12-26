@@ -175,6 +175,7 @@ class SchemaManager:
                 ColumnDefinition("parent_title", "TEXT"),
                 ColumnDefinition("folder", "TEXT"),
                 ColumnDefinition("root_folder", "TEXT"),
+                ColumnDefinition("quality_profile_name", "TEXT"),
                 ColumnDefinition(
                     "media_file", "TEXT"
                 ),  # Media filename from the *arr (Radarr movieFile.relativePath)
@@ -840,6 +841,22 @@ class SchemaManager:
             ],
         )
         self._add_table(tagarr_profiles)
+
+        # The profiles Nohl leaves out, by the id a rename keeps.
+        nohl_profiles = TableDefinition(
+            name="nohl_profiles",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("arr_type", "TEXT", nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("name", "TEXT", nullable=False),
+                ColumnDefinition("profile_id", "INTEGER", nullable=False),
+            ],
+            constraints=[
+                "UNIQUE (arr_type, instance_name, name)",
+            ],
+        )
+        self._add_table(nohl_profiles)
 
         # TMDB external-ID lookup cache — maps (tvdb_id|imdb_id, media_type)
         # → tmdb_id resolved via TMDB's /3/find endpoint, and a collection title

@@ -31,7 +31,7 @@ class Radarr:
         self.edits = []
         self.profiles = [
             {"id": 1, "name": "Main", "upgradeAllowed": True},
-            {"id": 2, "name": "FEL", "upgradeAllowed": False},
+            {"id": 2, "name": "FEL ", "upgradeAllowed": False},  # Radarr keeps a space at the end
             {"id": 3, "name": "Other", "upgradeAllowed": True},
         ]
         self.down = set()
@@ -630,6 +630,32 @@ def test_a_profile_the_instance_lacks_is_an_error_only_when_a_movie_needs_it(rad
     assert "Films has no quality profile named Typo" in out.error
     assert "was not tagged" not in out.error
     assert (_profiles(film), radarr.tags_of(film)) == ([1], ["fel"])
+
+
+def test_with_no_profile_picked_the_run_fails_and_moves_no_movie(radarr, reads, run):
+    film = radarr.film("Film", "7.6 (FEL)")
+    run(fel_profile="FEL")
+    new = radarr.film("New", "7.6 (FEL)")
+
+    out = run(protect_fel=True, fel_profile=" ", error=TagarrIncomplete)
+
+    assert "No quality profile is picked for Films, so its movies with a full Dolby Vision layer are not protected" in out.error
+    assert _profiles(film, new) == [2, 1]
+
+
+def test_the_switch_turned_off_puts_the_movies_back_and_keeps_the_name(radarr, reads, run):
+    film = radarr.film("Film", "7.6 (FEL)")
+    run(protect_fel=True, fel_profile="FEL")
+    assert _profiles(film) == [2]
+
+    run(protect_fel=False, fel_profile="FEL")
+
+    assert _profiles(film) == [1]
+
+
+@pytest.mark.parametrize("name, on", [("FEL", True), (" ", False)])
+def test_a_config_from_before_the_switch_keeps_its_protection(name, on):
+    assert TagarrConfig(fel_profile=name).protect_fel is on
 
 
 def test_a_profile_that_allows_upgrades_is_named_in_a_warning(radarr, reads, run):

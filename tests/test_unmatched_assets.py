@@ -80,7 +80,7 @@ def test_allowed_collection_blocks_unconfigured_library():
 def test_allowed_collection_respects_ignore_titles():
     m = make_module()
     m.allowed_instances = {"plex_main"}
-    m.config.ignore_collections = ["Spoof Collection"]
+    m.config.ignore_collections = ["Spoof Colléction"]
     asset = {
         "instance_name": "plex_main",
         "library_name": "Movies",
@@ -111,16 +111,17 @@ def test_should_include_filters_folders():
 def test_should_include_filters_profile():
     m = make_module()
     m.config.ignore_profiles = ["Trash"]
-    assert m.should_include({"profile": "Trash"}) is False
-    # quality_profile alias
-    assert m.should_include({"quality_profile": "Trash"}) is False
+    assert m.should_include({"quality_profile_name": "Trash"}) is False
+    assert m.should_include({"quality_profile_name": "Main"}) is True
+    assert m.should_include({"quality_profile_name": None}) is True
 
 
 def test_should_include_filters_tags_list():
     m = make_module()
-    m.config.ignore_tags = ["skip"]
+    m.config.ignore_tags = ["Skip"]
     assert m.should_include({"tags": ["other", "skip"]}) is False
     assert m.should_include({"tags": ["other"]}) is True
+    assert m.should_include({"tags": None}) is True
 
 
 def test_should_include_filters_tags_from_json_string():

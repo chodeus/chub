@@ -430,6 +430,7 @@ class Connector:
                         error_message="No media retrieved from instance",
                         duration=time.time() - start_time,
                     )
+                client.add_profile_names(raw_media)
 
                 # Process media data - this now preserves all metadata including genres and cast
                 fresh_media = self._process_arr_media(raw_media, asset_type)

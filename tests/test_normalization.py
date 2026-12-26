@@ -1,11 +1,14 @@
 """Tests for backend/util/normalization.py — title/filename normalization."""
 
+import pytest
+
 from backend.util.normalization import (
     normalize_file_names,
     normalize_titles,
     parse_asset_filename,
     remove_common_words,
     remove_tokens,
+    title_listed,
 )
 
 
@@ -187,6 +190,24 @@ def test_normalize_titles_id_block_stripped():
 def test_normalize_titles_returns_lowercase():
     out = normalize_titles("CAPS LOCK MOVIE")
     assert out == out.lower()
+
+
+@pytest.mark.parametrize(
+    "title, typed, listed",
+    [
+        ("Amelie", ["Up", "Amélie"], True),
+        ("Amélie", ["amelie"], True),
+        ("Up", ["Upgrade"], False),
+        ("Up", [], False),
+        ("Up", None, False),
+        (None, ["Up"], False),
+        ("★", ["♥"], False),
+        ("★", [" ★ "], True),
+        (" ", ["", " "], False),
+    ],
+)
+def test_title_listed_ignores_case_and_accents_only(title, typed, listed):
+    assert title_listed(title, typed) is listed
 
 
 def test_normalize_titles_strips_unknown_year_placeholder():

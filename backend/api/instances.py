@@ -8,6 +8,7 @@ retrieval for Plex, Radarr, Sonarr, and Lidarr integrations.
 import os
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -44,6 +45,7 @@ from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.paths import get_log_base_dir
 from backend.util.public_error import public_reason
 from backend.util.shared_names import edit_config, edit_overrides, list_edits
+from backend.util.ssrf_guard import is_safe_url
 
 
 def _log_base_dir() -> str:
@@ -819,6 +821,59 @@ def get_plex_libraries(
             code="PLEX_LIBRARIES_ERROR",
             status_code=500,
         )
+
+
+def _quality_profiles(
+    kind: str, name: str, detail: InstanceDetail, logger: Any
+) -> Optional[list]:
+    """One *arr's quality profiles, ``[{name, upgrades_allowed}]``; None when it is disabled or can't be read."""
+    if not detail.enabled:
+        return None
+    url = f"{(detail.url or '').rstrip('/')}/api/{arr_api_version(kind)}/qualityprofile"
+    try:
+        safe, reason = is_safe_url(url)
+        if not safe:
+            raise ValueError(f"URL refused: {reason}")
+        res = requests.get(
+            url, headers={"X-Api-Key": detail.api}, timeout=5, allow_redirects=False
+        )
+        res.raise_for_status()
+        return [
+            {"name": p["name"].strip(), "upgrades_allowed": p["upgradeAllowed"]}
+            for p in res.json()
+        ]
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
+        logger.warning("Could not read the quality profiles of %s '%s': %s", kind, name, exc)
+        return None
+
+
+@router.get(
+    "/quality-profiles",
+    summary="Get every *arr's quality profiles",
+    description=(
+        "The quality profiles of each Radarr, Sonarr and Lidarr, by type and instance, "
+        "or null for one that is disabled or could not be read. Backs the profile pickers "
+        "in the module settings."
+    ),
+)
+def get_quality_profiles(
+    config: ChubConfig = Depends(get_config),
+    logger: Any = Depends(get_logger),
+) -> JSONResponse:
+    """Return ``{type: {instance: [{name, upgrades_allowed}, ...] | None}}``."""
+    kinds = ("radarr", "sonarr", "lidarr")
+    asked = [
+        (kind, name, detail)
+        for kind in kinds
+        for name, detail in (getattr(config.instances, kind) or {}).items()
+    ]
+    # Up to eight at once, so one that is down doesn't hold up the others.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        answers = list(pool.map(lambda one: _quality_profiles(*one, logger), asked))
+    profiles: Dict[str, dict] = {kind: {} for kind in kinds}
+    for (kind, name, _detail), answer in zip(asked, answers):
+        profiles[kind][name] = answer
+    return ok("Read the quality profiles", {"profiles": profiles})
 
 
 class UpdateLibrariesRequest(BaseModel):

@@ -1,14 +1,12 @@
 # modules/unmatched_assets.py
 
-from functools import lru_cache
-from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
-
-from unidecode import unidecode
+from typing import Any, Dict, List, Optional, Sequence
 
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.logger import Logger
+from backend.util.normalization import title_listed
 from backend.util.notification import NotificationManager
 from backend.util.release_readiness import is_release_ready
 from backend.util.tmdb import collection_links
@@ -26,12 +24,6 @@ MUSIC_FIELDS = (
     "musicbrainz_id",
     "match_reason",
 )
-
-
-@lru_cache(maxsize=1)
-def _title_forms(titles: Tuple[str, ...]) -> FrozenSet[str]:
-    """Each title as typed and without accents, as a sync stores film, show and artist names."""
-    return frozenset(titles) | frozenset(unidecode(t) for t in titles)
 
 
 def _is_unmonitored(asset: Dict[str, Any]) -> bool:
@@ -119,10 +111,7 @@ class UnmatchedAssets(ChubModule):
         if inst in self.plex_libraries:
             if lib not in self.plex_libraries[inst]:
                 return False
-        ignore_collections = getattr(self.config, "ignore_collections", [])
-        if ignore_collections and asset.get("title") in ignore_collections:
-            return False
-        return True
+        return not title_listed(asset.get("title"), getattr(self.config, "ignore_collections", []))
 
     def filter_by_instance(self) -> None:
         self.unmatched_media = [
@@ -153,8 +142,7 @@ class UnmatchedAssets(ChubModule):
             and asset.get("folder") in cfg.ignore_folders
         ):
             return False
-        profile = asset.get("profile") or asset.get("quality_profile")
-        if getattr(cfg, "ignore_profiles", []) and profile in cfg.ignore_profiles:
+        if asset.get("quality_profile_name") in getattr(cfg, "ignore_profiles", []):
             return False
         tags = asset.get("tags", [])
         if isinstance(tags, str):
@@ -164,14 +152,12 @@ class UnmatchedAssets(ChubModule):
                 tags = json.loads(tags)
             except Exception:
                 tags = [t.strip() for t in tags.split(",") if t.strip()]
-        if getattr(cfg, "ignore_tags", []):
-            if any(tag in cfg.ignore_tags for tag in tags):
-                return False
-        # An ignored artist takes the albums along
-        ignored = _title_forms(tuple(getattr(cfg, "ignore_titles", [])))
-        if asset.get("title") in ignored or asset.get("parent_title") in ignored:
+        ignore_tags = {tag.lower() for tag in getattr(cfg, "ignore_tags", [])}
+        if any(tag.lower() in ignore_tags for tag in tags or []):
             return False
-        return True
+        # An ignored artist takes the albums along
+        titles = (asset.get("title"), asset.get("parent_title"))
+        return not any(title_listed(title, getattr(cfg, "ignore_titles", [])) for title in titles)
 
     def filter_by_config(self) -> None:
         self.unmatched_media = [

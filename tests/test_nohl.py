@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.modules.nohl import Nohl
+from backend.modules.nohl import ExcludedProfileMissing, Nohl
 from backend.util.arr import RadarrClient
 from backend.util.config import (
     ChubConfig,
@@ -356,7 +356,7 @@ def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch)
     client.connect_status = True
     monkeypatch.setattr("backend.modules.nohl.create_arr_client", lambda *_a: client)
     logger = CapturingLogger()
-    radarr = {"radarr_4k": SimpleNamespace(url="http://radarr-4k", api="k")}
+    radarr = {"radarr_4k": InstanceDetail(url="http://radarr-4k", api="k")}
 
     out = Nohl.process_arr_instances(
         SimpleNamespace(instances=["radarr_4k"]),
@@ -373,11 +373,12 @@ def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch)
 
 
 def _nohl_on_films(
-    monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, **settings
+    monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, logger=None,
+    tv=None, disabled=(), **settings
 ):
-    """A run (dry by default) on ``films``, none hardlinked: what it replaces, and its log. Film 1 has file 1, and so on."""
+    """What a run (dry by default) on ``films``, none hardlinked, replaces, and its log; ``tv`` adds a Sonarr, "down" or by its profiles."""
     monkeypatch.setattr("backend.util.database.get_db_path", lambda: str(tmp_path / "chub.db"))
-    logger = CapturingLogger()
+    logger = logger or CapturingLogger()
     with ChubDB(logger=logger) as db:
         db.tagarr_profiles.record("radarr", "films", {i: (1, 1) for i in moved}, 2)
         for media_id, (file_id, layer) in (layers or {}).items():
@@ -391,14 +392,20 @@ def _nohl_on_films(
         connect_status=True,
         get_instance_name=lambda: "Films",
         get_all_media=lambda: media,
-        get_quality_profile_names=lambda: profiles,
+        get_quality_profile_names=profiles if callable(profiles) else lambda: profiles,
         **(radarr or {}),
     )
-    monkeypatch.setattr("backend.modules.nohl.create_arr_client", lambda *_a: app)
+    sonarr = SimpleNamespace(connect_status=tv != "down", get_instance_name=lambda: "TV", get_quality_profile_names=lambda: tv)
+    clients = {"http://films": app, "http://tv": sonarr}
+    monkeypatch.setattr("backend.modules.nohl.create_arr_client", lambda url, *_a: clients[url])
+
+    def details(name):
+        return {name: InstanceDetail(url=f"http://{name}", api="k", enabled=name not in disabled)}
+
     full = ChubConfig(
-        instances=InstancesConfig(radarr={"films": InstanceDetail(url="http://films", api="k")}),
+        instances=InstancesConfig(radarr=details("films"), sonarr=details("tv")),
         nohl=NohlConfig(
-            instances=["films"],
+            instances=["films"] + ["tv"] * (tv is not None),
             source_dirs=[NohlSourceDir(path=str(root), mode="resolve")],
             **{"dry_run": True, **settings},
         ),
@@ -462,8 +469,115 @@ def test_a_full_layer_read_while_nohl_runs_keeps_the_file(monkeypatch, tmp_path)
 def test_profiles_that_cannot_be_read_stop_only_a_run_that_excludes_some(
     monkeypatch, tmp_path, exclude_profiles, deleted
 ):
-    result, log = _nohl_on_films(monkeypatch, tmp_path, ["Film"], None, exclude_profiles=exclude_profiles)
+    def run(profiles):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], profiles, exclude_profiles=exclude_profiles)
+
+    run({"Main": 1})  # remembers it, so the next run can go on without that instance
+    result, log = run(None)
 
     assert result == deleted
     error = ("error", "Skipped Films: its quality profiles couldn't be read, so none can be excluded")
     assert (error in log) == (not deleted)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_an_excluded_profile_no_instance_has_stops_the_run(monkeypatch, tmp_path, dry_run):
+    """Renamed in Radarr, it would exclude nothing, and Nohl would delete those files."""
+    deleted = []
+    logger = CapturingLogger()
+
+    with pytest.raises(ExcludedProfileMissing):
+        _nohl_on_films(
+            monkeypatch,
+            tmp_path,
+            ["Film"],
+            {"Renamed": 1},
+            radarr={"delete_movie_file": deleted.append},
+            logger=logger,
+            exclude_profiles=["Main", "Renamed"],
+            dry_run=dry_run,
+        )
+
+    assert deleted == []
+    [error] = [m for level, m in logger.records if level == "error"]
+    assert "it found the excluded quality profile 'Main' in no picked instance." in error
+
+
+@pytest.mark.parametrize("other", ["Any", "HD-1080p"], ids=["old name gone", "old name taken by a new profile"])
+def test_a_profile_renamed_after_a_run_stays_excluded(monkeypatch, tmp_path, other):
+    """Sonarr has a profile of the old name, as the apps' own default profiles do."""
+
+    def run(profiles):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], profiles, tv={"HD-1080p": 1}, exclude_profiles=["HD-1080p"])
+
+    first, _log = run({"HD-1080p": 1})
+    assert first == []
+
+    for _run in range(2):
+        replaced, log = run({"Films HD": 1, other: 2})
+
+        assert replaced == []
+        [warning] = [m for level, m in log if level == "warning"]
+        assert "films renamed the excluded quality profile 'HD-1080p' to 'Films HD'." in warning
+
+
+def test_a_renamed_profile_stays_excluded_when_the_first_read_of_the_run_fails(monkeypatch, tmp_path):
+    def run(profiles):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], profiles, exclude_profiles=["Main"])[0]
+
+    run({"Main": 1})
+    answers = iter([None, {"Renamed": 1}])
+    replaced = run(lambda: next(answers))
+
+    assert replaced == []
+    assert not list(answers)
+
+
+def test_a_renamed_profile_whose_new_name_is_excluded_too_gives_no_warning(monkeypatch, tmp_path):
+    def run(profiles, *excluded):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], profiles, exclude_profiles=excluded)
+
+    run({"Main": 1}, "Main")
+    replaced, log = run({"Renamed": 1}, "Main", "Renamed")
+
+    assert replaced == []
+    assert not [m for level, m in log if level == "warning"]
+
+
+@pytest.mark.parametrize("off", [{"tv": "down"}, {"tv": {}, "disabled": ["tv"]}], ids=["unreachable", "disabled"])
+def test_an_excluded_profile_of_an_instance_that_is_off(monkeypatch, tmp_path, off):
+    """Known from an earlier run it stops nothing; never seen, it could be one renamed in the other instance."""
+
+    def run(**tv):
+        return _nohl_on_films(monkeypatch, tmp_path, ["Film"], {"Main": 1}, exclude_profiles=["Anime"], **tv)[0]
+
+    with pytest.raises(ExcludedProfileMissing):
+        run(**off)
+
+    seen = run(tv={"Anime": 5})
+    since = run(**off)
+
+    assert seen == since == ["Film"]
+
+
+def test_a_disabled_instance_is_left_alone(monkeypatch, tmp_path):
+    replaced, log = _nohl_on_films(monkeypatch, tmp_path, ["Film"], {"Main": 1}, disabled=["films"])
+
+    assert replaced == []
+    assert ("info", "films: disabled; skipping.") in log
+
+
+@pytest.mark.parametrize("typed", ["Amélie", "amelie", "AMÉLIE"])
+@pytest.mark.parametrize("kind, setting", [("radarr", "exclude_movies"), ("sonarr", "exclude_series")])
+def test_a_title_is_excluded_in_any_letter_case_with_or_without_its_accent(kind, setting, typed):
+    seasons = [{"season_number": 1, "monitored": True, "episode_data": []}]
+    media = [{**media_item(title, seasons=seasons), "file_id": 1} for title in ("Amelie", "Up")]  # as a sync stores them
+    files = [
+        {"normalized_title": m["normalized_title"], "year": 2024, "path": f"/media/tv/{m['title']}", "season_info": []}
+        for m in media
+    ]
+    config = NohlConfig(**{setting: typed})
+
+    out = Nohl.filter_media(FakeArrApp(), media, files, kind, config, CapturingLogger())
+
+    assert [m["title"] for m in out["filtered_media"] if m["excluded"]] == ["Amelie"]

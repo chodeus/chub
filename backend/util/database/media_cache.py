@@ -130,9 +130,9 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
                 season_number, matched, instance_name, source, poster_url, arr_id,
                 status, rating, studio, edition, runtime, language, monitored, has_content,
                 release_date, episode_files, aired_episodes, total_episodes,
-                artist_monitored, genre,
+                artist_monitored, genre, quality_profile_name,
                 created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 CURRENT_TIMESTAMP)
             ON CONFLICT(identity_key)
             DO UPDATE SET
@@ -169,7 +169,9 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
                 aired_episodes=excluded.aired_episodes,
                 total_episodes=excluded.total_episodes,
                 artist_monitored=excluded.artist_monitored,
-                genre=excluded.genre
+                genre=excluded.genre,
+                -- NULL: the profiles couldn't be read, so the last known one stays
+                quality_profile_name=COALESCE(excluded.quality_profile_name, quality_profile_name)
                 -- Never set here: matched, original_file, renamed_file, file_hash,
                 -- plex_mapping_id, and created_at ("recently added" reads it).
             """
@@ -226,6 +228,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "total_episodes",
             "artist_monitored",
             "genre",
+            "quality_profile_name",
         ]
         record = {k: item.get(k) for k in required_keys}
         record["asset_type"] = asset_type
@@ -313,6 +316,7 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             record.get("total_episodes"),
             record.get("artist_monitored"),
             record.get("genre") or None,
+            record.get("quality_profile_name"),
         )
 
     @staticmethod

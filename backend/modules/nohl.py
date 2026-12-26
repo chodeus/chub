@@ -18,11 +18,21 @@ from backend.util.helper import (
     progress,
 )
 from backend.util.logger import Logger
+from backend.util.normalization import title_listed
 from backend.util.notification import NotificationManager
+from backend.util.public_error import PublicError
 
 VIDEO_EXTS = (".mkv", ".mp4")
 VALID_SOURCE_MODES = {"scan", "resolve"}
 SEASON_EPISODE_REGEX = re.compile(r"\b[Ss](\d{1,4})[Ee](\d{1,2})\b")
+
+
+class ExcludedProfileMissing(PublicError):
+    """An excluded quality profile was found in no picked instance, so its files would be replaced."""
+
+    public = "an excluded quality profile was found in no picked instance"
+    retryable = False
+    already_logged = True
 
 
 class Nohl(ChubModule):
@@ -555,11 +565,11 @@ class Nohl(ChubModule):
         return searched_for
 
     @staticmethod
-    def _full_layer_ids(name, fel_profile, logger, movies):
+    def _full_layer_ids(name, protect_fel, logger, movies):
         """The movies Tagarr keeps for their full Dolby Vision layer, moved to its profile yet or not."""
         with ChubDB(logger=logger) as db:
             kept = set(db.tagarr_profiles.for_instance("radarr", name))
-            read = db.tagarr_files.for_instance("radarr", name) if fel_profile.strip() else {}
+            read = db.tagarr_files.for_instance("radarr", name) if protect_fel else {}
         for movie in movies:
             row = read.get(movie["media_id"])
             if row and row["layer"] == FEL and row["file_id"] == movie.get("file_id"):
@@ -568,7 +578,7 @@ class Nohl(ChubModule):
 
     @staticmethod
     def filter_media(
-        app, media_dict, nohl_data, instance_type, config, logger, kept_ids=frozenset()
+        app, media_dict, nohl_data, instance_type, config, logger, kept_ids=frozenset(), renamed_ids=()
     ):
         logger.debug(
             f"Filtering {len(nohl_data)} non-hardlinked items against {len(media_dict)} media items from {instance_type.title()}."
@@ -586,10 +596,11 @@ class Nohl(ChubModule):
             quality_profiles[profile]
             for profile in exclude_profiles
             if profile in quality_profiles
-        ]
+        ] + list(renamed_ids)
 
-        excluded_movies = set(Nohl._config_list(getattr(config, "exclude_movies", [])))
-        excluded_series = set(Nohl._config_list(getattr(config, "exclude_series", [])))
+        excluded_titles = Nohl._config_list(
+            getattr(config, "exclude_movies" if instance_type == "radarr" else "exclude_series", [])
+        )
 
         def title_matches(media_item, nohl_item):
             nohl_title = nohl_item.get("normalized_title")
@@ -757,17 +768,7 @@ class Nohl(ChubModule):
                     reasons = []
                     if not media_item.get("monitored", True):
                         reasons.append("not monitored")
-                    if (
-                        instance_type == "radarr"
-                        and excluded_movies
-                        and media_item["title"] in excluded_movies
-                    ):
-                        reasons.append("excluded by title")
-                    if (
-                        instance_type == "sonarr"
-                        and excluded_series
-                        and media_item["title"] in excluded_series
-                    ):
+                    if title_listed(media_item["title"], excluded_titles):
                         reasons.append("excluded by title")
                     if media_item.get("quality_profile") in exclude_profile_ids:
                         reasons.append("excluded by quality profile")
@@ -1051,40 +1052,83 @@ class Nohl(ChubModule):
         print_json(output_dict, logger, "nohl", "output_dict")
 
     @classmethod
+    def _picked_apps(cls, config, instances_config, logger):
+        """``(name, type, app)`` of each picked Radarr and Sonarr; the app is None when it is disabled or can't connect."""
+        index = cls.build_instance_index(config.instances, instances_config)
+        apps = []
+        for instance in config.instances:
+            name = instance if isinstance(instance, str) else list(instance.keys())[0]
+            if name not in index:
+                logger.warning(f"Instance '{name}' not found in config. Skipping.")
+                continue
+            instance_type, settings = index[name]
+            if instance_type not in ("radarr", "sonarr"):
+                continue
+            if not settings.enabled:
+                logger.info(f"{name}: disabled; skipping.")
+                apps.append((name, instance_type, None))
+                continue
+            app = create_arr_client(settings.url, settings.api, logger)
+            if not (app and app.connect_status):
+                logger.warning(f"Skipping {name} (not connected)")
+                app = None
+            apps.append((name, instance_type, app))
+        return apps
+
+    @staticmethod
+    def _moved_profiles(instance, excluded, known, current, logger) -> Dict[str, int]:
+        """The ids of the excluded profiles that have another name now, by the old one; warns when the new one isn't excluded."""
+        names = {profile_id: profile for profile, profile_id in current.items()}
+        # By id, even when a new profile has the old name: the films stay on the renamed one.
+        moved = {p: known[p] for p in excluded if names.get(known.get(p), p) != p}
+        for profile, profile_id in moved.items():
+            if names[profile_id] not in excluded:
+                logger.warning(
+                    f"{instance} renamed the excluded quality profile '{profile}' to '{names[profile_id]}'. "
+                    "Nohl still leaves it alone. Add the new name in Exclude Profiles."
+                )
+        return moved
+
+    @classmethod
+    def _renamed_profile_ids(cls, config, apps, logger) -> Dict[str, set]:
+        """Per instance, the ids of the excluded profiles it renamed, or may have, since an earlier run; raises when one is found nowhere."""
+        excluded = cls._config_list(getattr(config, "exclude_profiles", []))
+        renamed: Dict[str, set] = {}
+        if not excluded:
+            return renamed
+        found = set()
+        with ChubDB(logger=logger) as db:
+            for name, kind, app in apps:
+                known = db.nohl_profiles.for_instance(kind, name)
+                current = app and app.get_quality_profile_names()
+                if current is None:
+                    found |= known.keys()
+                    renamed[name] = {known[p] for p in excluded if p in known}
+                    continue
+                moved = cls._moved_profiles(name, excluded, known, current, logger)
+                ids = {p: current[p] for p in excluded if p in current} | moved
+                db.nohl_profiles.replace(kind, name, ids)
+                renamed[name] = set(moved.values())
+                found |= ids.keys()
+        missing = [f"'{profile}'" for profile in excluded if profile not in found]
+        if missing:
+            raise ExcludedProfileMissing(
+                f"Nohl stopped and replaced nothing: it found the excluded quality profile {', '.join(missing)} "
+                "in no picked instance. Check that they are enabled and running, then pick the profile "
+                "again in Exclude Profiles, or remove it."
+            )
+        return renamed
+
+    @classmethod
     def process_arr_instances(
-        cls, config, nohl_list, logger, full_config_instances=None, fel_profile=""
+        cls, config, nohl_list, logger, full_config_instances=None, protect_fel=False
     ):
         output_dict: Dict[str, Any] = {}
         if config.instances:
-            instance_index = cls.build_instance_index(
-                config.instances, full_config_instances
-            )
-            for instance in config.instances:
-                instance_name = (
-                    instance if isinstance(instance, str) else list(instance.keys())[0]
-                )
-                if instance_name not in instance_index:
-                    logger.warning(
-                        f"Instance '{instance_name}' not found in config. Skipping."
-                    )
-                    continue
-                instance_type, instance_settings = instance_index[instance_name]
-                if instance_type not in ("radarr", "sonarr"):
-                    continue
-                # Use attribute access for Pydantic InstanceDetail models
-                inst_url = getattr(instance_settings, "url", None) or (
-                    instance_settings.get("url")
-                    if isinstance(instance_settings, dict)
-                    else None
-                )
-                inst_api = getattr(instance_settings, "api", None) or (
-                    instance_settings.get("api")
-                    if isinstance(instance_settings, dict)
-                    else None
-                )
-                app = create_arr_client(inst_url, inst_api, logger)
-                if not (app and app.connect_status):
-                    logger.warning(f"Skipping {instance_name} (not connected)")
+            apps = cls._picked_apps(config, full_config_instances, logger)
+            renamed = cls._renamed_profile_ids(config, apps, logger)
+            for instance_name, instance_type, app in apps:
+                if app is None:
                     continue
                 server_name = app.get_instance_name()
                 table = [[f"{server_name}"]]
@@ -1104,10 +1148,11 @@ class Nohl(ChubModule):
                 media_dict = cls._library(app, instance_type, server_name, logger)
                 if not media_dict:
                     continue
-                full_layer_ids = partial(cls._full_layer_ids, instance_name, fel_profile, logger)
+                full_layer_ids = partial(cls._full_layer_ids, instance_name, protect_fel, logger)
                 kept_ids = full_layer_ids(media_dict) if instance_type == "radarr" else frozenset()
                 data_list = cls.filter_media(
-                    app, media_dict, nohl_data, instance_type, config, logger, kept_ids
+                    app, media_dict, nohl_data, instance_type, config, logger, kept_ids,
+                    renamed.get(instance_name, ()),
                 )
                 search_list = data_list.get("search_media", [])
                 if search_list:
@@ -1153,7 +1198,7 @@ class Nohl(ChubModule):
                 nohl_list,
                 self.logger,
                 full_config_instances=self.full_config.instances,
-                fel_profile=self.full_config.tagarr.fel_profile,
+                protect_fel=self.full_config.tagarr.protect_fel,
             )
             if self.config.log_level.lower() == "debug":
                 self.dump_debug_json(output_dict, self.logger)
@@ -1170,6 +1215,9 @@ class Nohl(ChubModule):
             manager.send_notification(final_output)
         except KeyboardInterrupt:
             self.logger.info("Keyboard Interrupt detected. Exiting...")
+            raise
+        except ExcludedProfileMissing as e:
+            self.logger.error(str(e))
             raise
         except Exception:
             self.logger.error("\n\nAn error occurred:\n", exc_info=True)

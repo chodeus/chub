@@ -18,7 +18,7 @@ import { PageHeader } from '../../../components/ui/PageHeader';
 import Spinner from '../../../components/ui/Spinner.jsx';
 
 /**
- * Memoized field component — only re-renders when value/key/checkWritable/disabled change.
+ * Memoized field component — only re-renders when value/key/checkWritable/instances/disabled change.
  */
 const MemoizedFieldComponent = React.memo(
     ({ field, value, onChange, ...props }) => {
@@ -36,6 +36,7 @@ const MemoizedFieldComponent = React.memo(
         prevProps.value === nextProps.value &&
         prevProps.field.key === nextProps.field.key &&
         prevProps.field.checkWritable === nextProps.field.checkWritable &&
+        prevProps.instances === nextProps.instances &&
         prevProps.disabled === nextProps.disabled &&
         prevProps.highlightInvalid === nextProps.highlightInvalid
 );
@@ -256,6 +257,7 @@ const ModuleSettingsContent = ({ moduleKey }) => {
                     highlightInvalid={false}
                     errorMessage={null}
                     rootConfig={formData}
+                    instances={formData[activeModule.key]?.instances}
                 />
             );
         } catch (error) {

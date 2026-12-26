@@ -298,9 +298,11 @@ class Tagarr(ChubModule):
         chosen = self.config.fel_profile.strip()
         profile = next((p for p in profiles if p["name"].lower() == chosen.lower()), None)
         if needed and not profile:
+            why = f"{target.name} has no quality profile named {chosen}"
+            if not chosen:
+                why = f"No quality profile is picked for {target.name}"
             self.logger.error(
-                f"{target.name} has no quality profile named {chosen}, so its movies with a full "
-                "Dolby Vision layer are not protected."
+                f"{why}, so its movies with a full Dolby Vision layer are not protected."
             )
         elif needed and profile["upgradeAllowed"]:
             self.logger.warning(
@@ -318,7 +320,7 @@ class Tagarr(ChubModule):
         names: Dict[int, str],
     ) -> _Moves:
         """Which movies go to which profile, given the rows of those CHUB ``moved`` before."""
-        chosen = bool(self.config.fel_profile.strip())
+        protect = self.config.protect_fel
         plan = _Moves({}, {}, [])
         for movie in movies:
             movie_id, current = movie["id"], movie["qualityProfileId"]
@@ -329,12 +331,12 @@ class Tagarr(ChubModule):
                 and current != row["old_profile_id"]
                 and current in (row["moved_from_id"], row["fel_profile_id"])
             )
-            if chosen and layers.get(movie_id) == FEL:
+            if protect and layers.get(movie_id) == FEL:
                 if fel_profile_id not in (None, current):
                     own = row["old_profile_id"] if by_chub else current
                     plan.old_profiles[movie_id] = (own, current)
                     plan.moves.setdefault(fel_profile_id, []).append(movie)
-            elif not row or (chosen and movie_id not in layers):
+            elif not row or (protect and movie_id not in layers):
                 continue
             elif by_chub and row["old_profile_id"] in names:
                 plan.moves.setdefault(row["old_profile_id"], []).append(movie)
@@ -355,7 +357,7 @@ class Tagarr(ChubModule):
         where = (target.kind, target.name)
         listed = {movie["id"] for movie in movies}
         moved = {i: row for i, row in table.for_instance(*where).items() if i in listed}
-        needed = bool(self.config.fel_profile.strip()) and FEL in layers.values()
+        needed = self.config.protect_fel and FEL in layers.values()
         if not moved and not needed:
             return [], True
         profiles = target.app.get_quality_profiles()
@@ -388,7 +390,7 @@ class Tagarr(ChubModule):
         """Whether a setting needs what only the movie files themselves tell."""
         config = self.config
         picked = set(DOLBY_VISION_VALUES).intersection(config.video_tags)
-        return bool(config.dolby_vision or config.fel_profile.strip() or picked)
+        return bool(config.dolby_vision or config.protect_fel or picked)
 
     def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:
         """One instance's tag changes and unread count, and whether all of it went well."""
