@@ -48,7 +48,9 @@ on:
       - '.dockerignore'
       - 'scripts/start.sh'
       - '.release-please-manifest.json'
-      - '.github/workflows/codeql-lint.yml'
+      # Every required check reports from here: a PR that starts no run can't merge.
+      - '.github/workflows/**'
+      - '.github/actions/**'
   schedule:
     - cron: '25 4 * * 1'  # Weekly on Monday at 04:25 UTC
 
