@@ -84,13 +84,19 @@ describe('MediaSearchPage delete', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
     };
 
-    it('names the item once it is deleted', async () => {
-        mediaAPI.deleteMediaItem.mockResolvedValue({ success: true });
+    it('names the item once it is deleted, and lists what is left', async () => {
+        mediaAPI.deleteMediaItem.mockImplementation(async () => {
+            mediaAPI.searchMedia.mockResolvedValue({ data: { items: [rows[1]], total: 1 } });
+            return { success: true };
+        });
 
         await deleteQueen();
 
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
         expect(toast.success.mock.calls).toEqual([['Deleted "Queen"']]);
+        expect(mediaAPI.deleteMediaItem).toHaveBeenCalledWith(1);
+        await waitFor(() => expect(screen.queryByText('Queen')).toBeNull());
+        expect(await screen.findByText('Jazz')).toBeInTheDocument();
     });
 
     it('does not say so when it fails, and keeps the dialog', async () => {
