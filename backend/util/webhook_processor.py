@@ -388,10 +388,7 @@ class WebhookProcessor:
         return renamed[0] if len(renamed) == 1 else None
 
     def _match_by_application_url(self, candidates, application_url):
-        """The one candidate whose URL fits the arr's own ``applicationUrl`` best, or None.
-
-        Ports, and paths, must agree when both URLs have one; the same port and path beat the same path alone.
-        """
+        """The one candidate whose URL fits ``applicationUrl`` best, or None; ports and paths agree when both have one."""
         host, port, path = _address(application_url)
         hits = {}
         for cand in candidates:
