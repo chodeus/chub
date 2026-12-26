@@ -139,9 +139,9 @@ def _same_app(one: str, other: str) -> bool:
     return _host_matches(one, b_host) or _host_matches(other, a_host)
 
 
-def _running_entry(pool, entry):
-    """The pool entry that is on for the same app as ``entry``, or None."""
-    return next((c for c in pool if c[2].enabled and _same_app(c[2].url, entry[2].url)), None)
+def _running_entries(pool, entry) -> list:
+    """The pool entries that are on for the same app as ``entry``."""
+    return [c for c in pool if c[2].enabled and _same_app(c[2].url, entry[2].url)]
 
 
 class WebhookProcessor:
@@ -310,7 +310,9 @@ class WebhookProcessor:
         if override:
             picked = self._match_by_override(pool, override)
             if picked is not None and not picked[2].enabled:
-                picked = _running_entry(pool, picked) or picked
+                running = _running_entries(pool, picked)
+                if len({_address(c[2].url) for c in running}) == 1:
+                    picked = running[0]
             error = f"instance override {override!r} not found"
         else:
             picked, error = self._match_by_sender(
@@ -332,7 +334,7 @@ class WebhookProcessor:
     def _match_by_sender(self, pool, peer_host, application_url, instance_name):
         """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
         # An entry that is off for the same app as one that is on doesn't count: the one that is on does.
-        pool = [c for c in pool if c[2].enabled or not _running_entry(pool, c)]
+        pool = [c for c in pool if c[2].enabled or not _running_entries(pool, c)]
 
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]

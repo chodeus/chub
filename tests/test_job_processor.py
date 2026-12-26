@@ -449,6 +449,26 @@ def test_a_poster_kept_out_of_plex_by_the_settings_is_not_notified(
     assert f"Not uploaded, {HIDDEN}:\n  • Movies 4K: 1" in said
 
 
+@pytest.mark.parametrize("add_posters, notified", [(False, 0), (True, 1)])
+def test_no_server_set_to_receive_posters_sends_no_notification(add_posters, notified, monkeypatch):
+    from backend.util.config import PlexScope
+
+    notes = []
+    monkeypatch.setattr(
+        "backend.util.notification.NotificationManager", _outcome_notifier(notes)
+    )
+    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(
+        "backend.util.upload_posters.PosterUploader", _uploader_returning({"success": True})
+    )
+    renamer = _outcome_renamer()
+    renamer.config.plex_scope = [PlexScope(instance="plex1", add_posters=add_posters)]
+
+    result = jp._adhoc_rename_and_post(renamer, [{}], _logger(), 1)
+
+    assert (result["success"], len(notes)) == (True, notified)
+
+
 def test_adhoc_rename_kometa_notifies_on_write(monkeypatch):
     """The kometa apply path has no Plex upload — the write to destination_dir IS
     the successful outcome, so it still notifies once."""
