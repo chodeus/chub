@@ -255,10 +255,10 @@ jobs:
 
   # ---- Docker Build (gated by all quality checks) ----
   docker-validate:
-    # GitHub reads a skipped required check as passed, so a push must not report one by this name.
-    name: ${{ github.event_name == 'pull_request' && 'Docker Validate (PR)' || 'Docker Validate (skipped on a push)' }}
+    # GitHub reads a skipped required check as passed, so only a PR may report one by this name.
+    name: ${{ github.event_name == 'pull_request' && 'Docker Validate (PR)' || 'Docker Validate (skipped, not a PR)' }}
     if: github.event_name == 'pull_request'
-    # Not frontend-tests: it is a required check of its own.
+    # Only jobs that are required checks themselves: one that fails skips this job, which GitHub reads as passed.
     needs: [codeql-python, codeql-javascript, backend-lint, backend-smoke, frontend-lint]
     runs-on: ubuntu-latest
 

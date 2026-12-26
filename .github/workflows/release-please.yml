@@ -226,3 +226,16 @@ jobs:
           done <<< "$TAGS"
           docker buildx imagetools create "${args[@]}" \
             "$REPO@$DIGEST_AMD64" "$REPO@$DIGEST_ARM64"
+
+  notify-failure:
+    needs: [release, docker-version]
+    if: failure()
+    uses: chodeus/chodeus-ops/.github/workflows/notify-discord.yml@cbd544d21103cfe854c8e0ec717ee2be4f097ad7 # main
+    with:
+      event_type: release
+      status: failure
+      title: "❌ Release failed: ${{ needs.release.outputs.tag_name || github.ref_name }}"
+      commit_sha: ${{ github.sha }}
+      needs: ${{ toJSON(needs) }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

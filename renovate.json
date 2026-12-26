@@ -45,7 +45,7 @@
         ".github/**"
       ],
       "prCreation": "immediate",
-      "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so the not-pending gate would hold those PRs for a day."
+      "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so a check on the branch says nothing about these updates: open the PR at once."
     }
   ]
 }

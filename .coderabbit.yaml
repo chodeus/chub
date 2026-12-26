@@ -120,9 +120,9 @@ reviews:
           audited in the same change. dep-audit runs with fail-on-vuln: true —
           flag anything that softens that.
         - A job listed in `needs:` that FAILS makes the dependent job SKIP, and
-          GitHub reports a skipped required check as success — that is why
-          frontend-tests is deliberately not in docker-validate's needs. Flag a
-          `needs:` edit that reintroduces the trap.
+          GitHub reports a skipped required check as success — so
+          docker-validate needs only jobs that are required checks themselves.
+          Flag a `needs:` edit that adds one that is not.
         - Enumerate allowed states positively (== 'success' || == 'skipped'),
           never by negation — a third state slips through `!= 'failure'`.
         - Untrusted input (base SHA, PR title, branch name) reaches `run:` only
