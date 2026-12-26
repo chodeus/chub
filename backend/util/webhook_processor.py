@@ -318,7 +318,7 @@ class WebhookProcessor:
         # self-identifies it. Trust that: applicationUrl (host+port) first, then
         # the arr's own instanceName. This is the payload-authoritative routing
         # tools like PosterFlow use; it runs ONLY when the IP match found nothing
-        # that is on and fits, so distinct-IP (service-name) setups never get here.
+        # that is on and fits, so one with an IP of its own (service name) never gets here.
         # _disambiguate_by_name is unique-match-only and fails closed on a tie.
         group = matches or pool
         on = [c for c in group if c[2].enabled]
