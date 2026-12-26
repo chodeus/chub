@@ -51,8 +51,12 @@ jobs:
           # Bare `echo "X=$(...)"` exits 0 on a failed substitution, which would
           # silently re-ship the unversioned image this step exists to prevent.
           [ -n "$count" ] || { echo "::error::empty commit count at ${{ needs.release.outputs.tag_name }}"; exit 1; }
-          echo "BUILD_NUMBER=$count" >> "$GITHUB_ENV"
-          echo "PACKAGES_DATE=$(date -u +%F)" >> "$GITHUB_ENV"
+          revision=$(git rev-parse HEAD)
+          {
+            echo "BUILD_NUMBER=$count"
+            echo "REVISION=$revision"
+            echo "PACKAGES_DATE=$(date -u +%F)"
+          } >> "$GITHUB_ENV"
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -75,6 +79,9 @@ jobs:
           target: runtime
           platforms: linux/amd64
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
           build-args: |
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
@@ -105,6 +112,9 @@ jobs:
           target: runtime
           platforms: linux/arm64
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
           build-args: |
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
@@ -128,6 +138,9 @@ jobs:
           target: full
           platforms: linux/amd64
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
           build-args: |
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
@@ -142,6 +155,12 @@ jobs:
           label: full-amd64
           platform: linux/amd64
 
+      - name: Smoke test full amd64
+        uses: ./.github/actions/smoke-image
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
+          extensions: cl2k poster_self_heal
+
       - name: Build full arm64 for scanning
         id: full_arm64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -151,6 +170,9 @@ jobs:
           target: full
           platforms: linux/arm64
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
           build-args: |
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
@@ -204,3 +226,16 @@ jobs:
           done <<< "$TAGS"
           docker buildx imagetools create "${args[@]}" \
             "$REPO@$DIGEST_AMD64" "$REPO@$DIGEST_ARM64"
+
+  notify-failure:
+    needs: [release, docker-version]
+    if: failure()
+    uses: chodeus/chodeus-ops/.github/workflows/notify-discord.yml@cbd544d21103cfe854c8e0ec717ee2be4f097ad7 # main
+    with:
+      event_type: release
+      status: failure
+      title: "❌ Release failed: ${{ needs.release.outputs.tag_name || github.ref_name }}"
+      commit_sha: ${{ github.sha }}
+      needs: ${{ toJSON(needs) }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

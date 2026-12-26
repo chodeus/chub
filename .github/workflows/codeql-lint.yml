@@ -255,12 +255,10 @@ jobs:
 
   # ---- Docker Build (gated by all quality checks) ----
   docker-validate:
-    name: Docker Validate (PR)
+    # GitHub reads a skipped required check as passed, so only a PR may report one by this name.
+    name: ${{ github.event_name == 'pull_request' && 'Docker Validate (PR)' || 'Docker Validate (skipped, not a PR)' }}
     if: github.event_name == 'pull_request'
-    # frontend-tests is deliberately NOT here: it is not a required check, and a
-    # needs-failure SKIPS this job — which GitHub reports as Success for a
-    # required check, turning a hard gate into a free pass. Promote
-    # "Frontend Tests" in branch protection to make it block instead.
+    # Only jobs that are required checks themselves: one that fails skips this job, which GitHub reads as passed.
     needs: [codeql-python, codeql-javascript, backend-lint, backend-smoke, frontend-lint]
     runs-on: ubuntu-latest
 
@@ -329,6 +327,11 @@ jobs:
           image-ref: chub:ci-full-${{ github.sha }}
           label: full
           platform: linux/amd64
+      - name: Smoke test full image
+        uses: ./.github/actions/smoke-image
+        with:
+          image-ref: chub:ci-full-${{ github.sha }}
+          extensions: cl2k poster_self_heal
 
   docker-push:
     name: Docker Build & Push
@@ -503,6 +506,13 @@ jobs:
           image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
           label: full-amd64
           platform: linux/amd64
+
+      - name: Smoke test full amd64
+        if: steps.meta_full.outputs.tags != ''
+        uses: ./.github/actions/smoke-image
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
+          extensions: cl2k poster_self_heal
 
       - name: Build full arm64 for scanning
         id: full_arm64

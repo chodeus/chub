@@ -289,7 +289,7 @@ report on."
                 {header}
                 <div className="text-center py-12">
                     <p className="text-error">Error loading notifications: {error.message}</p>
-                    <Button variant="primary" onClick={refresh} className="mt-4">
+                    <Button variant="primary" onClick={() => refresh()} className="mt-4">
                         Retry
                     </Button>
                 </div>

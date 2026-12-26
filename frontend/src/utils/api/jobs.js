@@ -54,7 +54,10 @@ export const jobsAPI = {
 
     /** Requeue a job. The endpoint accepts only error or success jobs. */
     retryJob: (jobId, options = {}) => {
-        return apiCore.post(`/jobs/${jobId}/retry`, {}, options);
+        // The post clears only this job's cache; a refusal also means the list is out of date.
+        return apiCore
+            .post(`/jobs/${jobId}/retry`, {}, options)
+            .finally(() => apiCore.clearCache('/jobs'));
     },
 
     /** Delete completed/errored jobs older than `days`. */

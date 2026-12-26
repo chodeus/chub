@@ -1,5 +1,5 @@
 name: Smoke test a built image
-description: Wait for the image to report healthy, then read film samples with the tools it ships.
+description: Wait for the image to report healthy, check its extensions, then read film samples with the tools it ships.
 inputs:
   image-ref:
     description: Image to start, a local tag or a registry digest.
@@ -12,6 +12,10 @@ inputs:
     description: Seconds to wait for healthy; cover the HEALTHCHECK start-period plus a few intervals.
     required: false
     default: '180'
+  extensions:
+    description: Extensions the image must have on, space-separated. Empty means none, as in the lean image.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -60,6 +64,24 @@ runs:
           fi
           exit 1
         fi
+    # A library that fails to import only turns its extension off, so the image would still start healthy.
+    - name: Check the extensions
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image-ref }}
+        PLATFORM: ${{ inputs.platform }}
+        EXTENSIONS: ${{ inputs.extensions }}
+      run: |
+        set -euo pipefail
+        docker run --rm --platform "$PLATFORM" --entrypoint python3 -e "WANT=$EXTENSIONS" "$IMAGE" -c '
+        import os
+        from backend.extensions import enabled_extensions
+        want, got = sorted(os.environ["WANT"].split()), sorted(enabled_extensions())
+        print("extensions on:", got)
+        assert got == want, want
+        if "cl2k" in want:
+            import cairosvg, onnxruntime  # its on/off check does not try these two
+        '
     # Both tools are called only when a film is read, so a broken one would still start healthy.
     - name: Read the Dolby Vision samples
       shell: bash

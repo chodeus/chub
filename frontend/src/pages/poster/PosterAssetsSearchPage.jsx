@@ -238,7 +238,13 @@ const PosterAssetsSearchPage = () => {
 
     const { execute: runAnalyze, isLoading: isAnalyzing } = useApiMutation(
         () => postersAPI.analyzeDirectory(),
-        { successMessage: 'Directory analyzed' }
+        {
+            successMessage: 'Directory analyzed',
+            onSuccess: result => {
+                const { file_count: fileCount, size_bytes: bytes } = result.data;
+                setAnalyzeModal({ fileCount, totalMB: (bytes / (1024 * 1024)).toFixed(2) });
+            },
+        }
     );
 
     const { execute: runOptimize, isLoading: isOptimizing } = useApiMutation(
@@ -309,12 +315,7 @@ const PosterAssetsSearchPage = () => {
     };
 
     const handleAutoMatch = async () => {
-        try {
-            await autoMatch();
-            refreshBrowse();
-        } catch {
-            toast.error('Auto-match failed');
-        }
+        if (await autoMatch()) refreshBrowse();
     };
 
     const handleUpload = async event => {
@@ -337,27 +338,10 @@ const PosterAssetsSearchPage = () => {
     };
 
     const handleDelete = async () => {
-        if (!deleteTarget) return;
-        try {
-            await deleteItem();
-            setDeleteTarget(null);
-            refreshBrowse();
-        } catch {
-            toast.error('Failed to delete poster');
-        }
-    };
-
-    const handleAnalyze = async () => {
-        try {
-            const result = await runAnalyze();
-            const data = result?.data || result || {};
-            const fileCount = data.file_count || data.count || 0;
-            const totalBytes = data.size_bytes || data.total_size || 0;
-            const totalMB = (totalBytes / (1024 * 1024)).toFixed(2);
-            setAnalyzeModal({ fileCount, totalMB });
-        } catch {
-            toast.error('Directory analysis failed');
-        }
+        if (!deleteTarget || !(await deleteItem())) return;
+        setDeleteTarget(null);
+        refreshBrowse();
+        refreshCollections();
     };
 
     const selectCls =
@@ -392,7 +376,7 @@ const PosterAssetsSearchPage = () => {
                             loadingText="Analyzing..."
                             variant="surface"
                             icon="analytics"
-                            onClick={handleAnalyze}
+                            onClick={() => runAnalyze()}
                             title="Scan the poster directory and report file count and total storage size"
                         >
                             Analyze

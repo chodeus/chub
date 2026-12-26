@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SearchCoordinatorProvider } from '../../contexts/SearchCoordinatorContext.jsx';
 import { UIStateProvider } from '../../contexts/UIStateContext.jsx';
 
@@ -18,9 +18,11 @@ const mediaAPI = {
         return { success: true, data: { items, total: items.length } };
     }),
     getPosterUrl: () => null,
+    deleteMediaItem: vi.fn(),
 };
+const toast = { success: vi.fn(), error: vi.fn() };
 vi.mock('../../utils/api/media.js', () => ({ mediaAPI }));
-vi.mock('../../contexts/ToastContext.jsx', () => ({ useToast: () => ({}) }));
+vi.mock('../../contexts/ToastContext.jsx', () => ({ useToast: () => toast }));
 vi.mock('../../hooks/useStreamToken.js', () => ({ useStreamToken: () => null }));
 
 const MediaSearchPage = (await import('./MediaSearchPage.jsx')).default;
@@ -65,5 +67,48 @@ describe('MediaSearchPage music', () => {
             },
             { timeout: 3000 }
         );
+    });
+});
+
+describe('MediaSearchPage delete', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        vi.clearAllMocks();
+    });
+
+    const deleteQueen = async () => {
+        await search();
+        fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Queen');
+        fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
+    };
+
+    it('names the item once it is deleted, and lists what is left', async () => {
+        mediaAPI.deleteMediaItem.mockImplementation(async () => {
+            mediaAPI.searchMedia.mockResolvedValue({ data: { items: [rows[1]], total: 1 } });
+            return { success: true };
+        });
+
+        await deleteQueen();
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(toast.success.mock.calls).toEqual([['Deleted "Queen"']]);
+        expect(mediaAPI.deleteMediaItem).toHaveBeenCalledWith(1);
+        await waitFor(() => expect(screen.queryByText('Queen')).toBeNull());
+        expect(await screen.findByText('Jazz')).toBeInTheDocument();
+    });
+
+    it('does not say so when it fails, and keeps the dialog', async () => {
+        mediaAPI.deleteMediaItem.mockRejectedValue(new Error('Media item not found'));
+
+        await deleteQueen();
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Media item not found'));
+        const dialog = screen.getByRole('dialog');
+        await waitFor(() =>
+            expect(within(dialog).getByRole('button', { name: /Delete/ })).toBeEnabled()
+        );
+        expect(toast.success).not.toHaveBeenCalled();
     });
 });

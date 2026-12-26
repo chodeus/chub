@@ -95,6 +95,10 @@ export const JobsPage = () => {
         }
         detailReqRef.current = jobId;
         setExpandedJobId(jobId);
+        await loadDetail(jobId, job);
+    };
+
+    const loadDetail = async (jobId, job) => {
         setDetailLoading(true);
         try {
             const result = await jobsAPI.getJob(jobId);
@@ -227,13 +231,10 @@ export const JobsPage = () => {
     }, [toast, refreshJobs, refreshStats]);
 
     const handleRetry = async jobId => {
-        try {
-            await retryJob(jobId);
-            refreshJobs();
-            refreshStats();
-        } catch {
-            toast.error('Failed to retry job');
-        }
+        await retryJob(jobId);
+        refreshJobs();
+        refreshStats();
+        if (detailReqRef.current === jobId) await loadDetail(jobId);
     };
 
     const jobStats = useMemo(() => {
