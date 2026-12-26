@@ -20,7 +20,7 @@ const SegmentedControl = ({
     const wrapLayout = fullWidth ? 'flex w-full' : 'inline-flex max-w-full';
     const segFlex = fullWidth ? 'flex-1' : '';
 
-    const segmentRefs = useRef([]);
+    const segmentsRef = useRef([]);
     const activeIndex = options.findIndex(o => o.value === value);
     // Roving tabindex: one segment in the Tab order, arrows move within the group.
     const tabbableIndex = activeIndex >= 0 ? activeIndex : 0;
@@ -41,7 +41,7 @@ const SegmentedControl = ({
         // Radios select on arrow, not just focus.
         event.preventDefault();
         onChange(options[next].value);
-        segmentRefs.current[next]?.focus();
+        segmentsRef.current[next]?.focus();
     };
 
     return (
@@ -67,7 +67,7 @@ const SegmentedControl = ({
                     <button
                         key={opt.value}
                         ref={el => {
-                            segmentRefs.current[i] = el;
+                            segmentsRef.current[i] = el;
                         }}
                         type="button"
                         role="radio"

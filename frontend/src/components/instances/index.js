@@ -1,1 +1,0 @@
-export { InstanceCard } from './InstanceCard';
