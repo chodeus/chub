@@ -2,32 +2,32 @@
 # image (Dockerfile installs this file alone) ships no test stack.
 annotated-types==0.8.0
 anyio==4.16.0
-bcrypt==5.0.0
+bcrypt==5.1.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 click==8.5.1
 croniter==7.0.0
 defusedxml==0.7.1
-fastapi==0.165.2
+fastapi==0.168.5
 h11==0.16.0
-idna==3.20
+idna==3.22
 pathvalidate==3.3.1
 pillow==13.0.0
 PlexAPI==4.18.3
 pydantic==2.14.4
 python-dateutil==4.0.0
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 # No import anywhere: FastAPI requires it to parse the UploadFile/File routes
 # in backend/api/posters.py and backend/api/system.py, or they raise on startup.
-python-multipart==0.0.34
+python-multipart==0.0.37
 PyJWT==2.15.1
-PyYAML==6.0.4
+PyYAML==6.0.5
 requests==2.34.2
-starlette==1.10.0
-tqdm==4.70.1
+starlette==1.11.2
+tqdm==4.70.2
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 Unidecode==1.4.0
-urllib3==2.8.0
-uvicorn==0.55.0
+urllib3==2.8.1
+uvicorn==0.58.0
 watchdog==7.1.1
