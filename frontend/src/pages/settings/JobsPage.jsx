@@ -227,13 +227,9 @@ export const JobsPage = () => {
     }, [toast, refreshJobs, refreshStats]);
 
     const handleRetry = async jobId => {
-        try {
-            await retryJob(jobId);
-            refreshJobs();
-            refreshStats();
-        } catch {
-            toast.error('Failed to retry job');
-        }
+        if (!(await retryJob(jobId))) return;
+        refreshJobs();
+        refreshStats();
     };
 
     const jobStats = useMemo(() => {

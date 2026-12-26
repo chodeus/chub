@@ -397,8 +397,19 @@ const MediaManagePage = () => {
         options: { showErrorToast: false },
     });
 
-    const { execute: runExport, isLoading: isExporting } = useApiMutation(() =>
-        mediaAPI.exportMedia({ format: 'json' })
+    const { execute: runExport, isLoading: isExporting } = useApiMutation(
+        () => mediaAPI.exportMedia({ format: 'json' }),
+        {
+            showSuccessToast: false,
+            onSuccess: result => {
+                const items = result.data.data;
+                const blob = new Blob([JSON.stringify(items, null, 2)], {
+                    type: 'application/json',
+                });
+                downloadBlob(blob, `chub-media-${new Date().toISOString().slice(0, 10)}.json`);
+                toast.success(`Exported ${items.length} media items`);
+            },
+        }
     );
 
     const { data: collectionsData } = useApiData({
@@ -449,20 +460,6 @@ const MediaManagePage = () => {
         }
     };
 
-    const handleExport = async () => {
-        try {
-            const result = await runExport();
-            const items = result?.data?.data ?? [];
-            const blob = new Blob([JSON.stringify(items, null, 2)], {
-                type: 'application/json',
-            });
-            downloadBlob(blob, `chub-media-${new Date().toISOString().slice(0, 10)}.json`);
-            toast.success(`Exported ${items.length} media items`);
-        } catch {
-            toast.error('Export failed');
-        }
-    };
-
     return (
         <div className="flex flex-col gap-5">
             <PageHeader
@@ -485,7 +482,7 @@ const MediaManagePage = () => {
                             loadingText="Exporting..."
                             variant="surface"
                             icon="download"
-                            onClick={handleExport}
+                            onClick={() => runExport()}
                             title="Download your media library data as a JSON file"
                         >
                             Export

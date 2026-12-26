@@ -1,7 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import PropTypes from 'prop-types';
 import { useSearch, SEARCH_TYPES } from '../../contexts/SearchCoordinatorContext.jsx';
-import { useToast } from '../../contexts/ToastContext.jsx';
 import { useApiMutation } from '../../hooks/useApiData.js';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
 import { mediaAPI } from '../../utils/api/media.js';
@@ -126,7 +125,6 @@ const TYPE_OPTIONS = [
 ];
 
 const MediaSearchPage = () => {
-    const toast = useToast();
     useStreamToken(); // re-render thumbnails once the stream token is ready
 
     const saved = useMemo(() => loadSavedFilters(), []);
@@ -146,7 +144,7 @@ const MediaSearchPage = () => {
 
     const { execute: deleteItem, isLoading: isDeleting } = useApiMutation(
         () => mediaAPI.deleteMediaItem(deleteTarget?.id),
-        { successMessage: 'Media item deleted' }
+        { successMessage: `Deleted "${deleteTarget?.title}"` }
     );
 
     const searchFunction = useCallback(
@@ -199,15 +197,9 @@ const MediaSearchPage = () => {
     );
 
     const handleDelete = async () => {
-        if (!deleteTarget) return;
-        try {
-            await deleteItem();
-            toast.success(`Deleted "${deleteTarget.title}"`);
-            setDeleteTarget(null);
-            if (term) search(term, { immediate: true });
-        } catch {
-            toast.error('Failed to delete media item');
-        }
+        if (!deleteTarget || !(await deleteItem())) return;
+        setDeleteTarget(null);
+        if (term) search(term, { immediate: true });
     };
 
     return (

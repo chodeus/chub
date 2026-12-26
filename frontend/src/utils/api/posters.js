@@ -582,7 +582,7 @@ export const postersAPI = {
      */
     analyzeDirectory: location => {
         const params = location ? `?location=${encodeURIComponent(location)}` : '';
-        return apiCore.get(`/posters/analyze${params}`);
+        return apiCore.get(`/posters/analyze${params}`, { useCache: false });
     },
 
     /**

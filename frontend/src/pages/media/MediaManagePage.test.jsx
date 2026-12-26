@@ -11,6 +11,7 @@ const media = {
     fetchOrphaned: vi.fn(),
     fetchIncompleteMetadata: vi.fn(),
     resolveDuplicates: vi.fn(),
+    exportMedia: vi.fn(),
 };
 const nestarr = {
     getResults: vi.fn(() => Promise.resolve({ data: null })),
@@ -242,6 +243,51 @@ describe('MediaManagePage Refresh cache', () => {
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cache refresh failed'));
         expect(poll.pollJobUntilDone).not.toHaveBeenCalled();
         expect(media.fetchDuplicates).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('MediaManagePage Export', () => {
+    let saved;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        saved = [];
+        URL.createObjectURL = vi.fn(blob => saved.push(blob) && 'blob:chub');
+        URL.revokeObjectURL = vi.fn();
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        media.fetchDuplicates.mockResolvedValue({ data: { duplicates: [] } });
+        media.fetchCollections.mockResolvedValue({ data: { collections: [] } });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        delete URL.createObjectURL;
+        delete URL.revokeObjectURL;
+    });
+
+    const clickExport = () => {
+        render(<MediaManagePage />);
+        fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    };
+
+    it('saves the media the server sent', async () => {
+        const items = [{ title: 'Heat' }, { title: 'Ronin' }];
+        media.exportMedia.mockResolvedValue({ data: { data: items, format: 'json', count: 2 } });
+
+        clickExport();
+
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Exported 2 media items'));
+        expect(toast.success).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(await saved[0].text())).toEqual(items);
+    });
+
+    it('saves no file when the export fails', async () => {
+        media.exportMedia.mockRejectedValue(new Error('Error exporting media'));
+
+        clickExport();
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Error exporting media'));
+        expect(saved).toEqual([]);
+        expect(toast.success).not.toHaveBeenCalled();
     });
 });
 

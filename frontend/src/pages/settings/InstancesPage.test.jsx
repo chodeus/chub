@@ -62,6 +62,7 @@ const stubServer = server => {
                 return json({ success: true, data: server.musicStats });
             }
             if (path.endsWith('/instances')) {
+                if (server.listDown) return json({ success: false, message: 'list down' }, 500);
                 return json({ success: true, data: instanceList(server) });
             }
             return json({ success: true, data: {} });
@@ -309,6 +310,27 @@ describe('InstancesPage with a Radarr and a Sonarr of one name', () => {
 
         expect(toast.warning).toHaveBeenCalledWith(message);
         expect(toast.success).not.toHaveBeenCalled();
+    });
+});
+
+describe('InstancesPage that fails to load', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('loads after Retry', async () => {
+        const server = { tokenWorks: true, listDown: true };
+        stubServer(server);
+        render(
+            <UIStateProvider>
+                <InstancesPage />
+            </UIStateProvider>
+        );
+        await screen.findByText(/Error loading instances/);
+        server.listDown = false;
+
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+        expect(await screen.findByText('Chodeus')).toBeInTheDocument();
     });
 });
 

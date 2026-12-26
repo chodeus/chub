@@ -637,7 +637,7 @@ export const InstancesPage = () => {
                 />
                 <div className="text-center py-12">
                     <p className="text-error">Error loading instances: {error.message}</p>
-                    <Button variant="primary" onClick={refreshInstances} className="mt-4">
+                    <Button variant="primary" onClick={() => refreshInstances()} className="mt-4">
                         Retry
                     </Button>
                 </div>
