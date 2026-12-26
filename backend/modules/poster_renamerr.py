@@ -2178,11 +2178,8 @@ class PosterRenamerr(ChubModule):
                     f"Processed {len(media_items)} media items, {matched_count} matched"
                 )
 
-                # No notification here. The sole caller (job_processor's
-                # _adhoc_rename_and_post → _handle_post_rename_actions) sends ONE
-                # OUTCOME notification after the poster actually lands in Plex (or
-                # the kometa write). Notifying on the rename step too double-fired
-                # a notification for every webhook.
+                # No notification here: poster_jobs._handle_post_rename_actions sends the
+                # one, after the upload; a second here doubled every webhook's.
                 return {
                     "success": True,
                     "output": output,

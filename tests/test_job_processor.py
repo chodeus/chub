@@ -1,9 +1,4 @@
-"""Tests for backend/util/job_processor.py — the process_job dispatch engine.
-
-Covers the routing safety net: an unknown job type returns a structured error
-(not a crash), and any handler exception is wrapped as JOB_EXCEPTION rather
-than propagating out of the worker.
-"""
+"""Tests for the process_job dispatch in backend/util/job_processor.py and the jobs in poster_jobs.py."""
 
 import json
 import os
@@ -13,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import backend.util.job_processor as jp
+import backend.util.poster_jobs as pj
 from backend.util.config import ChubConfig, InstanceDetail
 from tests.conftest import StubLogger
 
@@ -257,7 +253,7 @@ def test_poster_rename_job_fails_when_upload_fails(monkeypatch):
         "backend.modules.poster_renamerr.PosterRenamerr", lambda logger: object()
     )
     monkeypatch.setattr(
-        jp,
+        pj,
         "_adhoc_rename_and_post",
         lambda *a, **k: {
             "success": True,
@@ -266,7 +262,7 @@ def test_poster_rename_job_fails_when_upload_fails(monkeypatch):
         },
     )
 
-    res = jp._process_poster_rename_job({"media_items": [{}]}, _logger(), 1)
+    res = pj._process_poster_rename_job({"media_items": [{}]}, _logger(), 1)
     assert res["success"] is False
     assert res["error_code"] == "UPLOAD_FAILED"
     assert "boom" in res["message"]
@@ -319,11 +315,11 @@ def test_adhoc_rename_attaches_upload_result(monkeypatch):
             return {"success": False, "message": "boom"}
 
     monkeypatch.setattr("backend.util.notification.NotificationManager", _StubNotifier)
-    monkeypatch.setattr(jp, "_check_plex_upload_enabled", lambda cfg: True)
-    monkeypatch.setattr(jp, "ChubDB", _StubDB)
+    monkeypatch.setattr(pj, "_check_plex_upload_enabled", lambda cfg: True)
+    monkeypatch.setattr(pj, "ChubDB", _StubDB)
     monkeypatch.setattr("backend.util.upload_posters.PosterUploader", _StubUploader)
 
-    result = jp._adhoc_rename_and_post(renamer, [{}], _logger(), 1)
+    result = pj._adhoc_rename_and_post(renamer, [{}], _logger(), 1)
     assert result["success"] is True
     assert result["upload_result"]["success"] is False
 
@@ -391,15 +387,15 @@ def test_adhoc_rename_notifies_on_upload_success_not_failure(monkeypatch):
     monkeypatch.setattr(
         "backend.util.notification.NotificationManager", _outcome_notifier(notes)
     )
-    monkeypatch.setattr(jp, "_check_plex_upload_enabled", lambda cfg: True)
-    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(pj, "_check_plex_upload_enabled", lambda cfg: True)
+    monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
 
     # Successful upload → notify once.
     monkeypatch.setattr(
         "backend.util.upload_posters.PosterUploader",
         _uploader_returning({"success": True}),
     )
-    jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
+    pj._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
     assert len(notes) == 1
 
     # Failed upload → NO notification (the storm case; failure handled elsewhere).
@@ -407,7 +403,7 @@ def test_adhoc_rename_notifies_on_upload_success_not_failure(monkeypatch):
         "backend.util.upload_posters.PosterUploader",
         _uploader_returning({"success": False, "message": "boom"}),
     )
-    jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 2)
+    pj._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 2)
     assert len(notes) == 1  # still 1
 
 
@@ -436,13 +432,13 @@ def test_a_poster_kept_out_of_plex_by_the_settings_is_not_notified(
     monkeypatch.setattr(
         "backend.util.notification.NotificationManager", _outcome_notifier(notes)
     )
-    monkeypatch.setattr(jp, "_check_plex_upload_enabled", lambda cfg: True)
-    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(pj, "_check_plex_upload_enabled", lambda cfg: True)
+    monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
     monkeypatch.setattr(
         "backend.util.upload_posters.PosterUploader", _uploader_returning(result)
     )
 
-    jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
+    pj._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
 
     assert (result["success"], len(notes)) == (True, notified)
     said = "\n".join(uploader.logger.messages["info"])
@@ -457,14 +453,14 @@ def test_no_server_set_to_receive_posters_sends_no_notification(add_posters, not
     monkeypatch.setattr(
         "backend.util.notification.NotificationManager", _outcome_notifier(notes)
     )
-    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
     monkeypatch.setattr(
         "backend.util.upload_posters.PosterUploader", _uploader_returning({"success": True})
     )
     renamer = _outcome_renamer()
     renamer.config.plex_scope = [PlexScope(instance="plex1", add_posters=add_posters)]
 
-    result = jp._adhoc_rename_and_post(renamer, [{}], _logger(), 1)
+    result = pj._adhoc_rename_and_post(renamer, [{}], _logger(), 1)
 
     assert (result["success"], len(notes)) == (True, notified)
 
@@ -477,7 +473,7 @@ def test_adhoc_rename_kometa_notifies_on_write(monkeypatch):
         "backend.util.notification.NotificationManager", _outcome_notifier(notes)
     )
 
-    jp._adhoc_rename_and_post(
+    pj._adhoc_rename_and_post(
         _outcome_renamer(apply_method="kometa"), [{}], _logger(), 1
     )
     assert len(notes) == 1
@@ -522,7 +518,7 @@ def test_poster_rename_job_fails_with_the_reason_when_its_folder_refuses(
     )
     kometa.chmod(0o555)
     try:
-        res = jp._process_poster_rename_job({"media_items": [{}]}, _logger(), 1)
+        res = pj._process_poster_rename_job({"media_items": [{}]}, _logger(), 1)
     finally:
         kometa.chmod(0o755)
 
@@ -667,11 +663,11 @@ def test_an_upload_that_raises_is_a_failed_apply(monkeypatch):
     monkeypatch.setattr(
         "backend.util.notification.NotificationManager", _outcome_notifier(notes)
     )
-    monkeypatch.setattr(jp, "_check_plex_upload_enabled", lambda cfg: True)
-    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(pj, "_check_plex_upload_enabled", lambda cfg: True)
+    monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
     monkeypatch.setattr("backend.util.upload_posters.PosterUploader", _Unreachable)
 
-    result = jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
+    result = pj._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
 
     assert result.get("upload_result") == {
         "success": False,
@@ -691,7 +687,7 @@ def test_a_failed_notification_keeps_an_applied_poster_a_success(monkeypatch):
 
     monkeypatch.setattr("backend.util.notification.NotificationManager", _Down)
 
-    result = jp._adhoc_rename_and_post(
+    result = pj._adhoc_rename_and_post(
         _outcome_renamer(apply_method="kometa"), [{}], _logger(), 1
     )
 
@@ -807,11 +803,11 @@ def test_item_scoped_upload_rechecks_the_posters_it_would_skip(monkeypatch):
     monkeypatch.setattr(
         "backend.util.notification.NotificationManager", _outcome_notifier([])
     )
-    monkeypatch.setattr(jp, "_check_plex_upload_enabled", lambda cfg: True)
-    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
+    monkeypatch.setattr(pj, "_check_plex_upload_enabled", lambda cfg: True)
+    monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
     monkeypatch.setattr("backend.util.upload_posters.PosterUploader", _Uploader)
 
-    jp._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
+    pj._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
 
     assert seen["verify_skips"] is True
 
@@ -826,26 +822,6 @@ def test_a_title_only_snapshot_match_adds_no_plex_title():
     matches = jp._snapshot_plex_matches(db, stored, "show")
 
     assert matches == []
-
-
-def test_only_targeted_upload_jobs_recheck_the_posters_they_would_skip(monkeypatch):
-    seen = []
-
-    class _Uploader:
-        def __init__(self, *a, **k):
-            seen.append(k["verify_skips"])
-
-        def run(self):
-            return {"success": True}
-
-    monkeypatch.setattr(jp, "ChubDB", _OutcomeDB)
-    monkeypatch.setattr("backend.util.upload_posters.PosterUploader", _Uploader)
-
-    for targeted in (True, False):
-        payload = {"manifest": {"media_cache": [1]}, "targeted": targeted}
-        jp._process_upload_posters_job(payload, _logger(), 1)
-
-    assert seen == [True, False]
 
 
 _SECRET = "http://radarr:7878/api?apikey=hunter2"

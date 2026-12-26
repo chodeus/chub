@@ -1,11 +1,4 @@
-"""Tests for plex_scope consumer migration (Task 3b).
-
-Covers:
-* AssetRenamerr._enabled_plex_instances reads from plex_scope (not old dict
-  instances shape).
-* _check_plex_upload_enabled (job_processor) returns True/False based on
-  plex_scope.add_posters, False when plex_scope is absent.
-"""
+"""plex_scope as AssetRenamerr._enabled_plex_instances and poster_jobs._check_plex_upload_enabled read it."""
 
 from types import SimpleNamespace
 
@@ -13,7 +6,7 @@ from types import SimpleNamespace
 from backend.util.config import AssetRenamerrConfig, PosterRenamerrConfig
 from backend.modules.asset_renamerr import AssetRenamerr
 from backend.modules.poster_renamerr import PosterRenamerr
-from backend.util.job_processor import _check_plex_upload_enabled
+from backend.util.poster_jobs import _check_plex_upload_enabled
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +79,7 @@ def test_asset_enabled_plex_instances_empty_library_names():
 
 
 # ---------------------------------------------------------------------------
-# _check_plex_upload_enabled (job_processor)
+# _check_plex_upload_enabled (poster_jobs)
 # ---------------------------------------------------------------------------
 
 

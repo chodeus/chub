@@ -110,13 +110,13 @@ def test_enqueue_non_module_run_jobs_do_not_dedupe(tmp_path):
     try:
         a = db.worker.enqueue_job(
             table_name="jobs",
-            payload={"manifest": {}},
-            job_type="upload_posters",
+            payload={"media_items": [{}]},
+            job_type="poster_rename",
         )
         b = db.worker.enqueue_job(
             table_name="jobs",
-            payload={"manifest": {}},
-            job_type="upload_posters",
+            payload={"media_items": [{}]},
+            job_type="poster_rename",
         )
         assert a["data"]["job_id"] != b["data"]["job_id"]
         assert not a.get("deduped")

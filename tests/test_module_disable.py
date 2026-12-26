@@ -149,7 +149,6 @@ def test_webhook_job_skips_when_config_unreadable(monkeypatch):
     "job_type, handler, module",
     [
         ("poster_rename", "_process_poster_rename_job", "poster_renamerr"),
-        ("upload_posters", "_process_upload_posters_job", "poster_renamerr"),
         ("labelarr_bulk_sync", "_process_labelarr_bulk_sync_job", "labelarr"),
     ],
 )
