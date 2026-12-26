@@ -80,11 +80,11 @@ Full walk-through: **[Wiki → Installation](https://github.com/chodeus/chub/wik
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Core CHUB, kept deliberately minimal (~210 MB compressed). |
-| `full` | Everything in `latest` plus the extension toolchain: the **CL2K poster maker** (ImageMagick + librsvg rendering, real Arial, layered PSD export) and the **poster self-heal** module (~345 MB). |
-| `vX.Y.Z` / `vX.Y.Z-full` | The same two images pinned to a release. |
+| `latest` | The newest release of core CHUB, kept deliberately minimal (~210 MB compressed). System package updates arrive between releases; changes to CHUB itself wait for the next one. |
+| `full` | Every change as soon as it is merged, plus the extension toolchain: the **CL2K poster maker** (ImageMagick + librsvg rendering, real Arial, layered PSD export) and the **poster self-heal** module (~345 MB). |
+| `vX.Y.Z` / `vX.Y.Z-full` | One release, without and with the extension toolchain. |
 
-Switching between tags is safe in both directions: the tools live in the image, not your volume. A config written under `full` keeps its extension sections on `latest` (typed, preserved across saves), database tables and generated posters are never touched, and moving back to `full` finds everything as you left it. Leaving `full` for good and want a spotless config? Delete the `cl2k_maker:` and `poster_self_heal:` blocks from `config.yml` — that's all there is.
+You can switch tags in both directions: the tools live in the image, not your volume. `full` can be ahead of the newest release, so a move from `full` to `latest` can take you back to that release; a setting newer than it is dropped the next time CHUB saves its config. A config written under `full` keeps its extension sections on `latest` (typed, preserved across saves), database tables and generated posters are never touched, and moving back to `full` finds everything as you left it. Leaving `full` for good and want a spotless config? Delete the `cl2k_maker:` and `poster_self_heal:` blocks from `config.yml` — that's all there is.
 
 ### Other install methods
 

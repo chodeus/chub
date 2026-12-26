@@ -159,12 +159,22 @@ def test_published_build_is_none_when_the_registry_fails(leg, monkeypatch):
 
 
 def test_image_tag_follows_the_flavour(monkeypatch):
+    monkeypatch.delenv("CHUB_ROLLING_TAG", raising=False)
     monkeypatch.setenv("CHUB_IMAGE_FLAVOR", "full")
     assert _image_tag() == "full"
     monkeypatch.setenv("CHUB_IMAGE_FLAVOR", "lean")
     assert _image_tag() == "latest"
     monkeypatch.delenv("CHUB_IMAGE_FLAVOR", raising=False)
     assert _image_tag() == "latest"
+
+
+def test_a_lean_image_tracks_the_tag_its_build_names(monkeypatch):
+    """:latest stands still between releases, so a :main container compared with it never sees an update."""
+    monkeypatch.setenv("CHUB_ROLLING_TAG", "main")
+    monkeypatch.setenv("CHUB_IMAGE_FLAVOR", "lean")
+    assert _image_tag() == "main"
+    monkeypatch.setenv("CHUB_IMAGE_FLAVOR", "full")
+    assert _image_tag() == "full"
 
 
 def test_commits_that_publish_no_image_do_not_raise_an_update(monkeypatch):
@@ -200,3 +210,19 @@ def test_a_newer_published_image_is_an_update(monkeypatch):
         "2.48.0.main1556", "main", MagicMock()
     )
     assert (build, update) == (1560, True)
+
+
+@pytest.mark.parametrize("published", ["1556", "1550"])
+def test_a_release_without_its_image_is_no_update(monkeypatch, published):
+    """The manifest on main names the new version before its image is out, or when its build failed."""
+
+    def get(url, **kwargs):
+        if _host(url) == "raw.githubusercontent.com":
+            return _Resp(text=json.dumps({".": "2.49.0"}))
+        return _ghcr(published)(url, **kwargs)
+
+    monkeypatch.setattr("backend.util.version.requests.get", get)
+    _remote, build, update = _check_remote_version(
+        "2.48.0.main1556", "main", MagicMock()
+    )
+    assert (build, update) == (int(published), False)

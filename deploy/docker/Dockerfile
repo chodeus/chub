@@ -1,9 +1,13 @@
+# A rebuild of :latest takes main's newer image of the same Python 3.x or Node major, without a new release.
+ARG NODE_IMAGE=node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
+ARG PYTHON_IMAGE=python:3.14-slim@sha256:cd89c30eda26ee911a4611b18680086e0ea42e6f5f8cbe653d07fa7958c9cec8
+
 # -------------------------
 # Stage 1: Builder
 # -------------------------
 # Official Node image, not NodeSource's apt repo: no third-party repo or GPG key in the build.
 # Must match the Python base's Debian release (trixie, glibc 2.41): the copied binaries use its libc.
-FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
+FROM ${NODE_IMAGE} AS node
 
 # -------------------------
 # Stage 1a: Frontend bundle (BUILD platform, never emulated)
@@ -13,14 +17,14 @@ FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae
 # chunks..." for 2h55m (its threaded Rust binding deadlocks under qemu-user)
 # until the 6h job timeout. Pinned to $BUILDPLATFORM, one bundle serves both
 # target arches. `npm ci` keeps optional native bindings strict per the lockfile.
-FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS frontend
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS frontend
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.14-slim@sha256:cd89c30eda26ee911a4611b18680086e0ea42e6f5f8cbe653d07fa7958c9cec8 AS builder
+FROM ${PYTHON_IMAGE} AS builder
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 
@@ -45,12 +49,12 @@ COPY requirements.txt .
 RUN pip3 install --no-cache-dir --upgrade "pip>=26.2.2" && \
     pip3 install --no-cache-dir -r requirements.txt
 
-# Install rclone: fetch the current release and verify it against the official
-# SHA256SUMS, instead of piping an unpinned install script into a root shell.
-# Always-latest (like the old install.sh) but with integrity + no remote code.
+# Pinned, so a rebuild of a release keeps its rclone. Not named RCLONE_VERSION: rclone reads that as its --version flag.
+# renovate: datasource=github-releases depName=rclone/rclone extractVersion=^v(?<version>.+)$
+ARG PINNED_RCLONE_VERSION=1.76.1
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
-    ver="$(curl -fsSL https://downloads.rclone.org/version.txt | awk '{print $2}')"; \
+    ver="v${PINNED_RCLONE_VERSION}"; \
     zip="rclone-${ver}-linux-${arch}.zip"; \
     curl -fsSL -o "/tmp/${zip}" "https://downloads.rclone.org/${ver}/${zip}"; \
     curl -fsSL -o /tmp/SHA256SUMS "https://downloads.rclone.org/${ver}/SHA256SUMS"; \
@@ -121,7 +125,7 @@ RUN pip3 install --no-cache-dir -r requirements-cl2k.txt
 # -------------------------
 # Stage 2: shared runtime base — everything except site-packages
 # -------------------------
-FROM python:3.14-slim@sha256:cd89c30eda26ee911a4611b18680086e0ea42e6f5f8cbe653d07fa7958c9cec8 AS runtime-base
+FROM ${PYTHON_IMAGE} AS runtime-base
 
 # Referenced by the apt layer so a new day rebuilds it instead of reusing a cached upgrade.
 ARG PACKAGES_DATE
@@ -229,7 +233,7 @@ RUN set -eux; \
 COPY deploy/docker/fonts/arial32.exe deploy/docker/fonts/LICENSE-mscorefonts.txt /usr/share/chub/fonts/
 
 # Python deps from the full builder — the only place cl2k wheels exist.
-# Must match the FROM lines' Python version (renovate.json holds Python bumps for approval)
+# Must match PYTHON_IMAGE's Python version (renovate.json holds Python bumps for approval)
 COPY --from=builder-full /usr/local/lib/python3.14/site-packages /usr/local/lib/python3.14/site-packages
 COPY --from=builder-full /usr/local/bin /usr/local/bin
 
@@ -242,10 +246,14 @@ ENV CHUB_IMAGE_FLAVOR=full
 FROM runtime-base AS runtime
 
 # Python deps from the lean builder: no cl2k wheels anywhere in this image.
-# Must match the FROM lines' Python version (renovate.json holds Python bumps for approval)
+# Must match PYTHON_IMAGE's Python version (renovate.json holds Python bumps for approval)
 COPY --from=builder /usr/local/lib/python3.14/site-packages /usr/local/lib/python3.14/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
 # Extensions' functional hooks off; config/tables stay registered so a config
 # written under :full keeps loading and round-tripping here.
 ENV CHUB_IMAGE_FLAVOR=lean
+
+# The tag this build is published under; the update check compares with it (backend/util/version.py).
+ARG ROLLING_TAG="latest"
+ENV CHUB_ROLLING_TAG=${ROLLING_TAG}

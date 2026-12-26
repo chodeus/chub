@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "github>chodeus/chodeus-ops"
+    "github>chodeus/chodeus-ops",
+    "github>chodeus/chodeus-ops:release-line"
   ],
   "prCreation": "not-pending",
   "prConcurrentLimit": 10,
@@ -18,7 +19,7 @@
         "ghcr.io/chodeus/chub"
       ],
       "enabled": false,
-      "description": "CHUB's own image. A digest pin on our own :latest chases every merge to main forever (9 auto-merged bump PRs in 3 days). The compose example stays on bare :latest; do not pin or update it."
+      "description": "CHUB's own image. A digest pin on our own :latest chases every build of it (9 auto-merged bump PRs in 3 days). The compose example stays on bare :latest; do not pin or update it."
     },
     {
       "matchManagers": [
@@ -46,13 +47,6 @@
       ],
       "prCreation": "immediate",
       "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so a check on the branch says nothing about these updates: open the PR at once."
-    },
-    {
-      "matchFileNames": [
-        "**"
-      ],
-      "automerge": false,
-      "description": "Paused: main must stay at the newest release until :latest follows releases. Delete this rule in the PR that makes it do so."
     }
   ]
 }

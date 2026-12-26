@@ -129,7 +129,7 @@ reviews:
           via `env:`, never `${{ }}` interpolation — the gdrive-preset-moves job
           is the pattern.
         - The push trigger must not be self-referential, or a workflow edit
-          republishes :latest. Pin third-party actions by commit SHA.
+          republishes :full. Pin third-party actions by commit SHA.
     - path: "{scripts/start.sh,scripts/config_perms.py,scripts/install_fonts.sh,build_frontend.sh}"
       instructions: |-
         Container entrypoint, the scripts it runs at start, and frontend staging:
