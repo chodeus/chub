@@ -36,6 +36,7 @@ const stubServer = server => {
         'fetch',
         vi.fn(async (url, init = {}) => {
             const path = String(url).split('?')[0];
+            if (init.method === 'PUT' || init.method === 'DELETE') await server.changeAnswer;
             if (path.endsWith('/instances/test')) {
                 const { service } = JSON.parse(init.body);
                 return server.tokenWorks && service !== server.failingService
@@ -442,5 +443,30 @@ describe('InstancesPage delete', () => {
 
         await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(message));
         expect(toast.success).not.toHaveBeenCalled();
+    });
+});
+
+describe('InstancesPage dialog during its request', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+        ['Edit instance', 'Save Changes', 'Saving...'],
+        ['Delete instance', 'Delete Instance', 'Deleting...'],
+    ])('%s stays open until the answer is in', async (open, send, busy) => {
+        let answer;
+        stubServer({ tokenWorks: true, changeAnswer: new Promise(resolve => (answer = resolve)) });
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: open }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: send }));
+        await within(dialog).findByText(busy);
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        answer();
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(toast.success).toHaveBeenCalled();
     });
 });

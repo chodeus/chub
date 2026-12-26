@@ -27,7 +27,7 @@ export const InstanceDeleteModal = ({ serviceType, name, url, onClose, onDeleted
     };
 
     return (
-        <Modal isOpen onClose={onClose} size="small">
+        <Modal isOpen closable={!isDeleting} onClose={onClose} size="small">
             <Modal.Header>Confirm Delete</Modal.Header>
             <Modal.Body>
                 <div className="flex flex-col gap-4">

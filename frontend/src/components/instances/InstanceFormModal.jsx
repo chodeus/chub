@@ -15,6 +15,7 @@ export const InstanceFormModal = ({ serviceType, saved, onClose, onSaved }) => {
     const [formErrors, setFormErrors] = useState({});
     const [isTesting, setIsTesting] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const isBusy = isTesting || isSaving;
     const fields = INSTANCE_SCHEMA.filter(
         field => !field.serviceTypes || field.serviceTypes.includes(serviceType)
     );
@@ -78,7 +79,7 @@ export const InstanceFormModal = ({ serviceType, saved, onClose, onSaved }) => {
     };
 
     return (
-        <Modal isOpen onClose={onClose} size="medium">
+        <Modal isOpen closable={!isBusy} onClose={onClose} size="medium">
             <Modal.Header>
                 {isEdit ? 'Edit' : 'Add'} {humanize(serviceType)} Instance
             </Modal.Header>
@@ -109,10 +110,10 @@ export const InstanceFormModal = ({ serviceType, saved, onClose, onSaved }) => {
                 </div>
             </Modal.Body>
             <Modal.Footer>
-                <Button variant="secondary" onClick={onClose} disabled={isTesting || isSaving}>
+                <Button variant="secondary" onClick={onClose} disabled={isBusy}>
                     Cancel
                 </Button>
-                <Button variant="primary" onClick={handleSubmit} disabled={isTesting || isSaving}>
+                <Button variant="primary" onClick={handleSubmit} disabled={isBusy}>
                     {isTesting
                         ? 'Testing...'
                         : isSaving
