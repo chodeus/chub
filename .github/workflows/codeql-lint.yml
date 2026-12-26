@@ -255,12 +255,10 @@ jobs:
 
   # ---- Docker Build (gated by all quality checks) ----
   docker-validate:
-    name: Docker Validate (PR)
+    # GitHub reads a skipped required check as passed, so a push must not report one by this name.
+    name: ${{ github.event_name == 'pull_request' && 'Docker Validate (PR)' || 'Docker Validate (skipped on a push)' }}
     if: github.event_name == 'pull_request'
-    # frontend-tests is deliberately NOT here: it is not a required check, and a
-    # needs-failure SKIPS this job — which GitHub reports as Success for a
-    # required check, turning a hard gate into a free pass. Promote
-    # "Frontend Tests" in branch protection to make it block instead.
+    # Not frontend-tests: it is a required check of its own.
     needs: [codeql-python, codeql-javascript, backend-lint, backend-smoke, frontend-lint]
     runs-on: ubuntu-latest
 

@@ -3,8 +3,16 @@
   "extends": [
     "github>chodeus/chodeus-ops"
   ],
-  "prCreation": "status-success",
+  "prCreation": "not-pending",
+  "prConcurrentLimit": 10,
   "packageRules": [
+    {
+      "matchFileNames": [
+        "**"
+      ],
+      "platformAutomerge": false,
+      "description": "Renovate merges, not GitHub: GitHub waits only for the required checks, so an update that fails the arm64 build, or is younger than its minimumReleaseAge, would still merge."
+    },
     {
       "matchPackageNames": [
         "ghcr.io/chodeus/chub"
@@ -22,11 +30,22 @@
       "description": "npm 12 refuses to fetch a registry package that declares bundleDependencies (@tailwindcss/oxide-wasm32-wasi), so lock file maintenance fails with EALLOWREMOTE (npm/cli#9347). Drop this once npm fixes it."
     },
     {
+      "matchPackageNames": [
+        "stylelint",
+        "stylelint-config-standard"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "stylelint",
+      "description": "Each major of stylelint-config-standard accepts one stylelint major (41 needs 18, 40 needs 17), so either one alone fails the install."
+    },
+    {
       "matchFileNames": [
         ".github/**"
       ],
       "prCreation": "immediate",
-      "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so a status-success gate would hold those PRs forever."
+      "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so the not-pending gate would hold those PRs for a day."
     }
   ]
 }
