@@ -227,7 +227,7 @@ export const JobsPage = () => {
     }, [toast, refreshJobs, refreshStats]);
 
     const handleRetry = async jobId => {
-        if (!(await retryJob(jobId))) return;
+        await retryJob(jobId);
         refreshJobs();
         refreshStats();
     };
