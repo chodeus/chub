@@ -44,7 +44,8 @@ jobs:
         with:
           dockerfile: deploy/docker/Dockerfile
           tag: ${{ needs.release.outputs.tag_name }}
-          before: ${{ github.event.before }}
+          # Empty for a new release: a run that tags an earlier commit must still build it.
+          before: ${{ needs.release.outputs.release_created != 'true' && github.event.before || '' }}
 
   # A new release publishes its version tags and latest. Any other run rebuilds the newest release for latest alone.
   docker-version:
@@ -57,9 +58,9 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # Shared with codeql-lint.yml's docker-push; see there.
+    # The queue of codeql-lint.yml's docker-push on main (see there), also for a run started on another branch.
     concurrency:
-      group: ghcr-push-${{ github.ref }}
+      group: ghcr-push-refs/heads/main
       queue: max
     steps:
       - name: Checkout at the release

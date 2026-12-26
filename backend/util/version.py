@@ -54,8 +54,10 @@ _GHCR_ACCEPT = ",".join(
 
 
 def _image_tag() -> str:
-    """Rolling tag this container tracks: :full when the extensions are baked in."""
-    return "full" if os.getenv("CHUB_IMAGE_FLAVOR") == "full" else "latest"
+    """Rolling tag this container tracks: :full with the extensions baked in, else the one its build names."""
+    if os.getenv("CHUB_IMAGE_FLAVOR") == "full":
+        return "full"
+    return os.getenv("CHUB_ROLLING_TAG") or "latest"
 
 
 def _published_build(logger, tag: str | None = None) -> int | None:
@@ -138,23 +140,10 @@ def _check_remote_version(local_version, branch, logger):
 
     remote_full = f"{remote_version_str}.{branch}{build_count}"
 
-    update_available = False
+    # By build number only: main's manifest names a release before its image is out.
     local_parts = local_version.strip().split(".")
-    if len(local_parts) >= 4:
-        local_base = ".".join(local_parts[:3])
-        local_branch_build = local_parts[3]
-        m = re.match(r"([a-zA-Z]+)(\d+)", local_branch_build)
-        if m:
-            local_branch = m.group(1)
-            local_build = int(m.group(2))
-        else:
-            local_branch = local_branch_build.rstrip("0123456789")
-            local_build = int(local_branch_build[len(local_branch) :] or 0)
-        if remote_version_str == local_base and build_count > local_build:
-            update_available = True
-        elif remote_version_str != local_base:
-            update_available = True
-    return remote_full, build_count, update_available
+    local_build = re.search(r"\d+$", local_parts[3]) if len(local_parts) >= 4 else None
+    return remote_full, build_count, bool(local_build) and build_count > int(local_build[0])
 
 
 def check_for_update(logger) -> dict:

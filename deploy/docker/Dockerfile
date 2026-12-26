@@ -253,3 +253,7 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 # Extensions' functional hooks off; config/tables stay registered so a config
 # written under :full keeps loading and round-tripping here.
 ENV CHUB_IMAGE_FLAVOR=lean
+
+# The tag this build is published under; the update check compares with it (backend/util/version.py).
+ARG ROLLING_TAG="latest"
+ENV CHUB_ROLLING_TAG=${ROLLING_TAG}
