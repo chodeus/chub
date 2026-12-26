@@ -522,6 +522,23 @@ def test_two_turned_off_at_one_address_do_not_hide_the_one_that_is_on(monkeypatc
     assert result["instance_info"]["name"] == "HD"
 
 
+@pytest.mark.parametrize("client", [NAT, HOST], ids=["behind-nat", "same-address"])
+def test_an_old_entry_turned_off_does_not_hide_the_one_that_is_on_at_its_url(monkeypatch, client):
+    host = "http://192.168.2.206"
+    on = [("HD", f"{host}:7878", "Radarr"), ("Kids", f"{host}:7880", "Radarr")]
+
+    result = _radarr_webhook(
+        monkeypatch,
+        f"{host}:7878/",
+        on,
+        client,
+        applicationUrl=f"{host}:7878",
+        instanceName="Radarr",
+    )
+
+    assert result["instance_info"]["name"] == "HD"
+
+
 def test_a_webhook_with_every_instance_turned_off(monkeypatch):
     result = _radarr_webhook(monkeypatch, ONE_HOST[1], [], NAT)
 
