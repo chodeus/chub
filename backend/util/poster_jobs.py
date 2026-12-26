@@ -1,26 +1,368 @@
-"""The poster rename job of job_processor."""
+"""The webhook and poster rename jobs of job_processor."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from backend.util.database import ChubDB
 from backend.util.public_error import failure_text
 
 
+def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
+    """Delay of a webhook's upload retry: 10 min when an import's Plex wait ran out."""
+    return 60 if in_plex or is_added_event else 600
+
+
+def _arr_media(
+    client: Any, instance: Dict[str, Any], media_id: Any
+) -> Tuple[Any, str, Optional[Dict[str, Any]]]:
+    """The *arr's item and its asset type, or the job's failure in place of the item."""
+    from backend.util.arr import ARRPermanentError
+
+    name = instance["name"]
+    asset_type = "movie" if instance["type"] == "radarr" else "show"
+    fetch = client.get_movie if asset_type == "movie" else client.get_show
+    try:
+        media = fetch(media_id)
+    except ARRPermanentError:  # a 404: gone for good, and no failure to notify
+        return (
+            None,
+            asset_type,
+            {
+                "success": False,
+                "message": f"Media item {media_id} not found in {name}",
+                "error_code": "MEDIA_NOT_FOUND",
+                "retryable": False,
+                "already_logged": True,
+            },
+        )
+    if not media:  # the read failed; its ERROR line names why
+        return (
+            None,
+            asset_type,
+            {
+                "success": False,
+                "message": f"Could not read media item {media_id} from {name}",
+                "error_code": "CONNECTION_FAILED",
+                "already_logged": True,
+            },
+        )
+    return media, asset_type, None
+
+
+def _process_webhook_job(
+    payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
+) -> Dict[str, Any]:
+    """Refresh only the *arr item a webhook names, then rename and apply its posters."""
+    log = logger.get_adapter("WEBHOOK_PROCESSOR")
+    log.info(f"[JOB:{job_id}] Starting webhook processing")
+
+    try:
+        from backend.modules.poster_renamerr import PosterRenamerr
+        from backend.util.arr import create_arr_client
+        from backend.util.webhook_processor import WebhookProcessor
+
+        webhook_data = payload.get("webhook_data", {})
+        client_info = payload.get("client_info")
+
+        # Validate webhook and get instance info
+        processor = WebhookProcessor(logger)
+        validation_result = processor._validate_webhook(webhook_data, client_info)
+        if validation_result.get("disabled"):
+            log.info(f"[JOB:{job_id}] {validation_result['message']}")
+            return {**validation_result, "success": True}
+        if not validation_result["success"]:
+            log.error(
+                f"[JOB:{job_id}] Webhook validation failed: {validation_result['message']}"
+            )
+            return validation_result
+
+        instance_info = validation_result["instance_info"]
+        media_id = validation_result["media_id"]
+        webhook_season = validation_result.get("season_number")
+        # Pre-download adds (SeriesAdd/MovieAdded) have no new file for Plex to
+        # scan, so the availability wait shouldn't burn the full retry budget.
+        is_added_event = webhook_data.get("eventType", "") in (
+            "SeriesAdd",
+            "MovieAdded",
+        )
+
+        # Helper function to process the media item
+        def _process_media_item(db_context):
+            arr_logger = logger.get_adapter(
+                f"{instance_info['type']}:{instance_info['name']}"
+            )
+
+            # Create direct ARR client connection
+            client = create_arr_client(
+                instance_info["url"], instance_info["api"], arr_logger
+            )
+
+            if not client or not client.is_connected():
+                # Close the session we just opened; otherwise the socket
+                # leaks on every failed-to-connect attempt.
+                if client is not None:
+                    try:
+                        client.session.close()
+                    except Exception:  # best-effort: the failed connection is what gets reported
+                        pass
+                return {
+                    "success": False,
+                    "message": f"Failed to connect to {instance_info['type']} instance",
+                    "error_code": "ARR_CONNECTION_FAILED",
+                }
+
+            try:
+                # Fetch ONLY the specific media item that triggered the webhook
+                media, asset_type, failure = _arr_media(client, instance_info, media_id)
+                if failure:
+                    return failure
+                client.add_profile_names([media])
+
+                log.debug(
+                    f"[JOB:{job_id}] Fetched {media['title']} from {instance_info['name']}"
+                )
+
+                # Process the single media item for database storage
+                processed_media = _process_media_record(media, asset_type)
+
+                # Update only this specific media item in the database
+                _update_media_record(
+                    db_context, instance_info, asset_type, processed_media, log
+                )
+
+                # Get stored media records for poster processing
+                stored_media = db_context.media.get_by_title_year_instance(
+                    media["title"], media.get("year"), instance_info["name"]
+                )
+
+                if not stored_media:
+                    return {
+                        "success": False,
+                        "message": "Failed to retrieve stored media from database",
+                        "error_code": "MEDIA_RETRIEVAL_FAILED",
+                    }
+
+                return {
+                    "success": True,
+                    "media": media,
+                    "stored_media": stored_media,
+                    "plex_matches": _snapshot_plex_matches(
+                        db_context, stored_media, asset_type
+                    ),
+                }
+
+            finally:
+                # Clean up the ARR client connection
+                if hasattr(client, "session") and client.session:
+                    client.session.close()
+
+        # Use shared database context or create new one if not provided
+        if db is not None:
+            # Use the shared database context
+            process_result = _process_media_item(db)
+        else:
+            # Fallback: create new context if none provided (for backward compatibility)
+            with ChubDB(logger=logger, quiet=True) as temp_db:
+                process_result = _process_media_item(temp_db)
+
+        if not process_result["success"]:
+            return process_result
+
+        media = process_result["media"]
+        stored_media = process_result["stored_media"]
+
+        # A season import waits for that season in Plex, not just the show: its poster needs a place to land.
+        in_plex = processor.wait_for_plex_availability(
+            media["title"],
+            year=media.get("year"),
+            season_number=webhook_season if instance_info["type"] == "sonarr" else None,
+            is_added_event=is_added_event,
+            plex_matches=process_result["plex_matches"],
+        )
+
+        # An import names its season: rename only the show's row and that season's.
+        media_items = stored_media if isinstance(stored_media, list) else [stored_media]
+        if webhook_season is not None and instance_info["type"] == "sonarr":
+            focused = [
+                item
+                for item in media_items
+                if item.get("season_number") in (None, webhook_season)
+            ]
+            if focused:
+                log.debug(
+                    f"[JOB:{job_id}] Narrowed {len(media_items)} stored rows to "
+                    f"{len(focused)} for season {webhook_season}"
+                )
+                media_items = focused
+
+        renamer = PosterRenamerr(logger=logger)
+        # Forced: an unchanged poster goes to Plex again, past the uploader's hash check.
+        force_upload = _instance_force_reupload(instance_info)
+        rename_result = _adhoc_rename_and_post(
+            renamer, media_items, logger, job_id, force_upload=force_upload
+        )
+
+        if rename_result["success"]:
+            log.info(f"[JOB:{job_id}] Webhook processing successful")
+            message = f"Webhook processed successfully: {media['title']}"
+            up = rename_result.get("upload_result")
+            if (
+                up
+                and not up.get("success")
+                and up.get("error_code") != "NO_ENABLED_INSTANCES"
+            ):
+                # Queue one poster_rename job: failing here would rerun the whole *arr fetch and rename.
+                # Never forced: posters already in Plex skip by their recorded hashes.
+                label, _message, code = _apply_failure(up)
+                delay = _upload_retry_seconds(in_plex, is_added_event)
+                retry = {
+                    "payload": {"media_items": media_items},
+                    "job_type": "poster_rename",
+                    "scheduled_at": (
+                        datetime.now(timezone.utc) + timedelta(seconds=delay)
+                    ).isoformat(),
+                }
+                try:
+                    if db is not None:
+                        queued = db.worker.enqueue_job("jobs", **retry)
+                    else:
+                        with ChubDB(logger=logger, quiet=True) as tdb:
+                            queued = tdb.worker.enqueue_job("jobs", **retry)
+                except Exception as e:
+                    queued = {"success": False, "message": str(e)}
+                # enqueue_job reports a locked or broken jobs table in its result, not by raising.
+                if not (queued or {}).get("success"):
+                    log.error(
+                        f"[JOB:{job_id}] Failed to enqueue upload retry: "
+                        f"{(queued or {}).get('message')}"
+                    )
+                    # Nothing else will retry it: fail so the worker reruns this webhook.
+                    return {
+                        "success": False,
+                        "message": (
+                            f"Webhook for {media['title']} failed: {label}, "
+                            "and its retry could not be queued"
+                        ),
+                        "error_code": code,
+                    }
+                log.warning(
+                    f"[JOB:{job_id}] {label} "
+                    f"({up.get('message')}); queued a poster_rename retry "
+                    f"in {delay // 60} min"
+                )
+                message += f" ({label}; retry queued)"
+            return {
+                "success": True,
+                "message": message,
+                "data": {"media": media, "rename_result": rename_result},
+            }
+        else:
+            log.error(
+                f"[JOB:{job_id}] Poster rename failed: {rename_result.get('message')}"
+            )
+            return {
+                "success": False,
+                "message": f"Poster rename failed: {rename_result.get('message')}",
+                "error_code": "POSTER_RENAME_FAILED",
+            }
+
+    except Exception as e:
+        log.error(
+            f"[JOB:{job_id}] Exception during webhook processing: {e}", exc_info=True
+        )
+        return {
+            "success": False,
+            "message": failure_text("Webhook processing", e),
+            "error_code": "WEBHOOK_PROCESSING_EXCEPTION",
+        }
+
+
+def _snapshot_plex_matches(db: ChubDB, stored_media: Any, asset_type: str) -> list:
+    """(title, year) of the Plex items this item matches in the cached snapshot, by guid only."""
+    from backend.util.plex_index import PlexMediaIndex, _coerce_year
+
+    rows = stored_media if isinstance(stored_media, list) else [stored_media]
+    row = next((r for r in rows if r.get("season_number") is None), rows[0])
+    try:
+        entries, key = PlexMediaIndex(db.plex.get_all()).resolve(
+            row, media_type=asset_type
+        )
+    except Exception:
+        return []  # best-effort: the wait still searches by the *arr title
+    # A title hit is only the *arr title again.
+    if key == "TITLE":
+        return []
+    return list(
+        dict.fromkeys(
+            (e["title"], _coerce_year(e.get("year"))) for e in entries if e.get("title")
+        )
+    )
+
+
+def _process_media_record(media: dict, asset_type: str) -> list:
+    """The database rows of one *arr item: a show's own row plus one per season, else the item alone."""
+    processed_items = []
+
+    if asset_type == "show":
+        # For shows, create entries for the main show and each season
+        # Main show entry (no season)
+        show_entry = dict(media)
+        show_entry["season_number"] = None
+        processed_items.append(show_entry)
+
+        # Individual season entries
+        for season in media.get("seasons", []):
+            season_entry = dict(media)
+            season_entry["season_number"] = season.get("season_number")
+            # The season's own values, not the show's, or a webhook undoes a full sync.
+            # Mirrors connector._process_arr_media.
+            season_entry["has_content"] = (season.get("season_has_episodes") or 0) > 0
+            if season.get("monitored") is not None:
+                season_entry["monitored"] = season.get("monitored")
+            processed_items.append(season_entry)
+    else:
+        # For movies, just add the single item
+        processed_items.append(media)
+
+    return processed_items
+
+
+def _update_media_record(
+    db: ChubDB, instance_info: dict, asset_type: str, processed_media: list, logger
+) -> None:
+    """Upsert one *arr item's rows, not the instance's other items; a row that fails is only logged."""
+    instance_name = instance_info["name"]
+    # Lowercase service type — stored as media_cache.source, which must match
+    # sync_state.scope / /instances/types (upsert normalizes too, belt-and-braces).
+    instance_type = instance_info["type"].lower()
+
+    for item in processed_media:
+        try:
+            # Use upsert to add or update the individual record
+            db.media.upsert(item, asset_type, instance_type, instance_name)
+
+            # Log the action
+            season = item.get("season_number")
+            season_str = f" Season: {season}," if season is not None else ""
+            logger.info(
+                f"[ADD] Title: {item.get('title')} ({item.get('year')}) ({asset_type}),{season_str} from {instance_name}"
+            )
+
+        except Exception as e:
+            logger.error(
+                f"Failed to update media record for {item.get('title')}: {e}",
+                exc_info=True,
+            )
+
+    logger.debug(
+        f"[SYNC] Media cache for {instance_name} ({asset_type}) synchronized. {len(processed_media)} items present."
+    )
+
+
 def _process_poster_rename_job(
     payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
 ) -> Dict[str, Any]:
-    """
-    Process poster rename job.
-
-    Args:
-        payload: Job payload containing media items
-        logger: Logger instance
-        job_id: Job ID for tracking
-        db: Shared database context (unused, kept for call-site compatibility)
-
-    Returns:
-        dict: Processing result
-    """
+    """Rename and apply the payload's media items; a failed upload fails the job, so the worker retries it."""
     from backend.modules.poster_renamerr import PosterRenamerr
 
     media_items = payload.get("media_items", [])
@@ -73,21 +415,7 @@ def _handle_post_rename_actions(
     job_id: int,
     force_upload: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """
-    Handle notifications and uploads after successful rename.
-
-    Args:
-        rename_result: Result from poster rename operation
-        renamer: PosterRenamerr instance
-        logger: Logger instance
-        job_id: Job ID for tracking
-        force_upload: Passes `force=True` to the uploader, which then skips its
-            hash-equal short-circuit; a webhook sets it from `webhook_force_reupload`.
-
-    Returns the synchronous plex-path upload result dict, or a POST_RENAME_FAILED
-    result when the border or upload step raised (None on the kometa path when it
-    worked, or when no upload ran) so callers can react; see _apply_failure.
-    """
+    """Border, upload, notify. Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
     log = logger.get_adapter("POST_RENAME")
 
     upload_result: Optional[Dict[str, Any]] = None
@@ -186,15 +514,7 @@ def _instance_force_reupload(instance_info: Dict[str, Any]) -> bool:
 
 
 def _check_plex_upload_enabled(config) -> bool:
-    """
-    Check if any Plex instances have poster upload enabled.
-
-    Args:
-        config: Application configuration
-
-    Returns:
-        bool: True if upload is enabled for any Plex instance
-    """
+    """Whether any Plex instance in the config's plex_scope has add_posters on."""
     try:
         for scope in getattr(config, "plex_scope", []) or []:
             if getattr(scope, "add_posters", False):

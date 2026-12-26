@@ -83,7 +83,7 @@ def _normalized_show():
 
 
 def test_process_media_record_season_has_content_overrides_show():
-    rows = jp._process_media_record(_normalized_show(), "show")
+    rows = pj._process_media_record(_normalized_show(), "show")
     by_season = {r["season_number"]: r for r in rows}
     # Show row keeps the rollup.
     assert by_season[None]["has_content"] is True
@@ -93,7 +93,7 @@ def test_process_media_record_season_has_content_overrides_show():
 
 
 def test_process_media_record_season_monitored_overrides_show():
-    rows = jp._process_media_record(_normalized_show(), "show")
+    rows = pj._process_media_record(_normalized_show(), "show")
     by_season = {r["season_number"]: r for r in rows}
     # S2 is unmonitored at the season level — must not inherit show monitored=True.
     assert by_season[2]["monitored"] is False
@@ -103,14 +103,14 @@ def test_process_media_record_season_monitored_overrides_show():
 def test_process_media_record_season_without_monitored_key_keeps_show():
     show = _normalized_show()
     show["seasons"] = [{"season_number": 1, "season_has_episodes": 5}]  # no monitored
-    rows = jp._process_media_record(show, "show")
+    rows = pj._process_media_record(show, "show")
     s1 = next(r for r in rows if r["season_number"] == 1)
     assert s1["monitored"] is True  # falls back to the show's flag, not False
 
 
 def test_process_media_record_movie_passthrough():
     movie = {"title": "The Matrix", "year": 1999, "has_content": True}
-    rows = jp._process_media_record(movie, "movie")
+    rows = pj._process_media_record(movie, "movie")
     assert rows == [movie]
 
 
@@ -567,13 +567,13 @@ def _refused_webhook(tmp_path, monkeypatch, enqueue, in_plex=True, event="Downlo
     monkeypatch.setattr(
         "backend.util.notification.NotificationManager", _outcome_notifier([])
     )
-    monkeypatch.setattr(jp, "_process_media_record", lambda media, typ: [media])
-    monkeypatch.setattr(jp, "_update_media_record", lambda *a: None)
-    monkeypatch.setattr(jp, "_instance_force_reupload", lambda info: False)
+    monkeypatch.setattr(pj, "_process_media_record", lambda media, typ: [media])
+    monkeypatch.setattr(pj, "_update_media_record", lambda *a: None)
+    monkeypatch.setattr(pj, "_instance_force_reupload", lambda info: False)
     kometa.chmod(0o555)
     try:
         webhook = {"webhook_data": {"eventType": event}}
-        return jp._process_webhook_job(webhook, _logger(), 1, db)
+        return pj._process_webhook_job(webhook, _logger(), 1, db)
     finally:
         kometa.chmod(0o755)
 
@@ -766,12 +766,12 @@ def test_webhook_wait_also_looks_under_the_plex_title(monkeypatch):
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", _Processor)
     monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *a: arr)
     monkeypatch.setattr("backend.modules.poster_renamerr.PosterRenamerr", lambda **k: None)
-    monkeypatch.setattr(jp, "_process_media_record", lambda media, typ: [media])
-    monkeypatch.setattr(jp, "_update_media_record", lambda *a: None)
-    monkeypatch.setattr(jp, "_instance_force_reupload", lambda info: False)
-    monkeypatch.setattr(jp, "_adhoc_rename_and_post", lambda *a, **k: {"success": True})
+    monkeypatch.setattr(pj, "_process_media_record", lambda media, typ: [media])
+    monkeypatch.setattr(pj, "_update_media_record", lambda *a: None)
+    monkeypatch.setattr(pj, "_instance_force_reupload", lambda info: False)
+    monkeypatch.setattr(pj, "_adhoc_rename_and_post", lambda *a, **k: {"success": True})
 
-    result = jp._process_webhook_job({"webhook_data": {}}, _logger(), 1, db)
+    result = pj._process_webhook_job({"webhook_data": {}}, _logger(), 1, db)
 
     assert result["success"] is True
     assert waits[0]["plex_matches"] == [("Daredevil", 2015)]
@@ -784,8 +784,8 @@ def test_plex_matches_come_from_the_snapshot_by_guid():
     db = NS(plex=NS(get_all=lambda: rows))
     stored = {"title": "Marvel's Daredevil", "tvdb_id": 281662, "season_number": None}
 
-    matches = jp._snapshot_plex_matches(db, stored, "show")
-    unreadable = jp._snapshot_plex_matches(NS(plex=None), stored, "show")
+    matches = pj._snapshot_plex_matches(db, stored, "show")
+    unreadable = pj._snapshot_plex_matches(NS(plex=None), stored, "show")
 
     assert (matches, unreadable) == ([("Daredevil", 2015)], [])
 
@@ -819,7 +819,7 @@ def test_a_title_only_snapshot_match_adds_no_plex_title():
     db = NS(plex=NS(get_all=lambda: rows))
     stored = {"title": "Shogun", "year": 1980, "season_number": None}
 
-    matches = jp._snapshot_plex_matches(db, stored, "show")
+    matches = pj._snapshot_plex_matches(db, stored, "show")
 
     assert matches == []
 

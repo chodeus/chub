@@ -6,7 +6,7 @@ import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig
 from backend.util.database import ChubDB
-from backend.util.job_processor import _process_webhook_job
+from backend.util.poster_jobs import _process_webhook_job
 from backend.util.webhook_processor import (
     WebhookProcessor,
     _peer_is_trusted,

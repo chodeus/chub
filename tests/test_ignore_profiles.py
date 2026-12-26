@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import backend.util.job_processor as jp
+import backend.util.poster_jobs as pj
 from backend.modules.unmatched_assets import UnmatchedAssets
 from backend.util.arr import LidarrClient, RadarrClient, SonarrClient
 from backend.util.config import ChubConfig, InstanceDetail
@@ -136,9 +136,9 @@ def test_an_item_a_webhook_adds_is_hidden_before_the_next_sync(
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", lambda _logger: processor)
     monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *_a: client)
     monkeypatch.setattr("backend.modules.poster_renamerr.PosterRenamerr", lambda **_k: None)
-    monkeypatch.setattr(jp, "_adhoc_rename_and_post", lambda *_a, **_k: {"success": True})
+    monkeypatch.setattr(pj, "_adhoc_rename_and_post", lambda *_a, **_k: {"success": True})
 
-    result = jp._process_webhook_job({"webhook_data": {"eventType": "Download"}}, StubLogger(), 1, db)
+    result = pj._process_webhook_job({"webhook_data": {"eventType": "Download"}}, StubLogger(), 1, db)
 
     assert result["success"] is True, result
     assert {r["title"] for r in db.media.get_all()} == {"Hidden"}
