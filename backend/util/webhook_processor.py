@@ -54,7 +54,7 @@ def _resolve_ips(host: Optional[str]) -> frozenset:
         return cached[1]
     try:
         ips = frozenset(info[4][0] for info in socket.getaddrinfo(host, None))
-    except (socket.gaierror, OSError):
+    except (OSError, UnicodeError):  # UnicodeError: a name that can't be a host name
         # Don't cache the failure — a blip would reject every webhook for this
         # host as NO_INSTANCE until the TTL expired.
         return frozenset()
@@ -107,32 +107,36 @@ def resolve_client_host(peer_ip, forwarded_for, trusted_proxies):
     return parts[0] if parts else peer_ip
 
 
+def _address(url) -> tuple:
+    """A URL's (host, port, path) for comparing; all None when it can't be read."""
+    try:
+        parsed = urlparse(str(url or "").strip().lower())
+        return _normalize_host(parsed.hostname), parsed.port, parsed.path.rstrip("/")
+    except ValueError:
+        return None, None, None
+
+
 def _host_matches(url: Optional[str], norm_peer_host) -> bool:
     """True when the connection's (normalized) peer host is the same machine the
     configured ``url`` points at — by literal host equality first (IP-configured,
     same-host, or localhost) and then by DNS-resolving the configured hostname
     (a Docker service name resolves to the container IP the webhook came from)."""
-    if not url or not norm_peer_host:
+    host = _address(url)[0]
+    if not host or not norm_peer_host:
         return False
-    parsed = urlparse(url)
-    if _normalize_host(parsed.hostname) == norm_peer_host:
+    if host == norm_peer_host:
         return True
-    return any(
-        _normalize_host(ip) == norm_peer_host for ip in _resolve_ips(parsed.hostname)
-    )
+    return any(_normalize_host(ip) == norm_peer_host for ip in _resolve_ips(host))
 
 
 def _same_app(one: str, other: str) -> bool:
     """Whether two URLs reach one app; two names for one address may be two apps behind a proxy."""
-    a, b = (urlparse(url.strip().rstrip("/").lower()) for url in (one, other))
-    try:
-        if (a.port, a.path) != (b.port, b.path):
-            return False
-    except ValueError:
+    (a_host, a_port, a_path), (b_host, b_port, b_path) = _address(one), _address(other)
+    # A URL with a path but no port goes through a proxy, to the app that has this path on its own port too.
+    same_port = a_port == b_port or bool(a_path and None in (a_port, b_port))
+    if not same_port or a_path != b_path:
         return False
-    return _host_matches(a.geturl(), _normalize_host(b.hostname)) or _host_matches(
-        b.geturl(), _normalize_host(a.hostname)
-    )
+    return _host_matches(one, b_host) or _host_matches(other, a_host)
 
 
 def _running_entry(pool, entry):
@@ -335,17 +339,8 @@ class WebhookProcessor:
         if len(matches) == 1 and matches[0][2].enabled:
             return matches[0], None
 
-        # 3) Same IP, several instances (different ports): the listen port isn't
-        # in the connection, but the payload's applicationUrl carries host+port,
-        # so try that first, then the arr's own instanceName.
-        # 4) No peer-IP match. Docker published-port NAT collapses every arr to
-        # the bridge gateway IP (and a reverse proxy masks the peer too), so the
-        # connection can't identify the sender — but the webhook PAYLOAD still
-        # self-identifies it. Trust that: applicationUrl (host+port) first, then
-        # the arr's own instanceName. This is the payload-authoritative routing
-        # tools like PosterFlow use; it runs ONLY when the IP match found nothing
-        # that is on and fits, so one with an IP of its own (service name) never gets here.
-        # _disambiguate_by_name is unique-match-only and fails closed on a tie.
+        # 3) One address can stand for several (one host, NAT, a proxy), so the payload tells them apart:
+        # applicationUrl first, then the arr's own instanceName.
         group = matches or pool
         on = [c for c in group if c[2].enabled]
         off = [c for c in group if not c[2].enabled]
@@ -354,7 +349,7 @@ class WebhookProcessor:
         ) or self._disambiguate_by_name(on, instance_name)
         if picked is None and off and self._sent_by_none_of(on, instance_name):
             picked = self._named_elsewhere(pool, application_url, instance_name) or off[0]
-        # 5) Exactly one instance of this media type is on → unambiguous target.
+        # 4) Exactly one instance of this media type is on → unambiguous target.
         if picked is None and len(on) == 1:
             picked = on[0]
         return picked, "peer IP matched multiple instances" if matches else "No matching instance"
@@ -393,40 +388,22 @@ class WebhookProcessor:
         return renamed[0] if len(renamed) == 1 else None
 
     def _match_by_application_url(self, candidates, application_url):
-        """Pick the sole candidate whose configured URL matches the payload's
-        ``applicationUrl`` (the arr's own base URL). It carries the listen PORT —
-        the one discriminator the raw connection can't provide — so it tells
-        apart instances sharing an IP but differing by port. Ports must agree
-        when both are known; hosts are compared literally and via DNS resolution
-        so a service name matches its container IP. Returns the sole match, or
-        None when it's missing, matches none, or matches more than one."""
-        if not application_url:
-            return None
-        try:
-            au = urlparse(str(application_url))
-            a_port = au.port
-        except ValueError:
-            return None
-        a_host = _normalize_host(au.hostname)
-        if not a_host:
-            return None
-        hits = []
+        """The one candidate whose URL fits the arr's own ``applicationUrl`` best, or None.
+
+        Ports, and paths, must agree when both URLs have one; the same port and path beat the same path alone.
+        """
+        host, port, path = _address(application_url)
+        hits = {}
         for cand in candidates:
-            try:
-                cu = urlparse(cand[2].url or "")
-                c_port = cu.port
-            except ValueError:
+            c_host, c_port, c_path = _address(cand[2].url)
+            if (port and c_port and port != c_port) or (path and c_path and path != c_path):
                 continue
-            if a_port is not None and c_port is not None and a_port != c_port:
-                continue
-            c_host = _normalize_host(cu.hostname)
-            if (
-                c_host == a_host
-                or _host_matches(cand[2].url, a_host)
-                or _host_matches(str(application_url), c_host)
-            ):
-                hits.append(cand)
-        return hits[0] if len(hits) == 1 else None
+            if _host_matches(cand[2].url, host) or _host_matches(application_url, c_host):
+                same_path = c_path == path
+                rank = (same_path and c_port == port, same_path and bool(path))
+                hits.setdefault(rank, []).append(cand)
+        best = hits[max(hits)] if hits else []
+        return best[0] if len(best) == 1 else None
 
     def _disambiguate_by_name(self, candidates, instance_name):
         """Pick the one candidate whose name equals the webhook's ``instanceName``.

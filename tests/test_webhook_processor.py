@@ -607,6 +607,57 @@ def test_one_turned_off_beside_another_app_on_the_same_proxy_is_not_taken_for_it
     assert result["message"] == OFF
 
 
+PROXY = "http://192.168.2.206"
+
+
+@pytest.mark.parametrize(
+    "on_url, off_url, sent, picked",
+    [
+        (f"{PROXY}/radarr", f"{PROXY}/4k", f"{PROXY}/radarr", "HD"),
+        (f"{PROXY}/radarr", f"{PROXY}/4k", f"{PROXY}/4K/", None),
+        (f"{PROXY}:7878/radarr", f"{PROXY}/radarr", f"{PROXY}/radarr", "HD"),
+        (f"{PROXY}:7878", f"{PROXY}/4k", f"{PROXY}:7878", "HD"),
+        (f"{PROXY}:7878/radarr", f"{PROXY}:7879", f"{PROXY}/radarr", "HD"),
+        ("http://10.200.10.25:7878/radarr", f"{PROXY}/4k", f"{PROXY}/radarr", None),
+        ("http://10.200.10.25:7878", f"{PROXY}:7879", f"{PROXY}:7880", None),
+        (f"{PROXY}:7878", f"{PROXY}:7879", PROXY, None),
+    ],
+    ids=[
+        "the-one-on",
+        "the-one-off",
+        "one-app-twice",
+        "no-path",
+        "one-has-no-path",
+        "other-path",
+        "other-port",
+        "no-port",
+    ],
+)
+def test_the_application_url_tells_two_apps_on_one_host_apart(
+    monkeypatch, on_url, off_url, sent, picked
+):
+    on = [("HD", on_url, "Radarr"), ("Kids", "http://10.200.10.26:7878", "Radarr")]
+
+    result = _radarr_webhook(
+        monkeypatch, off_url, on, NAT, applicationUrl=sent, instanceName="Radarr"
+    )
+
+    assert result.get("instance_info", {}).get("name") == picked
+    assert (result["message"] == OFF) == (sent == f"{PROXY}/4K/")
+
+
+@pytest.mark.parametrize("off_url", ["http://[", "http://radarr..lan:7878", "http://radarr:port"])
+@pytest.mark.parametrize("payload", [{"applicationUrl": ONE_HOST[0]}, {}], ids=["app-url", "none"])
+def test_one_turned_off_with_an_unreadable_url_does_not_stop_the_others(
+    monkeypatch, off_url, payload
+):
+    on = [("HD", ONE_HOST[0], "Radarr")]
+
+    result = _radarr_webhook(monkeypatch, off_url, on, NAT, instanceName="Radarr", **payload)
+
+    assert result["instance_info"]["name"] == "HD"
+
+
 def test_a_webhook_with_every_instance_turned_off(monkeypatch):
     result = _radarr_webhook(monkeypatch, ONE_HOST[1], [], NAT)
 
