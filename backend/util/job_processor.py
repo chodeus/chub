@@ -226,6 +226,9 @@ def _process_webhook_job(
         # Validate webhook and get instance info
         processor = WebhookProcessor(logger)
         validation_result = processor._validate_webhook(webhook_data, client_info)
+        if validation_result.get("disabled"):
+            log.info(f"[JOB:{job_id}] {validation_result['message']}")
+            return {**validation_result, "success": True}
         if not validation_result["success"]:
             log.error(
                 f"[JOB:{job_id}] Webhook validation failed: {validation_result['message']}"

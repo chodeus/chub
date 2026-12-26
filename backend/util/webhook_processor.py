@@ -54,7 +54,7 @@ def _resolve_ips(host: Optional[str]) -> frozenset:
         return cached[1]
     try:
         ips = frozenset(info[4][0] for info in socket.getaddrinfo(host, None))
-    except (socket.gaierror, OSError):
+    except (OSError, UnicodeError):  # UnicodeError: a name that can't be a host name
         # Don't cache the failure — a blip would reject every webhook for this
         # host as NO_INSTANCE until the TTL expired.
         return frozenset()
@@ -107,19 +107,41 @@ def resolve_client_host(peer_ip, forwarded_for, trusted_proxies):
     return parts[0] if parts else peer_ip
 
 
+def _address(url) -> tuple:
+    """A URL's (host, port, path) for comparing; all None when it can't be read."""
+    try:
+        parsed = urlparse(str(url or "").strip().lower())
+        return _normalize_host(parsed.hostname), parsed.port, parsed.path.rstrip("/")
+    except ValueError:
+        return None, None, None
+
+
 def _host_matches(url: Optional[str], norm_peer_host) -> bool:
     """True when the connection's (normalized) peer host is the same machine the
     configured ``url`` points at — by literal host equality first (IP-configured,
     same-host, or localhost) and then by DNS-resolving the configured hostname
     (a Docker service name resolves to the container IP the webhook came from)."""
-    if not url or not norm_peer_host:
+    host = _address(url)[0]
+    if not host or not norm_peer_host:
         return False
-    parsed = urlparse(url)
-    if _normalize_host(parsed.hostname) == norm_peer_host:
+    if host == norm_peer_host:
         return True
-    return any(
-        _normalize_host(ip) == norm_peer_host for ip in _resolve_ips(parsed.hostname)
-    )
+    return any(_normalize_host(ip) == norm_peer_host for ip in _resolve_ips(host))
+
+
+def _same_app(one: str, other: str) -> bool:
+    """Whether two URLs reach one app; two names for one address may be two apps behind a proxy."""
+    (a_host, a_port, a_path), (b_host, b_port, b_path) = _address(one), _address(other)
+    # A URL with a path but no port goes through a proxy, to the app that has this path on its own port too.
+    same_port = a_port == b_port or bool(a_path and None in (a_port, b_port))
+    if not same_port or a_path != b_path:
+        return False
+    return _host_matches(one, b_host) or _host_matches(other, a_host)
+
+
+def _running_entry(pool, entry):
+    """The pool entry that is on for the same app as ``entry``, or None."""
+    return next((c for c in pool if c[2].enabled and _same_app(c[2].url, entry[2].url)), None)
 
 
 class WebhookProcessor:
@@ -174,6 +196,12 @@ class WebhookProcessor:
             webhook_data.get("applicationUrl"),
         )
         if not instance_info["found"]:
+            if instance_info.get("disabled"):
+                message = (
+                    "Webhook ignored: the instance that sent it is turned off"
+                    " in Settings → Instances, or not set up there"
+                )
+                return {"success": False, "disabled": True, "message": message}
             log.error("No matching ARR instance found")
             return {
                 "success": False,
@@ -240,32 +268,7 @@ class WebhookProcessor:
         application_url: Optional[str] = None,
     ) -> dict:
         """
-        Resolve which configured *arr instance a webhook came from.
-
-        Ordered and fail-closed:
-          1. Explicit ``?instance=<label>`` / ``X-Chub-Instance`` override →
-             direct lookup. The reliable option behind a reverse proxy, where
-             the peer IP is the proxy's, not the arr's.
-          2. Peer-IP match: resolve each candidate instance's URL host (a Docker
-             service name like ``sonarr`` included) to IP(s) and compare against
-             the connection's peer IP. Exactly one match wins.
-          3. Same peer IP, several instances (same host, *different ports*):
-             the listen port can't be recovered from the connection (its source
-             port is ephemeral), so disambiguate by the payload's ``instanceName``
-             — matched against the CHUB label, then each candidate's live
-             ``instanceName``. A unique name match wins; otherwise fail closed.
-          4. Single-instance fallback: if the payload's media type has exactly
-             one configured instance, use it — covers single-instance
-             reverse-proxy setups the IP match can't see.
-
-        Anything still ambiguous returns not-found: the arr media id is
-        instance-scoped, so mis-routing a webhook would fetch the wrong item or
-        404 rather than fail loudly.
-
-        Source port is never used: a connection's *source* port is never the
-        arr's *listen* port, so it can't identify the sender. The arr's listen
-        port only reaches us via the payload's ``applicationUrl`` (see
-        ``_match_by_application_url``), never the raw connection.
+        The configured *arr a webhook came from; not found when unclear, since a media id means another item on another *arr.
 
         Args:
             client_info: Client connection information.
@@ -280,7 +283,7 @@ class WebhookProcessor:
                 the sender behind a reverse proxy that masks the peer IP.
 
         Returns:
-            dict: Instance lookup result.
+            dict: Instance lookup result; ``disabled`` when it came from none that is on.
         """
         if not client_info:
             return {"found": False, "error": "No client info provided"}
@@ -296,67 +299,78 @@ class WebhookProcessor:
             buckets = ("radarr", "sonarr", "lidarr")
 
         instances_config = self.config.instances
-        pool = []
-        for bucket in buckets:
-            for name, info in getattr(instances_config, bucket, {}).items():
-                if not info.url or getattr(info, "enabled", True) is False:
-                    continue
-                pool.append((name, bucket, info))
+        pool = [
+            (name, bucket, info)
+            for bucket in buckets
+            for name, info in getattr(instances_config, bucket, {}).items()
+            if info.url
+        ]
 
-        def _resolved(name, bucket, info):
-            return {
-                "found": True,
-                "name": name,
-                "type": bucket,
-                "api": info.api,
-                "url": info.url,
-            }
-
-        # 1) Explicit override — fail closed if it names nothing eligible.
+        # 1) Explicit override, the reliable option behind a reverse proxy — fail closed if it names nothing.
         if override:
             picked = self._match_by_override(pool, override)
-            if picked is not None:
-                return _resolved(*picked)
-            return {
-                "found": False,
-                "error": f"instance override {override!r} not found",
-            }
+            if picked is not None and not picked[2].enabled:
+                picked = _running_entry(pool, picked) or picked
+            error = f"instance override {override!r} not found"
+        else:
+            picked, error = self._match_by_sender(
+                pool, peer_host, application_url, instance_name
+            )
+        if picked is None:
+            return {"found": False, "error": error}
+        name, bucket, info = picked
+        if not info.enabled:
+            return {"found": False, "error": "sent by none that is on", "disabled": True}
+        return {
+            "found": True,
+            "name": name,
+            "type": bucket,
+            "api": info.api,
+            "url": info.url,
+        }
+
+    def _match_by_sender(self, pool, peer_host, application_url, instance_name):
+        """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
+        # An entry that is off for the same app as one that is on doesn't count: the one that is on does.
+        pool = [c for c in pool if c[2].enabled or not _running_entry(pool, c)]
 
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]
-        if len(matches) == 1:
-            return _resolved(*matches[0])
+        if len(matches) == 1 and matches[0][2].enabled:
+            return matches[0], None
 
-        # 3) Same IP, several instances (different ports): the listen port isn't
-        # in the connection, but the payload's applicationUrl carries host+port,
-        # so try that first, then the arr's own instanceName.
-        if len(matches) > 1:
-            picked = self._match_by_application_url(
-                matches, application_url
-            ) or self._disambiguate_by_name(matches, instance_name)
-            if picked is not None:
-                return _resolved(*picked)
-            return {"found": False, "error": "peer IP matched multiple instances"}
-
-        # 4) No peer-IP match. Docker published-port NAT collapses every arr to
-        # the bridge gateway IP (and a reverse proxy masks the peer too), so the
-        # connection can't identify the sender — but the webhook PAYLOAD still
-        # self-identifies it. Trust that: applicationUrl (host+port) first, then
-        # the arr's own instanceName. This is the payload-authoritative routing
-        # tools like PosterFlow use; it runs ONLY when the IP match found nothing,
-        # so distinct-IP (service-name) setups keep their existing behaviour.
-        # _disambiguate_by_name is unique-match-only and fails closed on a tie.
+        # 3) One address can stand for several (one host, NAT, a proxy), so the payload tells them apart:
+        # applicationUrl first, then the arr's own instanceName.
+        group = matches or pool
+        on = [c for c in group if c[2].enabled]
+        off = [c for c in group if not c[2].enabled]
         picked = self._match_by_application_url(
-            pool, application_url
-        ) or self._disambiguate_by_name(pool, instance_name)
-        if picked is not None:
-            return _resolved(*picked)
+            group, application_url
+        ) or self._disambiguate_by_name(on, instance_name)
+        if picked is None and off and self._sent_by_none_of(on, instance_name):
+            picked = self._named_elsewhere(pool, application_url, instance_name) or off[0]
+        # 4) Exactly one instance of this media type is on → unambiguous target.
+        if picked is None and len(on) == 1:
+            picked = on[0]
+        return picked, "peer IP matched multiple instances" if matches else "No matching instance"
 
-        # 5) Exactly one instance of this media type → unambiguous target.
-        if len(pool) == 1:
-            return _resolved(*pool[0])
+    def _named_elsewhere(self, pool, application_url, instance_name):
+        """The instance the payload names at any address, when none that is on fits at the sender's; else None."""
+        picked = self._match_by_application_url(pool, application_url)
+        default_name = (instance_name or "").strip().lower() in {c[1] for c in pool}
+        if picked is not None or default_name:
+            return picked
+        return self._disambiguate_by_name([c for c in pool if c[2].enabled], instance_name)
 
-        return {"found": False, "error": "No matching instance"}
+    def _sent_by_none_of(self, candidates, instance_name) -> bool:
+        """Whether no candidate goes by ``instanceName``; False when one's own name can't be read."""
+        sent = (instance_name or "").strip().lower()
+        _NAME_CACHE.clear()  # a name read before a rename is no proof of another sender
+        names = [
+            (self._live_instance_name(c[2].url, c[2].api) or "").strip().lower()
+            for c in candidates
+        ]
+        return not names or bool(sent and all(names) and sent not in names)
 
     def _match_by_override(self, pool, override):
         """The pool entry that the webhook URL's ``instance`` names, or None."""
@@ -374,40 +388,19 @@ class WebhookProcessor:
         return renamed[0] if len(renamed) == 1 else None
 
     def _match_by_application_url(self, candidates, application_url):
-        """Pick the sole candidate whose configured URL matches the payload's
-        ``applicationUrl`` (the arr's own base URL). It carries the listen PORT —
-        the one discriminator the raw connection can't provide — so it tells
-        apart instances sharing an IP but differing by port. Ports must agree
-        when both are known; hosts are compared literally and via DNS resolution
-        so a service name matches its container IP. Returns the sole match, or
-        None when it's missing, matches none, or matches more than one."""
-        if not application_url:
-            return None
-        try:
-            au = urlparse(str(application_url))
-            a_port = au.port
-        except ValueError:
-            return None
-        a_host = _normalize_host(au.hostname)
-        if not a_host:
-            return None
-        hits = []
+        """The one candidate whose URL fits ``applicationUrl`` best, or None; ports and paths agree when both have one."""
+        host, port, path = _address(application_url)
+        hits = {}
         for cand in candidates:
-            try:
-                cu = urlparse(cand[2].url or "")
-                c_port = cu.port
-            except ValueError:
+            c_host, c_port, c_path = _address(cand[2].url)
+            if (port and c_port and port != c_port) or (path and c_path and path != c_path):
                 continue
-            if a_port is not None and c_port is not None and a_port != c_port:
-                continue
-            c_host = _normalize_host(cu.hostname)
-            if (
-                c_host == a_host
-                or _host_matches(cand[2].url, a_host)
-                or _host_matches(str(application_url), c_host)
-            ):
-                hits.append(cand)
-        return hits[0] if len(hits) == 1 else None
+            if _host_matches(cand[2].url, host) or _host_matches(application_url, c_host):
+                same_path = c_path == path
+                rank = (same_path and c_port == port, same_path and bool(path))
+                hits.setdefault(rank, []).append(cand)
+        best = hits[max(hits)] if hits else []
+        return best[0] if len(best) == 1 else None
 
     def _disambiguate_by_name(self, candidates, instance_name):
         """Pick the one candidate whose name equals the webhook's ``instanceName``.
