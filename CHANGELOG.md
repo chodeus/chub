@@ -2,6 +2,55 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.61.0](https://github.com/chodeus/chub/compare/v2.60.0...v2.61.0) (2026-12-26)
+
+
+### Features
+
+* **dolby-vision:** read which enhancement layer a film carries ([#911](https://github.com/chodeus/chub/issues/911)) ([714212a](https://github.com/chodeus/chub/commit/714212ab2665de4d5ceee429d95947cd19f3de66))
+* **instances:** rename the second of two apps with one name ([#921](https://github.com/chodeus/chub/issues/921)) ([b6dc69d](https://github.com/chodeus/chub/commit/b6dc69d8a7c603f1385f5d00a83826cb43a591c8))
+* **nestarr:** filter the issue tables by type and by name ([#902](https://github.com/chodeus/chub/issues/902)) ([67d632f](https://github.com/chodeus/chub/commit/67d632fd3c4d76399780bd314a1916ac87abfcf2))
+* **nestarr:** list what Plex left unmatched ([#892](https://github.com/chodeus/chub/issues/892)) ([9e128e9](https://github.com/chodeus/chub/commit/9e128e95c99627bbc50b3947af3b0d5e1dd10866))
+* **nestarr:** Match and Refresh buttons for what Plex left unmatched ([#896](https://github.com/chodeus/chub/issues/896)) ([8523b69](https://github.com/chodeus/chub/commit/8523b69a5050485b1fbb71f2db0c5c143538a300))
+* **nestarr:** sort an issue table by a column, two tables per row on a wide screen ([#899](https://github.com/chodeus/chub/issues/899)) ([cda7756](https://github.com/chodeus/chub/commit/cda7756f533d1bf1b7822a5908438cc89650069d))
+* **nestarr:** the issue list is one table per issue type ([#898](https://github.com/chodeus/chub/issues/898)) ([d63f009](https://github.com/chodeus/chub/commit/d63f009a166c81a5900c29b6f42f95a6acde4f6f))
+* **queue:** a Stuck Downloads page and settings for Queue Cleanarr ([#910](https://github.com/chodeus/chub/issues/910)) ([f66422d](https://github.com/chodeus/chub/commit/f66422d315b087b4036da37a5cdeb4da9d4a6bfa))
+* **queue:** Queue Cleanarr moves stuck torrents the library doesn't need ([#908](https://github.com/chodeus/chub/issues/908)) ([c337e63](https://github.com/chodeus/chub/commit/c337e63e454ed6c7965790fd4208668570152c90))
+* **settings:** pick quality profiles from a list, switch FEL protection on and off, save text list boxes ([#925](https://github.com/chodeus/chub/issues/925)) ([0cead41](https://github.com/chodeus/chub/commit/0cead4106a9161c70745819abc04ef2fdf019bf2))
+* **tagarr:** Dolby Vision profile tags, read with hdrprobe ([#923](https://github.com/chodeus/chub/issues/923)) ([b666980](https://github.com/chodeus/chub/commit/b666980ec1c48417905ea831ff3ca097996c3293))
+* **tagarr:** exact Dolby Vision profile, metadata version and brighter layer tags ([#924](https://github.com/chodeus/chub/issues/924)) ([1f33d62](https://github.com/chodeus/chub/commit/1f33d62d33e01d0783b13069f289bda407aecd09))
+* **tagarr:** keep movies with a full Dolby Vision layer from being replaced ([#915](https://github.com/chodeus/chub/issues/915)) ([b37f877](https://github.com/chodeus/chub/commit/b37f87755eea5d78d79e573bfe6b2c9171ebe027))
+* **tagarr:** Tagarr tags movies by their Dolby Vision layer ([#912](https://github.com/chodeus/chub/issues/912)) ([c300419](https://github.com/chodeus/chub/commit/c3004191e8ef278c7a0e26ae224d65abd63f1b4f))
+* **tagarr:** video, audio and release group tags for Radarr, Sonarr and Lidarr ([#913](https://github.com/chodeus/chub/issues/913)) ([26da443](https://github.com/chodeus/chub/commit/26da4438538f9837c959055c1339636bb81e3ebb))
+* **unmatched:** Unmatched Assets lists artists and albums ([#905](https://github.com/chodeus/chub/issues/905)) ([9e141a1](https://github.com/chodeus/chub/commit/9e141a120df87de5b33f351bd4e017a52374e9ab))
+
+
+### Bug Fixes
+
+* **cleanarr:** the orphan pass keeps the music art CHUB places ([#903](https://github.com/chodeus/chub/issues/903)) ([735438c](https://github.com/chodeus/chub/commit/735438c4307a86916990e72909dc53b6a31733a0))
+* **deps:** update all dependencies ([#932](https://github.com/chodeus/chub/issues/932)) ([e46f78e](https://github.com/chodeus/chub/commit/e46f78e4175ad2896505fe828121639c8dabf84c))
+* **instances:** a deleted instance leaves the Library, and a renamed one keeps syncing ([#914](https://github.com/chodeus/chub/issues/914)) ([8284629](https://github.com/chodeus/chub/commit/8284629fcc78bc30c5b4686f27ae93405690ebbf))
+* **instances:** leave an instance turned off in Settings alone ([#926](https://github.com/chodeus/chub/issues/926)) ([3c0a393](https://github.com/chodeus/chub/commit/3c0a393eaa9ce3c5ede1f9c120333ef1ad9627be))
+* **instances:** sync one of two apps with the same name once, and say why the other is left out ([#920](https://github.com/chodeus/chub/issues/920)) ([f9aa5e9](https://github.com/chodeus/chub/commit/f9aa5e92db7f1a88040a4bfca2b3ec67673401ac))
+* **lidarr:** a sync removes the cached rows of a Lidarr that no module reads ([#900](https://github.com/chodeus/chub/issues/900)) ([39345f9](https://github.com/chodeus/chub/commit/39345f913b1fef4f9a04f65366509b6c24a69ef0))
+* **lidarr:** the Instances page says why a Lidarr is not synced ([#901](https://github.com/chodeus/chub/issues/901)) ([87dddd1](https://github.com/chodeus/chub/commit/87dddd1d3ea304af9c0763d344b0833a9f52f7e3))
+* **lidarr:** the media cache syncs a Lidarr only when a module reads its music ([#897](https://github.com/chodeus/chub/issues/897)) ([5b514fa](https://github.com/chodeus/chub/commit/5b514fa82e8e1560bde6a95299584933a4d325c2))
+* **maintenance:** music rows no longer flood the metadata and orphan cards ([#894](https://github.com/chodeus/chub/issues/894)) ([c157321](https://github.com/chodeus/chub/commit/c157321a110f06ea61bac8c530ec1c5cc87f701c))
+* **plex:** a cached row maps only to a Plex row of its own type ([#895](https://github.com/chodeus/chub/issues/895)) ([1b98f56](https://github.com/chodeus/chub/commit/1b98f56cc834a1952147d43d3c999916b35fddcd))
+* **plex:** a live search reaches only the item the art is for ([#918](https://github.com/chodeus/chub/issues/918)) ([4f602c8](https://github.com/chodeus/chub/commit/4f602c85663642f43c44c6929c0e7df04825db24))
+* **plex:** art goes to the right item when two share a title ([#917](https://github.com/chodeus/chub/issues/917)) ([94e8212](https://github.com/chodeus/chub/commit/94e8212f5da46b8aeaaf954c8c7256bb6fd1aed5))
+* **plex:** art skips hidden libraries, a webhook leaves namesakes, and a miss says why ([#919](https://github.com/chodeus/chub/issues/919)) ([ec59036](https://github.com/chodeus/chub/commit/ec59036cc9064995ac699b3f11ba7335c9e7003d))
+* **plex:** map each item to its own Plex row, not to a namesake ([#906](https://github.com/chodeus/chub/issues/906)) ([c2f56a4](https://github.com/chodeus/chub/commit/c2f56a4a207c006042569a726e249db2a0962a5c))
+* **posters:** a poster replaced mid-run is uploaded, and a large music library syncs faster ([#916](https://github.com/chodeus/chub/issues/916)) ([283c040](https://github.com/chodeus/chub/commit/283c040671ac6a5a425617086acd61ab928a3ba9))
+* **posters:** no poster notification when no Plex server receives posters ([#928](https://github.com/chodeus/chub/issues/928)) ([1f46824](https://github.com/chodeus/chub/commit/1f46824ddc002d74f14522f9c1b497f3dbc60af9))
+* **settings:** add a listed tag on Enter or comma ([#922](https://github.com/chodeus/chub/issues/922)) ([ab4b01e](https://github.com/chodeus/chub/commit/ab4b01e82c0a9933d923283131f436f08252f307))
+* **statistics:** count titles, and let Labelarr sync whole items only ([#909](https://github.com/chodeus/chub/issues/909)) ([6c17ec9](https://github.com/chodeus/chub/commit/6c17ec9fcc95e790f2ff5f5001dc27fbcff04d77))
+* **ui:** Export, Analyze, Retry and Delete act on the real answer ([#929](https://github.com/chodeus/chub/issues/929)) ([44c963b](https://github.com/chodeus/chub/commit/44c963b316040aaec4dd3d7c470d76db2622c36e))
+* **ui:** Library, statistics and the border preview name music as music ([#904](https://github.com/chodeus/chub/issues/904)) ([73d7281](https://github.com/chodeus/chub/commit/73d7281a2dae93f6bbece17d5da1ebe6b40109e5))
+* **upgradinatorr:** a queue that fills its last page is read ([#907](https://github.com/chodeus/chub/issues/907)) ([e5f1af5](https://github.com/chodeus/chub/commit/e5f1af53b2bf762a136bf7341d4e3a2d37083afa))
+* **webhooks:** ignore a webhook from an instance that is turned off ([#927](https://github.com/chodeus/chub/issues/927)) ([202efab](https://github.com/chodeus/chub/commit/202efaba8a34ae38081ae545e992a05cc144bdb0))
+* **web:** the index page is served with Cache-Control: no-cache, so the browser loads the new frontend after an update ([8523b69](https://github.com/chodeus/chub/commit/8523b69a5050485b1fbb71f2db0c5c143538a300))
+
 ## [2.60.0](https://github.com/chodeus/chub/compare/v2.59.0...v2.60.0) (2026-12-19)
 
 
