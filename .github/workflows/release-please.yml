@@ -283,8 +283,8 @@ jobs:
           DIGEST_AMD64: ${{ steps.full_amd64.outputs.digest }}
           DIGEST_ARM64: ${{ steps.full_arm64.outputs.digest }}
           TAGS: |
-            ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release.outputs.tag_name }}-full
-            ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release.outputs.version }}-full
+            ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release-line.outputs.tag }}-full
+            ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release-line.outputs.version }}-full
         run: |
           set -euo pipefail
           args=()
