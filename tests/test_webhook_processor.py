@@ -347,7 +347,10 @@ def test_find_arr_instance_disabled_instance_skipped(monkeypatch):
     assert result["found"] is False
 
 
-OFF = "Webhook ignored: the instance that sent it is turned off in Settings → Instances"
+OFF = (
+    "Webhook ignored: the instance that sent it is turned off"
+    " in Settings → Instances, or not set up there"
+)
 NAT = {"client_host": "172.18.0.1"}
 HOST = {"client_host": "192.168.2.206"}
 ONE_HOST = ("http://192.168.2.206:7878", "http://192.168.2.206:7879")
@@ -356,7 +359,7 @@ OFF_AT_LOCALHOST = ("http://192.168.2.206:7878", "http://localhost:7879")
 TWO_HOSTS = ("http://10.200.10.26:7878", "http://10.200.10.27:7878")
 
 
-def _radarr_webhook(monkeypatch, off_url, on, client, also_off=None, **payload):
+def _radarr_webhook(monkeypatch, off_url, on, client, also_off=None, names_read=None, **payload):
     """Validate a movie webhook with ``4K`` off; ``on`` holds each running one's label, URL and own name."""
     cfg = ChubConfig(
         instances=InstancesConfig(
@@ -377,7 +380,8 @@ def _radarr_webhook(monkeypatch, off_url, on, client, also_off=None, **payload):
         )
 
     monkeypatch.setattr("backend.util.webhook_processor.load_config", lambda: cfg)
-    monkeypatch.setattr("backend.util.webhook_processor._NAME_CACHE", {})
+    cache = {url: (float("inf"), name) for url, name in (names_read or {}).items()}
+    monkeypatch.setattr("backend.util.webhook_processor._NAME_CACHE", cache)
     monkeypatch.setattr("backend.util.arr.create_arr_client", client_for)
     result = WebhookProcessor(logger=StubLogger())._validate_webhook(
         {"movie": {"id": 7}, **payload}, client
@@ -554,6 +558,32 @@ def test_an_old_entry_turned_off_does_not_hide_the_one_on_for_the_same_app(
         client,
         applicationUrl=f"{host}:7878",
         instanceName="Radarr",
+    )
+
+    assert result["instance_info"]["name"] == "HD"
+
+
+def test_a_webhook_url_that_names_an_old_entry_reaches_the_one_on_for_the_same_app(monkeypatch):
+    """Its URL keeps ``?instance=4K`` until the webhook is set up again."""
+    url = ONE_HOST[0]
+
+    result = _radarr_webhook(
+        monkeypatch, f"{url}/", [("HD", url, "Radarr")], {**NAT, "instance_override": "4K"}
+    )
+
+    assert result["instance_info"]["name"] == "HD"
+
+
+def test_an_app_renamed_since_its_name_was_read_is_not_taken_for_the_one_turned_off(monkeypatch):
+    on_url, off_url = ONE_HOST
+
+    result = _radarr_webhook(
+        monkeypatch,
+        off_url,
+        [("HD", on_url, "Movies")],
+        NAT,
+        names_read={on_url: "Radarr"},
+        instanceName="Movies",
     )
 
     assert result["instance_info"]["name"] == "HD"

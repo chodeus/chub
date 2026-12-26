@@ -135,6 +135,11 @@ def _same_app(one: str, other: str) -> bool:
     )
 
 
+def _running_entry(pool, entry):
+    """The pool entry that is on for the same app as ``entry``, or None."""
+    return next((c for c in pool if c[2].enabled and _same_app(c[2].url, entry[2].url)), None)
+
+
 class WebhookProcessor:
     """
     Clean webhook processor that only handles validation and routing.
@@ -188,7 +193,10 @@ class WebhookProcessor:
         )
         if not instance_info["found"]:
             if instance_info.get("disabled"):
-                message = "Webhook ignored: the instance that sent it is turned off in Settings → Instances"
+                message = (
+                    "Webhook ignored: the instance that sent it is turned off"
+                    " in Settings → Instances, or not set up there"
+                )
                 return {"success": False, "disabled": True, "message": message}
             log.error("No matching ARR instance found")
             return {
@@ -271,7 +279,7 @@ class WebhookProcessor:
                 the sender behind a reverse proxy that masks the peer IP.
 
         Returns:
-            dict: Instance lookup result; ``disabled`` when the sender is turned off.
+            dict: Instance lookup result; ``disabled`` when it came from none that is on.
         """
         if not client_info:
             return {"found": False, "error": "No client info provided"}
@@ -297,6 +305,8 @@ class WebhookProcessor:
         # 1) Explicit override, the reliable option behind a reverse proxy — fail closed if it names nothing.
         if override:
             picked = self._match_by_override(pool, override)
+            if picked is not None and not picked[2].enabled:
+                picked = _running_entry(pool, picked) or picked
             error = f"instance override {override!r} not found"
         else:
             picked, error = self._match_by_sender(
@@ -306,7 +316,7 @@ class WebhookProcessor:
             return {"found": False, "error": error}
         name, bucket, info = picked
         if not info.enabled:
-            return {"found": False, "error": "the sender is turned off", "disabled": True}
+            return {"found": False, "error": "sent by none that is on", "disabled": True}
         return {
             "found": True,
             "name": name,
@@ -318,12 +328,7 @@ class WebhookProcessor:
     def _match_by_sender(self, pool, peer_host, application_url, instance_name):
         """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
         # An entry that is off for the same app as one that is on doesn't count: the one that is on does.
-        in_use = [c[2].url for c in pool if c[2].enabled]
-        pool = [
-            c
-            for c in pool
-            if c[2].enabled or not any(_same_app(c[2].url, url) for url in in_use)
-        ]
+        pool = [c for c in pool if c[2].enabled or not _running_entry(pool, c)]
 
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]
@@ -365,6 +370,7 @@ class WebhookProcessor:
     def _sent_by_none_of(self, candidates, instance_name) -> bool:
         """Whether no candidate goes by ``instanceName``; False when one's own name can't be read."""
         sent = (instance_name or "").strip().lower()
+        _NAME_CACHE.clear()  # a name read before a rename is no proof of another sender
         names = [
             (self._live_instance_name(c[2].url, c[2].api) or "").strip().lower()
             for c in candidates
