@@ -52,18 +52,7 @@ def _arr_media(
 def _process_webhook_job(
     payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
 ) -> Dict[str, Any]:
-    """
-    Process webhook job by fetching ONLY the specific media item and updating it.
-
-    Args:
-        payload: Job payload containing webhook data
-        logger: Logger instance
-        job_id: Job ID for tracking
-        db: Shared database context (creates new if not provided)
-
-    Returns:
-        dict: Processing result
-    """
+    """Refresh only the *arr item a webhook names, then rename and apply its posters."""
     log = logger.get_adapter("WEBHOOK_PROCESSOR")
     log.info(f"[JOB:{job_id}] Starting webhook processing")
 
@@ -114,7 +103,7 @@ def _process_webhook_job(
                 if client is not None:
                     try:
                         client.session.close()
-                    except Exception:
+                    except Exception:  # best-effort: the failed connection is what gets reported
                         pass
                 return {
                     "success": False,
@@ -311,17 +300,7 @@ def _snapshot_plex_matches(db: ChubDB, stored_media: Any, asset_type: str) -> li
 
 
 def _process_media_record(media: dict, asset_type: str) -> list:
-    """
-    Process a single media item into the format expected by the database.
-    This replaces the heavy connector logic for single-item processing.
-
-    Args:
-        media: Single media item from ARR API
-        asset_type: 'movie' or 'show'
-
-    Returns:
-        list: Processed media items ready for database storage
-    """
+    """The database rows of one *arr item: a show's own row plus one per season, else the item alone."""
     processed_items = []
 
     if asset_type == "show":
@@ -351,17 +330,7 @@ def _process_media_record(media: dict, asset_type: str) -> list:
 def _update_media_record(
     db: ChubDB, instance_info: dict, asset_type: str, processed_media: list, logger
 ) -> None:
-    """
-    Update only the specific media records for the webhook item.
-    This prevents affecting other media in the instance.
-
-    Args:
-        db: Database connection
-        instance_info: ARR instance information
-        asset_type: 'movie' or 'show'
-        processed_media: List of processed media items to update
-        logger: Logger instance
-    """
+    """Upsert one *arr item's rows, not the instance's other items; a row that fails is only logged."""
     instance_name = instance_info["name"]
     # Lowercase service type — stored as media_cache.source, which must match
     # sync_state.scope / /instances/types (upsert normalizes too, belt-and-braces).
@@ -393,18 +362,7 @@ def _update_media_record(
 def _process_poster_rename_job(
     payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
 ) -> Dict[str, Any]:
-    """
-    Process poster rename job.
-
-    Args:
-        payload: Job payload containing media items
-        logger: Logger instance
-        job_id: Job ID for tracking
-        db: Shared database context (unused, kept for call-site compatibility)
-
-    Returns:
-        dict: Processing result
-    """
+    """Rename and apply the payload's media items; a failed upload fails the job, so the worker retries it."""
     from backend.modules.poster_renamerr import PosterRenamerr
 
     media_items = payload.get("media_items", [])
@@ -457,21 +415,7 @@ def _handle_post_rename_actions(
     job_id: int,
     force_upload: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """
-    Handle notifications and uploads after successful rename.
-
-    Args:
-        rename_result: Result from poster rename operation
-        renamer: PosterRenamerr instance
-        logger: Logger instance
-        job_id: Job ID for tracking
-        force_upload: Passes `force=True` to the uploader, which then skips its
-            hash-equal short-circuit; a webhook sets it from `webhook_force_reupload`.
-
-    Returns the synchronous plex-path upload result dict, or a POST_RENAME_FAILED
-    result when the border or upload step raised (None on the kometa path when it
-    worked, or when no upload ran) so callers can react; see _apply_failure.
-    """
+    """Border, upload, notify. Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
     log = logger.get_adapter("POST_RENAME")
 
     upload_result: Optional[Dict[str, Any]] = None
@@ -570,15 +514,7 @@ def _instance_force_reupload(instance_info: Dict[str, Any]) -> bool:
 
 
 def _check_plex_upload_enabled(config) -> bool:
-    """
-    Check if any Plex instances have poster upload enabled.
-
-    Args:
-        config: Application configuration
-
-    Returns:
-        bool: True if upload is enabled for any Plex instance
-    """
+    """Whether any Plex instance in the config's plex_scope has add_posters on."""
     try:
         for scope in getattr(config, "plex_scope", []) or []:
             if getattr(scope, "add_posters", False):
