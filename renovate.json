@@ -46,6 +46,13 @@
       ],
       "prCreation": "immediate",
       "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so a check on the branch says nothing about these updates: open the PR at once."
+    },
+    {
+      "matchFileNames": [
+        "**"
+      ],
+      "automerge": false,
+      "description": "Paused: main must stay at the newest release until :latest follows releases. Delete this rule in the PR that makes it do so."
     }
   ]
 }
