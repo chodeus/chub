@@ -23,7 +23,7 @@ on:
       - 'deploy/docker/Dockerfile'
       - 'deploy/docker/**'
       - '.dockerignore'
-      - 'scripts/start.sh'
+      - 'scripts/**'
       - '.release-please-manifest.json'
       # Not self-referential on push: a comment-only edit here would republish :main
       # and :full. pull_request keeps the self-reference; workflow_dispatch forces a run.
@@ -46,7 +46,7 @@ on:
       - 'deploy/docker/Dockerfile'
       - 'deploy/docker/**'
       - '.dockerignore'
-      - 'scripts/start.sh'
+      - 'scripts/**'
       - '.release-please-manifest.json'
       # Every required check reports from here: a PR that starts no run can't merge.
       - '.github/workflows/**'

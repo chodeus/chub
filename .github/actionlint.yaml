@@ -1,6 +1,9 @@
-# actionlint has no released support for concurrency's documented queue key (closed as not planned).
+# No actionlint release knows concurrency's documented queue key yet.
 paths:
   .github/workflows/codeql-lint.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/on-branch-create.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
   .github/workflows/release-please.yml:
