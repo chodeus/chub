@@ -119,4 +119,23 @@ describe('PosterAssetsSearchPage', () => {
         expect(await screen.findByText('(0 posters)')).toBeInTheDocument();
         expect(screen.queryByText('Heat in here')).toBeNull();
     });
+
+    it('takes a deleted poster out of its collection', async () => {
+        const posters = [{ id: 1, title: 'Heat' }];
+        const favourites = { id: 3, name: 'Favourites', posters, poster_count: 1 };
+        renderPage({
+            collections: [favourites],
+            delete: () => {
+                Object.assign(favourites, { posters: [], poster_count: 0 });
+                return json({ success: true });
+            },
+        });
+        expect(await screen.findByText('(1 posters)')).toBeInTheDocument();
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete poster' }));
+        const dialog = await screen.findByRole('dialog');
+
+        fireEvent.click(within(dialog).getByRole('button', { name: /Delete/ }));
+
+        expect(await screen.findByText('(0 posters)')).toBeInTheDocument();
+    });
 });

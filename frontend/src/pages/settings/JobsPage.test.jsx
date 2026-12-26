@@ -24,16 +24,18 @@ describe('JobsPage Retry', () => {
     it.each([
         ['queued', () => json({ success: true }), 'success'],
         ['refused', () => json({ success: false, message: 'cannot be retried' }, 400), 'error'],
-    ])('shows the new status of a job once its retry is %s', async (_answer, retry, kind) => {
-        const job = { id: 7, type: 'webhook', status: 'error', received_at: '2026-12-26 10:00:00' };
+    ])('shows the new status of an open job once its retry is %s', async (_answer, retry, kind) => {
+        const received_at = '2026-12-26 10:00:00';
+        const job = { id: 7, type: 'webhook', status: 'error', received_at, error: 'plex is down' };
         vi.stubGlobal(
             'fetch',
             vi.fn(async url => {
                 const path = new URL(url, 'http://chub').pathname;
                 if (path.endsWith('/jobs/7/retry')) {
-                    job.status = 'running';
+                    Object.assign(job, { status: 'running', error: null });
                     return retry();
                 }
+                if (path.endsWith('/jobs/7')) return json({ success: true, data: { job } });
                 if (path.endsWith('/jobs')) return json({ success: true, data: { jobs: [job] } });
                 return json({ success: true, data: {} });
             })
@@ -44,10 +46,17 @@ describe('JobsPage Retry', () => {
             </UIStateProvider>
         );
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+        fireEvent.click((await screen.findByRole('button', { name: 'Retry' })).closest('tr'));
+        expect(await screen.findByText('status')).toBeInTheDocument();
+        expect(screen.getAllByText('plex is down').length).toBeGreaterThan(0);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
         await waitFor(() => expect(toast[kind]).toHaveBeenCalledTimes(1));
-        expect(await within(screen.getByRole('table')).findByText(/running/i)).toBeInTheDocument();
+        await waitFor(() =>
+            expect(within(screen.getByRole('table')).getAllByText(/running/i)).toHaveLength(2)
+        );
+        expect(screen.queryByText('plex is down')).toBeNull();
         expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     });
 });

@@ -341,6 +341,7 @@ const PosterAssetsSearchPage = () => {
         if (!deleteTarget || !(await deleteItem())) return;
         setDeleteTarget(null);
         refreshBrowse();
+        refreshCollections();
     };
 
     const selectCls =
