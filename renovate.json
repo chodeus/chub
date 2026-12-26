@@ -6,6 +6,18 @@
   ],
   "prCreation": "not-pending",
   "prConcurrentLimit": 10,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "deploy/docker/Dockerfile"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+)\\nARG [A-Z0-9_]+=(?<currentValue>[^\\s:]+):(?<currentDigest>[a-f0-9]{64})\\n"
+      ],
+      "description": "hdrprobe and dovi_tool: a pin holds a release tag and one file's SHA-256, and Renovate sets both, taking the new SHA-256 from the same file of the new release."
+    }
+  ],
   "packageRules": [
     {
       "matchFileNames": [
