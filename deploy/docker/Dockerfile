@@ -65,17 +65,21 @@ RUN set -eux; \
     rm -f "/tmp/${zip}" /tmp/SHA256SUMS
 
 # hdrprobe names a film's Dolby Vision profile and layer; dovi_tool, below, confirms a minimal layer.
-# A new version of either needs both digests, from its GitHub release page.
-ARG HDRPROBE_VERSION=1.1.0
+# Each pin is a release tag and that file's SHA-256, in the layout renovate.json reads, so Renovate updates the two together.
+# renovate: datasource=github-release-attachments depName=matthane/hdrprobe
+ARG HDRPROBE_AMD64=v1.1.0:0545dcf044e55277de96e78a5fc3376567548cf21fae4c132635721f1f4cb065
+# renovate: datasource=github-release-attachments depName=matthane/hdrprobe
+ARG HDRPROBE_ARM64=v1.1.0:d1cf143ac5a695593f1e950ae48411510c4a3ab2bdc2d56525172b8b2228b293
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-        amd64) arch=x64; sha=0545dcf044e55277de96e78a5fc3376567548cf21fae4c132635721f1f4cb065 ;; \
-        arm64) arch=arm64; sha=d1cf143ac5a695593f1e950ae48411510c4a3ab2bdc2d56525172b8b2228b293 ;; \
+        amd64) arch=x64; pin="${HDRPROBE_AMD64}" ;; \
+        arm64) arch=arm64; pin="${HDRPROBE_ARM64}" ;; \
         *) echo "no hdrprobe build for this architecture" >&2; exit 1 ;; \
     esac; \
-    name="hdrprobe-${HDRPROBE_VERSION}-linux-${arch}-static"; \
-    curl -fsSL -o /tmp/hdrprobe.tar.gz "https://github.com/matthane/hdrprobe/releases/download/v${HDRPROBE_VERSION}/${name}.tar.gz"; \
-    echo "${sha}  /tmp/hdrprobe.tar.gz" | sha256sum -c -; \
+    tag="${pin%%:*}"; \
+    name="hdrprobe-${tag#v}-linux-${arch}-static"; \
+    curl -fsSL -o /tmp/hdrprobe.tar.gz "https://github.com/matthane/hdrprobe/releases/download/${tag}/${name}.tar.gz"; \
+    echo "${pin#*:}  /tmp/hdrprobe.tar.gz" | sha256sum -c -; \
     mkdir -p /licenses/hdrprobe; \
     tar -xzf /tmp/hdrprobe.tar.gz -C /usr/bin --no-same-owner --strip-components=1 "${name}/hdrprobe"; \
     tar -xzf /tmp/hdrprobe.tar.gz -C /licenses/hdrprobe --no-same-owner --strip-components=1 \
@@ -84,16 +88,20 @@ RUN set -eux; \
     hdrprobe --version; \
     rm -f /tmp/hdrprobe.tar.gz
 
-ARG DOVI_TOOL_VERSION=2.3.4
+# renovate: datasource=github-release-attachments depName=quietvoid/dovi_tool
+ARG DOVI_TOOL_AMD64=2.3.5:4b4aec111b84c2784a39468d5c23261a54c3acd33dd6a46bcc1572bc46318f87
+# renovate: datasource=github-release-attachments depName=quietvoid/dovi_tool
+ARG DOVI_TOOL_ARM64=2.3.5:92fa633f804045d0eba29c0fa6353b034c6920c22a52a13bf836d3b73146ecfc
 RUN set -eux; \
     case "$(dpkg --print-architecture)" in \
-        amd64) arch=x86_64; sha=1844258e13c26607b32224bf1fa82b595d3b35949f5467405fda560daad32b3f ;; \
-        arm64) arch=aarch64; sha=b4f22a7db56954efe4ed8d02276d0f991799e84602f3584711be6c9df950cb15 ;; \
+        amd64) arch=x86_64; pin="${DOVI_TOOL_AMD64}" ;; \
+        arm64) arch=aarch64; pin="${DOVI_TOOL_ARM64}" ;; \
         *) echo "no dovi_tool build for this architecture" >&2; exit 1 ;; \
     esac; \
-    tgz="dovi_tool-${DOVI_TOOL_VERSION}-${arch}-unknown-linux-musl.tar.gz"; \
-    curl -fsSL -o "/tmp/${tgz}" "https://github.com/quietvoid/dovi_tool/releases/download/${DOVI_TOOL_VERSION}/${tgz}"; \
-    echo "${sha}  /tmp/${tgz}" | sha256sum -c -; \
+    tag="${pin%%:*}"; \
+    tgz="dovi_tool-${tag}-${arch}-unknown-linux-musl.tar.gz"; \
+    curl -fsSL -o "/tmp/${tgz}" "https://github.com/quietvoid/dovi_tool/releases/download/${tag}/${tgz}"; \
+    echo "${pin#*:}  /tmp/${tgz}" | sha256sum -c -; \
     tar -xzf "/tmp/${tgz}" -C /usr/bin --no-same-owner ./dovi_tool; \
     chmod 0755 /usr/bin/dovi_tool; \
     dovi_tool --version; \
