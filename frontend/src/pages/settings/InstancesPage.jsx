@@ -3,15 +3,15 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { StatGrid } from '../../components/statistics';
 import { StatCard } from '../../components/ui';
 import { InstanceCard } from '../../components/instances/InstanceCard';
+import { InstanceDeleteModal } from '../../components/instances/InstanceDeleteModal';
+import { InstanceFormModal } from '../../components/instances/InstanceFormModal';
 import { Button } from '../../components/ui/button/Button';
-import { Modal } from '../../components/ui';
-import { FieldRegistry } from '../../components/fields/FieldRegistry';
 import { ServiceIcon } from '../../components/ui/ServiceIcon';
 import { useApiData } from '../../hooks/useApiData';
+import { useBusyKeys } from '../../hooks/useBusyKeys';
 import { useToast } from '../../contexts/ToastContext';
 import { instancesAPI } from '../../utils/api/instances';
 import { configAPI } from '../../utils/api/config';
-import { INSTANCE_SCHEMA } from '../../utils/constants/instance_schema';
 import { humanize } from '../../utils/tools';
 import Spinner from '../../components/ui/Spinner.jsx';
 
@@ -43,11 +43,11 @@ export const InstancesPage = () => {
     const toast = useToast();
 
     // Connection testing state
-    const [testingInstances, setTestingInstances] = useState(new Set());
+    const { isBusy: isTesting, start: startTest, stop: stopTest } = useBusyKeys();
     const [connectionStatus, setConnectionStatus] = useState({});
 
     // Syncing state
-    const [syncingInstances, setSyncingInstances] = useState(new Set());
+    const { isBusy: isSyncing, start: startSync, stop: stopSync } = useBusyKeys();
 
     // Auto-sync cadence (config.instances.sync_schedule). A small, secondary
     // control — the cron strings are mapped to a few friendly presets.
@@ -94,10 +94,9 @@ export const InstancesPage = () => {
         [syncSchedule, toast]
     );
 
-    // Health, stats, logs, and libraries state
+    // Health, stats and libraries state
     const [healthData, setHealthData] = useState({});
     const [statsData, setStatsData] = useState({});
-    const [logsData, setLogsData] = useState({});
     const [librariesData, setLibrariesData] = useState({});
 
     /** Load one instance's stats into statsData (best-effort, no toasts). */
@@ -122,19 +121,6 @@ export const InstancesPage = () => {
         setHealthData(prev => ({ ...prev, [`${serviceType}:${instanceName}`]: res?.data }));
     }, []);
 
-    const handleFetchLogs = useCallback((service, instanceName) => {
-        const key = `${service}:${instanceName}`;
-        instancesAPI
-            .fetchInstanceLogs(instanceName, { limit: 50 })
-            .then(res => {
-                setLogsData(prev => ({
-                    ...prev,
-                    [key]: res?.data?.logs || [],
-                }));
-            })
-            .catch(() => {});
-    }, []);
-
     const handleFetchLibraries = useCallback((service, instanceName) => {
         const key = `${service}:${instanceName}`;
         instancesAPI
@@ -146,12 +132,12 @@ export const InstancesPage = () => {
             .catch(() => {});
     }, []);
 
-    const [savingLibraries, setSavingLibraries] = useState(new Set());
+    const { isBusy: isSavingLibraries, start: startSave, stop: stopSave } = useBusyKeys();
 
     const handleSaveLibraries = useCallback(
         async (service, instanceName, enabledTitles) => {
             const key = `${service}:${instanceName}`;
-            setSavingLibraries(prev => new Set(prev).add(key));
+            startSave(key);
             try {
                 await instancesAPI.updateInstanceLibraries(instanceName, enabledTitles);
                 // Reflect the new enabled flags locally without a round-trip.
@@ -173,14 +159,10 @@ export const InstancesPage = () => {
             } catch {
                 toast.error(`Failed to save libraries for ${instanceName}`);
             } finally {
-                setSavingLibraries(prev => {
-                    const next = new Set(prev);
-                    next.delete(key);
-                    return next;
-                });
+                stopSave(key);
             }
         },
-        [toast]
+        [toast, startSave, stopSave]
     );
 
     const handleToggleInstance = useCallback(
@@ -196,31 +178,12 @@ export const InstancesPage = () => {
         [toast, refreshInstances]
     );
 
-    const handleRefreshInstance = useCallback(
-        async instanceName => {
-            try {
-                await instancesAPI.refreshInstance(instanceName);
-                toast.success(`${instanceName} data refreshed`);
-            } catch {
-                toast.error(`Failed to refresh ${instanceName}`);
-            }
-        },
-        [toast]
-    );
-
     // Track if bulk testing has been performed for this page load
     const bulkTestingCompletedRef = useRef(false);
 
-    // Modal state
-    const [addModalOpen, setAddModalOpen] = useState(false);
-    const [editModalOpen, setEditModalOpen] = useState(false);
-    const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-    const [modalServiceType, setModalServiceType] = useState(null);
-    const [modalInstanceData, setModalInstanceData] = useState(null);
-    const [formData, setFormData] = useState({});
-    const [formErrors, setFormErrors] = useState({});
-    const [isTesting, setIsTesting] = useState(false);
-    const [isSaving, setIsSaving] = useState(false);
+    // The open dialog, or null: {kind: 'form', serviceType, saved} or {kind: 'delete', serviceType, name, url}
+    const [dialog, setDialog] = useState(null);
+    const closeDialog = () => setDialog(null);
 
     // Calculate statistics
     const statistics = useMemo(() => {
@@ -272,38 +235,13 @@ export const InstancesPage = () => {
         ];
     }, [supportedTypesData]);
 
-    // Cache type schemas as they're requested
-    const [typeSchemas, setTypeSchemas] = useState({});
-    const loadTypeSchema = useCallback(
-        async instanceType => {
-            if (typeSchemas[instanceType]) return typeSchemas[instanceType];
-            try {
-                const result = await instancesAPI.fetchTypeSchema(instanceType);
-                const schema = result?.data || null;
-                setTypeSchemas(prev => ({ ...prev, [instanceType]: schema }));
-                return schema;
-            } catch {
-                return null;
-            }
-        },
-        [typeSchemas]
-    );
-
     /**
      * Handle add instance action
      * @param {string} serviceType - Service type (radarr|sonarr|plex)
      */
-    const handleAdd = useCallback(
-        serviceType => {
-            setModalServiceType(serviceType);
-            setFormData({});
-            setFormErrors({});
-            setAddModalOpen(true);
-            // Pre-load schema for this service type
-            loadTypeSchema(serviceType);
-        },
-        [loadTypeSchema]
-    );
+    const handleAdd = useCallback(serviceType => {
+        setDialog({ kind: 'form', serviceType, saved: null });
+    }, []);
 
     /**
      * Handle edit instance action
@@ -314,16 +252,16 @@ export const InstancesPage = () => {
     const handleEdit = useCallback(
         (serviceType, instanceName, instanceUrl) => {
             const instanceConfig = instances?.[serviceType]?.[instanceName];
-            setModalServiceType(serviceType);
-            setModalInstanceData({ name: instanceName, url: instanceUrl });
-            setFormData({
-                name: instanceName,
-                url: instanceUrl,
-                api: instanceConfig?.api || '',
-                webhook_force_reupload: !!instanceConfig?.webhook_force_reupload,
+            setDialog({
+                kind: 'form',
+                serviceType,
+                saved: {
+                    name: instanceName,
+                    url: instanceUrl,
+                    api: instanceConfig?.api || '',
+                    webhook_force_reupload: !!instanceConfig?.webhook_force_reupload,
+                },
             });
-            setFormErrors({});
-            setEditModalOpen(true);
         },
         [instances]
     );
@@ -335,33 +273,14 @@ export const InstancesPage = () => {
      * @param {string} instanceUrl - Instance URL
      */
     const handleDelete = useCallback((serviceType, instanceName, instanceUrl) => {
-        setModalServiceType(serviceType);
-        setModalInstanceData({ name: instanceName, url: instanceUrl });
-        setDeleteModalOpen(true);
+        setDialog({ kind: 'delete', serviceType, name: instanceName, url: instanceUrl });
     }, []);
-
-    /**
-     * Validate form data
-     * @returns {boolean} True if valid
-     */
-    const validateForm = useCallback(() => {
-        const errors = {};
-        INSTANCE_SCHEMA.filter(
-            field => !field.serviceTypes || field.serviceTypes.includes(modalServiceType)
-        ).forEach(field => {
-            if (field.required && !formData[field.key]) {
-                errors[field.key] = `${field.label} is required`;
-            }
-        });
-        setFormErrors(errors);
-        return Object.keys(errors).length === 0;
-    }, [formData, modalServiceType]);
 
     /** Test an instance's connection and refresh its health badge; a bulk test shows no toasts. */
     const handleTest = useCallback(
         async (serviceType, instanceName, instanceData, isBulkTest = false) => {
             // Add to testing set
-            setTestingInstances(prev => new Set([...prev, `${serviceType}:${instanceName}`]));
+            startTest(`${serviceType}:${instanceName}`);
 
             try {
                 const result = await instancesAPI.testInstanceConfig({
@@ -422,131 +341,11 @@ export const InstancesPage = () => {
                 await refreshHealth(serviceType, instanceName);
 
                 // Remove from testing set
-                setTestingInstances(prev => {
-                    const next = new Set(prev);
-                    next.delete(`${serviceType}:${instanceName}`);
-                    return next;
-                });
+                stopTest(`${serviceType}:${instanceName}`);
             }
         },
-        [toast, refreshHealth]
+        [toast, refreshHealth, startTest, stopTest]
     );
-
-    /**
-     * Handle form submission for Add/Edit
-     */
-    const handleFormSubmit = useCallback(
-        async isEdit => {
-            if (!validateForm()) {
-                toast.error('Please fill in all required fields');
-                return;
-            }
-
-            setIsTesting(true);
-
-            try {
-                // Test connection first
-                const testResult = await instancesAPI.testInstanceConfig({
-                    service: modalServiceType,
-                    name: formData.name,
-                    url: formData.url,
-                    api: formData.api,
-                });
-
-                setIsTesting(false);
-
-                // If test passed, save the configuration
-                if (testResult) {
-                    setIsSaving(true);
-
-                    try {
-                        const instanceData = {
-                            service: modalServiceType,
-                            name: formData.name,
-                            url: formData.url,
-                            api: formData.api,
-                            webhook_force_reupload: !!formData.webhook_force_reupload,
-                        };
-
-                        const saved = isEdit
-                            ? await instancesAPI.updateInstance(
-                                  modalInstanceData.name,
-                                  instanceData
-                              )
-                            : await instancesAPI.createInstance(instanceData);
-
-                        if (saved?.data?.refs_kept) toast.warning(saved.message);
-                        else
-                            toast.success(
-                                `Instance ${isEdit ? 'updated' : 'added'} successfully: ${formData.name}`
-                            );
-                        setIsSaving(false);
-
-                        // Close modal and refresh (bypass cache to show updated data)
-                        setAddModalOpen(false);
-                        setEditModalOpen(false);
-                        refreshInstances({ useCache: false });
-                        handleTest(modalServiceType, formData.name, formData, true);
-                    } catch (saveError) {
-                        setIsSaving(false);
-                        console.error('Instance save error:', saveError);
-                        toast.error(
-                            saveError.message || `Failed to ${isEdit ? 'update' : 'add'} instance`
-                        );
-                    }
-                }
-            } catch (error) {
-                setIsTesting(false);
-                setIsSaving(false);
-                console.error('Instance save error:', error);
-                toast.error(error.message || `Failed to ${isEdit ? 'update' : 'add'} instance`);
-            }
-        },
-        [
-            validateForm,
-            modalServiceType,
-            formData,
-            modalInstanceData,
-            toast,
-            refreshInstances,
-            handleTest,
-        ]
-    );
-
-    /**
-     * Handle delete confirmation
-     */
-    const handleConfirmDelete = useCallback(async () => {
-        setIsSaving(true);
-
-        try {
-            // Call actual delete endpoint
-            const res = await instancesAPI.deleteInstance(modalInstanceData.name, modalServiceType);
-
-            if (res?.data?.cache_cleared === false) toast.warning(res.message);
-            else toast.success(`Instance deleted successfully: ${modalInstanceData.name}`);
-            setIsSaving(false);
-            setDeleteModalOpen(false);
-            refreshInstances({ useCache: false });
-        } catch (error) {
-            setIsSaving(false);
-            console.error('Instance delete error:', error);
-            toast.error(error.message || 'Failed to delete instance');
-        }
-    }, [modalInstanceData, modalServiceType, toast, refreshInstances]);
-
-    /**
-     * Handle field change
-     */
-    const handleFieldChange = useCallback((fieldKey, value) => {
-        setFormData(prev => ({ ...prev, [fieldKey]: value }));
-        // Clear error for this field
-        setFormErrors(prev => {
-            const newErrors = { ...prev };
-            delete newErrors[fieldKey];
-            return newErrors;
-        });
-    }, []);
 
     /**
      * Handle sync for an instance
@@ -556,7 +355,7 @@ export const InstancesPage = () => {
     const handleSync = useCallback(
         async (serviceType, instanceName) => {
             // Add to syncing set
-            setSyncingInstances(prev => new Set([...prev, `${serviceType}:${instanceName}`]));
+            startSync(`${serviceType}:${instanceName}`);
 
             try {
                 await instancesAPI.syncInstance(instanceName);
@@ -567,14 +366,10 @@ export const InstancesPage = () => {
                     error?.message || error?.error || String(error) || 'Sync failed';
                 toast.error(`${instanceName}: ${errorMessage}`);
             } finally {
-                setSyncingInstances(prev => {
-                    const next = new Set(prev);
-                    next.delete(`${serviceType}:${instanceName}`);
-                    return next;
-                });
+                stopSync(`${serviceType}:${instanceName}`);
             }
         },
-        [toast]
+        [toast, startSync, stopSync]
     );
 
     /**
@@ -614,6 +409,36 @@ export const InstancesPage = () => {
         });
     }, [instances, loadStats]);
 
+    // One key in every view: a reload must not empty a half-typed form.
+    const dialogView =
+        dialog &&
+        (dialog.kind === 'form' ? (
+            <InstanceFormModal
+                key="dialog"
+                serviceType={dialog.serviceType}
+                saved={dialog.saved}
+                onClose={closeDialog}
+                onSaved={form => {
+                    closeDialog();
+                    // Bypass cache to show updated data
+                    refreshInstances({ useCache: false });
+                    handleTest(dialog.serviceType, form.name, form, true);
+                }}
+            />
+        ) : (
+            <InstanceDeleteModal
+                key="dialog"
+                serviceType={dialog.serviceType}
+                name={dialog.name}
+                url={dialog.url}
+                onClose={closeDialog}
+                onDeleted={() => {
+                    closeDialog();
+                    refreshInstances({ useCache: false });
+                }}
+            />
+        ));
+
     // Loading state
     if (isLoading) {
         return (
@@ -623,6 +448,7 @@ export const InstancesPage = () => {
                     description="Radarr, Sonarr, Lidarr, and Plex connections."
                 />
                 <Spinner size="large" text="Loading instances..." center />
+                {dialogView}
             </div>
         );
     }
@@ -641,6 +467,7 @@ export const InstancesPage = () => {
                         Retry
                     </Button>
                 </div>
+                {dialogView}
             </div>
         );
     }
@@ -718,22 +545,19 @@ export const InstancesPage = () => {
                                 connectionStatus={connectionStatus[`${service.type}:${name}`]}
                                 healthStatus={healthData[`${service.type}:${name}`]}
                                 instanceStats={statsData[`${service.type}:${name}`]}
-                                instanceLogs={logsData[`${service.type}:${name}`]}
                                 plexLibraries={librariesData[`${service.type}:${name}`]}
-                                isTesting={testingInstances.has(`${service.type}:${name}`)}
-                                isSyncing={syncingInstances.has(`${service.type}:${name}`)}
+                                isTesting={isTesting(`${service.type}:${name}`)}
+                                isSyncing={isSyncing(`${service.type}:${name}`)}
                                 onTest={() => handleTest(service.type, name, data)}
                                 onSync={() => handleSync(service.type, name)}
                                 onEdit={() => handleEdit(service.type, name, data.url)}
                                 onDelete={() => handleDelete(service.type, name, data.url)}
-                                onFetchLogs={() => handleFetchLogs(service.type, name)}
                                 onFetchLibraries={() => handleFetchLibraries(service.type, name)}
                                 onSaveLibraries={titles =>
                                     handleSaveLibraries(service.type, name, titles)
                                 }
-                                isSavingLibraries={savingLibraries.has(`${service.type}:${name}`)}
+                                isSavingLibraries={isSavingLibraries(`${service.type}:${name}`)}
                                 onToggle={handleToggleInstance}
-                                onRefresh={handleRefreshInstance}
                             />
                         ))}
                     </div>
@@ -747,156 +571,7 @@ export const InstancesPage = () => {
                 </div>
             ))}
 
-            {/* Add Instance Modal */}
-            <Modal isOpen={addModalOpen} onClose={() => setAddModalOpen(false)} size="medium">
-                <Modal.Header>
-                    Add {modalServiceType?.charAt(0).toUpperCase() + modalServiceType?.slice(1)}{' '}
-                    Instance
-                </Modal.Header>
-                <Modal.Body>
-                    <div className="flex flex-col gap-4">
-                        {INSTANCE_SCHEMA.filter(
-                            field =>
-                                !field.serviceTypes || field.serviceTypes.includes(modalServiceType)
-                        ).map(field => {
-                            const FieldComponent = FieldRegistry.getField(field.type);
-                            const isToggle = field.type === 'toggle' || field.type === 'check_box';
-                            return (
-                                <FieldComponent
-                                    key={field.key}
-                                    field={field}
-                                    value={
-                                        isToggle ? !!formData[field.key] : formData[field.key] || ''
-                                    }
-                                    onChange={value => handleFieldChange(field.key, value)}
-                                    errorMessage={formErrors[field.key]}
-                                    highlightInvalid={!!formErrors[field.key]}
-                                />
-                            );
-                        })}
-                    </div>
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button
-                        variant="secondary"
-                        onClick={() => setAddModalOpen(false)}
-                        disabled={isTesting || isSaving}
-                    >
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="primary"
-                        onClick={() => handleFormSubmit(false)}
-                        disabled={isTesting || isSaving}
-                    >
-                        {isTesting ? 'Testing...' : isSaving ? 'Saving...' : 'Add Instance'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Edit Instance Modal */}
-            <Modal isOpen={editModalOpen} onClose={() => setEditModalOpen(false)} size="medium">
-                <Modal.Header>
-                    Edit {modalServiceType?.charAt(0).toUpperCase() + modalServiceType?.slice(1)}{' '}
-                    Instance
-                </Modal.Header>
-                <Modal.Body>
-                    <div className="flex flex-col gap-4">
-                        {INSTANCE_SCHEMA.filter(
-                            field =>
-                                !field.serviceTypes || field.serviceTypes.includes(modalServiceType)
-                        ).map(field => {
-                            const FieldComponent = FieldRegistry.getField(field.type);
-                            const isToggle = field.type === 'toggle' || field.type === 'check_box';
-                            // Reveal resolves against the SAVED instance (keyed by
-                            // its stored name), not whatever name is typed in the
-                            // form — the persisted config is what holds the secret.
-                            const secretField =
-                                field.type === 'password' && modalInstanceData?.name
-                                    ? {
-                                          ...field,
-                                          secretPath: `instances.${modalServiceType}.${modalInstanceData.name}.${field.key}`,
-                                      }
-                                    : field;
-                            return (
-                                <FieldComponent
-                                    key={field.key}
-                                    field={secretField}
-                                    value={
-                                        isToggle ? !!formData[field.key] : formData[field.key] || ''
-                                    }
-                                    onChange={value => handleFieldChange(field.key, value)}
-                                    errorMessage={formErrors[field.key]}
-                                    highlightInvalid={!!formErrors[field.key]}
-                                />
-                            );
-                        })}
-                    </div>
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button
-                        variant="secondary"
-                        onClick={() => setEditModalOpen(false)}
-                        disabled={isTesting || isSaving}
-                    >
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="primary"
-                        onClick={() => handleFormSubmit(true)}
-                        disabled={isTesting || isSaving}
-                    >
-                        {isTesting ? 'Testing...' : isSaving ? 'Saving...' : 'Save Changes'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Delete Instance Modal */}
-            <Modal isOpen={deleteModalOpen} onClose={() => setDeleteModalOpen(false)} size="small">
-                <Modal.Header>Confirm Delete</Modal.Header>
-                <Modal.Body>
-                    <div className="flex flex-col gap-4">
-                        <p className="text-base">Are you sure you want to delete this instance?</p>
-                        <div className="p-4 bg-surface-alt rounded-lg border border-border">
-                            <div className="flex flex-col gap-2 text-sm">
-                                <div>
-                                    <span className="text-fg-muted">Service:</span>{' '}
-                                    <span className="font-medium">
-                                        {modalServiceType?.charAt(0).toUpperCase() +
-                                            modalServiceType?.slice(1)}
-                                    </span>
-                                </div>
-                                <div>
-                                    <span className="text-fg-muted">Instance:</span>{' '}
-                                    <span className="font-medium">{modalInstanceData?.name}</span>
-                                </div>
-                                <div>
-                                    <span className="text-fg-muted">URL:</span>{' '}
-                                    <span className="font-medium">{modalInstanceData?.url}</span>
-                                </div>
-                            </div>
-                        </div>
-                        <p className="text-sm">
-                            CHUB also removes the library it read from this instance, with your
-                            locked matches and ignored items, unless another instance has the same
-                            name.
-                        </p>
-                        <p className="text-sm text-warning">⚠️ This action cannot be undone.</p>
-                    </div>
-                </Modal.Body>
-                <Modal.Footer>
-                    <Button
-                        variant="secondary"
-                        onClick={() => setDeleteModalOpen(false)}
-                        disabled={isSaving}
-                    >
-                        Cancel
-                    </Button>
-                    <Button variant="danger" onClick={handleConfirmDelete} disabled={isSaving}>
-                        {isSaving ? 'Deleting...' : 'Delete Instance'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
+            {dialogView}
         </div>
     );
 };

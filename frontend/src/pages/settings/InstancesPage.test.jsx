@@ -36,6 +36,7 @@ const stubServer = server => {
         'fetch',
         vi.fn(async (url, init = {}) => {
             const path = String(url).split('?')[0];
+            if (init.method === 'PUT' || init.method === 'DELETE') await server.changeAnswer;
             if (path.endsWith('/instances/test')) {
                 const { service } = JSON.parse(init.body);
                 return server.tokenWorks && service !== server.failingService
@@ -46,6 +47,7 @@ const stubServer = server => {
                 return healthReply(server, url);
             }
             if (/\/instances\/\w+$/.test(path) && init.method === 'PUT') {
+                if (server.saveFails) return json({ success: false, message: 'read-only' }, 500);
                 server.saved = JSON.parse(init.body);
                 server.onChange?.();
                 return json({ success: true, message: 'updated', ...server.updated });
@@ -61,8 +63,16 @@ const stubServer = server => {
             if (path.endsWith('/instances/Music/stats')) {
                 return json({ success: true, data: server.musicStats });
             }
+            if (/\/instances\/\w+$/.test(path) && init.method === 'PATCH') {
+                return json({ success: true });
+            }
+            if (path.endsWith('/instances') && init.method === 'POST') {
+                server.added = JSON.parse(init.body);
+                return json({ success: true });
+            }
             if (path.endsWith('/instances')) {
                 if (server.listDown) return json({ success: false, message: 'list down' }, 500);
+                await server.listAnswer;
                 return json({ success: true, data: instanceList(server) });
             }
             return json({ success: true, data: {} });
@@ -334,6 +344,78 @@ describe('InstancesPage that fails to load', () => {
     });
 });
 
+describe('InstancesPage add and edit form', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        apiCore.clearCache();
+    });
+
+    const type = (dialog, field, value) =>
+        fireEvent.change(within(dialog).getByLabelText(field), { target: { value } });
+
+    it('adds an instance once every required field is filled in', async () => {
+        const server = { tokenWorks: true };
+        stubServer(server);
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: '+ Add Radarr' }));
+        const dialog = await screen.findByRole('dialog');
+        type(dialog, /Instance Name/, 'Movies');
+        type(dialog, /URL/, 'http://radarr:7878');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add Instance' }));
+        expect(await within(dialog).findByText('API Key is required')).toBeInTheDocument();
+        expect(server.added).toBeUndefined();
+
+        type(dialog, /API Key/, 'token');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add Instance' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(server.added).toEqual({
+            service: 'radarr',
+            name: 'Movies',
+            url: 'http://radarr:7878',
+            api: 'token',
+            webhook_force_reupload: false,
+        });
+        expect(toast.success).toHaveBeenCalledWith('Instance added successfully: Movies');
+    });
+
+    it.each([
+        ['connection test', { tokenWorks: false }],
+        ['save', { tokenWorks: true, saveFails: true }],
+    ])('keeps the form open, with its text, when the %s fails', async (_step, server) => {
+        stubServer(server);
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit instance' }));
+        const dialog = await screen.findByRole('dialog');
+        type(dialog, /Instance Name/, 'Renamed');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+        await waitFor(() => expect(toast.error).toHaveBeenCalled());
+        expect(within(dialog).getByRole('button', { name: 'Save Changes' })).toBeEnabled();
+        expect(within(dialog).getByLabelText(/Instance Name/)).toHaveValue('Renamed');
+    });
+
+    it('keeps a half-typed form when the list reloads under it', async () => {
+        const server = { tokenWorks: true };
+        stubServer(server);
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit instance' }));
+        type(await screen.findByRole('dialog'), /Instance Name/, 'Half');
+        let answerList;
+        server.listAnswer = new Promise(resolve => (answerList = resolve));
+        // As when the switch was used just before Edit; the dialog covers it by now.
+        fireEvent.click(screen.getByLabelText('Enable Chodeus'));
+        await screen.findByText('Loading instances...');
+
+        answerList();
+
+        await screen.findByText('Chodeus');
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByLabelText(/Instance Name/)).toHaveValue('Half');
+    });
+});
+
 describe('InstancesPage delete', () => {
     beforeEach(() => vi.clearAllMocks());
     afterEach(() => vi.unstubAllGlobals());
@@ -365,5 +447,30 @@ describe('InstancesPage delete', () => {
 
         await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(message));
         expect(toast.success).not.toHaveBeenCalled();
+    });
+});
+
+describe('InstancesPage dialog during its request', () => {
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+        ['Edit instance', 'Save Changes', 'Saving...'],
+        ['Delete instance', 'Delete Instance', 'Deleting...'],
+    ])('%s stays open until the answer is in', async (open, send, busy) => {
+        let answer;
+        stubServer({ tokenWorks: true, changeAnswer: new Promise(resolve => (answer = resolve)) });
+        await renderPage();
+        fireEvent.click(screen.getByRole('button', { name: open }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: send }));
+        await within(dialog).findByText(busy);
+
+        fireEvent.keyDown(document, { key: 'Escape' });
+
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        answer();
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(toast.success).toHaveBeenCalled();
     });
 });

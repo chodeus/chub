@@ -74,46 +74,9 @@ export const instancesAPI = {
         });
     },
 
-    /** Config schema for one instance type. */
-    fetchTypeSchema: (instanceType, options = {}) => {
-        return apiCore.get(`/instances/types/${instanceType}/schema`, {
-            useCache: true,
-            cacheTTL: 30 * 60 * 1000,
-            ...options,
-        });
-    },
-
     /** Enable or disable an instance. */
     toggleInstance: (instanceId, enabled) => {
         return apiCore.patch(`/instances/${instanceId}`, { enabled });
-    },
-
-    /** Refresh one instance's cached data. */
-    refreshInstance: instanceId => {
-        return apiCore.post(`/instances/${instanceId}/refresh`);
-    },
-
-    /** Instance logs; `options` accepts limit, level and since. */
-    fetchInstanceLogs: (instanceId, options = {}) => {
-        const params = new URLSearchParams();
-
-        Object.entries(options).forEach(([key, value]) => {
-            if (value !== undefined && value !== null) {
-                if (value instanceof Date) {
-                    params.set(key, value.toISOString());
-                } else {
-                    params.set(key, value.toString());
-                }
-            }
-        });
-
-        const url = params.toString()
-            ? `/instances/${instanceId}/logs?${params}`
-            : `/instances/${instanceId}/logs`;
-
-        return apiCore.get(url, {
-            useCache: false,
-        });
     },
 
     /** Queue a data sync for one instance. */
