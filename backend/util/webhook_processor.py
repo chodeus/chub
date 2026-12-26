@@ -306,10 +306,7 @@ class WebhookProcessor:
         """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]
-        if matches and not any(c[2].enabled for c in matches):
-            picked = self._named_elsewhere(pool, application_url, instance_name)
-            return picked or matches[0], None
-        if len(matches) == 1:
+        if len(matches) == 1 and matches[0][2].enabled:
             return matches[0], None
 
         # 3) Same IP, several instances (different ports): the listen port isn't
@@ -320,8 +317,8 @@ class WebhookProcessor:
         # connection can't identify the sender — but the webhook PAYLOAD still
         # self-identifies it. Trust that: applicationUrl (host+port) first, then
         # the arr's own instanceName. This is the payload-authoritative routing
-        # tools like PosterFlow use; it runs ONLY when the IP match found nothing,
-        # so distinct-IP (service-name) setups keep their existing behaviour.
+        # tools like PosterFlow use; it runs ONLY when the IP match found nothing
+        # that is on and fits, so distinct-IP (service-name) setups never get here.
         # _disambiguate_by_name is unique-match-only and fails closed on a tie.
         group = matches or pool
         on = [c for c in group if c[2].enabled]
@@ -330,14 +327,14 @@ class WebhookProcessor:
             group, application_url
         ) or self._disambiguate_by_name(on, instance_name)
         if picked is None and off and self._sent_by_none_of(on, instance_name):
-            picked = off[0]
+            picked = self._named_elsewhere(pool, application_url, instance_name) or off[0]
         # 5) Exactly one instance of this media type is on → unambiguous target.
         if picked is None and len(on) == 1:
             picked = on[0]
         return picked, "peer IP matched multiple instances" if matches else "No matching instance"
 
     def _named_elsewhere(self, pool, application_url, instance_name):
-        """The instance the payload names, when all at the sender's address are off; else None."""
+        """The instance the payload names at any address, when none that is on fits at the sender's; else None."""
         picked = self._match_by_application_url(pool, application_url)
         default_name = (instance_name or "").strip().lower() in {c[1] for c in pool}
         if picked is not None or default_name:

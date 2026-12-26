@@ -488,6 +488,25 @@ def test_one_turned_off_beside_two_that_are_on(
     assert result.get("instance_info", {}).get("name") == picked
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"applicationUrl": "http://192.168.2.206:7880", "instanceName": "Radarr"},
+        {"instanceName": "Radarr Kids"},
+    ],
+    ids=["app-url", "own-name"],
+)
+def test_one_that_is_on_sends_from_an_address_that_two_others_use(monkeypatch, payload):
+    on = [
+        ("HD", "http://localhost:7878", "Radarr HD"),
+        ("Kids", "http://192.168.2.206:7880", "Radarr Kids"),
+    ]
+
+    result = _radarr_webhook(monkeypatch, "http://localhost:7879", on, LOCALHOST, **payload)
+
+    assert result["instance_info"]["name"] == "Kids"
+
+
 def test_two_turned_off_at_one_address_do_not_hide_the_one_that_is_on(monkeypatch):
     on_url, off_url = OFF_AT_LOCALHOST
     result = _radarr_webhook(
