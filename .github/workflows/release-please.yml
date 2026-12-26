@@ -18,9 +18,38 @@ jobs:
     secrets:
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
-  docker-version:
+  # Names the release that latest holds. `build` is true for a new release, a dispatch, and a push that
+  # changed a base image the release takes.
+  release-line:
     needs: release
-    if: needs.release.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.line.outputs.tag }}
+      version: ${{ steps.line.outputs.version }}
+      build_args: ${{ steps.line.outputs.build_args }}
+      build: ${{ steps.line.outputs.build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the release and its base images
+        id: line
+        uses: chodeus/chodeus-ops/.github/actions/release-line@02de5c612be7c15d24907114b1696b1c3c554a84 # main
+        with:
+          dockerfile: deploy/docker/Dockerfile
+          tag: ${{ needs.release.outputs.tag_name }}
+          before: ${{ github.event.before }}
+
+  # A new release publishes its version tags and latest. Any other run rebuilds the newest release for latest alone.
+  docker-version:
+    needs: [release, release-line]
+    if: needs.release-line.outputs.build == 'true'
     runs-on: ubuntu-latest
     # Normal multi-arch build is ~13-17m. Without this a wedged build sits on the
     # 6h default (and holds the ghcr-push group, queueing every later push).
@@ -28,16 +57,15 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # Shares a concurrency group with codeql-lint.yml's docker-push so the two
-    # jobs serialize on the :latest tag push instead of racing on GHCR auth.
+    # Shared with codeql-lint.yml's docker-push; see there.
     concurrency:
       group: ghcr-push-${{ github.ref }}
-      cancel-in-progress: false
+      queue: max
     steps:
-      - name: Checkout at new tag
+      - name: Checkout at the release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.release.outputs.tag_name }}
+          ref: ${{ needs.release-line.outputs.tag }}
           fetch-depth: 0
 
       - name: Set up QEMU and Buildx
@@ -50,7 +78,7 @@ jobs:
           count=$(git rev-list --count HEAD)
           # Bare `echo "X=$(...)"` exits 0 on a failed substitution, which would
           # silently re-ship the unversioned image this step exists to prevent.
-          [ -n "$count" ] || { echo "::error::empty commit count at ${{ needs.release.outputs.tag_name }}"; exit 1; }
+          [ -n "$count" ] || { echo "::error::empty commit count at ${{ needs.release-line.outputs.tag }}"; exit 1; }
           revision=$(git rev-parse HEAD)
           {
             echo "BUILD_NUMBER=$count"
@@ -64,6 +92,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # In the push queue, so no other build can move latest between this answer and the push below.
+      - name: Check that latest does not go back
+        id: guard
+        uses: chodeus/chodeus-ops/.github/actions/release-line/guard@02de5c612be7c15d24907114b1696b1c3c554a84 # main
+        with:
+          image: ghcr.io/${{ github.repository_owner }}/chub
+          dockerfile: deploy/docker/Dockerfile
+          build_args: ${{ needs.release-line.outputs.build_args }}
 
       # Every platform that gets published is scanned. buildx cannot load a
       # multi-arch manifest, so each arch is built and loaded separately; the
@@ -81,8 +118,9 @@ jobs:
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.revision=${{ env.REVISION }}
-            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.version=${{ needs.release-line.outputs.version }}
           build-args: |
+            ${{ needs.release-line.outputs.build_args }}
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
             PACKAGES_DATE=${{ env.PACKAGES_DATE }}
@@ -114,8 +152,9 @@ jobs:
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.revision=${{ env.REVISION }}
-            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.version=${{ needs.release-line.outputs.version }}
           build-args: |
+            ${{ needs.release-line.outputs.build_args }}
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
             PACKAGES_DATE=${{ env.PACKAGES_DATE }}
@@ -130,6 +169,7 @@ jobs:
           platform: linux/arm64
 
       - name: Build full amd64 for scanning
+        if: needs.release.outputs.release_created == 'true'
         id: full_amd64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -140,8 +180,9 @@ jobs:
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.revision=${{ env.REVISION }}
-            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.version=${{ needs.release-line.outputs.version }}
           build-args: |
+            ${{ needs.release-line.outputs.build_args }}
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
             PACKAGES_DATE=${{ env.PACKAGES_DATE }}
@@ -149,6 +190,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=full-amd64
 
       - name: Scan full amd64
+        if: needs.release.outputs.release_created == 'true'
         uses: ./.github/actions/scan-image
         with:
           image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
@@ -156,12 +198,14 @@ jobs:
           platform: linux/amd64
 
       - name: Smoke test full amd64
+        if: needs.release.outputs.release_created == 'true'
         uses: ./.github/actions/smoke-image
         with:
           image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
           extensions: cl2k poster_self_heal
 
       - name: Build full arm64 for scanning
+        if: needs.release.outputs.release_created == 'true'
         id: full_arm64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -172,8 +216,9 @@ jobs:
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/chub,push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.revision=${{ env.REVISION }}
-            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.version=${{ needs.release-line.outputs.version }}
           build-args: |
+            ${{ needs.release-line.outputs.build_args }}
             BRANCH=main
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
             PACKAGES_DATE=${{ env.PACKAGES_DATE }}
@@ -181,6 +226,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=full-arm64
 
       - name: Scan full arm64
+        if: needs.release.outputs.release_created == 'true'
         uses: ./.github/actions/scan-image
         with:
           image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_arm64.outputs.digest }}
@@ -194,22 +240,26 @@ jobs:
           REPO: ghcr.io/${{ github.repository_owner }}/chub
           DIGEST_AMD64: ${{ steps.lean_amd64.outputs.digest }}
           DIGEST_ARM64: ${{ steps.lean_arm64.outputs.digest }}
-          TAGS: |
-            ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release.outputs.tag_name }}
-            ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release.outputs.version }}
-            ghcr.io/${{ github.repository_owner }}/chub:latest
+          TAG: ${{ needs.release-line.outputs.tag }}
+          VERSION: ${{ needs.release-line.outputs.version }}
+          RELEASED: ${{ needs.release.outputs.release_created }}
+          LATEST: ${{ steps.guard.outputs.latest }}
         run: |
           set -euo pipefail
           args=()
-          while IFS= read -r t; do
-            [ -n "$t" ] && args+=(-t "$t")
-          done <<< "$TAGS"
+          if [ "$RELEASED" = true ]; then args+=(-t "${REPO}:${TAG}" -t "${REPO}:${VERSION}"); fi
+          if [ "$LATEST" = true ]; then args+=(-t "${REPO}:latest"); fi
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "::warning::latest stays where it is, so this build of ${TAG} is not published."
+            exit 0
+          fi
           docker buildx imagetools create "${args[@]}" \
             "$REPO@$DIGEST_AMD64" "$REPO@$DIGEST_ARM64"
 
       # Assemble the published tags from the exact digests the gates passed. A
       # second build could differ from the scanned one on a cache miss.
       - name: Publish the scanned full digests
+        if: needs.release.outputs.release_created == 'true'
         env:
           REPO: ghcr.io/${{ github.repository_owner }}/chub
           DIGEST_AMD64: ${{ steps.full_amd64.outputs.digest }}
@@ -217,7 +267,6 @@ jobs:
           TAGS: |
             ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release.outputs.tag_name }}-full
             ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release.outputs.version }}-full
-            ghcr.io/${{ github.repository_owner }}/chub:full
         run: |
           set -euo pipefail
           args=()
@@ -228,13 +277,13 @@ jobs:
             "$REPO@$DIGEST_AMD64" "$REPO@$DIGEST_ARM64"
 
   notify-failure:
-    needs: [release, docker-version]
+    needs: [release, release-line, docker-version]
     if: failure()
     uses: chodeus/chodeus-ops/.github/workflows/notify-discord.yml@cbd544d21103cfe854c8e0ec717ee2be4f097ad7 # main
     with:
       event_type: release
       status: failure
-      title: "❌ Release failed: ${{ needs.release.outputs.tag_name || github.ref_name }}"
+      title: "❌ ${{ (needs.release.result != 'success' || needs.release.outputs.release_created == 'true') && 'Release' || 'Rebuild of latest' }} failed: ${{ needs.release-line.outputs.tag || github.ref_name }}"
       commit_sha: ${{ github.sha }}
       needs: ${{ toJSON(needs) }}
     secrets:

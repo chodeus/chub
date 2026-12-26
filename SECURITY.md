@@ -6,7 +6,7 @@ CHUB is a **self-hosted, single-user application** intended to run on a private 
 
 ## Supported versions
 
-Only the latest release of CHUB is supported. Because CHUB uses rolling releases against `main`, security fixes land on the latest image tag (`ghcr.io/chodeus/chub:latest`) and the next tagged release.
+Only the latest release of CHUB is supported. Security fixes land on `main`: the `:full` image has them at once, `ghcr.io/chodeus/chub:latest` with the next release. Fixes to system packages reach both without a release.
 
 ## Reporting a vulnerability
 
