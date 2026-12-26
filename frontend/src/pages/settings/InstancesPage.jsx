@@ -183,8 +183,7 @@ export const InstancesPage = () => {
 
     // The open dialog, or null: {kind: 'form', serviceType, saved} or {kind: 'delete', serviceType, name, url}
     const [dialog, setDialog] = useState(null);
-    // A save that ends after its dialog was closed must not close the next one.
-    const closeDialog = () => setDialog(open => (open === dialog ? null : open));
+    const closeDialog = () => setDialog(null);
 
     // Calculate statistics
     const statistics = useMemo(() => {

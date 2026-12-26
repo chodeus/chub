@@ -47,6 +47,7 @@ const stubServer = server => {
                 return healthReply(server, url);
             }
             if (/\/instances\/\w+$/.test(path) && init.method === 'PUT') {
+                if (server.saveFails) return json({ success: false, message: 'read-only' }, 500);
                 server.saved = JSON.parse(init.body);
                 server.onChange?.();
                 return json({ success: true, message: 'updated', ...server.updated });
@@ -379,8 +380,11 @@ describe('InstancesPage add and edit form', () => {
         expect(toast.success).toHaveBeenCalledWith('Instance added successfully: Movies');
     });
 
-    it('keeps the form open, with its text, when the save fails', async () => {
-        stubServer({ tokenWorks: false });
+    it.each([
+        ['connection test', { tokenWorks: false }],
+        ['save', { tokenWorks: true, saveFails: true }],
+    ])('keeps the form open, with its text, when the %s fails', async (_step, server) => {
+        stubServer(server);
         await renderPage();
         fireEvent.click(screen.getByRole('button', { name: 'Edit instance' }));
         const dialog = await screen.findByRole('dialog');
