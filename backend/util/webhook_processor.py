@@ -243,32 +243,7 @@ class WebhookProcessor:
         application_url: Optional[str] = None,
     ) -> dict:
         """
-        Resolve which configured *arr instance a webhook came from.
-
-        Ordered and fail-closed:
-          1. Explicit ``?instance=<label>`` / ``X-Chub-Instance`` override →
-             direct lookup. The reliable option behind a reverse proxy, where
-             the peer IP is the proxy's, not the arr's.
-          2. Peer-IP match: resolve each candidate instance's URL host (a Docker
-             service name like ``sonarr`` included) to IP(s) and compare against
-             the connection's peer IP. Exactly one match wins.
-          3. Same peer IP, several instances (same host, *different ports*):
-             the listen port can't be recovered from the connection (its source
-             port is ephemeral), so disambiguate by the payload's ``instanceName``
-             — matched against the CHUB label, then each candidate's live
-             ``instanceName``. A unique name match wins; otherwise fail closed.
-          4. Single-instance fallback: if the payload's media type has exactly
-             one configured instance, use it — covers single-instance
-             reverse-proxy setups the IP match can't see.
-
-        Anything still ambiguous returns not-found: the arr media id is
-        instance-scoped, so mis-routing a webhook would fetch the wrong item or
-        404 rather than fail loudly.
-
-        Source port is never used: a connection's *source* port is never the
-        arr's *listen* port, so it can't identify the sender. The arr's listen
-        port only reaches us via the payload's ``applicationUrl`` (see
-        ``_match_by_application_url``), never the raw connection.
+        The configured *arr a webhook came from; not found when unclear, since a media id means another item on another *arr.
 
         Args:
             client_info: Client connection information.
@@ -283,7 +258,7 @@ class WebhookProcessor:
                 the sender behind a reverse proxy that masks the peer IP.
 
         Returns:
-            dict: Instance lookup result.
+            dict: Instance lookup result; ``disabled`` when the sender is turned off.
         """
         if not client_info:
             return {"found": False, "error": "No client info provided"}
@@ -306,7 +281,7 @@ class WebhookProcessor:
             if info.url
         ]
 
-        # 1) Explicit override — fail closed if it names nothing eligible.
+        # 1) Explicit override, the reliable option behind a reverse proxy — fail closed if it names nothing.
         if override:
             picked = self._match_by_override(pool, override)
             error = f"instance override {override!r} not found"
@@ -318,7 +293,7 @@ class WebhookProcessor:
             return {"found": False, "error": error}
         name, bucket, info = picked
         if not info.enabled:
-            return {"found": False, "error": f"{name} is turned off", "disabled": True}
+            return {"found": False, "error": "the sender is turned off", "disabled": True}
         return {
             "found": True,
             "name": name,
@@ -353,7 +328,7 @@ class WebhookProcessor:
         ) or self._disambiguate_by_name(on, instance_name)
         if picked is None and off and self._sent_by_none_of(on, instance_name):
             picked = off[0]
-        # 5) Exactly one instance of this media type → unambiguous target.
+        # 5) Exactly one instance of this media type is on → unambiguous target.
         if picked is None and len(on) == 1:
             picked = on[0]
         return picked, "peer IP matched multiple instances" if matches else "No matching instance"
