@@ -574,6 +574,26 @@ def test_a_webhook_url_that_names_an_old_entry_reaches_the_one_on_for_the_same_a
     assert result["instance_info"]["name"] == "HD"
 
 
+@pytest.mark.parametrize(
+    "kids_url, message",
+    [
+        (f"{ONE_HOST[0]}/radarr/", "Webhook validated successfully"),
+        (f"{ONE_HOST[1]}/radarr", OFF),
+    ],
+    ids=["one-app", "two-apps"],
+)
+def test_an_old_entry_that_fits_two_that_are_on_reaches_them_only_as_one_app(
+    monkeypatch, kids_url, message
+):
+    on = [("HD", f"{ONE_HOST[0]}/radarr", "Radarr"), ("Kids", kids_url, "Radarr")]
+
+    result = _radarr_webhook(
+        monkeypatch, "http://192.168.2.206/radarr", on, {**NAT, "instance_override": "4K"}
+    )
+
+    assert result["message"] == message
+
+
 def test_an_app_renamed_since_its_name_was_read_is_not_taken_for_the_one_turned_off(monkeypatch):
     on_url, off_url = ONE_HOST
 
