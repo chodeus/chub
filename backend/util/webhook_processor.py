@@ -306,8 +306,11 @@ class WebhookProcessor:
         """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]
+        if matches and not any(c[2].enabled for c in matches):
+            picked = self._named_elsewhere(pool, application_url, instance_name)
+            return picked or matches[0], None
         if len(matches) == 1:
-            return self._named_elsewhere(pool, matches[0], instance_name) or matches[0], None
+            return matches[0], None
 
         # 3) Same IP, several instances (different ports): the listen port isn't
         # in the connection, but the payload's applicationUrl carries host+port,
@@ -333,11 +336,12 @@ class WebhookProcessor:
             picked = on[0]
         return picked, "peer IP matched multiple instances" if matches else "No matching instance"
 
-    def _named_elsewhere(self, pool, matched, instance_name):
-        """The instance that is on and goes by ``instanceName``, when the address matched one turned off; else None."""
-        default_name = (instance_name or "").strip().lower() == matched[1]
-        if matched[2].enabled or default_name:
-            return None
+    def _named_elsewhere(self, pool, application_url, instance_name):
+        """The instance the payload names, when all at the sender's address are off; else None."""
+        picked = self._match_by_application_url(pool, application_url)
+        default_name = (instance_name or "").strip().lower() in {c[1] for c in pool}
+        if picked is not None or default_name:
+            return picked
         return self._disambiguate_by_name([c for c in pool if c[2].enabled], instance_name)
 
     def _sent_by_none_of(self, candidates, instance_name) -> bool:

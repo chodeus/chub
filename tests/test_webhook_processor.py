@@ -351,15 +351,18 @@ OFF = "Webhook ignored: the instance that sent it is turned off in Settings → 
 NAT = {"client_host": "172.18.0.1"}
 HOST = {"client_host": "192.168.2.206"}
 ONE_HOST = ("http://192.168.2.206:7878", "http://192.168.2.206:7879")
+LOCALHOST = {"client_host": "127.0.0.1"}
+OFF_AT_LOCALHOST = ("http://192.168.2.206:7878", "http://localhost:7879")
 TWO_HOSTS = ("http://10.200.10.26:7878", "http://10.200.10.27:7878")
 
 
-def _radarr_webhook(monkeypatch, off_url, on, client, **payload):
+def _radarr_webhook(monkeypatch, off_url, on, client, also_off=None, **payload):
     """Validate a movie webhook with ``4K`` off; ``on`` holds each running one's label, URL and own name."""
     cfg = ChubConfig(
         instances=InstancesConfig(
             radarr={"4K": InstanceDetail(url=off_url, api="k", enabled=False)}
             | {label: InstanceDetail(url=url, api="k") for label, url, _own in on}
+            | ({"Old": InstanceDetail(url=also_off, api="k", enabled=False)} if also_off else {})
         ),
     )
     own_names = {url: own for _label, url, own in on}
@@ -391,8 +394,20 @@ def _radarr_webhook(monkeypatch, off_url, on, client, **payload):
         (ONE_HOST, NAT, {"instanceName": "Radarr 4K"}),
         (TWO_HOSTS, {"client_host": "10.200.10.27"}, {"instanceName": "Radarr"}),
         (ONE_HOST, {**NAT, "instance_override": "4k"}, {}),
+        (
+            OFF_AT_LOCALHOST,
+            LOCALHOST,
+            {"applicationUrl": OFF_AT_LOCALHOST[1], "instanceName": "Radarr"},
+        ),
     ],
-    ids=["app-url", "name-same-address", "name-behind-nat", "address", "override"],
+    ids=[
+        "app-url",
+        "name-same-address",
+        "name-behind-nat",
+        "address",
+        "override",
+        "app-url-and-address",
+    ],
 )
 def test_a_webhook_from_an_instance_turned_off_is_not_taken_for_another(
     monkeypatch, urls, client, payload
@@ -414,11 +429,12 @@ def test_a_webhook_from_an_instance_turned_off_is_not_taken_for_another(
         (ONE_HOST, HOST, "Radarr", {}),
         (TWO_HOSTS, {"client_host": "10.200.10.26"}, "Radarr", {"instanceName": "X"}),
         (ONE_HOST, NAT, "Radarr", {"instanceName": "radarr"}),
+        (OFF_AT_LOCALHOST, LOCALHOST, "Radarr HD", {"instanceName": "Radarr HD"}),
         (
-            ("http://192.168.2.206:7878", "http://localhost:7879"),
-            {"client_host": "127.0.0.1"},
-            "Radarr HD",
-            {"instanceName": "Radarr HD"},
+            OFF_AT_LOCALHOST,
+            LOCALHOST,
+            "Radarr",
+            {"applicationUrl": OFF_AT_LOCALHOST[0], "instanceName": "Radarr"},
         ),
         (
             ("http://10.200.10.26:7878", "http://192.168.2.206:7879"),
@@ -435,6 +451,7 @@ def test_a_webhook_from_an_instance_turned_off_is_not_taken_for_another(
         "address",
         "name-behind-nat",
         "own-name-from-the-off-ones-address",
+        "app-url-from-the-off-ones-address",
         "app-url-of-a-proxy-beside-the-off-one",
     ],
 )
@@ -469,6 +486,21 @@ def test_one_turned_off_beside_two_that_are_on(
 
     assert result["message"] == message
     assert result.get("instance_info", {}).get("name") == picked
+
+
+def test_two_turned_off_at_one_address_do_not_hide_the_one_that_is_on(monkeypatch):
+    on_url, off_url = OFF_AT_LOCALHOST
+    result = _radarr_webhook(
+        monkeypatch,
+        off_url,
+        [("HD", on_url, "Radarr")],
+        LOCALHOST,
+        also_off="http://localhost:7880",
+        applicationUrl=on_url,
+        instanceName="Radarr",
+    )
+
+    assert result["instance_info"]["name"] == "HD"
 
 
 def test_a_webhook_with_every_instance_turned_off(monkeypatch):
