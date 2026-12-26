@@ -73,13 +73,15 @@ jobs:
         uses: ./.github/actions/setup-builder
 
       # Without this the release build stamps an empty BUILD_NUMBER, and
-      # version.py's update check reads it from :latest/:full — see codeql-lint.yml.
+      # version.py's update check reads it from :latest — see codeql-lint.yml.
       - name: Set build number
+        env:
+          TAG: ${{ needs.release-line.outputs.tag }}
         run: |
           count=$(git rev-list --count HEAD)
           # Bare `echo "X=$(...)"` exits 0 on a failed substitution, which would
           # silently re-ship the unversioned image this step exists to prevent.
-          [ -n "$count" ] || { echo "::error::empty commit count at ${{ needs.release-line.outputs.tag }}"; exit 1; }
+          [ -n "$count" ] || { echo "::error::empty commit count at ${TAG}"; exit 1; }
           revision=$(git rev-parse HEAD)
           {
             echo "BUILD_NUMBER=$count"
@@ -94,21 +96,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # From the registry, not release_created: a run of all jobs again reports no new release. -full goes out last.
+      # From the registry, not release_created: a run of all jobs again reports no new release.
+      # The -full tags go out last, and one of the two can fail alone.
       - name: Check whether the version tags are missing
         id: version_tags
         env:
-          REF: ghcr.io/${{ github.repository_owner }}/chub:${{ needs.release-line.outputs.tag }}-full
+          REPO: ghcr.io/${{ github.repository_owner }}/chub
+          TAG: ${{ needs.release-line.outputs.tag }}
+          VERSION: ${{ needs.release-line.outputs.version }}
         run: |
           set -euo pipefail
-          if answer=$(docker buildx imagetools inspect "$REF" 2>&1); then
-            missing=false
-          elif [[ "$answer" == *"${REF}: not found" ]]; then
+          missing=false
+          for ref in "${REPO}:${TAG}-full" "${REPO}:${VERSION}-full"; do
+            if answer=$(docker buildx imagetools inspect "$ref" 2>&1); then continue; fi
+            if [[ "$answer" != *"${ref}: not found" ]]; then
+              echo "::error::Could not read ${ref}: ${answer##*$'\n'}"
+              exit 1
+            fi
             missing=true
-          else
-            echo "::error::Could not read ${REF}: ${answer##*$'\n'}"
-            exit 1
-          fi
+          done
           echo "missing=${missing}" >> "$GITHUB_OUTPUT"
 
       # In the push queue, so no other build can move latest between this answer and the push below.

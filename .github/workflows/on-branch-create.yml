@@ -82,6 +82,7 @@ jobs:
             BRANCH=${{ steps.get_branch.outputs.BRANCH_NAME }}
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
             PACKAGES_DATE=${{ env.PACKAGES_DATE }}
+            ROLLING_TAG=${{ steps.get_branch.outputs.BRANCH_TAG }}
           cache-from: type=gha,scope=branch-amd64
           cache-to: type=gha,mode=max,scope=branch-amd64
 
@@ -111,6 +112,7 @@ jobs:
             BRANCH=${{ steps.get_branch.outputs.BRANCH_NAME }}
             BUILD_NUMBER=${{ env.BUILD_NUMBER }}
             PACKAGES_DATE=${{ env.PACKAGES_DATE }}
+            ROLLING_TAG=${{ steps.get_branch.outputs.BRANCH_TAG }}
           cache-from: type=gha,scope=branch-arm64
           cache-to: type=gha,mode=max,scope=branch-arm64
 
