@@ -1,4 +1,4 @@
-"""The poster jobs of job_processor: rename and upload."""
+"""The poster rename job of job_processor."""
 
 from typing import Any, Dict, Optional, Tuple
 
@@ -47,66 +47,6 @@ def _process_poster_rename_job(
             "error_code": code,
         }
     return result
-
-
-def _process_upload_posters_job(
-    payload: Dict[str, Any], logger, job_id: int, db: ChubDB = None
-) -> Dict[str, Any]:
-    """
-    Process poster upload job.
-
-    Args:
-        payload: Job payload containing manifest
-        logger: Logger instance
-        job_id: Job ID for tracking
-
-    Returns:
-        dict: Processing result
-    """
-    from backend.util.upload_posters import PosterUploader
-
-    manifest = payload.get("manifest")
-    if not manifest:
-        return {
-            "status": 400,
-            "success": False,
-            "message": "No manifest provided for poster upload",
-            "error_code": "MISSING_MANIFEST",
-        }
-
-    force = bool(payload.get("force", False))
-    targeted = bool(payload.get("targeted", False))
-    with ChubDB(logger=logger) as db:
-        # A targeted (webhook) upload reuses the cached Plex snapshot; a fresh install has none, so it refreshes.
-        refresh_plex = True
-        if targeted and db.plex.count() > 0:
-            refresh_plex = False
-            logger.get_adapter("UPLOAD_POSTERS").debug(
-                "Targeted upload: reusing cached Plex snapshot (no full refresh)"
-            )
-        uploader = PosterUploader(
-            db=db,
-            logger=logger,
-            manifest=manifest,
-            force=force,
-            refresh_plex=refresh_plex,
-            verify_skips=targeted,
-        )
-        result = uploader.run()
-
-    if result.get("success"):
-        return {
-            "status": 200,
-            "success": True,
-            "message": "Poster upload completed successfully",
-        }
-    else:
-        return {
-            "status": 500,
-            "success": False,
-            "message": f"Poster upload failed: {result.get('message')}",
-            "error_code": "UPLOAD_FAILED",
-        }
 
 
 def _adhoc_rename_and_post(

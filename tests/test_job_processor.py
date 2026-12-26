@@ -824,26 +824,6 @@ def test_a_title_only_snapshot_match_adds_no_plex_title():
     assert matches == []
 
 
-def test_only_targeted_upload_jobs_recheck_the_posters_they_would_skip(monkeypatch):
-    seen = []
-
-    class _Uploader:
-        def __init__(self, *a, **k):
-            seen.append(k["verify_skips"])
-
-        def run(self):
-            return {"success": True}
-
-    monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
-    monkeypatch.setattr("backend.util.upload_posters.PosterUploader", _Uploader)
-
-    for targeted in (True, False):
-        payload = {"manifest": {"media_cache": [1]}, "targeted": targeted}
-        pj._process_upload_posters_job(payload, _logger(), 1)
-
-    assert seen == [True, False]
-
-
 _SECRET = "http://radarr:7878/api?apikey=hunter2"
 
 

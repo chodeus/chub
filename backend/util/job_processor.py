@@ -13,7 +13,6 @@ from backend.util.poster_jobs import (
     _apply_failure,
     _instance_force_reupload,
     _process_poster_rename_job,
-    _process_upload_posters_job,
 )
 from backend.util.public_error import failure_text, log_failure
 
@@ -76,7 +75,6 @@ def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
 _JOB_TYPE_MODULE = {
     "webhook": "poster_renamerr",
     "poster_rename": "poster_renamerr",
-    "upload_posters": "poster_renamerr",
     "labelarr_bulk_sync": "labelarr",
 }
 
@@ -114,8 +112,6 @@ def process_job(job: Dict[str, Any], logger, db: ChubDB = None) -> Dict[str, Any
             return _process_webhook_job(payload, logger, job_id, db)
         elif job_type == "poster_rename":
             return _process_poster_rename_job(payload, logger, job_id, db)
-        elif job_type == "upload_posters":
-            return _process_upload_posters_job(payload, logger, job_id, db)
         elif job_type == "module_run":
             return _process_module_run_job(payload, logger, job_id, db)
         elif job_type == "media_sync":
