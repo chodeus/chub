@@ -17,18 +17,21 @@ const json = (body, status = 200) =>
         headers: { 'content-type': 'application/json' },
     });
 
-const renderPage = answers => {
+const renderPage = ({ collections = [], ...rest }) => {
+    const answers = { collections, ...rest };
     vi.stubGlobal(
         'fetch',
         vi.fn(async (url, init = {}) => {
             const path = new URL(url, 'http://chub').pathname;
-            if (init.method === 'DELETE') return answers.delete();
+            if (init.method === 'DELETE') return answers.delete(path);
+            if (init.method === 'POST') return answers.post(path);
             if (path.endsWith('/posters/analyze')) return answers.analyze();
             if (path.endsWith('/posters/browse')) {
                 const items = [{ id: 1, title: 'Heat', file: '/posters/Heat (1995).jpg' }];
                 return json({ success: true, data: { items, total: 1 } });
             }
-            return json({ success: true, data: path.endsWith('/collections') ? [] : {} });
+            const data = path.endsWith('/collections') ? { collections: answers.collections } : {};
+            return json({ success: true, data });
         })
     );
     render(
@@ -91,5 +94,29 @@ describe('PosterAssetsSearchPage', () => {
         );
         expect(screen.getByRole('dialog')).toBeInTheDocument();
         expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('shows what a collection holds after a poster is added and removed', async () => {
+        const favourites = { id: 3, name: 'Favourites', posters: [], poster_count: 0 };
+        const hold = posters => {
+            Object.assign(favourites, { posters, poster_count: posters.length });
+            return json({ success: true });
+        };
+        renderPage({
+            collections: [favourites],
+            post: () => hold([{ id: 1, title: 'Heat in here' }]),
+            delete: () => hold([]),
+        });
+        fireEvent.click(await screen.findByRole('button', { name: 'Add to collection' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: '3' } });
+
+        fireEvent.click(within(dialog).getByRole('button', { name: /Add/ }));
+
+        fireEvent.click(await screen.findByRole('button', { name: /Favourites.*1 posters/ }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove from collection' }));
+
+        expect(await screen.findByText('(0 posters)')).toBeInTheDocument();
+        expect(screen.queryByText('Heat in here')).toBeNull();
     });
 });

@@ -163,10 +163,9 @@ export const postersAPI = {
      * @returns {Promise<Object>} Addition response
      */
     addToCollection: (collectionId, posterId, options = {}) => {
-        return apiCore.post(`/posters/collections/${collectionId}/add`, {
-            poster_id: posterId,
-            ...options,
-        });
+        return apiCore
+            .post(`/posters/collections/${collectionId}/add`, { poster_id: posterId, ...options })
+            .finally(() => apiCore.clearCache('/posters/collections'));
     },
 
     /**
@@ -176,7 +175,9 @@ export const postersAPI = {
      * @returns {Promise<Object>} Removal response
      */
     removeFromCollection: (collectionId, posterId) => {
-        return apiCore.delete(`/posters/collections/${collectionId}/remove/${posterId}`);
+        return apiCore
+            .delete(`/posters/collections/${collectionId}/remove/${posterId}`)
+            .finally(() => apiCore.clearCache('/posters/collections'));
     },
 
     /**
