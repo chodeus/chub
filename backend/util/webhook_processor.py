@@ -122,8 +122,17 @@ def _host_matches(url: Optional[str], norm_peer_host) -> bool:
     )
 
 
-def _base_url(candidate) -> str:
-    return candidate[2].url.strip().rstrip("/").lower()
+def _same_app(one: str, other: str) -> bool:
+    """Whether two URLs reach one app; two names for one address may be two apps behind a proxy."""
+    a, b = (urlparse(url.strip().rstrip("/").lower()) for url in (one, other))
+    try:
+        if (a.port, a.path) != (b.port, b.path):
+            return False
+    except ValueError:
+        return False
+    return _host_matches(a.geturl(), _normalize_host(b.hostname)) or _host_matches(
+        b.geturl(), _normalize_host(a.hostname)
+    )
 
 
 class WebhookProcessor:
@@ -308,9 +317,13 @@ class WebhookProcessor:
 
     def _match_by_sender(self, pool, peer_host, application_url, instance_name):
         """Steps 2 on of ``_find_arr_instance``: (the pool entry, which may be turned off, or None; why none)."""
-        # An entry that is off at the URL of one that is on is the same app: the one that is on counts.
-        in_use = {_base_url(c) for c in pool if c[2].enabled}
-        pool = [c for c in pool if c[2].enabled or _base_url(c) not in in_use]
+        # An entry that is off for the same app as one that is on doesn't count: the one that is on does.
+        in_use = [c[2].url for c in pool if c[2].enabled]
+        pool = [
+            c
+            for c in pool
+            if c[2].enabled or not any(_same_app(c[2].url, url) for url in in_use)
+        ]
 
         # 2) Peer-IP match (DNS-resolved). Exactly one candidate must match.
         matches = [c for c in pool if _host_matches(c[2].url, peer_host)]

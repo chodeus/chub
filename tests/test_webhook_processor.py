@@ -522,14 +522,34 @@ def test_two_turned_off_at_one_address_do_not_hide_the_one_that_is_on(monkeypatc
     assert result["instance_info"]["name"] == "HD"
 
 
+def _dns(monkeypatch, address, *names):
+    """Let ``names`` resolve to ``address``, and nothing else."""
+
+    def lookup(host, _port):
+        if host not in names:
+            raise OSError(host)
+        return [(None, None, None, None, (address, 0))]
+
+    monkeypatch.setattr("backend.util.webhook_processor._DNS_CACHE", {})
+    monkeypatch.setattr("backend.util.webhook_processor.socket.getaddrinfo", lookup)
+
+
 @pytest.mark.parametrize("client", [NAT, HOST], ids=["behind-nat", "same-address"])
-def test_an_old_entry_turned_off_does_not_hide_the_one_that_is_on_at_its_url(monkeypatch, client):
+@pytest.mark.parametrize(
+    "old_url",
+    ["http://192.168.2.206:7878/", "http://radarr:7878"],
+    ids=["same-url", "by-name"],
+)
+def test_an_old_entry_turned_off_does_not_hide_the_one_on_for_the_same_app(
+    monkeypatch, old_url, client
+):
+    _dns(monkeypatch, "192.168.2.206", "radarr")
     host = "http://192.168.2.206"
     on = [("HD", f"{host}:7878", "Radarr"), ("Kids", f"{host}:7880", "Radarr")]
 
     result = _radarr_webhook(
         monkeypatch,
-        f"{host}:7878/",
+        old_url,
         on,
         client,
         applicationUrl=f"{host}:7878",
@@ -537,6 +557,24 @@ def test_an_old_entry_turned_off_does_not_hide_the_one_that_is_on_at_its_url(mon
     )
 
     assert result["instance_info"]["name"] == "HD"
+
+
+@pytest.mark.parametrize(
+    "off_url",
+    ["http://radarr4k.lan", "http://radarr.lan/4k", "http://radarr.lan:7879"],
+    ids=["other-name", "other-path", "other-port"],
+)
+def test_one_turned_off_beside_another_app_on_the_same_proxy_is_not_taken_for_it(
+    monkeypatch, off_url
+):
+    _dns(monkeypatch, "192.168.2.206", "radarr.lan", "radarr4k.lan")
+    on = [("HD", "http://radarr.lan", "Radarr HD")]
+
+    result = _radarr_webhook(
+        monkeypatch, off_url, on, NAT, applicationUrl=off_url, instanceName="Radarr 4K"
+    )
+
+    assert result["message"] == OFF
 
 
 def test_a_webhook_with_every_instance_turned_off(monkeypatch):
