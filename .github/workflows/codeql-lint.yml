@@ -327,6 +327,11 @@ jobs:
           image-ref: chub:ci-full-${{ github.sha }}
           label: full
           platform: linux/amd64
+      - name: Smoke test full image
+        uses: ./.github/actions/smoke-image
+        with:
+          image-ref: chub:ci-full-${{ github.sha }}
+          extensions: cl2k poster_self_heal
 
   docker-push:
     name: Docker Build & Push
@@ -501,6 +506,13 @@ jobs:
           image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
           label: full-amd64
           platform: linux/amd64
+
+      - name: Smoke test full amd64
+        if: steps.meta_full.outputs.tags != ''
+        uses: ./.github/actions/smoke-image
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/chub@${{ steps.full_amd64.outputs.digest }}
+          extensions: cl2k poster_self_heal
 
       - name: Build full arm64 for scanning
         id: full_arm64

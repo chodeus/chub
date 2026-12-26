@@ -22,6 +22,8 @@ jobs:
     # otherwise run in every consumer repo with its GITHUB_TOKEN (actions: write).
     uses: chodeus/chodeus-ops/.github/workflows/image-refresh.yml@cbd544d21103cfe854c8e0ec717ee2be4f097ad7 # main
     with:
+      # :full holds every OS package :latest has and more, and one run publishes both.
+      image: ghcr.io/chodeus/chub:full
       # Must accept workflow_dispatch. A cached build must also bust the upgrade layer
       # with a per-build ARG it references, or the rebuild ships the same packages.
       workflow: codeql-lint.yml
