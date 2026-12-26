@@ -31,7 +31,7 @@ export const PlexLibraryPicker = ({ plexLibraries, draft, onFetch, onSave, isSav
                         return (
                             <button
                                 type="button"
-                                key={title}
+                                key={`${title}-${type}`}
                                 aria-pressed={on}
                                 onClick={() => draft.toggle(title)}
                                 className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] text-xs border transition-colors ${
