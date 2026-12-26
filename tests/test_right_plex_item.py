@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from plexapi.exceptions import NotFound
 
+from backend.util.config import InstanceDetail
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
@@ -187,7 +188,7 @@ def _upload_poster(client, tmp_path, snapshot=(), opted=None, webhook=False, **r
     uploader = object.__new__(PosterUploader)
     uploader._server, uploader._holders = "plex1", {}
     uploader.force, uploader.verify_skips = not webhook, webhook
-    uploader.full_config = plex_config(plex1=SimpleNamespace(enabled_libraries=opted))
+    uploader.full_config = plex_config(plex1=InstanceDetail(enabled_libraries=opted))
     uploader.config = SimpleNamespace(upload_delay_ms=0, music_lock_artist_art=True)
     uploader.logger, uploader._live_lib_types = StubLogger(), {}
     uploader.records = []
@@ -213,7 +214,7 @@ def _apply_logo(
         ],
     )
     module._plex_clients = {"plex1": client}
-    module.full_config.instances.plex["plex1"] = SimpleNamespace(enabled_libraries=opted)
+    module.full_config.instances.plex["plex1"] = InstanceDetail(enabled_libraries=opted)
     module._plex_index_cache = {"plex1": PlexMediaIndex(list(snapshot))}
     media = {"id": 1, "instance_name": "arr", "year": None, **row}
     return module._apply_direct(

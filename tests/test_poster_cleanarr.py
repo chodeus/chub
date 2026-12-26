@@ -24,6 +24,7 @@ from backend.modules.poster_cleanarr import (
     PosterCleanarr,
     RestoreDirLinked,
 )
+from tests.conftest import plex_config
 
 
 class StubLogger:
@@ -162,8 +163,9 @@ def test_run_reports_no_bloat_when_the_in_use_read_fails(tmp_path, monkeypatch, 
     m.plex_path = str(plex)
     m.working_dir = str(tmp_path)
     m.config = SimpleNamespace(
-        use_existing_db=False, overlays_only=False, target_paths=None, excluded_libraries=[],
+        instances=[], use_existing_db=False, overlays_only=False, target_paths=None, excluded_libraries=[],
     )
+    m.full_config = plex_config()
     executed = []
     monkeypatch.setattr(m, "_execute_mode", lambda *a, **k: executed.append(a) or {"count": 0})
     passes = []

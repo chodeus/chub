@@ -2,6 +2,7 @@
 
 import datetime
 import os
+from functools import partial
 from typing import Any
 
 from fastapi import Depends, Query
@@ -18,7 +19,13 @@ from backend.modules.unmatched_assets import UnmatchedAssets
 from backend.util.asset_candidates import rank_candidates
 from backend.util.database import ChubDB
 from backend.util.database.poster_cache import ARTWORK_IMAGE_TYPES
-from backend.util.upload_posters import HIDDEN, hidden_only
+from backend.util.instance_names import PLEX_TURNED_OFF
+from backend.util.upload_posters import (
+    HIDDEN,
+    hidden_only,
+    only_on_servers_off,
+    upload_index,
+)
 
 
 @router.get(
@@ -601,12 +608,33 @@ def get_match_candidates(
         )
 
 
+def _not_uploaded_because(
+    db: ChubDB, row: dict, kind: str, upload: dict, covered: bool, renamer: Any
+) -> str:
+    """Why Plex didn't get a saved match's poster and no run will send it as things are, or ""."""
+    hidden = hidden_only(upload)
+    if hidden:
+        return f"{HIDDEN} ({hidden})"
+    if not covered:
+        return ""
+    if upload.get("error_code") == "NO_ENABLED_INSTANCES":
+        return upload["message"]
+    off = only_on_servers_off(
+        row,
+        kind == "collection",
+        renamer.config.plex_scope,
+        renamer.full_config.instances.plex,
+        partial(upload_index, db),
+    )
+    return PLEX_TURNED_OFF if off else ""
+
+
 def _unplaced_message(
-    row: dict, kind: str, hidden: str, covered: bool, uploads: bool
+    row: dict, kind: str, not_uploaded: str, covered: bool, uploads: bool
 ) -> str:
     """Why a saved match put no poster in place now, and what will."""
-    if hidden:
-        return f"Match saved and locked, but nothing was uploaded: {HIDDEN} ({hidden})"
+    if not_uploaded:
+        return f"Match saved and locked, but nothing was uploaded: {not_uploaded}"
     if covered:
         return "Match saved and locked — it will be applied on the next poster_renamerr run"
     saved = "Match saved and locked, but Poster Renamerr does not cover this"
@@ -764,13 +792,14 @@ def apply_match(
         elif copied:
             message = "Poster copied to assets directory (Kometa will apply)"
         else:
-            message = _unplaced_message(
-                row,
-                kind,
-                hidden_only(upload),
-                renamer.covers(item, kind),
-                uploads=apply_method == "plex",
+            uploads = apply_method == "plex"
+            covered = renamer.covers(item, kind)
+            not_uploaded = (
+                _not_uploaded_because(db, row, kind, upload, covered, renamer)
+                if uploads
+                else ""
             )
+            message = _unplaced_message(row, kind, not_uploaded, covered, uploads)
 
         return ok(
             message,

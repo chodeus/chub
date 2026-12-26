@@ -668,6 +668,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                 self.logger.warning(
                     f"Plex cache refresh skipped ({exc}); using existing snapshot."
                 )
+        if apply_method == "plex":
+            all_media = self._with_a_server_on(db, all_media)
 
         # fanart.tv is a PLEX-ONLY source: its art is streamed straight to Plex
         # (Plex fetches the URL) and is never written to disk. Kometa needs

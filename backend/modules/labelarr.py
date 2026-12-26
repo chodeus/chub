@@ -16,7 +16,7 @@ from backend.util.base_module import ChubModule
 from backend.util.connector import Connector, resync_media
 from backend.util.database import ChubDB
 from backend.util.helper import create_table, print_settings
-from backend.util.instance_names import arr_kind
+from backend.util.instance_names import arr_kind, arr_turned_off
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex import PlexClient
@@ -476,6 +476,9 @@ class Labelarr(ChubModule):
                         )
                         continue
                     app_instance = mapping.app_instance
+                    if arr_turned_off(self.full_config.instances, app_instance):
+                        self.logger.info(f"{app_instance}: disabled; skipping.")
+                        continue
                     labels = (
                         mapping.labels
                         if isinstance(mapping.labels, list)
@@ -504,6 +507,9 @@ class Labelarr(ChubModule):
                                 f"Plex instance '{instance_name}' referenced by "
                                 f"mapping '{app_instance}' is not configured, skipping"
                             )
+                            continue
+                        if not plex_conn.enabled:
+                            self.logger.info(f"{instance_name}: disabled; skipping.")
                             continue
                         plex_client = PlexClient(
                             plex_conn.url, plex_conn.api, self.logger

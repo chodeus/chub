@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 from backend.modules.poster_renamerr import PosterRenamerr
+from tests.conftest import plex_config
 
 
 def _module(warnings):
@@ -10,7 +11,7 @@ def _module(warnings):
     m.logger = SimpleNamespace(
         warning=lambda msg, **k: warnings.append(msg), debug=lambda *a, **k: None
     )
-    m.full_config = SimpleNamespace()
+    m.full_config = plex_config()
     m.config = SimpleNamespace(
         plex_scope=[
             SimpleNamespace(instance="plex_main", library_names=["Films"], add_posters=True),
@@ -68,9 +69,10 @@ def test_scopes_on_one_instance_are_merged_for_the_refresh_and_the_uploader():
     ]
     uploader = PosterUploader.__new__(PosterUploader)
     uploader.config = SimpleNamespace(plex_scope=scopes)
+    uploader.full_config = plex_config()
     uploader.logger = SimpleNamespace(debug=lambda *a, **k: None)
 
-    merged = upload_enabled_instances(scopes)
+    merged = upload_enabled_instances(scopes, {})
     used = uploader._get_enabled_instances()
 
     assert merged == {"a": ["Films", "Films 4K"], "b": []}

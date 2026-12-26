@@ -42,6 +42,7 @@ def _module(tmp_path, monkeypatch, mode):
     m.working_dir = str(tmp_path)
     m.full_config = ChubConfig()
     m.config = SimpleNamespace(
+        instances=[],
         use_existing_db=False,
         overlays_only=False,
         target_paths=None,

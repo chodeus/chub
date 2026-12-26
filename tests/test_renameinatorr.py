@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.modules.renameinatorr import Renameinatorr
+from backend.util.config import InstanceDetail
 
 
 class StubLogger:
@@ -470,7 +471,7 @@ def test_a_stop_before_any_item_still_reaches_the_report(
     m.config = SimpleNamespace(log_level="info", dry_run=False, instances=["Sonarr"])
     m.full_config = SimpleNamespace(
         instances=SimpleNamespace(
-            radarr={}, lidarr={}, sonarr={"Sonarr": SimpleNamespace(url="u", api="k")}
+            radarr={}, lidarr={}, sonarr={"Sonarr": InstanceDetail(url="u", api="k")}
         )
     )
 
@@ -569,8 +570,8 @@ def test_an_error_on_one_instance_still_reports_every_instance(monkeypatch):
             radarr={},
             lidarr={},
             sonarr={
-                "Broken": SimpleNamespace(url="u1", api="k"),
-                "Working": SimpleNamespace(url="u2", api="k"),
+                "Broken": InstanceDetail(url="u1", api="k"),
+                "Working": InstanceDetail(url="u2", api="k"),
             },
         )
     )
