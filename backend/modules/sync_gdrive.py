@@ -777,8 +777,9 @@ class SyncGDrive(ChubModule):
             # full rebuild right after (skip_cache_refresh), or nothing changed
             # and it's already cached. The has_rows_under_prefix guard still
             # populates a freshly cleared/empty cache on a 0-change sync.
-            if success and not skip_cache_refresh:
-                changed = any(counters.values())
+            # A failed sync counts too: what it copied is on disk, and the next one copies nothing.
+            changed = any(counters.values())
+            if not skip_cache_refresh and (success or changed):
                 if changed or not self.db.poster.has_rows_under_prefix(sync_location):
                     self._refresh_poster_cache_for_folder(sync_location)
                 else:

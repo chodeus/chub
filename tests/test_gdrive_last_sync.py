@@ -20,6 +20,10 @@ from tests.conftest import StubLogger
 FAKE_RCLONE = """#!/bin/sh
 [ "$1" = sync ] || exit 0
 echo "$@" > "$CONFIG_DIR/rclone-args"
+[ -z "$FAKE_RCLONE_COPIES" ] || {
+  echo x > "$CONFIG_DIR/posters/Movies/$FAKE_RCLONE_COPIES"
+  echo "2026/12/27 13:00:00 INFO  : $FAKE_RCLONE_COPIES: Copied (new)"
+}
 exit "${FAKE_RCLONE_EXIT:-0}"
 """
 # Noon local time: gather_folder_stats dates a file in the host's time zone.
@@ -106,6 +110,18 @@ def test_a_failed_or_dry_run_sync_records_no_time(server, exit_code, dry_run):
 
     row = server.drives("stats")["Movies"]
     assert (row["file_count"], row["last_synced"]) == (1, None)
+
+
+def test_a_failed_sync_lists_the_posters_it_did_copy(server, monkeypatch):
+    server.configure("Movies")
+    server.sync()
+    monkeypatch.setenv("FAKE_RCLONE_COPIES", "Arrival (2016).jpg")
+
+    server.sync(exit_code=1)
+
+    with ChubDB(StubLogger(), quiet=True) as db:
+        rows = db.poster.execute_query("SELECT title FROM poster_cache", fetch_all=True)
+    assert sorted(row["title"] for row in rows) == ["Arrival", "Dune"]
 
 
 def test_the_time_of_the_last_finished_sync_is_kept(server):
