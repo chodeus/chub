@@ -1,5 +1,5 @@
 import json
-from typing import Optional
+from typing import Optional, Sequence
 
 from backend.util.helper import parse_search_id
 from backend.util.normalization import normalize_titles, title_prefix
@@ -474,9 +474,14 @@ class PosterCache(DatabaseBase):
         sql += " ORDER BY priority DESC, id DESC LIMIT 1"
         return self.execute_query(sql, params, fetch_one=True)
 
-    def clear(self) -> int:
-        """Delete all rows from poster_cache; returns rows deleted."""
-        return int(self.execute_query("DELETE FROM poster_cache") or 0)
+    def clear(self, keep_artwork_under: Sequence[str] = ()) -> int:
+        """Delete every row but the matchable artwork (not posters) under the given folders; returns rows deleted."""
+        kept = [escape_like(folder.rstrip("/") + "/") + "%" for folder in keep_artwork_under]
+        sql = "DELETE FROM poster_cache"
+        if kept:
+            under = " OR ".join(["file LIKE ? ESCAPE '\\'"] * len(kept))
+            sql += f" WHERE image_type='poster' OR search_only=1 OR NOT ({under})"
+        return int(self.execute_query(sql, tuple(kept)) or 0)
 
     def analyze(self) -> None:
         """Refresh planner stats; without them the match queries mis-pick indexes."""

@@ -9,7 +9,7 @@ import pytest
 
 from backend.modules.asset_moves import AssetMoves
 from backend.modules.asset_renamerr import AssetRenamerr
-from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
+from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK, PosterRenamerr
 from backend.util.database import ChubDB
 from backend.util.poster_jobs import _process_poster_rename_job
 from tests.conftest import StubLogger
@@ -127,6 +127,68 @@ def test_a_run_finds_its_logos_while_a_webhook_rebuilds_the_poster_cache(hook, m
     threads[0].join()
 
     assert sorted(os.listdir(hook.logos)) == [ARRIVAL_LOGO, DUNE_LOGO]
+
+
+REBUILDS = {
+    "webhook": lambda hook: hook.run(),
+    "poster-run": lambda hook: PosterRenamerr(logger=StubLogger()).run(),
+}
+
+
+@pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
+def test_a_run_of_its_own_finds_its_logos_after_a_poster_rebuild(hook, rebuild):
+    """Asset Renamerr on its own schedule: the rebuild comes between its scan and its match."""
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    with hook.db() as db:
+        module = AssetRenamerr(logger=StubLogger())
+        module._scan_local_sources(db)
+
+        rebuild(hook)
+
+        module.match_and_apply_assets(db)
+    assert sorted(os.listdir(hook.logos)) == [ARRIVAL_LOGO, DUNE_LOGO]
+
+
+@pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
+def test_a_poster_rebuild_keeps_the_artwork_of_a_music_folder(hook, rebuild):
+    music = hook.src.parent / "music" / "Queen"
+    music.mkdir(parents=True)
+    (music / "logo.png").write_bytes(b"logo")
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.music_source_dirs = [str(music.parent)]
+    with hook.db() as db:
+        AssetRenamerr(logger=StubLogger())._scan_local_sources(db)
+        [logo] = db.poster.get_all()
+
+        rebuild(hook)
+
+        assert logo["file"] in [r["file"] for r in db.poster.get_all()]
+
+
+@pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
+def test_a_poster_rebuild_drops_the_artwork_of_a_folder_taken_out(hook, rebuild):
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    with hook.db() as db:
+        AssetRenamerr(logger=StubLogger())._scan_local_sources(db)
+        hook.cfg.asset_renamerr.source_dirs = []
+
+        rebuild(hook)
+
+        assert {r["image_type"] for r in db.poster.get_all()} == {"poster"}
+
+
+@pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
+def test_a_poster_rebuild_that_reads_the_artwork_itself_lists_each_logo_once(hook, rebuild):
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    with hook.db() as db:
+        AssetRenamerr(logger=StubLogger())._scan_local_sources(db)
+
+        rebuild(hook)
+
+        logos = [r["file"] for r in db.poster.get_all() if r["image_type"] == "logo"]
+    assert len(logos) == len(set(logos)) == 2
 
 
 def test_a_title_without_a_poster_still_gets_its_artwork(hook):
