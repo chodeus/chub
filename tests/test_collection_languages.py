@@ -68,7 +68,9 @@ def server(tmp_path, monkeypatch):
     client = PlexClient.__new__(PlexClient)
     client.logger = StubLogger()
     client.plex = SimpleNamespace(
-        library=SimpleNamespace(sections=lambda: [section("Filme")], section=section)
+        library=SimpleNamespace(
+            sections=lambda: [section("Filme"), section("Kinder")], section=section
+        )
     )
 
     @contextmanager
@@ -216,7 +218,9 @@ def test_a_tmdb_outage_keeps_the_name_an_earlier_sync_stored(server, expired):
     ids=["id-and-name", "name-only"],
 )
 def test_a_refused_key_keeps_the_names_of_every_server(server, tables):
-    server.cfg.instances.plex["plex2"] = server.cfg.instances.plex["plex1"].model_copy()
+    server.cfg.instances.plex["plex2"] = server.cfg.instances.plex["plex1"].model_copy(
+        update={"enabled_libraries": ["Kinder"]}
+    )
     server.sync(HARRY[0], servers=("plex1", "plex2"))
     _expire(server.db, *tables)
     server.status = 401
