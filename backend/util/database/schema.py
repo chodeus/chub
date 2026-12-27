@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
-from backend.util.config import ConfigError, load_config
+from backend.util.config import load_config
 
 logger = logging.getLogger(__name__)
 
@@ -1307,18 +1307,22 @@ class SchemaManager:
         # Imports this package, so not at the top.
         from backend.util.upload_posters import upload_scopes
 
+        servers = list(upload_scopes(load_config().poster_renamerr.plex_scope))
         try:
-            servers = list(upload_scopes(load_config().poster_renamerr.plex_scope))
-            # A name two of them hold cannot say which one it meant: not carried over.
+            # A name counts for the only server that gets posters and holds it, else for the
+            # only server that holds it; otherwise it cannot say which one it meant.
             conn.execute(
                 f"""
-                WITH holders AS MATERIALIZED (
-                    SELECT library_name AS library, MIN(instance_name) AS server
+                WITH places AS (
+                    SELECT library_name AS library, instance_name AS server, RANK() OVER (
+                        PARTITION BY library_name ORDER BY instance_name IN (
+                            SELECT value FROM json_each(:servers)
+                        ) DESC
+                    ) AS place
                     FROM plex_media_cache
-                    WHERE :servers = '[]'
-                        OR instance_name IN (SELECT value FROM json_each(:servers))
-                    GROUP BY library_name
-                    HAVING COUNT(DISTINCT instance_name) = 1
+                ), holders AS MATERIALIZED (
+                    SELECT library, MIN(server) AS server FROM places WHERE place = 1
+                    GROUP BY library HAVING COUNT(DISTINCT server) = 1
                 )
                 UPDATE {table} SET uploaded_items = (
                     SELECT json_patch(
@@ -1335,7 +1339,7 @@ class SchemaManager:
             )
             conn.execute(f"ALTER TABLE {table} DROP COLUMN uploaded_libraries")
             logger.info(f"Dropped legacy column uploaded_libraries from {table}")
-        except (ConfigError, sqlite3.Error) as e:
+        except sqlite3.Error as e:
             logger.error(f"Failed to retire uploaded_libraries in {table}: {e}")
 
     def _apply_once(

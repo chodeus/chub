@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 import yaml
 
+from backend.util.config import ConfigError
 from backend.util.database.schema import SchemaManager
 
 TABLES = {"media_cache": "identity_key", "collections_cache": "library_name"}
@@ -86,33 +87,37 @@ def _scopes(**add_posters):
     return yaml.safe_dump({"poster_renamerr": {"plex_scope": scopes}})
 
 
+# Kids is on both servers, TV only on plex2.
 @pytest.mark.parametrize(
-    "scopes, expected",
+    "scopes, library, expected",
     [
-        ({"plex1": True, "plex2": False}, {"plex1/Kids": ""}),
-        ({"plex1": True}, {"plex1/Kids": ""}),
-        ({"plex1": True, "plex2": True}, {}),
-        ({"plex1": False, "plex2": False}, {}),
+        ({"plex1": True, "plex2": False}, "Kids", {"plex1/Kids": ""}),
+        ({"plex1": True}, "Kids", {"plex1/Kids": ""}),
+        ({"plex1": True, "plex2": True}, "Kids", {}),
+        ({"plex1": False, "plex2": False}, "Kids", {}),
+        ({"plex1": True, "plex2": False}, "TV", {"plex2/TV": ""}),
+        ({"plex1": False, "plex2": False}, "TV", {"plex2/TV": ""}),
     ],
 )
-def test_a_shared_name_means_the_one_server_that_gets_posters(
-    conn, tmp_path, monkeypatch, scopes, expected
+def test_a_name_goes_to_the_only_server_that_gets_posters_else_the_only_one_with_it(
+    conn, tmp_path, monkeypatch, scopes, library, expected
 ):
     _configure(tmp_path, monkeypatch, _scopes(**scopes))
-    _record(conn, "media_cache", '["Kids"]')
+    _record(conn, "media_cache", json.dumps([library]))
 
     SchemaManager.init_database(conn)
 
     assert _items(conn) == expected
 
 
-def test_a_config_that_does_not_load_keeps_the_records_for_the_next_start(
+def test_a_config_that_does_not_load_stops_the_start_and_keeps_the_records(
     conn, tmp_path, monkeypatch
 ):
     _configure(tmp_path, monkeypatch, "poster_renamerr: [")
     _record(conn, "media_cache", '["Kids"]')
 
-    SchemaManager.init_database(conn)
+    with pytest.raises(ConfigError):
+        SchemaManager.init_database(conn)
     kept = "uploaded_libraries" in _columns(conn, "media_cache")
     _configure(tmp_path, monkeypatch, _scopes(plex1=True))
     SchemaManager.init_database(conn)
