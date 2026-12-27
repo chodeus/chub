@@ -4,7 +4,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.util.constants import plural
 from backend.util.helper import create_table
-from backend.util.upload_posters import upload_skip_reason
+from backend.util.upload_posters import server_errors, upload_skip_reason
 
 _ORPHAN_VERBS = {"report": "found (report only)", "move": "moved", "remove": "removed"}
 
@@ -92,9 +92,9 @@ def _upload_text(result: Dict[str, Any]) -> Line:
     payload = result.get("payload") or {}
     failed = payload.get("failed", 0)
     text = f"{payload.get('updated', 0)} uploaded, {failed} failed"
-    broken = [i for i in payload.get("instance_results") or [] if i.get("error")]
+    broken = server_errors(result)
     if broken:
-        text += f", {plural(len(broken), 'instance')} with errors ({broken[0]['error']})"
+        text += f", {plural(len(broken), 'instance')} with errors ({broken[0]})"
     elif not result.get("success") and not failed:
         text += f" ({upload_skip_reason(result)})"
     return text, bool(failed or broken or not result.get("success"))

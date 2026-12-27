@@ -1,5 +1,6 @@
 """Asset Renamerr's direct apply: upload art straight to the Plex items that hold it."""
 
+import time
 from functools import partial
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -7,7 +8,7 @@ from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.instance_names import PLEX_TURNED_OFF
 from backend.util.plex import PlexClient
-from backend.util.plex_index import distinct_copies
+from backend.util.plex_index import distinct_copies, with_live_copies
 from backend.util.plex_identity import (
     after_skip,
     items_json,
@@ -16,11 +17,16 @@ from backend.util.plex_identity import (
     parse_items,
     rematch_note,
 )
+from backend.util.public_error import failure_text
 from backend.util.upload_posters import (
+    PlexConnectionError,
     only_on_servers_off,
     upload_enabled_instances,
     upload_servers_off,
 )
+
+# How long a Plex server that did not answer is left alone before the next try.
+PLEX_RETRY_SECONDS = 60
 
 # image_type -> PlexClient method for the direct-upload path. Banner has no
 # entry: plexapi exposes no uploadBanner.
@@ -33,6 +39,9 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
 
 class DirectApply:
     """AssetRenamerr's Plex upload path; uses its config, full_config, logger, _plex_clients, _media_year and _recorded_libraries."""
+
+    # A webhook's run: what Plex answered for each (server, row), looked up now; None in a full run, which trusts its Plex cache.
+    _live_answers: Optional[Dict[Tuple[str, Any], List[dict]]] = None
 
     def _enabled_plex_instances(self) -> List[Tuple[str, List[str]]]:
         """(instance_name, library_names) of each Plex server uploaded to, as poster_renamerr reads them."""
@@ -109,7 +118,7 @@ class DirectApply:
     def _resolve_apply_targets(
         self, db: ChubDB, media: dict, is_collection: bool
     ) -> List[Tuple[str, List[dict]]]:
-        """(instance, [{library_name, title, year, plex_id}]) to upload to: a collection's own, else index hits by ratingKey, else a live search; uploads and records both read it."""
+        """(instance, [{library_name, title, year, plex_id}]) to upload to: a collection's own, else index hits by ratingKey, else a live search (always one for a run of a few rows); uploads and records both read it."""
         media_title = media.get("title")
         media_year = self._media_year(media)
         if is_collection:
@@ -137,6 +146,9 @@ class DirectApply:
             opted = {lib for lib in opted_libs if lib}
             if resolved:
                 resolved = [e for e in resolved if not opted or e.get("library_name") in opted]
+                if self._live_answers is not None:
+                    live = self._live_entries(instance_name, opted_libs, media)
+                    resolved = with_live_copies(resolved, [e for e in live if not e.get("unread")])
             else:
                 # No snapshot, or the snapshot predates this item.
                 resolved = self._live_entries(instance_name, opted_libs, media)
@@ -161,6 +173,17 @@ class DirectApply:
         return out
 
     def _live_entries(
+        self, instance_name: str, libraries: List[str], media: dict
+    ) -> List[dict]:
+        """See _search_plex; a webhook's run asks once per row, so its images don't each wait out a slow library."""
+        if self._live_answers is None:
+            return self._search_plex(instance_name, libraries, media)
+        key = (instance_name, media.get("id"))
+        if key not in self._live_answers:
+            self._live_answers[key] = self._search_plex(instance_name, libraries, media)
+        return self._live_answers[key]
+
+    def _search_plex(
         self, instance_name: str, libraries: List[str], media: dict
     ) -> List[dict]:
         """``media``'s entries in Plex now, and an ``unread`` one per failed library."""
@@ -236,10 +259,22 @@ class DirectApply:
         if noted is not None:
             db.media_asset_matches.set_applied_items(*key, noted)
 
+    def servers_down(self) -> List[str]:
+        """Each Plex server that did not answer, in the words the poster upload uses."""
+        return [failure_text(f"Instance {name}", PlexConnectionError()) for name in self._plex_down]
+
+    def notification(self, output: Dict[str, List[dict]]) -> Dict[str, Any]:
+        """``output`` as its notification shows it: with the Plex servers that did not answer."""
+        return {**output, "server_errors": self.servers_down()}
+
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
         """Build (and cache) a connected PlexClient for an instance, or None."""
         if instance_name in self._plex_clients:
             return self._plex_clients[instance_name]
+        # A server that drops packets costs 30 s a try, and one image asks several times.
+        failed_at = self._plex_down.get(instance_name)
+        if failed_at is not None and time.monotonic() - failed_at < PLEX_RETRY_SECONDS:
+            return None
         plex_cfg = self.full_config.instances.plex.get(instance_name)
         client = None
         if plex_cfg and plex_cfg.url and plex_cfg.api:
@@ -250,9 +285,10 @@ class DirectApply:
                 self.logger.error(
                     f"Failed to connect to Plex instance '{instance_name}'"
                 )
-                # Don't cache the failure: a blip at the start of a run would
-                # otherwise keep the instance dead for the rest of it.
+                # Kept for a minute only: a blip must not cost the rest of the run.
+                self._plex_down[instance_name] = time.monotonic()
                 return None
+        self._plex_down.pop(instance_name, None)
         self._plex_clients[instance_name] = client
         return client
 
@@ -267,8 +303,8 @@ class DirectApply:
         prev: Optional[dict],
         source: str,
         src_mtime: Optional[float],
-    ) -> Tuple[bool, str, List[str]]:
-        """_apply_direct, skipping libraries this same unchanged source already reached; records the union."""
+    ) -> Tuple[bool, str, List[str], str]:
+        """_apply_direct minus the libraries this same source already reached: the union on record, and why nothing new landed, or ""."""
         targets = self._direct_targets(db, media, is_collection)
         recorded = (
             self._recorded_libraries(prev, "plex", source, file, url, src_mtime) or set()
@@ -284,11 +320,12 @@ class DirectApply:
         applied, detail, new = self._apply_direct(
             db, media, image_type, file, url, is_collection, skip_libs=done
         )
+        why = "" if applied else detail
         if not done:
-            return applied, detail, new
+            return applied, detail, new, why
         libs = sorted(done | set(new))
         # The libraries reached before still hold it, so the asset stays applied
-        return True, ", ".join(libs), libs
+        return True, ", ".join(libs), libs, why
 
     def _apply_direct(
         self,

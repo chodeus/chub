@@ -70,7 +70,7 @@ def make_module(**config_overrides):
     m = object.__new__(AssetRenamerr)
     m.logger = _logger()
     m._cancel_event = None
-    m._plex_clients = {}
+    m._plex_clients, m._plex_down = {}, {}
     cfg = {
         "log_level": "info",
         "dry_run": False,
@@ -2161,19 +2161,20 @@ def _prev(url="http://x/l.png", libraries='["plex1/Films"]'):
 def test_scheduled_apply_skips_libraries_the_same_source_already_reached():
     m, db, uploaded = _remaining_setup()
 
-    applied, detail, libs = m._apply_direct_remaining(
+    applied, detail, libs, nothing_new = m._apply_direct_remaining(
         db, _media(), "logo", None, "http://x/l.png", False, _prev(), "fanart", None
     )
 
     assert uploaded == ["Films 4K"]  # Films already holds this exact asset
     assert (applied, libs) == (True, ["plex1/Films"])
     assert detail == "plex1/Films"
+    assert nothing_new == "the upload failed for plex1/Films 4K"
 
 
 def test_scheduled_apply_uploads_everywhere_when_the_source_changed():
     m, db, uploaded = _remaining_setup()
 
-    applied, _detail, libs = m._apply_direct_remaining(
+    applied, _detail, libs, nothing_new = m._apply_direct_remaining(
         db,
         _media(),
         "logo",
@@ -2186,19 +2187,20 @@ def test_scheduled_apply_uploads_everywhere_when_the_source_changed():
     )
 
     assert uploaded == ["Films", "Films 4K"]
-    assert (applied, libs) == (True, ["plex1/Films"])
+    assert (applied, libs, nothing_new) == (True, ["plex1/Films"], "")
 
 
 def test_scheduled_apply_drops_a_recorded_library_that_is_no_longer_targeted():
     m, db, uploaded = _remaining_setup()
     prev = _prev(libraries='["plex1/Films", "plex1/Old Library"]')
 
-    applied, _detail, libs = m._apply_direct_remaining(
+    applied, _detail, libs, nothing_new = m._apply_direct_remaining(
         db, _media(), "logo", None, "http://x/l.png", False, prev, "fanart", None
     )
 
     assert uploaded == ["Films 4K"]
     assert (applied, libs) == (True, ["plex1/Films"])
+    assert nothing_new == "the upload failed for plex1/Films 4K"
 
 
 def test_scheduled_apply_fails_when_only_an_untargeted_library_had_it():
@@ -2217,12 +2219,13 @@ def test_scheduled_apply_fails_when_only_an_untargeted_library_had_it():
 
     m._plex_clients = {"plex1": NothingHolds()}
 
-    applied, _detail, libs = m._apply_direct_remaining(
+    applied, _detail, libs, nothing_new = m._apply_direct_remaining(
         db, _media(), "logo", None, "http://x/l.png", False, prev, "fanart", None
     )
 
     assert uploaded == ["Films", "Films 4K"]
     assert (applied, libs) == (False, [])
+    assert nothing_new == "the upload failed for plex1/Films, plex1/Films 4K"
 
 
 def test_recorded_libraries_needs_the_same_unchanged_source():

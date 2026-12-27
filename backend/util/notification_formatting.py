@@ -23,6 +23,12 @@ def capped_lines(entries: list, tally: str) -> list:
     return lines
 
 
+def not_uploaded(output: Any) -> List[Dict[str, Any]]:
+    """The field that names each Plex server that failed as a whole, if any did."""
+    errors = (output or {}).get("server_errors")
+    return [{"name": "Not uploaded", "value": "\n".join(errors)}] if errors else []
+
+
 def _local_time(iso: Any) -> str:
     """An ISO timestamp in the server's zone (YYYY-MM-DD HH:MM TZ), else as given."""
     try:
@@ -281,7 +287,7 @@ def format_for_discord(
             fields = [
                 {"name": o.get("empty_text") or "No files were renamed.", "value": ""}
             ]
-        return fields
+        return fields + not_uploaded(o)
 
     def renameinatorr_summary(o: Any) -> List[str]:
         """Each instance's stop reason, then the held and blocked renames, counted."""
@@ -790,7 +796,7 @@ def format_for_discord(
         """
         fields: List[Dict[str, Any]] = []
         for image_type, entries in (o or {}).items():
-            if not entries:
+            if not entries or image_type == "server_errors":
                 continue
             applied = [e for e in entries if e.get("applied")]
             blocks: List[List[str]] = []
@@ -808,7 +814,7 @@ def format_for_discord(
 
         if not fields:
             fields = [{"name": "No assets were applied.", "value": ""}]
-        return fields
+        return fields + not_uploaded(o)
 
     def fmt_unmatched_assets(o: Any) -> List[Dict[str, Any]]:
         """Discord fields for unmatched_assets: counts only, it changes nothing."""

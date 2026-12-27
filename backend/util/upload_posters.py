@@ -51,6 +51,12 @@ def hidden_only(result: Optional[Dict[str, Any]]) -> str:
     return "" if in_plex else ", ".join(hidden)
 
 
+def server_errors(result: Optional[Dict[str, Any]]) -> List[str]:
+    """Why each Plex server that failed as a whole got no poster of an upload."""
+    payload = (result or {}).get("payload") or {}
+    return [i["error"] for i in payload.get("instance_results") or [] if i.get("error")]
+
+
 def upload_skip_reason(result: Optional[Dict[str, Any]]) -> str:
     """Why an upload placed nothing and failed nothing: its message, or that it never ran."""
     return (result or {}).get("message") or "upload did not run"
@@ -985,10 +991,13 @@ class PosterUploader:
 
         # Determine overall success
         overall_success = total_failed == 0 and successful_instances > 0
+        message = f"Upload complete: {total_updated} updated, {total_skipped} skipped, {total_failed} failed"
 
         return self._create_result(
             success=overall_success,
-            message=f"Upload complete: {total_updated} updated, {total_skipped} skipped, {total_failed} failed",
+            message=". ".join(
+                [message, *(r.error_message for r in instance_results if r.error_message)]
+            ),
             error_code=None if overall_success else "UPLOAD_FAILURES",
             payload={
                 "updated": total_updated,

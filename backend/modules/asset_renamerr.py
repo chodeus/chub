@@ -92,22 +92,9 @@ class NoAssetWritten(PublicError):
 
 
 class AssetRenamerr(DirectApply, ChubModule):
-    """Apply additional Plex asset types — logo, square art, background —
-    to matched media. (Banner is intentionally unsupported: Plex has no banner
-    upload API and Kometa does not read banners from asset directories.)
+    """Applies logos, square art and backgrounds to matched media, for a run of its own, a poster run or a webhook."""
 
-    Reuses poster_renamerr's scan/match machinery (assets live in poster_cache
-    tagged with image_type) and PlexClient/FanartClient. Images come from an
-    ordered ``sources`` preference (local g-drive files and/or fanart.tv; first
-    hit wins) and are applied either directly to Plex (uploadLogo/uploadSquareArt/
-    uploadArt) or renamed into a Kometa assets directory.
-
-    The core, ``match_and_apply_assets``, is callable two ways:
-      - standalone via ``run()`` (does its own gdrive sync + scan + media load);
-      - chained from poster_renamerr (``run_asset_renamerr``), which has already
-        synced gdrive, scanned source_dirs into poster_cache (image_type-aware),
-        and populated media_cache — so no second sync/scan/fetch is incurred.
-    """
+    # No banner: Plex has no upload API for one, and Kometa does not read them from asset folders.
 
     # Report Jobs-page progress every N media items during match_and_apply.
     _PROGRESS_EVERY = 25
@@ -115,6 +102,7 @@ class AssetRenamerr(DirectApply, ChubModule):
     def __init__(self, logger: Optional[Logger] = None) -> None:
         super().__init__(logger=logger)
         self._plex_clients: Dict[str, Optional[PlexClient]] = {}
+        self._plex_down: Dict[str, float] = {}  # server -> when it last failed to answer
 
     # ----- config helpers -------------------------------------------------
 
@@ -256,11 +244,16 @@ class AssetRenamerr(DirectApply, ChubModule):
         moves: Optional[AssetMoves] = None,
     ) -> Optional[str]:
         """Best match on disk or moved this run; a gone root keeps its cached rows."""
-        from backend.modules.poster_renamerr import PosterRenamerr
-
-        found = PosterRenamerr.find_asset_candidate(
-            media, db, image_type=image_type, is_collection=is_collection, conn=conn
+        from backend.modules.poster_renamerr import (
+            _POSTER_CACHE_REBUILD_LOCK,
+            PosterRenamerr,
         )
+
+        # Per lookup, never across an upload: a rebuild elsewhere empties the cache first.
+        with _POSTER_CACHE_REBUILD_LOCK:
+            found = PosterRenamerr.find_asset_candidate(
+                media, db, image_type=image_type, is_collection=is_collection, conn=conn
+            )
         for cand in found.get("matched_candidates") or []:
             file = cand.get("file")
             if file and os.path.isfile(file):
@@ -593,14 +586,12 @@ class AssetRenamerr(DirectApply, ChubModule):
             return
         ensure_writable_dir(dest, self.logger)
 
-    def match_and_apply_assets(self, db: ChubDB) -> Dict[str, List[dict]]:
-        """Match every configured image_type for every media item and apply it.
-
-        Assumes poster_cache (asset rows) and media_cache are already populated
-        — run() / the poster_renamerr chain hook are responsible for that.
-        Returns an output dict grouped by image_type for notifications.
-        """
+    def match_and_apply_assets(
+        self, db: ChubDB, media_ids: Optional[Set[int]] = None
+    ) -> Dict[str, List[dict]]:
+        """Match and apply every configured image_type, from caches the caller filled; ``media_ids``: only these media_cache rows."""
         apply_method = self.config.apply_method
+        self._live_answers = None if media_ids is None else {}
 
         # Resolve which configured types are actually applicable for this apply
         # method ONCE (banner is never applicable; squareart needs "plex").
@@ -636,6 +627,16 @@ class AssetRenamerr(DirectApply, ChubModule):
         if not all_media:
             self.logger.warning("No media or collections found for asset matching.")
             return output
+        # all_media stays whole for AssetMoves, which reads the other rows' placed files.
+        targets = all_media
+        if media_ids is not None:
+            targets = [
+                m
+                for m in all_media
+                if m.get("asset_type") != "collection" and m.get("id") in media_ids
+            ]
+            if not targets:
+                return output
 
         # Clear logos are show-level only (see the season skip in the media
         # loop). Purge any season+logo rows recorded by older runs so existing
@@ -660,7 +661,11 @@ class AssetRenamerr(DirectApply, ChubModule):
                 from backend.util.plex_refresh import refresh_plex_cache_if_stale
 
                 enabled = {name: libs for name, libs in self._enabled_plex_instances()}
-                refresh_plex_cache_if_stale(db, self.full_config, self.logger, enabled)
+                # A few rows are searched live, so they need the walk only when nothing is cached.
+                if media_ids is None or db.plex.count() == 0:
+                    refresh_plex_cache_if_stale(
+                        db, self.full_config, self.logger, enabled
+                    )
             except Exception as exc:
                 # Never fail the run on a refresh hiccup — the index falls back
                 # to whatever snapshot exists, and per-item lazy search covers
@@ -669,7 +674,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                     f"Plex cache refresh skipped ({exc}); using existing snapshot."
                 )
         if apply_method == "plex":
-            all_media = self._with_a_server_on(db, all_media)
+            targets = self._with_a_server_on(db, targets)
 
         # fanart.tv is a PLEX-ONLY source: its art is streamed straight to Plex
         # (Plex fetches the URL) and is never written to disk. Kometa needs
@@ -708,7 +713,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                     (_row.get("target_kind"), int(_tid), _row.get("image_type"))
                 ] = _row
 
-        total = len(all_media)
+        total = len(targets)
         # One reused read-only connection for the loop's poster_cache lookups
         # (find_asset_candidate fires several per item). This replaces the
         # per-query connect/PRAGMA/close churn with a single connect for the
@@ -724,7 +729,7 @@ class AssetRenamerr(DirectApply, ChubModule):
         # Plex path: an item's media rows upload to the same Plex copies, so an art pick Plex has holds them against its other rows.
         held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
         held_back = 0
-        for idx, media in enumerate(all_media, 1):
+        for idx, media in enumerate(targets, 1):
             if self.is_cancelled():
                 break
             # Report Jobs-page progress over the media loop (the dominant phase:
@@ -827,10 +832,11 @@ class AssetRenamerr(DirectApply, ChubModule):
                             db, poster_conn, target_kind, target_id, image_type, locked
                         )
                     ):
-                        prev = applied_map.get(
-                            (target_kind, int(target_id), image_type)
+                        # Read now: a webhook may have placed this art since applied_map.
+                        now = db.media_asset_matches.get_one(
+                            target_kind, target_id, image_type, conn=poster_conn
                         )
-                        if not (prev and prev.get("match_status") == "applied"):
+                        if not (now and now.get("match_status") == "applied"):
                             db.media_asset_matches.upsert(
                                 target_kind=target_kind,
                                 target_id=target_id,
@@ -893,12 +899,13 @@ class AssetRenamerr(DirectApply, ChubModule):
                     continue
 
                 applied_libs: Optional[List[str]] = None
+                nothing_new = ""
                 carry = placed is not None and file == placed
                 # A carry records the row's source file, not the placed copy it carries,
                 # so a file saved there again still replaces it.
                 origin = (prev or {}).get("matched_file") if carry else file
                 if apply_method == "plex":
-                    applied, detail, applied_libs = self._apply_direct_remaining(
+                    applied, detail, applied_libs, nothing_new = self._apply_direct_remaining(
                         db,
                         media,
                         image_type,
@@ -965,17 +972,18 @@ class AssetRenamerr(DirectApply, ChubModule):
                             pick=file == picked or (carry and picked is not None),
                         )
 
+                landed = applied and not nothing_new
                 output[image_type].append(
                     {
                         "title": media.get("title"),
                         "year": self._media_year(media),
                         "source": source,
-                        "applied": applied,
+                        "applied": landed,
                         "dry_run": self.config.dry_run,
-                        "reason": detail,
+                        "reason": nothing_new or detail,
                     }
                 )
-                if applied:
+                if landed:
                     prefix = "[DRY RUN] would apply" if self.config.dry_run else "✓"
                     self.logger.debug(
                         f"{prefix} {image_type} [{source}] "
@@ -1097,7 +1105,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="asset_renamerr"
                 )
-                manager.send_notification(output)
+                manager.send_notification(self.notification(output))
                 self._report_progress(100)
         except KeyboardInterrupt:
             self.logger.info("Asset Renamerr interrupted. Exiting...")

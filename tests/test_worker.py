@@ -139,7 +139,7 @@ def test_a_stored_job_error_never_holds_exception_text(db):
 
 def test_cleanup_deletes_only_old_finished_jobs(db):
     old = "2000-01-01T00:00:00+00:00"
-    for status in ("success", "error", "pending"):
+    for status in ("success", "error", "cancelled", "pending"):
         db.worker.execute_query(
             "INSERT INTO jobs (type, received_at, status) VALUES (?,?,?)",
             ("t", old, status),
@@ -148,7 +148,7 @@ def test_cleanup_deletes_only_old_finished_jobs(db):
 
     res = db.worker.cleanup_jobs("jobs", days=30)
     assert res["success"] is True
-    assert res["data"]["deleted"] == 2  # old success + old error only
+    assert res["data"]["deleted"] == 3  # every old one but the pending
 
     remaining = db.worker.execute_query("SELECT status FROM jobs", fetch_all=True)
     assert sorted(r["status"] for r in remaining) == ["pending", "pending"]

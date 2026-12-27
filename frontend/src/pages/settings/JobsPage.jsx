@@ -221,7 +221,7 @@ export const JobsPage = () => {
         setClearingOld(true);
         try {
             await jobsAPI.deleteOldJobs(30);
-            toast.success('Cleared completed jobs older than 30 days');
+            toast.success('Cleared finished jobs older than 30 days');
             refreshJobs();
             refreshStats();
         } catch {

@@ -1,7 +1,7 @@
 /** System API: version, directory browsing, backups and DB maintenance. */
 
 import { apiCore } from './core.js';
-import { downloadBlob } from '../download.js';
+import { dispositionFilename, downloadBlob } from '../download.js';
 
 export const systemAPI = {
     /** Application version. */
@@ -35,10 +35,8 @@ export const systemAPI = {
         }
         const res = await fetch('/api/backup', { method: 'POST', headers });
         if (!res.ok) throw new Error(`Backup failed with status ${res.status}`);
-        const disposition = res.headers.get('Content-Disposition') || '';
-        const match = disposition.match(/filename=([^;]+)/);
-        const filename = match ? match[1].trim() : 'chub-backup.zip';
-        downloadBlob(await res.blob(), filename);
+        const named = dispositionFilename(res.headers.get('Content-Disposition'));
+        downloadBlob(await res.blob(), named || 'chub-backup.zip');
     },
 
     /** Restore config from an uploaded backup zip (multipart). */

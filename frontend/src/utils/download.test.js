@@ -2,7 +2,7 @@
  * downloadBlob must defer the object-URL revoke — revoking synchronously after
  * the anchor click cancels the in-flight download in WebKit.
  */
-import { downloadBlob } from './download.js';
+import { dispositionFilename, downloadBlob } from './download.js';
 
 const OBJECT_URL = 'blob:http://localhost/abc-123';
 
@@ -66,5 +66,17 @@ describe('downloadBlob', () => {
         expect(document.querySelector('a[download]')).toBeNull();
         vi.runAllTimers();
         expect(revoke).toHaveBeenCalledWith(OBJECT_URL);
+    });
+});
+
+describe('dispositionFilename', () => {
+    it.each([
+        ['attachment; filename="chub-backup-20261227.zip"', 'chub-backup-20261227.zip'],
+        ['attachment; filename="Steins;Gate (2011).jpg"; size=12', 'Steins;Gate (2011).jpg'],
+        ['attachment; filename=plain.zip', 'plain.zip'],
+        ['attachment', null],
+        [null, null],
+    ])('reads %s as %s', (header, name) => {
+        expect(dispositionFilename(header)).toBe(name);
     });
 });

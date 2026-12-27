@@ -23,6 +23,7 @@ from backend.util.instance_names import PLEX_TURNED_OFF
 from backend.util.upload_posters import (
     HIDDEN,
     hidden_only,
+    server_errors,
     only_on_servers_off,
     upload_index,
 )
@@ -788,7 +789,7 @@ def apply_match(
 
         applied = plex_ok or copied
         if plex_ok:
-            message = "Poster applied to Plex"
+            message = ". ".join(["Poster applied to Plex", *server_errors(upload)])
         elif copied:
             message = "Poster copied to assets directory (Kometa will apply)"
         else:
@@ -799,7 +800,12 @@ def apply_match(
                 if uploads
                 else ""
             )
-            message = _unplaced_message(row, kind, not_uploaded, covered, uploads)
+            message = ". ".join(
+                [
+                    _unplaced_message(row, kind, not_uploaded, covered, uploads),
+                    *server_errors(upload),
+                ]
+            )
 
         return ok(
             message,

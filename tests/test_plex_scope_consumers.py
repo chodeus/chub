@@ -19,7 +19,7 @@ def _make_asset_module(config: AssetRenamerrConfig) -> AssetRenamerr:
     m = object.__new__(AssetRenamerr)
     m.logger = None
     m._cancel_event = None
-    m._plex_clients = {}
+    m._plex_clients, m._plex_down = {}, {}
     m.config = config
     m.full_config = SimpleNamespace(
         tmdb=SimpleNamespace(apikey="", cache_expiration=60),
