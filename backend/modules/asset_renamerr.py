@@ -92,23 +92,9 @@ class NoAssetWritten(PublicError):
 
 
 class AssetRenamerr(DirectApply, ChubModule):
-    """Apply additional Plex asset types — logo, square art, background —
-    to matched media. (Banner is intentionally unsupported: Plex has no banner
-    upload API and Kometa does not read banners from asset directories.)
+    """Applies logos, square art and backgrounds to matched media, for a run of its own, a poster run or a webhook."""
 
-    Reuses poster_renamerr's scan/match machinery (assets live in poster_cache
-    tagged with image_type) and PlexClient/FanartClient. Images come from an
-    ordered ``sources`` preference (local g-drive files and/or fanart.tv; first
-    hit wins) and are applied either directly to Plex (uploadLogo/uploadSquareArt/
-    uploadArt) or renamed into a Kometa assets directory.
-
-    The core, ``match_and_apply_assets``, is callable three ways:
-      - standalone via ``run()`` (does its own gdrive sync + scan + media load);
-      - chained from poster_renamerr (``run_asset_renamerr``), which has already
-        synced gdrive, scanned source_dirs into poster_cache (image_type-aware),
-        and populated media_cache — so no second sync/scan/fetch is incurred;
-      - from a webhook (``media_ids``), for the rows it renamed.
-    """
+    # No banner: Plex has no upload API for one, and Kometa does not read them from asset folders.
 
     # Report Jobs-page progress every N media items during match_and_apply.
     _PROGRESS_EVERY = 25

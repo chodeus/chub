@@ -113,7 +113,8 @@ def test_a_run_finds_its_logos_while_a_webhook_rebuilds_the_poster_cache(hook, m
         loaded = load(cls, *args)
         threads.append(threading.Thread(target=rebuild))
         threads[0].start()
-        assert emptied.wait(5)
+        rebuilding = emptied.wait(5)
+        assert rebuilding
         return loaded
 
     monkeypatch.setattr(AssetMoves, "load", classmethod(rebuild_after_load))

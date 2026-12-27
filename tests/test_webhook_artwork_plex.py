@@ -149,7 +149,8 @@ def test_two_webhooks_of_one_title_upload_its_art_once(hook, plex):  # noqa: F81
     plex.on_upload = on_upload
     first = threading.Thread(target=hook.run)
     first.start()
-    assert started.wait(5)
+    uploading = started.wait(5)
+    assert uploading
     hook.run()
     first.join()
 
