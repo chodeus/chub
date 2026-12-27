@@ -3,7 +3,8 @@
 import ipaddress
 import socket
 import time
-from typing import Iterable, Optional, Tuple
+from functools import partial
+from typing import Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from backend.util.config import load_config
@@ -486,14 +487,14 @@ class WebhookProcessor:
         return seasons[0].episodes() if seasons else []
 
     @classmethod
-    def _any_has(cls, items, season_number, errors, new_file) -> bool:
-        """True when a film of ``items``, or an episode of a show's season, has ``new_file``."""
+    def _any_has(cls, items, season_number, errors, has_file) -> bool:
+        """True when a film of ``items``, or an episode of a show's season, passes ``has_file``."""
         for item in items:
             try:
                 videos = (
                     [item] if season_number is None else cls._season_episodes(item, season_number)
                 )
-                if any(new_file.is_in(video) for video in videos):
+                if any(has_file(video) for video in videos):
                     return True
             except Exception as e:
                 errors.append(e)
@@ -562,10 +563,10 @@ class WebhookProcessor:
         return f"{slow} Could not check {failed}. {unreachable}" if failed else slow
 
     @classmethod
-    def _found(cls, plex, lookups, season_number, errors, new_file=None) -> bool:
-        """True when any lookup finds the item, its season, or ``new_file`` when given, in this Plex."""
-        if new_file:
-            return cls._file_present(plex, lookups, season_number, errors, new_file)
+    def _found(cls, plex, lookups, season_number, errors, has_file=None) -> bool:
+        """True when any lookup finds the item, its season, or, given ``has_file``, a video that passes it, in this Plex."""
+        if has_file:
+            return cls._file_present(plex, lookups, season_number, errors, has_file)
         return any(
             cls._season_present(plex, title, title_year, season_number, errors)
             if season_number is not None
@@ -574,8 +575,8 @@ class WebhookProcessor:
         )
 
     @classmethod
-    def _file_present(cls, plex, lookups, season_number, errors, new_file) -> bool:
-        """True when a film, or an episode of the season, that a lookup finds by title or Plex guid has ``new_file``."""
+    def _file_present(cls, plex, lookups, season_number, errors, has_file) -> bool:
+        """True when a film, or an episode of the season, that a lookup finds by title or Plex guid passes ``has_file``."""
         kind = "movie" if season_number is None else "show"
         guids = [guid for _title, _year, guid in lookups if guid]
         for section in plex.library.sections():
@@ -584,25 +585,62 @@ class WebhookProcessor:
             for title in dict.fromkeys(lookup[0] for lookup in lookups):
                 named = cls._search(section, errors, title=title)
                 items = [item for item in named if _same_title(item.title, title)]
-                if cls._any_has(items, season_number, errors, new_file):
+                if cls._any_has(items, season_number, errors, has_file):
                     return True
             for guid in dict.fromkeys(guids):
                 items = cls._search(section, errors, guid=guid)
-                if cls._any_has(items, season_number, errors, new_file):
+                if cls._any_has(items, season_number, errors, has_file):
                     return True
         return False
 
     @classmethod
-    def _search_server(cls, plex_server, url, token, lookups, season_number, new_file=None):
-        """(found, why the check could not finish: None when every search answered)."""
+    def _search_server(cls, plex_server, target, lookups, season_number, new_file=None):
+        """(found, why the check could not finish: None when every search answered) for one of _plex_targets."""
+        name, url, token = target
+        has_file = partial(new_file.is_in, server=name) if new_file else None
         errors = []
         try:
             plex = plex_server(url, token, timeout=10)
-            if cls._found(plex, lookups, season_number, errors, new_file):
+            if cls._found(plex, lookups, season_number, errors, has_file):
                 return True, None
         except Exception as e:
             errors.append(e)
         return False, errors[-1] if errors else None
+
+    def _plex_targets(self, only: Optional[Iterable[str]] = None) -> List[Tuple[str, str, str]]:
+        """(name, url, token) of each Plex server that is on and safe to call, of ``only`` when given."""
+        from backend.util.ssrf_guard import is_safe_url
+
+        targets = []
+        for name, details in getattr(self.config.instances, "plex", {}).items():
+            if not details.enabled or (only is not None and name not in only):
+                continue
+            url, token = details.url, details.api
+            if not url or not token:
+                continue
+            safe, reason = is_safe_url(url)
+            if not safe:
+                log = self.logger.get_adapter("WEBHOOK")
+                log.warning(f"Refused Plex lookup for instance {name}: {reason}")
+                continue
+            targets.append((name, url, token))
+        return targets
+
+    def servers_behind(
+        self, media_title: str, year, season_number, plex_matches, servers=None, new_file=None
+    ) -> List[str]:
+        """Of two or more ``servers``, those not seen to have the item, its season, or ``new_file`` when given."""
+        targets = self._plex_targets(servers)
+        if len(targets) < 2:
+            return []
+        from plexapi.server import PlexServer
+
+        lookups = [(media_title, year, None), *map(tuple, plex_matches)]
+        return [
+            target[0]
+            for target in targets
+            if not self._search_server(PlexServer, target, lookups, season_number, new_file)[0]
+        ]
 
     def wait_for_plex_availability(
         self,
@@ -612,35 +650,15 @@ class WebhookProcessor:
         is_added_event=False,
         plex_matches: Iterable[Tuple[str, Optional[int], Optional[str]]] = (),
         new_file: Optional[ImportedFile] = None,
+        servers: Optional[Iterable[str]] = None,
     ) -> bool:
-        """Whether Plex lists the item, its season, or ``new_file`` when given; an import waits for Plex's scan, an added event never."""
+        """Whether Plex (one of ``servers``, else any) lists the item, its season, or ``new_file`` when given; an import waits for Plex's scan, an added event never."""
         log = self.logger.get_adapter("WEBHOOK")
 
         try:
             from plexapi.server import PlexServer
 
-            plex_instances = getattr(self.config.instances, "plex", {})
-            if not plex_instances:
-                log.debug("No Plex instances configured, skipping availability check")
-                return True  # No Plex to check, proceed anyway
-
-            from backend.util.ssrf_guard import is_safe_url
-
-            # Validate the configured Plex targets once.
-            targets = []
-            for name, details in plex_instances.items():
-                if not details.enabled:
-                    continue
-                url = details.url
-                token = details.api
-                if not url or not token:
-                    continue
-                safe, reason = is_safe_url(url)
-                if not safe:
-                    log.warning(f"Refused Plex lookup for instance {name}: {reason}")
-                    continue
-                targets.append((name, url, token))
-
+            targets = self._plex_targets(servers)
             if not targets:
                 return True  # Nothing checkable — don't block.
 
@@ -653,15 +671,15 @@ class WebhookProcessor:
                 # One pass across every instance; True on the first hit. Sharing a
                 # single budget (vs a retry loop nested per instance) keeps M
                 # instances from multiplying the wait to M × retries × delay.
-                for name, url, token in targets:
+                for target in targets:
                     found, error = self._search_server(
-                        PlexServer, url, token, lookups, season_number, new_file
+                        PlexServer, target, lookups, season_number, new_file
                     )
                     if found:
                         return True
-                    outcomes[name] = error
+                    outcomes[target[0]] = error
                     if error is not None:
-                        log.debug(f"Plex check failed for {name}: {error}")
+                        log.debug(f"Plex check failed for {target[0]}: {error}")
                 return False
 
             label = (

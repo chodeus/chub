@@ -4,13 +4,14 @@ import threading
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.imported_file import ImportedFile, imported_file
 from backend.util.public_error import failure_text
-from backend.util.upload_posters import server_errors
+from backend.util.upload_posters import server_errors, upload_enabled_instances
 
 # (title, year) of what a job is placing artwork for now; read and changed under _ARTWORK_TURN.
 _ARTWORK_TITLES: Set[Tuple[Any, Any]] = set()
@@ -96,6 +97,8 @@ def _process_webhook_job(
             "MovieAdded",
         )
 
+        servers = _image_servers(processor.config)
+
         # Helper function to process the media item
         def _process_media_item(db_context):
             arr_logger = logger.get_adapter(
@@ -155,17 +158,22 @@ def _process_webhook_job(
                 plex_matches, known = _snapshot_copies(
                     db_context, stored_media, asset_type, webhook_season
                 )
+                find_file = partial(
+                    imported_file,
+                    webhook_data=webhook_data,
+                    rows=stored_media,
+                    known=known,
+                    servers=servers,
+                )
                 return {
                     "success": True,
                     "media": media,
                     "stored_media": stored_media,
                     "plex_matches": plex_matches,
-                    "new_file": imported_file(
+                    "find_file": find_file,
+                    "new_file": find_file(
                         db_context,
-                        webhook_data,
-                        stored_media,
-                        known,
-                        lambda: _season_files(client, media_id, webhook_season),
+                        season_files=lambda: _season_files(client, media_id, webhook_season),
                     ),
                 }
 
@@ -174,14 +182,8 @@ def _process_webhook_job(
                 if hasattr(client, "session") and client.session:
                     client.session.close()
 
-        # Use shared database context or create new one if not provided
-        if db is not None:
-            # Use the shared database context
-            process_result = _process_media_item(db)
-        else:
-            # Fallback: create new context if none provided (for backward compatibility)
-            with ChubDB(logger=logger, quiet=True) as temp_db:
-                process_result = _process_media_item(temp_db)
+        with _open_db(db, logger) as open_db:
+            process_result = _process_media_item(open_db)
 
         if not process_result["success"]:
             return process_result
@@ -189,19 +191,20 @@ def _process_webhook_job(
         media = process_result["media"]
         stored_media = process_result["stored_media"]
 
-        new_file = process_result["new_file"]
-        if new_file and not _places_in_plex(processor.config):
-            new_file = None
         # A season import waits for that season in Plex, not just the show: its poster needs a place to land.
         search = {
             "media_title": media["title"],
             "year": media.get("year"),
             "season_number": webhook_season if instance_info["type"] == "sonarr" else None,
             "plex_matches": process_result["plex_matches"],
+            "servers": servers or None,
         }
-        in_plex = processor.wait_for_plex_availability(
-            **search, is_added_event=is_added_event, new_file=new_file
+        in_plex, new_file = _wait_for_import(
+            processor, search, process_result, is_added_event, db, logger
         )
+        # Before the upload: a server that lists the import during it may be past its turn.
+        look = in_plex and servers and not is_added_event
+        behind = processor.servers_behind(**search, new_file=new_file) if look else []
 
         # An import names its season: rename only the show's row and that season's.
         media_items = stored_media if isinstance(stored_media, list) else [stored_media]
@@ -231,16 +234,16 @@ def _process_webhook_job(
                 f"Webhook processed successfully: {media['title']}", rename_result
             )
             up = rename_result.get("upload_result")
-            copy_missing = bool(new_file and not in_plex and _has_images(rename_result, renamer.config))
+            has_images = _has_images(rename_result, renamer.config)
+            copy_missing = bool(new_file and not in_plex and has_images)
             owed = _owed_to_plex(up, copy_missing)
             if owed:
                 # Queue one poster_rename job: failing here would rerun the whole *arr fetch and rename.
                 # Never forced: posters already in Plex skip by their recorded hashes.
                 label, reason, code = owed
                 delay = _upload_retry_seconds(in_plex, is_added_event)
-                payload = {"media_items": media_items}
-                if copy_missing:
-                    payload["new_copy"] = {**search, "new_file": asdict(new_file)}
+                file = asdict(new_file) if new_file else None
+                payload = {"media_items": media_items, "search": {**search, "new_file": file}}
                 queued = _queue_retry(payload, delay, logger, db)
                 if not queued.get("success"):
                     log.error(
@@ -262,6 +265,8 @@ def _process_webhook_job(
                     f"in {delay // 60} min"
                 )
                 message += f" ({label}; retry queued)"
+            elif has_images:
+                _look_again_later(behind, media_items, log, logger, db)
             return {
                 "success": True,
                 "message": message,
@@ -288,6 +293,21 @@ def _process_webhook_job(
         }
 
 
+def _wait_for_import(
+    processor, search: Dict[str, Any], found: Dict[str, Any], added: bool, db: Optional[ChubDB], logger
+) -> Tuple[bool, Optional[ImportedFile]]:
+    """Whether Plex has the import, and the file that had to be listed for it, if a certain one."""
+    new_file = found["new_file"]
+    in_plex = processor.wait_for_plex_availability(**search, is_added_event=added, new_file=new_file)
+    if in_plex and not new_file:
+        # Another instance may have imported the title during the wait: Plex can list that copy only.
+        with _open_db(db, logger) as open_db:
+            new_file = found["find_file"](open_db, season_files=list)
+        if new_file:
+            in_plex = processor.wait_for_plex_availability(**search, new_file=new_file)
+    return in_plex, new_file
+
+
 def _owed_to_plex(
     up: Optional[Dict[str, Any]], copy_missing: bool
 ) -> Optional[Tuple[str, str, str]]:
@@ -300,6 +320,26 @@ def _owed_to_plex(
     return None
 
 
+def _look_again_later(behind: List[str], media_items: list, log, logger, db: Optional[ChubDB]) -> None:
+    """One more upload in 10 min for the servers that lack the import, no failure when they still do: they may never get it."""
+    if not behind:
+        return
+    log.info(f"{', '.join(behind)}: not in Plex there yet, uploading again in 10 min")
+    queued = _queue_retry({"media_items": media_items}, 600, logger, db)
+    if not queued.get("success"):
+        log.warning(f"Could not queue that upload: {queued.get('message')}")
+
+
+@contextmanager
+def _open_db(db: Optional[ChubDB], logger) -> Iterator[ChubDB]:
+    """The worker's database when there is one, else its own."""
+    if db is not None:
+        yield db
+        return
+    with ChubDB(logger=logger, quiet=True) as own_db:
+        yield own_db
+
+
 def _queue_retry(
     payload: Dict[str, Any], delay: int, logger, db: Optional[ChubDB]
 ) -> Dict[str, Any]:
@@ -307,10 +347,8 @@ def _queue_retry(
     due = datetime.now(timezone.utc) + timedelta(seconds=delay)
     retry = {"payload": payload, "job_type": "poster_rename", "scheduled_at": due.isoformat()}
     try:
-        if db is not None:
-            return db.worker.enqueue_job("jobs", **retry) or {}
-        with ChubDB(logger=logger, quiet=True) as own_db:
-            return own_db.worker.enqueue_job("jobs", **retry) or {}
+        with _open_db(db, logger) as open_db:
+            return open_db.worker.enqueue_job("jobs", **retry) or {}
     except Exception as e:
         return {"success": False, "message": str(e)}
 
@@ -333,19 +371,28 @@ def _posters_in_plex(posters) -> bool:
     return posters.apply_method == "plex" and _check_plex_upload_enabled(posters)
 
 
-def _places_in_plex(config) -> bool:
-    """Whether a webhook puts posters or artwork in Plex itself, not only in Kometa's folders."""
-    posters = config.poster_renamerr
-    artwork = posters.run_asset_renamerr and config.asset_renamerr.apply_method == "plex"
-    return artwork or _posters_in_plex(posters)
+def _image_servers(config) -> List[str]:
+    """The Plex servers a webhook puts posters or artwork on; none when all goes to Kometa's folders."""
+    posters, artwork = config.poster_renamerr, config.asset_renamerr
+    placing = [posters, artwork] if posters.run_asset_renamerr else [posters]
+    found = {
+        name
+        for module in placing
+        if module.apply_method == "plex"
+        for name in upload_enabled_instances(module.plex_scope, config.instances.plex)
+    }
+    return sorted(found)
 
 
-def _copy_arrived(new_copy: Dict[str, Any], logger) -> bool:
-    """One look for the copy a webhook's wait did not find."""
+def _look_for_import(search: Dict[str, Any], logger) -> Tuple[bool, List[str]]:
+    """One look for a webhook's import: False when no server lists the new copy it had to find, and the servers that lack the import one has."""
     from backend.util.webhook_processor import WebhookProcessor
 
-    search = {**new_copy, "new_file": ImportedFile(**new_copy["new_file"])}
-    return WebhookProcessor(logger).wait_for_plex_availability(**search, is_added_event=True)
+    processor = WebhookProcessor(logger)
+    new_file = ImportedFile(**search["new_file"]) if search["new_file"] else None
+    search = {**search, "new_file": new_file}
+    arrived = processor.wait_for_plex_availability(**search, is_added_event=True)
+    return arrived or not new_file, processor.servers_behind(**search) if arrived else []
 
 
 def _season_files(client: Any, media_id: Any, season: Optional[int]) -> List[Dict[str, Any]]:
@@ -363,29 +410,32 @@ def _season_files(client: Any, media_id: Any, season: Optional[int]) -> List[Dic
 
 def _snapshot_copies(
     db: ChubDB, stored_media: Any, asset_type: str, season: Optional[int]
-) -> Tuple[list, List[str]]:
-    """In the cached snapshot: (title, year, Plex guid) of the item's copies, by guid only, and the ratingKeys of what was imported."""
+) -> Tuple[list, Dict[str, List[str]]]:
+    """In the cached snapshot: (title, year, Plex guid) of the item's copies, by guid only, and each server's ratingKeys of what was imported."""
     from backend.util.plex_index import PlexMediaIndex, _coerce_year
 
+    copies: Dict[Tuple[Any, Any, Any], None] = {}
+    known: Dict[str, List[str]] = {}
     rows = stored_media if isinstance(stored_media, list) else [stored_media]
     row = next((r for r in rows if r.get("season_number") is None), rows[0])
     part = next((r for r in rows if r.get("season_number") == season), row)
     try:
-        index = PlexMediaIndex(db.plex.get_all())
-        entries, key = index.resolve(row, media_type=asset_type)
-        copies, _key = index.resolve_row(part)
+        servers: Dict[str, List[dict]] = {}
+        for entry in db.plex.get_all():
+            servers.setdefault(entry["instance_name"], []).append(entry)
+        # One index each: a server may have the item only by a weaker key than another's.
+        for server, snapshot in servers.items():
+            index = PlexMediaIndex(snapshot)
+            imported, _key = index.resolve_row(part)
+            known[server] = [str(e["plex_id"]) for e in imported if e.get("plex_id")]
+            entries, key = index.resolve(row, media_type=asset_type)
+            for e in entries:
+                # A title hit is only the *arr title again.
+                if key != "TITLE" and e.get("title"):
+                    copies[(e["title"], _coerce_year(e.get("year")), e.get("plex_guid"))] = None
     except Exception:
-        return [], []  # best-effort: the wait still searches by the *arr title
-    known = [str(e["plex_id"]) for e in copies if e.get("plex_id")]
-    # A title hit is only the *arr title again.
-    if key == "TITLE":
-        return [], known
-    found = (
-        (e["title"], _coerce_year(e.get("year")), e.get("plex_guid"))
-        for e in entries
-        if e.get("title")
-    )
-    return list(dict.fromkeys(found)), known
+        return [], {}  # best-effort: the wait still searches by the *arr title
+    return list(copies), known
 
 
 def _process_media_record(media: dict, asset_type: str) -> list:
@@ -464,8 +514,8 @@ def _process_poster_rename_job(
         }
 
     # Looked for before the upload, which then reaches it.
-    new_copy = payload.get("new_copy")
-    arrived = not new_copy or _copy_arrived(new_copy, logger)
+    search = payload.get("search")
+    arrived, behind = _look_for_import(search, logger) if search else (True, [])
     renamer = PosterRenamerr(logger=logger)
     result = _adhoc_rename_and_post(renamer, media_items, logger, job_id, retry=True)
     up = result.get("upload_result")
@@ -484,11 +534,13 @@ def _process_poster_rename_job(
             "status": 500,
             "success": False,
             "message": (
-                f"Plex does not list the new copy of {new_copy['media_title']} yet; "
+                f"Plex does not list the new copy of {search['media_title']} yet; "
                 "the next Poster Renamerr run places its images"
             ),
             "error_code": "NEW_COPY_NOT_IN_PLEX",
         }
+    if result.get("success"):
+        _look_again_later(behind, media_items, logger.get_adapter("POST_RENAME"), logger, db)
     if result.get("notes"):
         result["message"] = _with_notes(result["message"], result)
     return result

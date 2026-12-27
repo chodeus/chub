@@ -91,32 +91,32 @@ def _show(key, folder, **seasons):
 def plex(tmp_path, monkeypatch):
     """Radarr "hd" and "uhd", Sonarr "tv-hd" and "tv-uhd"; each sleep of the wait runs the next of ``scans``.
 
-    ``notices`` are the notifications sent, ``earlier`` is what Sonarr lists beside the import."""
+    ``notices`` are the notifications sent, ``earlier`` is what Sonarr lists beside the import, ``other`` the libraries of the Plex server at http://other."""
     m, *_ = _poster_run_with_chained_assets(tmp_path, monkeypatch)
     cfg = m.full_config
-    env = SimpleNamespace(cfg=cfg, drive=tmp_path / "src", libraries={}, slept=[], scans=[], earlier=[],
-                          notices=[], broken=lambda *_a: False)
+    env = SimpleNamespace(cfg=cfg, drive=tmp_path / "src", libraries={}, other={}, slept=[], scans=[], earlier=[], notices=[],
+                          broken=lambda *_a: False)
 
     class Server:
         version = "1.43"
 
-        def __init__(self, *_a, **_k):
-            sections = lambda: [self._section(name) for name in env.libraries]  # noqa: E731
+        def __init__(self, url, *_a, **_k):
+            self._shown = env.other if url == "http://other" else env.libraries
+            sections = lambda: [self._section(name) for name in self._shown]  # noqa: E731
             self.library = SimpleNamespace(sections=sections, section=self._section)
 
-        @staticmethod
-        def _section(name):
+        def _section(self, name):
             def search(title="", guid=None, **_kwargs):
                 if env.broken(name, guid):
                     raise TimeoutError(name)
-                named = [i for i in env.libraries[name] if title.lower() in i.title.lower()]
+                named = [i for i in self._shown[name] if title.lower() in i.title.lower()]
                 return [i for i in named if guid in (None, i.guid)]
 
             kind = "show" if name.startswith("TV") else "movie"
             return SimpleNamespace(title=name, type=kind, search=search)
 
         def fetchItem(self, key):
-            shown = [item for items in env.libraries.values() for item in items]
+            shown = [item for items in self._shown.values() for item in items]
             shown += [season for item in shown for season in getattr(item, "_listed", ())]
             if env.broken(key, None):
                 raise TimeoutError(key)

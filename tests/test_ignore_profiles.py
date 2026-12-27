@@ -130,12 +130,13 @@ def test_an_item_a_webhook_adds_is_hidden_before_the_next_sync(
     client.is_connected = lambda: True
     info = {"type": kind, "name": "Main", "url": "http://arr.test", "api": "k"}
     processor = SimpleNamespace(
+        config=config,
         _validate_webhook=lambda *_a: {"success": True, "instance_info": info, "media_id": 2},
         wait_for_plex_availability=lambda *_a, **_k: True,
     )
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", lambda _logger: processor)
     monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *_a: client)
-    monkeypatch.setattr("backend.modules.poster_renamerr.PosterRenamerr", lambda **_k: None)
+    monkeypatch.setattr("backend.modules.poster_renamerr.PosterRenamerr", lambda **_k: SimpleNamespace(config=config.poster_renamerr))
     monkeypatch.setattr(pj, "_adhoc_rename_and_post", lambda *_a, **_k: {"success": True})
 
     result = pj._process_webhook_job({"webhook_data": {"eventType": "Download"}}, StubLogger(), 1, db)

@@ -12,16 +12,17 @@ def _name(path: Any) -> str:
 
 @dataclass(frozen=True)
 class ImportedFile:
-    """``files`` as [name, size in bytes], ``known`` as the ratingKeys of the films, seasons or, for a season not seen yet, shows Plex had before."""
+    """``files`` as [name, size in bytes], ``known`` as each server's ratingKeys of the films, seasons or, for a season not seen yet, shows it had before."""
 
     files: List[List[Any]]
-    known: List[str] = field(default_factory=list)
+    known: Dict[str, List[str]] = field(default_factory=dict)
 
-    def is_in(self, video: Any) -> bool:
-        """Whether a Plex film or episode has one of the files; folders differ between containers."""
+    def is_in(self, video: Any, server: str) -> bool:
+        """Whether a film or episode of this Plex server has one of the files; folders differ between containers."""
+        known = self.known.get(server)
         own = ("ratingKey", "parentRatingKey", "grandparentRatingKey")
         # The size tells a file of the same name in a known copy apart; in a new one a script may have changed it.
-        new = bool(self.known) and not any(str(getattr(video, key, None)) in self.known for key in own)
+        new = bool(known) and not any(str(getattr(video, key, None)) in known for key in own)
         return any(
             _name(part.file) == name and (new or size == part.size or None in (size, part.size))
             for part in video.iterParts()
@@ -33,11 +34,12 @@ def imported_file(
     db: Any,
     webhook_data: Dict[str, Any],
     rows: List[Dict[str, Any]],
-    known: List[str],
+    known: Dict[str, List[str]],
+    servers: List[str],
     season_files: Callable[[], List[Dict[str, Any]]],
 ) -> Optional[ImportedFile]:
-    """What Plex must list before this import is in Plex; None when any copy of the title will do."""
-    if webhook_data.get("isUpgrade"):
+    """What Plex must list before this import is in Plex; None when any copy of the title will do, or no server gets images."""
+    if webhook_data.get("isUpgrade") or not servers:
         return None
     files = _named(
         [

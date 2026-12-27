@@ -42,6 +42,9 @@ def _failed(reason: str) -> Dict[str, Any]:
     return {"success": False, "action": "failed", "reason": reason}
 
 
+_ABSENT = {"success": False, "action": "absent", "reason": "No matching Plex entry found"}
+
+
 def hidden_only(result: Optional[Dict[str, Any]]) -> str:
     """The libraries (see HIDDEN) that kept every poster of an upload out of Plex, or ""."""
     payload = (result or {}).get("payload") or {}
@@ -153,7 +156,7 @@ class UploadResult:
     asset_title: str
     asset_type: str
     success: bool
-    action: str  # 'updated', 'skipped', 'hidden' (see _live_fallback_targets), 'failed'
+    action: str  # 'updated', 'skipped', 'hidden' (see _live_fallback_targets), 'absent' (see _settle_absent), 'failed'
     reason: str
     library_name: Optional[str] = None
     match_type: Optional[str] = None
@@ -161,6 +164,7 @@ class UploadResult:
     # "Season NN" for genuinely uploaded posters without re-querying the DB.
     year: Optional[Any] = None
     season_number: Optional[Any] = None
+    row: Optional[Tuple[str, int]] = None  # its kind and database id, the same on every server
 
 
 @dataclass
@@ -447,9 +451,8 @@ class PosterUploader:
                 batch, desc=desc, total=len(batch), unit=unit, logger=self.logger
             ) as bar:
                 for asset in bar:
-                    results.append(
-                        self._sync_single_asset(asset, plex_client, index, dry_run)
-                    )
+                    result = self._sync_single_asset(asset, plex_client, index, dry_run)
+                    results.append(replace(result, row=(kind, asset.get("id"))))
         return results
 
     def _sync_single_asset(
@@ -579,9 +582,7 @@ class PosterUploader:
                 return UploadResult(
                     asset_title=asset_title,
                     asset_type=asset_type,
-                    success=False,
-                    action="failed",
-                    reason=self._unsent_reason(errors, season_number),
+                    **self._unsent(errors, season_number),
                     library_name=lib_label,
                     match_type=match_type,
                 )
@@ -597,13 +598,13 @@ class PosterUploader:
             )
 
     @staticmethod
-    def _unsent_reason(errors: bool, season_number: Optional[int]) -> str:
-        """Why no Plex item took a poster whose item is known."""
+    def _unsent(errors: bool, season_number: Optional[int]) -> Dict[str, Any]:
+        """UploadResult fields of a poster no Plex item took, though the snapshot has its item."""
         if errors:
-            return "Upload to Plex failed"
+            return _failed("Upload to Plex failed")
         if season_number is not None:
-            return "Season not found in Plex yet"
-        return "No matching Plex entry found"
+            return {**_ABSENT, "reason": "Season not found in Plex yet"}
+        return _ABSENT
 
     def _poster_file(
         self, asset: Dict, poster_path: str, dry_run: bool
@@ -792,7 +793,7 @@ class PosterUploader:
                 "reason": HIDDEN,
                 "library_name": ", ".join(dict.fromkeys(e["library_name"] for e in found)),
             }
-        return [], _failed("No matching Plex entry found")
+        return [], _ABSENT
 
     def _with_copies_now(
         self, plex_client: PlexClient, asset: Dict, indexed: List[Dict]
@@ -804,7 +805,7 @@ class PosterUploader:
             # Every library was read: a show standing in for its season does not have it.
             indexed = [e for e in indexed if e.get("season_number") is not None]
         copies = with_live_copies(indexed, live)
-        return copies, miss if copies else _failed("No matching Plex entry found")
+        return copies, miss if copies else _ABSENT
 
     def _live_libraries_of_types(
         self, plex_client: PlexClient, cache_key: str, plex_types: Tuple[str, ...]
@@ -948,10 +949,26 @@ class PosterUploader:
                 f"Failed to update database for asset '{asset.get('title')}': {e}"
             )
 
+    @staticmethod
+    def _settle_absent(instance_results: List[InstanceResult]) -> List[InstanceResult]:
+        """A title one server lacks failed only when no other server has it."""
+        has = {u.row for result in instance_results for u in result.uploads if u.success}
+        return [
+            replace(
+                result,
+                uploads=[
+                    replace(u, action="failed") if u.action == "absent" and u.row not in has else u
+                    for u in result.uploads
+                ],
+            )
+            for result in instance_results
+        ]
+
     def _compile_final_result(
         self, instance_results: List[InstanceResult]
     ) -> Dict[str, Any]:
         """Compile final result with clean summary logging"""
+        instance_results = self._settle_absent(instance_results)
         total_updated = 0
         total_skipped = 0
         total_failed = 0
