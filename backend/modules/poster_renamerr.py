@@ -39,6 +39,7 @@ from backend.util.helper import (
     as_list,
     parse_alternate_titles,
     classify_match,
+    collection_title_fields,
     is_id_match_reason,
     create_table,
     extract_ids,
@@ -645,6 +646,8 @@ class PosterRenamerr(ChubModule):
         )
         passed.extend(title_passed)
         missed.extend(title_missed)
+        if is_collection:
+            passed = PosterRenamerr._own_title_first(passed, media)
 
         passed.sort(
             key=lambda p: PosterRenamerr._match_rank(p, beside_id_hit=bool(id_hits)),
@@ -670,6 +673,14 @@ class PosterRenamerr(ChubModule):
             "near_miss": bool(missed) and not passed,
             "beside_id_hit": bool(id_hits),
         }
+
+    @staticmethod
+    def _own_title_first(
+        passed: List[Tuple[dict, str]], collection: dict
+    ) -> List[Tuple[dict, str]]:
+        """The posters that fit a collection's Plex title; if none does, those of its English TMDB name."""
+        own = {**collection, **collection_title_fields(collection.get("title") or "")}
+        return [p for p in passed if is_match(p[0], own)[0]] or passed
 
     @staticmethod
     def _fetch_title_candidates(
