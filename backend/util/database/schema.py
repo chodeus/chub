@@ -7,6 +7,8 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
+from backend.util.config import ConfigError, load_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -1302,13 +1304,20 @@ class SchemaManager:
         """Move pre-2.60 upload records (bare library names) to uploaded_items, then drop their column."""
         if "uploaded_libraries" not in self.get_table_columns(conn, table):
             return
+        # Imports this package, so not at the top.
+        from backend.util.upload_posters import upload_scopes
+
         try:
-            # A name two Plex servers hold cannot say which one it meant: not carried over.
+            servers = list(upload_scopes(load_config().poster_renamerr.plex_scope))
+            # A name two of them hold cannot say which one it meant: not carried over.
             conn.execute(
                 f"""
                 WITH holders AS MATERIALIZED (
                     SELECT library_name AS library, MIN(instance_name) AS server
-                    FROM plex_media_cache GROUP BY library_name
+                    FROM plex_media_cache
+                    WHERE :servers = '[]'
+                        OR instance_name IN (SELECT value FROM json_each(:servers))
+                    GROUP BY library_name
                     HAVING COUNT(DISTINCT instance_name) = 1
                 )
                 UPDATE {table} SET uploaded_items = (
@@ -1321,11 +1330,12 @@ class SchemaManager:
                 )
                 WHERE IIF(json_valid(uploaded_libraries),
                     json_array_length(uploaded_libraries), 0) > 0
-                """
+                """,
+                {"servers": json.dumps(servers)},
             )
             conn.execute(f"ALTER TABLE {table} DROP COLUMN uploaded_libraries")
             logger.info(f"Dropped legacy column uploaded_libraries from {table}")
-        except sqlite3.Error as e:
+        except (ConfigError, sqlite3.Error) as e:
             logger.error(f"Failed to retire uploaded_libraries in {table}: {e}")
 
     def _apply_once(

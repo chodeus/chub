@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 import pytest
+import yaml
 
 from backend.util.database.schema import SchemaManager
 
@@ -73,6 +74,50 @@ def test_a_start_moves_the_library_names_to_the_server_that_holds_them(
 
     assert _items(conn, table) == expected
     assert "uploaded_libraries" not in _columns(conn, table)
+
+
+def _configure(tmp_path, monkeypatch, text):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yml").write_text(text)
+
+
+def _scopes(**add_posters):
+    scopes = [{"instance": n, "add_posters": on} for n, on in add_posters.items()]
+    return yaml.safe_dump({"poster_renamerr": {"plex_scope": scopes}})
+
+
+@pytest.mark.parametrize(
+    "scopes, expected",
+    [
+        ({"plex1": True, "plex2": False}, {"plex1/Kids": ""}),
+        ({"plex1": True}, {"plex1/Kids": ""}),
+        ({"plex1": True, "plex2": True}, {}),
+        ({"plex1": False, "plex2": False}, {}),
+    ],
+)
+def test_a_shared_name_means_the_one_server_that_gets_posters(
+    conn, tmp_path, monkeypatch, scopes, expected
+):
+    _configure(tmp_path, monkeypatch, _scopes(**scopes))
+    _record(conn, "media_cache", '["Kids"]')
+
+    SchemaManager.init_database(conn)
+
+    assert _items(conn) == expected
+
+
+def test_a_config_that_does_not_load_keeps_the_records_for_the_next_start(
+    conn, tmp_path, monkeypatch
+):
+    _configure(tmp_path, monkeypatch, "poster_renamerr: [")
+    _record(conn, "media_cache", '["Kids"]')
+
+    SchemaManager.init_database(conn)
+    kept = "uploaded_libraries" in _columns(conn, "media_cache")
+    _configure(tmp_path, monkeypatch, _scopes(plex1=True))
+    SchemaManager.init_database(conn)
+
+    assert (kept, _items(conn)) == (True, {"plex1/Kids": ""})
 
 
 def test_a_record_that_is_not_json_does_not_stop_the_others(conn):
