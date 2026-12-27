@@ -68,6 +68,7 @@ from backend.util.run_summary import RunSummary
 from backend.util.upload_posters import (
     PosterUploader,
     file_sha256,
+    server_errors,
     upload_enabled_instances,
     upload_index,
     upload_skip_reason,
@@ -1658,6 +1659,26 @@ class PosterRenamerr(ChubModule):
             )
         return out
 
+    @staticmethod
+    def _plex_notification(upload_result: Optional[dict]) -> dict:
+        """The uploaded posters, or one line on why there are none, and each server that failed as a whole."""
+        output = PosterRenamerr._build_plex_notify_output(upload_result)
+        errors = server_errors(upload_result)
+        if not any(output.values()):
+            result = upload_result or {}
+            failed = (result.get("payload") or {}).get("failed", 0)
+            if failed:
+                why = f" ({failed} failed — check the logs)."
+            elif errors:
+                why = "."
+            elif result.get("success"):
+                why = " (nothing changed)."
+            else:
+                why = f" — {upload_skip_reason(upload_result)}"
+            output["empty_text"] = f"No posters were uploaded{why}"
+        output["server_errors"] = errors
+        return output
+
     def _music_in_scope(self) -> bool:
         """Whether this run's instances can yield artist/album rows at all.
 
@@ -2416,20 +2437,7 @@ class PosterRenamerr(ChubModule):
                     self.handle_output(output)
                 notify_output: Dict[str, Any] = output
                 if apply_method == "plex":
-                    notify_output = self._build_plex_notify_output(upload_result)
-                    if not any(notify_output.values()):
-                        payload = (upload_result or {}).get("payload") or {}
-                        failed = payload.get("failed", 0)
-                        if (upload_result or {}).get("success"):
-                            empty_text = "No posters were uploaded (nothing changed)."
-                        elif failed:
-                            empty_text = (
-                                f"No posters were uploaded "
-                                f"({failed} failed — check the logs)."
-                            )
-                        else:
-                            empty_text = f"No posters were uploaded — {upload_skip_reason(upload_result)}"
-                        notify_output["empty_text"] = empty_text
+                    notify_output = self._plex_notification(upload_result)
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )

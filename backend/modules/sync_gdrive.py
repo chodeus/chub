@@ -351,6 +351,8 @@ class SyncGDrive(ChubModule):
             sync_id,
             "--fast-list",
             "--tpslimit=8",
+            # A transfer with no data for this long is retried (rclone waits 5m).
+            "--timeout=60s",
             # On an already-synced library the dominant cost is the
             # --check-first compare phase, gated by --checkers concurrency
             # (rclone default 8). Posters are tiny and the bottleneck is

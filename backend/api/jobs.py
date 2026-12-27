@@ -205,7 +205,7 @@ def delete_old_jobs(
     logger: Any = Depends(get_logger),
     db: ChubDB = Depends(get_database),
 ) -> Dict[str, Any]:
-    """Delete completed/errored jobs older than `days` (default 30)."""
+    """Delete finished jobs (cancelled ones too) older than `days` (default 30)."""
     days = max(1, min(days, 365))
     try:
         result = db.worker.cleanup_jobs("jobs", days=days)

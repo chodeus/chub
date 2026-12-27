@@ -281,6 +281,10 @@ def format_for_discord(
             fields = [
                 {"name": o.get("empty_text") or "No files were renamed.", "value": ""}
             ]
+        if o.get("server_errors"):
+            fields.append(
+                {"name": "Not uploaded", "value": "\n".join(o["server_errors"])}
+            )
         return fields
 
     def renameinatorr_summary(o: Any) -> List[str]:

@@ -1,0 +1,163 @@
+"""One Plex server of two does not answer: the run, the webhook job and a Match say which."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from backend.util.config import InstanceDetail, PlexScope
+from backend.util.database import ChubDB
+from backend.util.notification_formatting import format_for_discord
+from backend.util.poster_jobs import _process_poster_rename_job, _process_webhook_job
+from tests.conftest import StubLogger
+from tests.test_poster_renamerr import _apply_dune_pick, _poster_run_with_chained_assets
+
+SILENT = "Instance plex2 failed: could not connect to Plex — see the server log"
+
+
+@pytest.fixture
+def two_servers(tmp_path, monkeypatch):
+    """Poster Renamerr uploading Dune to plex1 and plex2; the hosts in ``down`` do not answer."""
+    m, *_ = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    down, sent = {"plex2"}, []
+
+    class FakePlex:
+        def __init__(self, url, *_a):
+            self.host = url.removeprefix("http://")
+
+        def is_connected(self):
+            return self.host not in down
+
+        def section_type(self, _library):
+            return "movie"
+
+        def upload_poster(self, **_kw):
+            return True
+
+        def remove_label(self, *_a, **_k):
+            return True
+
+    def open_db(*_a, **_k):
+        return ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db"))
+
+    cfg = m.full_config
+    cfg.poster_renamerr.apply_method = "plex"
+    cfg.poster_renamerr.run_asset_renamerr = False
+    for name in ("plex1", "plex2"):
+        cfg.instances.plex[name] = InstanceDetail(url=f"http://{name}", api="x")
+        cfg.poster_renamerr.plex_scope.append(
+            PlexScope(instance=name, library_names=["Movies"], add_posters=True)
+        )
+    with open_db() as db:
+        for name in ("plex1", "plex2"):
+            db.plex.upsert(
+                {"instance_name": name, "plex_id": "501", "library_name": "Movies",
+                 "asset_type": "movie", "title": "Dune", "normalized_title": "dune", "year": 2021,
+                 "season_number": None, "labels": [], "guids": {"tmdb": "438631"}}
+            )
+        dune = dict(db.media.get_by_id(1))
+
+    def manager(_cfg, _log, module_name):
+        def send(output):
+            fields, ok = format_for_discord(SimpleNamespace(module_name=module_name), output)
+            assert ok
+            sent.append({f["name"]: f["value"].strip("`") for f in fields[1]})
+
+        return SimpleNamespace(send_notification=send)
+
+    monkeypatch.setattr("backend.util.upload_posters.load_config", lambda: cfg)
+    monkeypatch.setattr("backend.util.upload_posters.PlexClient", FakePlex)
+    monkeypatch.setattr(
+        "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr("backend.util.poster_jobs.ChubDB", open_db)
+    monkeypatch.setattr("backend.modules.poster_renamerr.NotificationManager", manager)
+    monkeypatch.setattr("backend.util.notification.NotificationManager", manager)
+    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune)
+
+
+def test_a_run_names_the_silent_server_beside_what_the_other_one_got(two_servers):
+    two_servers.run()
+
+    [note] = two_servers.sent
+    assert list(note) == ["Movies", "Not uploaded"]
+    assert ("Uploaded to Movies" in note["Movies"], note["Not uploaded"]) == (True, SILENT)
+
+
+def test_a_run_with_nothing_new_does_not_say_nothing_changed_for_a_silent_server(two_servers):
+    two_servers.run()
+    two_servers.sent.clear()
+
+    two_servers.run()
+
+    assert two_servers.sent == [{"No posters were uploaded.": "", "Not uploaded": SILENT}]
+
+
+def test_a_run_that_reached_every_server_says_nothing_changed(two_servers):
+    two_servers.down.clear()
+    two_servers.run()
+    two_servers.sent.clear()
+
+    two_servers.run()
+
+    assert two_servers.sent == [{"No posters were uploaded (nothing changed).": ""}]
+
+
+def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_servers):
+    two_servers.run()
+    two_servers.sent.clear()
+    two_servers.down.clear()
+
+    two_servers.run()
+
+    [note] = two_servers.sent
+    assert list(note) == ["Movies"]
+
+
+def test_a_webhook_job_and_its_notification_name_the_silent_server(two_servers):
+    result = _process_poster_rename_job({"media_items": [two_servers.dune]}, StubLogger(), 1)
+
+    assert result["success"] is True
+    assert result["message"] == f"Successfully processed 1/1 items ({SILENT})"
+    [note] = two_servers.sent
+    assert note["Not uploaded"] == SILENT
+
+
+def test_a_webhook_names_the_silent_server_in_its_own_job(two_servers, monkeypatch):
+    """The *arr stubbed at its client; the film's row is the stored one."""
+    film = {"title": "Dune", "year": 2021}
+    processor = SimpleNamespace(
+        _validate_webhook=lambda *_a: {
+            "success": True, "media_id": 1,
+            "instance_info": {"type": "radarr", "name": "radarr1", "url": "u", "api": "k"},
+        },
+        wait_for_plex_availability=lambda *_a, **_k: True,
+    )
+    arr = SimpleNamespace(
+        is_connected=lambda: True, get_movie=lambda _id: film,
+        add_profile_names=lambda _items: None, session=None,
+    )
+    monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", lambda _log: processor)
+    monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *_a: arr)
+    monkeypatch.setattr("backend.util.poster_jobs._process_media_record", lambda media, _t: [media])
+    monkeypatch.setattr("backend.util.poster_jobs._update_media_record", lambda *_a: None)
+
+    result = _process_webhook_job({"webhook_data": {"eventType": "Download"}}, StubLogger(), 1)
+
+    assert result["message"] == f"Webhook processed successfully: Dune ({SILENT})"
+
+
+def test_a_webhook_job_no_server_answered_fails_and_names_them(two_servers):
+    two_servers.down.add("plex1")
+
+    result = _process_poster_rename_job({"media_items": [two_servers.dune]}, StubLogger(), 1)
+
+    assert result["success"] is False
+    assert SILENT in result["message"] and SILENT.replace("plex2", "plex1") in result["message"]
+    assert two_servers.sent == []
+
+
+def test_a_match_names_the_silent_server(two_servers, tmp_path):
+    _picked, reply = _apply_dune_pick(tmp_path)
+
+    assert reply["data"]["applied"] is True
+    assert reply["message"] == f"Poster applied to Plex. {SILENT}"

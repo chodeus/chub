@@ -17,7 +17,11 @@ from backend.util.database.db_base import DatabaseBase
 from tests.conftest import StubLogger
 
 # Stands in for the rclone binary: `config create` works, `sync` ends as told.
-FAKE_RCLONE = '#!/bin/sh\n[ "$1" = sync ] || exit 0\nexit "${FAKE_RCLONE_EXIT:-0}"\n'
+FAKE_RCLONE = """#!/bin/sh
+[ "$1" = sync ] || exit 0
+echo "$@" > "$CONFIG_DIR/rclone-args"
+exit "${FAKE_RCLONE_EXIT:-0}"
+"""
 # Noon local time: gather_folder_stats dates a file in the host's time zone.
 FILE_TIME = datetime(2020, 9, 13, 12).timestamp()
 LISTS = ("sources/gdrive/search", "gdrive/stats", "stats")
@@ -210,3 +214,10 @@ def test_an_unreadable_config_is_not_shown_as_a_server_without_drives(server, pa
 
     with pytest.raises(ConfigParseError):
         server.drives(path)
+
+
+def test_a_stalled_download_ends_after_a_minute_not_rclones_five(server):
+    server.configure("Posters")
+    server.sync()
+
+    assert " --timeout=60s " in (server.root / "rclone-args").read_text()

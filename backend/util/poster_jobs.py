@@ -3,8 +3,10 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
+from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.public_error import failure_text
+from backend.util.upload_posters import server_errors
 
 
 def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
@@ -204,7 +206,9 @@ def _process_webhook_job(
 
         if rename_result["success"]:
             log.info(f"[JOB:{job_id}] Webhook processing successful")
-            message = f"Webhook processed successfully: {media['title']}"
+            message = _with_notes(
+                f"Webhook processed successfully: {media['title']}", rename_result
+            )
             up = rename_result.get("upload_result")
             if (
                 up
@@ -388,13 +392,20 @@ def _process_poster_rename_job(
             "message": message,
             "error_code": code,
         }
+    if result.get("notes"):
+        result["message"] = _with_notes(result["message"], result)
     return result
+
+
+def _with_notes(message: str, result: Dict[str, Any]) -> str:
+    """``message`` and, in brackets, what the job could not put in place."""
+    return message + "".join(f" ({note})" for note in result.get("notes") or [])
 
 
 def _adhoc_rename_and_post(
     renamer, media_items, logger, job_id: int, force_upload: bool = False
 ) -> Dict[str, Any]:
-    """Rename, then border and upload, inside one apply_staging() so the Plex path's temp folder outlives the upload."""
+    """Rename, border and upload inside one apply_staging(), so the Plex path's temp folder outlives the upload; then the artwork."""
     with renamer.apply_staging():
         result = renamer.run_poster_rename_adhoc(media_items)
         if result.get("success") and result.get("output"):
@@ -405,7 +416,52 @@ def _adhoc_rename_and_post(
                 # The rename itself succeeded; each caller decides how a
                 # failed upload or apply affects its job result.
                 result["upload_result"] = upload_result
+    if result.get("success"):
+        artwork = _apply_artwork(renamer.config, media_items, logger, job_id)
+        servers = server_errors(result.get("upload_result"))
+        result["notes"] = [*servers, *([artwork] if artwork else [])]
     return result
+
+
+def _apply_artwork(config, media_items, logger, job_id: int) -> str:
+    """Asset Renamerr for these rows when Poster Renamerr chains it; what was not applied, or ""."""
+    if not getattr(config, "run_asset_renamerr", False):
+        return ""
+    log = logger.get_adapter("POST_RENAME")
+    try:
+        from backend.modules.asset_renamerr import AssetRenamerr
+        from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
+
+        module = AssetRenamerr(logger=logger)
+        # Held for the match: another webhook's rebuild empties the poster cache first.
+        with ChubDB(logger=logger) as db, _POSTER_CACHE_REBUILD_LOCK:
+            output = module.match_and_apply_assets(
+                db, media_ids={item["id"] for item in media_items if item.get("id")}
+            )
+        entries = [e for found in output.values() for e in found]
+        if entries:
+            module.handle_output(output)
+        missed = sum(1 for e in entries if not e["applied"])
+        log.info(f"[JOB:{job_id}] Artwork: {len(entries) - missed} of {len(entries)} applied")
+    except Exception as e:
+        # The poster is in place; the next scheduled run tries the artwork again.
+        log.error(f"[JOB:{job_id}] Artwork not applied: {e}", exc_info=True)
+        return failure_text("Artwork", e)
+    if any(e["applied"] and not e["dry_run"] for e in entries):
+        _notify(module.full_config, logger, "asset_renamerr", output, log, job_id)
+    return f"{plural(missed, 'artwork image')} not applied" if missed else ""
+
+
+def _notify(full_config, logger, module_name: str, output: Any, log: Any, job_id: int) -> None:
+    """Send a module's notification; a lost one never fails the job."""
+    try:
+        from backend.util.notification import NotificationManager
+
+        manager = NotificationManager(full_config, logger, module_name=module_name)
+        manager.send_notification(output)
+        log.info(f"[JOB:{job_id}] Notifications sent")
+    except Exception as e:
+        log.warning(f"[JOB:{job_id}] Notification failed: {e}")
 
 
 def _handle_post_rename_actions(
@@ -464,17 +520,8 @@ def _handle_post_rename_actions(
 
     # The one notification, after the last step; a failed upload sends none.
     if landed and any(output.values()):
-        try:
-            from backend.util.notification import NotificationManager
-
-            manager = NotificationManager(
-                renamer.full_config, logger, module_name="poster_renamerr"
-            )
-            manager.send_notification(output)
-            log.info(f"[JOB:{job_id}] Notifications sent")
-        except Exception as e:
-            # The poster is in place; a lost notification must not fail the job.
-            log.warning(f"[JOB:{job_id}] Notification failed: {e}")
+        shown = {**output, "server_errors": server_errors(upload_result)}
+        _notify(renamer.full_config, logger, "poster_renamerr", shown, log, job_id)
     return upload_result
 
 

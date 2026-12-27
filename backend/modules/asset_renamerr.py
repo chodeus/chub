@@ -593,11 +593,14 @@ class AssetRenamerr(DirectApply, ChubModule):
             return
         ensure_writable_dir(dest, self.logger)
 
-    def match_and_apply_assets(self, db: ChubDB) -> Dict[str, List[dict]]:
+    def match_and_apply_assets(
+        self, db: ChubDB, media_ids: Optional[Set[int]] = None
+    ) -> Dict[str, List[dict]]:
         """Match every configured image_type for every media item and apply it.
 
         Assumes poster_cache (asset rows) and media_cache are already populated
         — run() / the poster_renamerr chain hook are responsible for that.
+        ``media_ids`` limits the run to these media_cache rows (a webhook's).
         Returns an output dict grouped by image_type for notifications.
         """
         apply_method = self.config.apply_method
@@ -636,6 +639,16 @@ class AssetRenamerr(DirectApply, ChubModule):
         if not all_media:
             self.logger.warning("No media or collections found for asset matching.")
             return output
+        # all_media stays whole for AssetMoves, which reads the other rows' placed files.
+        targets = all_media
+        if media_ids is not None:
+            targets = [
+                m
+                for m in all_media
+                if m.get("asset_type") != "collection" and m.get("id") in media_ids
+            ]
+            if not targets:
+                return output
 
         # Clear logos are show-level only (see the season skip in the media
         # loop). Purge any season+logo rows recorded by older runs so existing
@@ -660,7 +673,11 @@ class AssetRenamerr(DirectApply, ChubModule):
                 from backend.util.plex_refresh import refresh_plex_cache_if_stale
 
                 enabled = {name: libs for name, libs in self._enabled_plex_instances()}
-                refresh_plex_cache_if_stale(db, self.full_config, self.logger, enabled)
+                # A few rows never walk the whole library: the lazy search finds them.
+                if media_ids is None or db.plex.count() == 0:
+                    refresh_plex_cache_if_stale(
+                        db, self.full_config, self.logger, enabled
+                    )
             except Exception as exc:
                 # Never fail the run on a refresh hiccup — the index falls back
                 # to whatever snapshot exists, and per-item lazy search covers
@@ -669,7 +686,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                     f"Plex cache refresh skipped ({exc}); using existing snapshot."
                 )
         if apply_method == "plex":
-            all_media = self._with_a_server_on(db, all_media)
+            targets = self._with_a_server_on(db, targets)
 
         # fanart.tv is a PLEX-ONLY source: its art is streamed straight to Plex
         # (Plex fetches the URL) and is never written to disk. Kometa needs
@@ -708,7 +725,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                     (_row.get("target_kind"), int(_tid), _row.get("image_type"))
                 ] = _row
 
-        total = len(all_media)
+        total = len(targets)
         # One reused read-only connection for the loop's poster_cache lookups
         # (find_asset_candidate fires several per item). This replaces the
         # per-query connect/PRAGMA/close churn with a single connect for the
@@ -724,7 +741,7 @@ class AssetRenamerr(DirectApply, ChubModule):
         # Plex path: an item's media rows upload to the same Plex copies, so an art pick Plex has holds them against its other rows.
         held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
         held_back = 0
-        for idx, media in enumerate(all_media, 1):
+        for idx, media in enumerate(targets, 1):
             if self.is_cancelled():
                 break
             # Report Jobs-page progress over the media loop (the dominant phase:

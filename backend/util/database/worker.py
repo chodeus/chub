@@ -832,7 +832,7 @@ class DBWorker(DatabaseBase):
         return dict(row) if row else None
 
     def cleanup_jobs(self, table_name: str = "jobs", days: int = 30):
-        """Delete old completed/failed jobs"""
+        """Delete old jobs that succeeded, failed or were cancelled"""
         self._check_table(table_name)
         try:
             cutoff = (
@@ -840,7 +840,7 @@ class DBWorker(DatabaseBase):
                 - datetime.timedelta(days=days)
             ).isoformat()
             deleted = self.execute_query(
-                f"DELETE FROM {table_name} WHERE status IN ('success', 'error') AND received_at < ?",
+                f"DELETE FROM {table_name} WHERE status IN ('success', 'error', 'cancelled') AND received_at < ?",
                 (cutoff,),
             )
 

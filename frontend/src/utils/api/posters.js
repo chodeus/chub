@@ -10,7 +10,7 @@
 
 import { apiCore } from './core.js';
 import { streamTokenParam, streamAuthDisabled } from './streamAuth.js';
-import { downloadBlob } from '../download.js';
+import { dispositionFilename, downloadBlob } from '../download.js';
 
 // 1x1 transparent GIF — returned by the token-gated image builders below when
 // the stream token isn't ready yet, so no token-less request fires (which would
@@ -69,10 +69,9 @@ export const postersAPI = {
         // Prefer the server's Content-Disposition filename, then a caller
         // hint, then a sensible default derived from id + chosen format.
         let fileName = options.filename || `poster_${posterId}`;
-        const disposition = res.headers.get('content-disposition');
-        const match = disposition && /filename="?([^"]+)"?/.exec(disposition);
-        if (match) {
-            fileName = match[1];
+        const named = dispositionFilename(res.headers.get('content-disposition'));
+        if (named) {
+            fileName = named;
         } else if (!/\.[a-z0-9]+$/i.test(fileName)) {
             const ext = String(options.format || 'jpg')
                 .toLowerCase()
