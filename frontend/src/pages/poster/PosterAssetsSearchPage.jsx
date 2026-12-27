@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useRef, useCallback } from 'react';
-import PropTypes from 'prop-types';
 import { useLocation } from 'react-router';
 import { useApiData, useApiMutation } from '../../hooks/useApiData.js';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
@@ -8,11 +7,11 @@ import { useModuleExecution } from '../../hooks/useModuleExecution.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { useSearch, SEARCH_TYPES } from '../../contexts/SearchCoordinatorContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
-import { Button, LoadingButton, IconButton, Pagination } from '../../components/ui/index.js';
+import { Button, LoadingButton, Pagination } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
-import { StyleStamp } from '../../components/ui/StyleStamp.jsx';
-import { useConfirm } from '../../contexts/ConfirmContext.jsx';
+import { AssetCollections } from './AssetCollections.jsx';
+import { AssetFilters } from './AssetFilters.jsx';
 import { AssetLightbox } from './AssetLightbox.jsx';
 import {
     AddToCollectionModal,
@@ -21,76 +20,8 @@ import {
     DirectoryAnalysisModal,
     DownloadPosterModal,
 } from './AssetModals.jsx';
-import { TRANSPARENCY_BG, fileName, folderName, isArtworkType, seasonTag } from './posterAsset.js';
-
-// Compact "5d ago" relative time for the GDrive last-sync stat.
-const relTime = ts => {
-    if (!ts) return '—';
-    const diff = Date.now() - ts;
-    if (diff < 0) return 'just now';
-    const d = Math.floor(diff / 86400000);
-    if (d > 0) return `${d}d ago`;
-    const h = Math.floor(diff / 3600000);
-    if (h > 0) return `${h}h ago`;
-    const m = Math.floor(diff / 60000);
-    return m > 0 ? `${m}m ago` : 'just now';
-};
-
-// gdrive_stats.last_updated is stored as a compact "YYYYMMDD" string, which
-// `new Date()` can't parse (→ NaN). Parse that shape explicitly; fall back to
-// native parsing for any ISO-ish values. Returns epoch ms, or 0 if unparseable.
-const parseSyncDate = v => {
-    if (!v) return 0;
-    const s = String(v);
-    if (/^\d{8}$/.test(s)) {
-        const t = new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)).getTime();
-        return Number.isNaN(t) ? 0 : t;
-    }
-    const t = new Date(s).getTime();
-    return Number.isNaN(t) ? 0 : t;
-};
-
-// Human-readable byte size for the synced-library storage stat (1 decimal,
-// stepping GB→TB→PB). 0 / falsy → '—'.
-const formatBytes = bytes => {
-    const b = Number(bytes) || 0;
-    if (b <= 0) return '—';
-    const gb = b / 1024 ** 3;
-    if (gb >= 1024) return `${(gb / 1024).toFixed(1)} TB`;
-    if (gb >= 1) return `${gb.toFixed(1)} GB`;
-    return `${(b / 1024 ** 2).toFixed(0)} MB`;
-};
-
-function PosterThumbnail({ src, alt, imageType }) {
-    const [errored, setErrored] = useState(false);
-    if (errored) {
-        return (
-            <div className="w-full h-full flex items-center justify-center text-fg-subtle">
-                <span className="material-symbols-outlined text-3xl">image</span>
-            </div>
-        );
-    }
-    // Posters fill the 2:3 frame (object-cover). Additional artwork is the
-    // wrong shape for that frame, so it's letterboxed (object-contain) on a
-    // transparency backdrop — the whole asset shows instead of a harsh crop.
-    const artwork = isArtworkType(imageType);
-    return (
-        <img
-            src={src}
-            alt={alt}
-            className={`w-full h-full ${artwork ? 'object-contain p-2' : 'object-cover'}`}
-            style={artwork ? TRANSPARENCY_BG : undefined}
-            loading="lazy"
-            onError={() => setErrored(true)}
-        />
-    );
-}
-
-PosterThumbnail.propTypes = {
-    src: PropTypes.string.isRequired,
-    alt: PropTypes.string,
-    imageType: PropTypes.string,
-};
+import { AssetStats } from './AssetStats.jsx';
+import { AssetTile } from './AssetTile.jsx';
 
 const PAGE_SIZE = 60;
 const STORAGE_KEY = 'chub_poster_assets_filters';
@@ -115,7 +46,6 @@ function saveFilters(filters) {
 
 const PosterAssetsSearchPage = () => {
     const toast = useToast();
-    const confirm = useConfirm();
     useStreamToken(); // re-render thumbnails once the stream token is ready
     const location = useLocation();
     const { isRunning } = useModuleExecution();
@@ -127,7 +57,6 @@ const PosterAssetsSearchPage = () => {
     const [showCreateCollection, setShowCreateCollection] = useState(false);
     const [downloadTarget, setDownloadTarget] = useState(null);
     const [addToCollectionTarget, setAddToCollectionTarget] = useState(null);
-    const [expandedCollection, setExpandedCollection] = useState(null);
     const [lightboxItem, setLightboxItem] = useState(null);
 
     // Owner/Type/Style persist across reloads; the search term is driven by
@@ -207,6 +136,7 @@ const PosterAssetsSearchPage = () => {
     const {
         data: browseData,
         isLoading,
+        error: browseError,
         refresh: refreshBrowse,
     } = useApiData({
         apiFunction: useCallback(() => postersAPI.browsePosters(browseParams), [browseParams]),
@@ -237,46 +167,22 @@ const PosterAssetsSearchPage = () => {
         { successMessage: 'Poster optimization started' }
     );
 
-    const { data: collectionsData, refresh: refreshCollections } = useApiData({
+    const {
+        data: collectionsData,
+        error: collectionsError,
+        refresh: refreshCollections,
+    } = useApiData({
         apiFunction: postersAPI.fetchCollections,
         options: { showErrorToast: false },
     });
-
-    // Lightweight cache-coverage strip (mock's stats header). All three metrics
-    // come from the single /posters/stats payload — Orphans is intentionally
-    // omitted (it only exists after a Poster Cleanarr scan).
-    const { data: assetStatsData } = useApiData({
-        apiFunction: postersAPI.fetchStatistics,
-        options: { showErrorToast: false },
-    });
-    const assetStats = useMemo(() => {
-        const s = assetStatsData?.data || {};
-        const matched = Array.isArray(s.matched_stats) ? s.matched_stats : [];
-        const totalMatched = matched.reduce((a, m) => a + (m.media_matched || 0), 0);
-        const totalMedia = matched.reduce((a, m) => a + (m.media_total || 0), 0);
-        const gdrive = Array.isArray(s.gdrive_stats) ? s.gdrive_stats : [];
-        const lastSync = gdrive.reduce((latest, g) => {
-            const t = parseSyncDate(g.last_updated);
-            return t > latest ? t : latest;
-        }, 0);
-        const storageBytes = gdrive.reduce((a, g) => a + (Number(g.size_bytes) || 0), 0);
-        return {
-            cached: s.poster_cache_count || 0,
-            matchedPct: totalMedia > 0 ? (totalMatched / totalMedia) * 100 : null,
-            storageBytes,
-            lastSync,
-            sources: gdrive.length,
-        };
-    }, [assetStatsData]);
 
     const items = useMemo(() => browseData?.data?.items || [], [browseData]);
     const total = useMemo(() => browseData?.data?.total || 0, [browseData]);
     const owners = useMemo(() => browseData?.data?.owners || [], [browseData]);
     const styles = useMemo(() => browseData?.data?.styles || [], [browseData]);
-    const collections = useMemo(
-        () => collectionsData?.data?.collections || collectionsData?.data || [],
-        [collectionsData]
-    );
+    const collections = useMemo(() => collectionsData?.data?.collections || [], [collectionsData]);
+    const settled = collectionsData ? 'ready' : 'loading';
+    const collectionsState = collectionsError ? 'failed' : settled;
 
     const totalPages = Math.ceil(total / PAGE_SIZE);
     const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
@@ -311,9 +217,6 @@ const PosterAssetsSearchPage = () => {
             if (fileInputRef.current) fileInputRef.current.value = '';
         }
     };
-
-    const selectCls =
-        'h-11 rounded-[9px] bg-surface border border-border text-fg-muted text-dense px-3 cursor-pointer outline-none focus:border-primary';
 
     return (
         <div className="flex flex-col gap-5">
@@ -380,249 +283,43 @@ const PosterAssetsSearchPage = () => {
                 }
             />
 
-            {/* Cache-coverage stats strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {[
-                    {
-                        label: 'CACHED ASSETS',
-                        value: assetStats.cached.toLocaleString(),
-                        tone: 'text-fg',
-                        sub: 'posters + artwork',
-                    },
-                    {
-                        label: 'LIBRARY SIZE',
-                        value: formatBytes(assetStats.storageBytes),
-                        tone: 'text-fg',
-                        sub: 'across synced GDrives',
-                    },
-                    {
-                        label: 'LAST SYNC',
-                        value: relTime(assetStats.lastSync),
-                        tone: 'text-accent',
-                        sub: `${assetStats.sources} GDrive source${assetStats.sources === 1 ? '' : 's'}`,
-                    },
-                ].map(c => (
-                    <div key={c.label} className="rounded-xl bg-surface border border-border p-4">
-                        <div className="eyebrow">{c.label}</div>
-                        <div className={`font-display text-2xl font-bold mt-1.5 ${c.tone}`}>
-                            {c.value}
-                        </div>
-                        <div className="text-xs text-fg-subtle mt-1">{c.sub}</div>
-                    </div>
-                ))}
-            </div>
+            <AssetStats />
 
-            {/* Search + filters */}
-            <div className="flex flex-wrap items-center gap-3">
-                <div className="flex-1 min-w-[240px] flex items-center gap-2.5 h-11 px-3.5 rounded-[10px] bg-surface border border-border focus-within:border-primary transition-colors">
-                    <span className="material-symbols-outlined text-[18px] text-fg-subtle">
-                        search
-                    </span>
-                    <input
-                        value={query}
-                        onChange={e => {
-                            setQuery(e.target.value);
-                            runPosterSearch(e.target.value);
-                        }}
-                        placeholder="Search by title, filename or ID…"
-                        className="flex-1 min-w-0 bg-transparent border-0 outline-none text-sm text-fg placeholder:text-fg-subtle"
-                        aria-label="Search posters"
-                    />
-                    <span
-                        className="material-symbols-outlined text-[16px] text-fg-subtle cursor-help"
-                        title={
-                            'Matches titles and filename text; * is a wildcard (shaun*, *1952).\n' +
-                            'IDs also work: tmdb:12345, tvdb:12345, tt0012345, or a bare numeric id\n' +
-                            '(matched against TMDB and TVDB), plus filename tags like {tmdb-12345}.'
-                        }
-                        aria-label="Search syntax help"
-                    >
-                        help
-                    </span>
-                </div>
-                <select
-                    value={owner}
-                    onChange={handleFilterChange(setOwner, 'owner')}
-                    className={selectCls}
-                    aria-label="Owner"
-                >
-                    <option value="">Owner: All</option>
-                    {owners.map(o => (
-                        <option key={o} value={o}>
-                            {o}
-                        </option>
-                    ))}
-                </select>
-                <select
-                    value={type}
-                    onChange={handleFilterChange(setType, 'type')}
-                    className={selectCls}
-                    aria-label="Type"
-                >
-                    <option value="">Type: All</option>
-                    <option value="movie">Movies</option>
-                    <option value="show">Shows</option>
-                    <option value="season">Seasons</option>
-                    <option value="collection">Collections</option>
-                </select>
-                <select
-                    value={style}
-                    onChange={handleFilterChange(setStyle, 'style')}
-                    className={selectCls}
-                    aria-label="Style"
-                >
-                    <option value="">Style: All</option>
-                    {styles.map(s => (
-                        <option key={s} value={s}>
-                            {s}
-                        </option>
-                    ))}
-                    <option value="other">Other</option>
-                </select>
-                <select
-                    value={imageType}
-                    onChange={e => {
-                        setImageType(e.target.value);
-                        setOffset(0);
-                    }}
-                    className={selectCls}
-                    aria-label="Image type"
-                >
-                    <option value="">Posters</option>
-                    <option value="artwork">All additional artwork</option>
-                    <option value="logo">Logos</option>
-                    <option value="background">Backgrounds</option>
-                    <option value="squareart">Square art</option>
-                </select>
-            </div>
+            <AssetFilters
+                query={query}
+                onQueryChange={value => {
+                    setQuery(value);
+                    runPosterSearch(value);
+                }}
+                values={{ owner, type, style, imageType }}
+                onOwnerChange={handleFilterChange(setOwner, 'owner')}
+                onTypeChange={handleFilterChange(setType, 'type')}
+                onStyleChange={handleFilterChange(setStyle, 'style')}
+                onImageTypeChange={e => {
+                    setImageType(e.target.value);
+                    setOffset(0);
+                }}
+                owners={owners}
+                styles={styles}
+            />
 
-            {/* Collections */}
-            {Array.isArray(collections) && collections.length > 0 && (
-                <section>
-                    <h2 className="font-display text-heading font-semibold text-fg mb-3 flex items-center gap-2.5">
-                        <span
-                            className="material-symbols-outlined text-[18px] text-primary"
-                            aria-hidden="true"
-                        >
-                            collections_bookmark
-                        </span>
-                        Collections ({collections.length})
-                        <Button
-                            variant="ghost"
-                            icon="add"
-                            onClick={() => setShowCreateCollection(true)}
-                        >
-                            Create
-                        </Button>
-                    </h2>
-                    <div className="grid gap-2">
-                        {collections.map(col => (
-                            <div key={col.id}>
-                                {/* Toggle and delete are SIBLINGS: IconButton renders a
-                                    button, so nesting it would be invalid markup. */}
-                                <div className="p-3 rounded-lg bg-surface border border-border flex items-center justify-between hover:bg-surface-alt">
-                                    <button
-                                        type="button"
-                                        aria-expanded={expandedCollection === col.id}
-                                        className="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
-                                        onClick={() =>
-                                            setExpandedCollection(
-                                                expandedCollection === col.id ? null : col.id
-                                            )
-                                        }
-                                    >
-                                        <span className="material-symbols-outlined text-sm text-fg-muted">
-                                            {expandedCollection === col.id
-                                                ? 'expand_less'
-                                                : 'expand_more'}
-                                        </span>
-                                        <span className="font-medium text-fg truncate">
-                                            {col.name || col.title}
-                                        </span>
-                                        {col.poster_count != null && (
-                                            <span className="text-xs text-fg-subtle">
-                                                ({col.poster_count} posters)
-                                            </span>
-                                        )}
-                                    </button>
-                                    <IconButton
-                                        icon="delete"
-                                        aria-label="Delete collection"
-                                        title="Delete this collection (poster files are not removed)"
-                                        variant="ghost"
-                                        size="small"
-                                        onClick={async e => {
-                                            e.stopPropagation();
-                                            const ok = await confirm({
-                                                title: 'Delete collection',
-                                                message: `Delete collection "${col.name || col.title}"? Poster files will not be removed.`,
-                                                confirmLabel: 'Delete',
-                                                variant: 'danger',
-                                            });
-                                            if (!ok) return;
-                                            try {
-                                                await postersAPI.deleteCollection(col.id);
-                                                toast.success('Collection deleted');
-                                                if (expandedCollection === col.id) {
-                                                    setExpandedCollection(null);
-                                                }
-                                                refreshCollections();
-                                            } catch {
-                                                toast.error('Failed to delete collection');
-                                            }
-                                        }}
-                                    />
-                                </div>
-                                {expandedCollection === col.id &&
-                                    Array.isArray(col.posters) &&
-                                    col.posters.length > 0 && (
-                                        <div className="ml-6 mt-1 space-y-1">
-                                            {col.posters.map(poster => (
-                                                <div
-                                                    key={poster.id}
-                                                    className="flex items-center justify-between p-2 rounded bg-surface-alt text-sm"
-                                                >
-                                                    <span className="text-fg truncate">
-                                                        {poster.title ||
-                                                            poster.file ||
-                                                            `#${poster.id}`}
-                                                    </span>
-                                                    <IconButton
-                                                        icon="remove_circle_outline"
-                                                        aria-label="Remove from collection"
-                                                        title="Remove this poster from the collection (poster stays in your library)"
-                                                        variant="ghost"
-                                                        onClick={async e => {
-                                                            e.stopPropagation();
-                                                            try {
-                                                                await postersAPI.removeFromCollection(
-                                                                    col.id,
-                                                                    poster.id
-                                                                );
-                                                                toast.success(
-                                                                    'Removed from collection'
-                                                                );
-                                                                refreshCollections();
-                                                            } catch {
-                                                                toast.error(
-                                                                    'Failed to remove from collection'
-                                                                );
-                                                            }
-                                                        }}
-                                                    />
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                            </div>
-                        ))}
-                    </div>
-                </section>
-            )}
+            <AssetCollections
+                collections={collections}
+                state={collectionsState}
+                onCreate={() => setShowCreateCollection(true)}
+                onChanged={refreshCollections}
+            />
 
             {/* Poster Grid */}
             {isLoading ? (
                 <Spinner size="large" text="Loading posters..." center />
+            ) : browseError ? (
+                <div className="text-center py-12">
+                    <p className="text-error">Error loading posters: {browseError.message}</p>
+                    <Button variant="primary" onClick={() => refreshBrowse()} className="mt-4">
+                        Retry
+                    </Button>
+                </div>
             ) : items.length > 0 ? (
                 <section>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
@@ -638,128 +335,16 @@ const PosterAssetsSearchPage = () => {
                     {/* Column counts keep every tile wider than the 3-action
                         44px bar it hosts (~150px) — same rule as 2-up phones. */}
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-3">
-                        {items.map(item => {
-                            const suffixParts = [item.year, seasonTag(item)].filter(Boolean);
-                            const displayTitle = suffixParts.length
-                                ? `${item.title} (${suffixParts.join(' ')})`
-                                : item.title;
-                            const folder = folderName(item);
-                            const fileBase = fileName(item);
-                            // Strip {tvdb-...}, {tmdb-...}, {imdb-...} ID braces from
-                            // the caption — the full filename remains in the title
-                            // tooltip for users who need it.
-                            const cleanCaption = fileBase
-                                .replace(/\s*\{[^}]*\}\s*/g, ' ')
-                                .replace(/\s{2,}/g, ' ')
-                                .trim();
-                            return (
-                                <div
-                                    key={item.id}
-                                    className="relative rounded-lg bg-surface border border-border overflow-hidden group flex flex-col"
-                                >
-                                    {(item.folder || item.file) && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setLightboxItem(item)}
-                                            className="bg-surface-alt overflow-hidden block w-full p-0 border-0 cursor-zoom-in"
-                                            aria-label={`Enlarge ${displayTitle}`}
-                                        >
-                                            {/* Ratio on a plain div, not the button:
-                                                WebKit does not apply aspect-ratio to
-                                                form controls. */}
-                                            <div
-                                                className="w-full"
-                                                style={{ aspectRatio: '2 / 3' }}
-                                            >
-                                                <PosterThumbnail
-                                                    src={
-                                                        item.id
-                                                            ? postersAPI.getThumbnailUrl(
-                                                                  item.id,
-                                                                  200
-                                                              )
-                                                            : postersAPI.getPreviewUrl(
-                                                                  item.folder,
-                                                                  item.file
-                                                              )
-                                                    }
-                                                    alt={displayTitle}
-                                                    imageType={item.image_type}
-                                                />
-                                            </div>
-                                        </button>
-                                    )}
-                                    {item.style && (
-                                        <StyleStamp
-                                            style={item.style}
-                                            className="absolute top-1.5 left-1.5 z-10 text-micro pointer-events-none"
-                                        />
-                                    )}
-                                    {/* pointer-events must track opacity: while
-                                        hidden this bar still hit-tested, so a tap on
-                                        the poster's top-right corner opened the
-                                        delete confirmation instead of the lightbox.
-                                        On a touch screen hover never fires, so show
-                                        it outright. */}
-                                    {/* gap-2 separates the 44px coarse hit boxes; max-w + wrap
-                                        stop the wider bar clipping on the dense poster grids. */}
-                                    <div className="absolute top-1.5 right-1.5 z-10 flex flex-wrap justify-end items-center gap-2 max-w-[calc(100%-12px)] rounded-lg bg-black/55 backdrop-blur-sm p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto transition-fast">
-                                        <IconButton
-                                            icon="playlist_add"
-                                            aria-label="Add to collection"
-                                            title="Add this poster to an existing or new collection"
-                                            variant="ghost"
-                                            size="small"
-                                            onClick={() => setAddToCollectionTarget(item)}
-                                        />
-                                        <IconButton
-                                            icon="download"
-                                            aria-label="Download poster"
-                                            title="Download the poster image"
-                                            variant="ghost"
-                                            size="small"
-                                            onClick={() => setDownloadTarget(item)}
-                                        />
-                                        <IconButton
-                                            icon="delete"
-                                            aria-label="Delete poster"
-                                            title="Delete this poster file from the server"
-                                            variant="ghost"
-                                            size="small"
-                                            onClick={() => setDeleteTarget(item)}
-                                        />
-                                    </div>
-                                    <div
-                                        className="p-1.5 flex flex-col gap-1 flex-1"
-                                        title={fileBase || displayTitle}
-                                    >
-                                        {fileBase && (
-                                            <p
-                                                className="text-fg-muted font-mono"
-                                                style={{
-                                                    fontSize: '10px',
-                                                    lineHeight: '1.35',
-                                                    wordBreak: 'break-word',
-                                                    overflowWrap: 'anywhere',
-                                                    textAlign: 'left',
-                                                    margin: 0,
-                                                }}
-                                            >
-                                                {cleanCaption || fileBase}
-                                            </p>
-                                        )}
-                                        {folder && (
-                                            <p
-                                                className="text-fg-subtle text-center truncate mt-auto pt-1"
-                                                style={{ fontSize: '9px' }}
-                                            >
-                                                {folder}
-                                            </p>
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
+                        {items.map(item => (
+                            <AssetTile
+                                key={item.id}
+                                item={item}
+                                onEnlarge={setLightboxItem}
+                                onAddToCollection={setAddToCollectionTarget}
+                                onDownload={setDownloadTarget}
+                                onDelete={setDeleteTarget}
+                            />
+                        ))}
                     </div>
                     <Pagination
                         className="mt-4"
@@ -806,6 +391,7 @@ const PosterAssetsSearchPage = () => {
             <AddToCollectionModal
                 poster={addToCollectionTarget}
                 collections={collections}
+                collectionsState={collectionsState}
                 onClose={() => setAddToCollectionTarget(null)}
                 onAdded={refreshCollections}
             />

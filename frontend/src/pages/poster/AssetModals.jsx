@@ -204,7 +204,19 @@ export const DownloadPosterModal = ({ poster, onClose }) => {
     );
 };
 
-export const AddToCollectionModal = ({ poster, collections, onClose, onAdded }) => {
+const COLLECTION_NOTES = {
+    loading: 'Loading the collections...',
+    failed: 'The current collections could not be loaded.',
+    ready: 'There is no collection yet. Create one first, under Collections on this page.',
+};
+
+export const AddToCollectionModal = ({
+    poster,
+    collections,
+    collectionsState,
+    onClose,
+    onAdded,
+}) => {
     const toast = useToast();
     const [collectionId, setCollectionId] = useState('');
     if (!poster) return null;
@@ -229,21 +241,26 @@ export const AddToCollectionModal = ({ poster, collections, onClose, onAdded }) 
                 <p className="text-sm text-fg-muted mb-3">
                     Add &ldquo;{poster.title || 'poster'}&rdquo; to a collection
                 </p>
-                <select
-                    value={collectionId}
-                    onChange={e => setCollectionId(e.target.value)}
-                    className={SELECT_CLS}
-                >
-                    <option value="">Select a collection...</option>
-                    {collections.map(col => (
-                        <option key={col.id} value={col.id}>
-                            {col.title || col.name}
-                        </option>
-                    ))}
-                </select>
+                {(collectionsState === 'failed' || collections.length === 0) && (
+                    <p className="text-sm text-fg mb-3">{COLLECTION_NOTES[collectionsState]}</p>
+                )}
+                {collections.length > 0 && (
+                    <select
+                        value={collectionId}
+                        onChange={e => setCollectionId(e.target.value)}
+                        className={SELECT_CLS}
+                    >
+                        <option value="">Select a collection...</option>
+                        {collections.map(col => (
+                            <option key={col.id} value={col.id}>
+                                {col.title || col.name}
+                            </option>
+                        ))}
+                    </select>
+                )}
             </Modal.Body>
             <Modal.Footer align="right">
-                <Button variant="ghost" onClick={onClose}>
+                <Button variant="ghost" onClick={reset}>
                     Cancel
                 </Button>
                 <Button
