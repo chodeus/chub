@@ -1,5 +1,6 @@
 """Asset Renamerr's direct apply: upload art straight to the Plex items that hold it."""
 
+import time
 from functools import partial
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -16,11 +17,16 @@ from backend.util.plex_identity import (
     parse_items,
     rematch_note,
 )
+from backend.util.public_error import failure_text
 from backend.util.upload_posters import (
+    PlexConnectionError,
     only_on_servers_off,
     upload_enabled_instances,
     upload_servers_off,
 )
+
+# How long a Plex server that did not answer is left alone before the next try.
+PLEX_RETRY_SECONDS = 60
 
 # image_type -> PlexClient method for the direct-upload path. Banner has no
 # entry: plexapi exposes no uploadBanner.
@@ -236,10 +242,18 @@ class DirectApply:
         if noted is not None:
             db.media_asset_matches.set_applied_items(*key, noted)
 
+    def servers_down(self) -> List[str]:
+        """Each Plex server that did not answer, in the words the poster upload uses."""
+        return [failure_text(f"Instance {name}", PlexConnectionError()) for name in self._plex_down]
+
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
         """Build (and cache) a connected PlexClient for an instance, or None."""
         if instance_name in self._plex_clients:
             return self._plex_clients[instance_name]
+        # A server that drops packets costs 30 s a try, and one image asks several times.
+        failed_at = self._plex_down.get(instance_name)
+        if failed_at is not None and time.monotonic() - failed_at < PLEX_RETRY_SECONDS:
+            return None
         plex_cfg = self.full_config.instances.plex.get(instance_name)
         client = None
         if plex_cfg and plex_cfg.url and plex_cfg.api:
@@ -250,9 +264,10 @@ class DirectApply:
                 self.logger.error(
                     f"Failed to connect to Plex instance '{instance_name}'"
                 )
-                # Don't cache the failure: a blip at the start of a run would
-                # otherwise keep the instance dead for the rest of it.
+                # Kept for a minute only: a blip must not cost the rest of the run.
+                self._plex_down[instance_name] = time.monotonic()
                 return None
+        self._plex_down.pop(instance_name, None)
         self._plex_clients[instance_name] = client
         return client
 
@@ -267,8 +282,8 @@ class DirectApply:
         prev: Optional[dict],
         source: str,
         src_mtime: Optional[float],
-    ) -> Tuple[bool, str, List[str]]:
-        """_apply_direct, skipping libraries this same unchanged source already reached; records the union."""
+    ) -> Tuple[bool, str, List[str], str]:
+        """_apply_direct minus the libraries this same source already reached: the union on record, and why nothing new landed, or ""."""
         targets = self._direct_targets(db, media, is_collection)
         recorded = (
             self._recorded_libraries(prev, "plex", source, file, url, src_mtime) or set()
@@ -284,11 +299,12 @@ class DirectApply:
         applied, detail, new = self._apply_direct(
             db, media, image_type, file, url, is_collection, skip_libs=done
         )
+        why = "" if applied else detail
         if not done:
-            return applied, detail, new
+            return applied, detail, new, why
         libs = sorted(done | set(new))
         # The libraries reached before still hold it, so the asset stays applied
-        return True, ", ".join(libs), libs
+        return True, ", ".join(libs), libs, why
 
     def _apply_direct(
         self,

@@ -89,8 +89,8 @@ const SetupDetails = ({ wiring }) => {
                     <p className="text-sm text-fg-muted mt-4">
                         Point Sonarr / Radarr / Tautulli at the base URL to rename and push posters
                         the moment a new item lands — the same pipeline a scheduled poster_renamerr
-                        run uses (rename → border replacer → Plex upload), scoped to the single item
-                        in the payload.
+                        run uses (rename → border replacer → Plex upload → asset renamerr, each when
+                        it is on), scoped to the single item in the payload.
                     </p>
 
                     {secretConfigured ? (

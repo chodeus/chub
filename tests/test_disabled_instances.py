@@ -257,7 +257,7 @@ def art(db, plexes, monkeypatch):
 
     def module():
         m = _module(AssetRenamerr, plexes.cfg)
-        m._plex_clients = {}
+        m._plex_clients, m._plex_down = {}, {}
         monkeypatch.setattr(m, "_gather_media", lambda _db: media)
         monkeypatch.setattr(
             m, "_resolve_source", lambda *_a, **_k: ("fanart", None, "http://x/logo.png")

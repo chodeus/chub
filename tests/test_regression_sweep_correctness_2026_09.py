@@ -219,17 +219,6 @@ def test_schedule_field_is_not_a_pydantic_model():
     assert not hasattr(field.annotation, "model_json_schema")
 
 
-def test_failed_plex_client_is_not_cached():
-    """A cached failed client left that instance dead for the whole run."""
-    import inspect
-
-    import backend.modules.asset_renamerr as ar
-
-    src = inspect.getsource(ar.AssetRenamerr._plex_client_for)
-    fail_branch = src[src.index("Failed to connect to Plex instance") :]
-    assert "return None" in fail_branch.split("self._plex_clients")[0]
-
-
 def test_web_server_startup_failure_is_raised_not_swallowed(monkeypatch):
     """uvicorn's SystemExit bind failure vanished past `except Exception`."""
     from types import SimpleNamespace

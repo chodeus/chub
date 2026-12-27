@@ -800,7 +800,12 @@ def apply_match(
                 if uploads
                 else ""
             )
-            message = _unplaced_message(row, kind, not_uploaded, covered, uploads)
+            message = ". ".join(
+                [
+                    _unplaced_message(row, kind, not_uploaded, covered, uploads),
+                    *server_errors(upload),
+                ]
+            )
 
         return ok(
             message,

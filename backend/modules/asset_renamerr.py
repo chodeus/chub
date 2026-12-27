@@ -102,11 +102,12 @@ class AssetRenamerr(DirectApply, ChubModule):
     hit wins) and are applied either directly to Plex (uploadLogo/uploadSquareArt/
     uploadArt) or renamed into a Kometa assets directory.
 
-    The core, ``match_and_apply_assets``, is callable two ways:
+    The core, ``match_and_apply_assets``, is callable three ways:
       - standalone via ``run()`` (does its own gdrive sync + scan + media load);
       - chained from poster_renamerr (``run_asset_renamerr``), which has already
         synced gdrive, scanned source_dirs into poster_cache (image_type-aware),
-        and populated media_cache — so no second sync/scan/fetch is incurred.
+        and populated media_cache — so no second sync/scan/fetch is incurred;
+      - from a webhook (``media_ids``), for the rows it renamed.
     """
 
     # Report Jobs-page progress every N media items during match_and_apply.
@@ -115,6 +116,7 @@ class AssetRenamerr(DirectApply, ChubModule):
     def __init__(self, logger: Optional[Logger] = None) -> None:
         super().__init__(logger=logger)
         self._plex_clients: Dict[str, Optional[PlexClient]] = {}
+        self._plex_down: Dict[str, float] = {}  # server -> when it last failed to answer
 
     # ----- config helpers -------------------------------------------------
 
@@ -256,11 +258,16 @@ class AssetRenamerr(DirectApply, ChubModule):
         moves: Optional[AssetMoves] = None,
     ) -> Optional[str]:
         """Best match on disk or moved this run; a gone root keeps its cached rows."""
-        from backend.modules.poster_renamerr import PosterRenamerr
-
-        found = PosterRenamerr.find_asset_candidate(
-            media, db, image_type=image_type, is_collection=is_collection, conn=conn
+        from backend.modules.poster_renamerr import (
+            _POSTER_CACHE_REBUILD_LOCK,
+            PosterRenamerr,
         )
+
+        # Per lookup, never across an upload: a rebuild elsewhere empties the cache first.
+        with _POSTER_CACHE_REBUILD_LOCK:
+            found = PosterRenamerr.find_asset_candidate(
+                media, db, image_type=image_type, is_collection=is_collection, conn=conn
+            )
         for cand in found.get("matched_candidates") or []:
             file = cand.get("file")
             if file and os.path.isfile(file):
@@ -596,13 +603,7 @@ class AssetRenamerr(DirectApply, ChubModule):
     def match_and_apply_assets(
         self, db: ChubDB, media_ids: Optional[Set[int]] = None
     ) -> Dict[str, List[dict]]:
-        """Match every configured image_type for every media item and apply it.
-
-        Assumes poster_cache (asset rows) and media_cache are already populated
-        — run() / the poster_renamerr chain hook are responsible for that.
-        ``media_ids`` limits the run to these media_cache rows (a webhook's).
-        Returns an output dict grouped by image_type for notifications.
-        """
+        """Match and apply every configured image_type, from caches the caller filled; ``media_ids``: only these media_cache rows."""
         apply_method = self.config.apply_method
 
         # Resolve which configured types are actually applicable for this apply
@@ -673,7 +674,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                 from backend.util.plex_refresh import refresh_plex_cache_if_stale
 
                 enabled = {name: libs for name, libs in self._enabled_plex_instances()}
-                # A few rows never walk the whole library: the lazy search finds them.
+                # A few rows walk the library only when none is cached: the lazy search finds them.
                 if media_ids is None or db.plex.count() == 0:
                     refresh_plex_cache_if_stale(
                         db, self.full_config, self.logger, enabled
@@ -844,10 +845,11 @@ class AssetRenamerr(DirectApply, ChubModule):
                             db, poster_conn, target_kind, target_id, image_type, locked
                         )
                     ):
-                        prev = applied_map.get(
-                            (target_kind, int(target_id), image_type)
+                        # Read now: a webhook may have placed this art since applied_map.
+                        now = db.media_asset_matches.get_one(
+                            target_kind, target_id, image_type, conn=poster_conn
                         )
-                        if not (prev and prev.get("match_status") == "applied"):
+                        if not (now and now.get("match_status") == "applied"):
                             db.media_asset_matches.upsert(
                                 target_kind=target_kind,
                                 target_id=target_id,
@@ -910,12 +912,13 @@ class AssetRenamerr(DirectApply, ChubModule):
                     continue
 
                 applied_libs: Optional[List[str]] = None
+                nothing_new = ""
                 carry = placed is not None and file == placed
                 # A carry records the row's source file, not the placed copy it carries,
                 # so a file saved there again still replaces it.
                 origin = (prev or {}).get("matched_file") if carry else file
                 if apply_method == "plex":
-                    applied, detail, applied_libs = self._apply_direct_remaining(
+                    applied, detail, applied_libs, nothing_new = self._apply_direct_remaining(
                         db,
                         media,
                         image_type,
@@ -982,17 +985,18 @@ class AssetRenamerr(DirectApply, ChubModule):
                             pick=file == picked or (carry and picked is not None),
                         )
 
+                landed = applied and not nothing_new
                 output[image_type].append(
                     {
                         "title": media.get("title"),
                         "year": self._media_year(media),
                         "source": source,
-                        "applied": applied,
+                        "applied": landed,
                         "dry_run": self.config.dry_run,
-                        "reason": detail,
+                        "reason": nothing_new or detail,
                     }
                 )
-                if applied:
+                if landed:
                     prefix = "[DRY RUN] would apply" if self.config.dry_run else "✓"
                     self.logger.debug(
                         f"{prefix} {image_type} [{source}] "

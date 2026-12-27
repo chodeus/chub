@@ -102,6 +102,15 @@ def test_a_run_that_reached_every_server_says_nothing_changed(two_servers):
     assert two_servers.sent == [{"No posters were uploaded (nothing changed).": ""}]
 
 
+def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
+    two_servers.down.clear()
+    monkeypatch.setattr("backend.util.upload_posters.PlexClient.upload_poster", lambda *_a, **_k: False)
+
+    two_servers.run()
+
+    assert two_servers.sent == [{"No posters were uploaded (2 failed — check the logs).": ""}]
+
+
 def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_servers):
     two_servers.run()
     two_servers.sent.clear()
@@ -161,3 +170,13 @@ def test_a_match_names_the_silent_server(two_servers, tmp_path):
 
     assert reply["data"]["applied"] is True
     assert reply["message"] == f"Poster applied to Plex. {SILENT}"
+
+
+def test_a_match_no_server_answered_names_them(two_servers, tmp_path):
+    two_servers.down.add("plex1")
+
+    _picked, reply = _apply_dune_pick(tmp_path)
+
+    assert reply["data"]["applied"] is False
+    assert reply["message"].startswith("Match saved and locked — it will be applied on the next")
+    assert SILENT in reply["message"] and SILENT.replace("plex2", "plex1") in reply["message"]

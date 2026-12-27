@@ -60,7 +60,7 @@ export const jobsAPI = {
             .finally(() => apiCore.clearCache('/jobs'));
     },
 
-    /** Delete completed/errored jobs older than `days`. */
+    /** Delete finished jobs (completed, errored or cancelled) older than `days`. */
     deleteOldJobs: (days = 30) => {
         return apiCore.delete(`/jobs/old?days=${days}`);
     },

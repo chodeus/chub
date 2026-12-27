@@ -1,12 +1,16 @@
 """The webhook and poster rename jobs of job_processor."""
 
+import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.public_error import failure_text
 from backend.util.upload_posters import server_errors
+
+# One webhook's artwork at a time: two imports of one show would each place the same art.
+_ARTWORK_LOCK = threading.Lock()
 
 
 def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
@@ -419,22 +423,20 @@ def _adhoc_rename_and_post(
     if result.get("success"):
         artwork = _apply_artwork(renamer.config, media_items, logger, job_id)
         servers = server_errors(result.get("upload_result"))
-        result["notes"] = [*servers, *([artwork] if artwork else [])]
+        result["notes"] = list(dict.fromkeys([*servers, *artwork]))
     return result
 
 
-def _apply_artwork(config, media_items, logger, job_id: int) -> str:
-    """Asset Renamerr for these rows when Poster Renamerr chains it; what was not applied, or ""."""
+def _apply_artwork(config, media_items, logger, job_id: int) -> List[str]:
+    """Asset Renamerr for these rows when Poster Renamerr chains it; what was not applied, and why."""
     if not getattr(config, "run_asset_renamerr", False):
-        return ""
+        return []
     log = logger.get_adapter("POST_RENAME")
     try:
         from backend.modules.asset_renamerr import AssetRenamerr
-        from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
 
         module = AssetRenamerr(logger=logger)
-        # Held for the match: another webhook's rebuild empties the poster cache first.
-        with ChubDB(logger=logger) as db, _POSTER_CACHE_REBUILD_LOCK:
+        with _ARTWORK_LOCK, ChubDB(logger=logger) as db:
             output = module.match_and_apply_assets(
                 db, media_ids={item["id"] for item in media_items if item.get("id")}
             )
@@ -444,12 +446,13 @@ def _apply_artwork(config, media_items, logger, job_id: int) -> str:
         missed = sum(1 for e in entries if not e["applied"])
         log.info(f"[JOB:{job_id}] Artwork: {len(entries) - missed} of {len(entries)} applied")
     except Exception as e:
-        # The poster is in place; the next scheduled run tries the artwork again.
+        # Never fails the poster's job; the next scheduled run tries the artwork again.
         log.error(f"[JOB:{job_id}] Artwork not applied: {e}", exc_info=True)
-        return failure_text("Artwork", e)
+        return [failure_text("Artwork", e)]
     if any(e["applied"] and not e["dry_run"] for e in entries):
         _notify(module.full_config, logger, "asset_renamerr", output, log, job_id)
-    return f"{plural(missed, 'artwork image')} not applied" if missed else ""
+    not_applied = [f"{plural(missed, 'artwork image')} not applied"] if missed else []
+    return [*module.servers_down(), *not_applied]
 
 
 def _notify(full_config, logger, module_name: str, output: Any, log: Any, job_id: int) -> None:

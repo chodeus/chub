@@ -1,13 +1,15 @@
 """A webhook gives its title the logo, background and square art too, not only the poster."""
 
 import os
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
+from backend.modules.asset_moves import AssetMoves
 from backend.modules.asset_renamerr import AssetRenamerr
 from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
-from backend.util.config import InstanceDetail, PlexScope
 from backend.util.database import ChubDB
 from backend.util.poster_jobs import _process_poster_rename_job
 from tests.conftest import StubLogger
@@ -73,6 +75,55 @@ def test_a_second_webhook_places_and_notifies_no_artwork_again(hook):
     assert "asset_renamerr" not in hook.sent
 
 
+def test_a_webhook_during_a_scheduled_run_keeps_its_logo_on_record(hook, monkeypatch):
+    """File Action = move: the run read the rows, then the webhook took Dune's logo from the source folder."""
+    hook.cfg.asset_renamerr.action_type = "move"
+    load, fired = AssetMoves.load.__func__, []
+
+    def webhook_after_load(cls, *args):
+        loaded = load(cls, *args)
+        monkeypatch.setattr(AssetMoves, "load", classmethod(load))
+        fired.append(hook.run())
+        return loaded
+
+    monkeypatch.setattr(AssetMoves, "load", classmethod(webhook_after_load))
+    with hook.db() as db:
+        AssetRenamerr(logger=StubLogger()).match_and_apply_assets(db)
+
+        row = db.media_asset_matches.get_one("media", 1, "logo")
+    assert fired[0]["success"] is True
+    assert (row["match_status"], row["applied_path"]) == ("applied", str(hook.logos / DUNE_LOGO))
+
+
+def test_a_run_finds_its_logos_while_a_webhook_rebuilds_the_poster_cache(hook, monkeypatch):
+    """The rebuild empties the cache and takes a moment to fill it again."""
+    hook.run()
+    (hook.logos / DUNE_LOGO).unlink()
+    load, emptied, threads = AssetMoves.load.__func__, threading.Event(), []
+
+    def rebuild():
+        with _POSTER_CACHE_REBUILD_LOCK, hook.db() as db:
+            rows = [dict(r) for r in db.poster.get_all()]
+            db.poster.clear()
+            emptied.set()
+            time.sleep(0.2)
+            db.poster.bulk_upsert(rows)
+
+    def rebuild_after_load(cls, *args):
+        loaded = load(cls, *args)
+        threads.append(threading.Thread(target=rebuild))
+        threads[0].start()
+        assert emptied.wait(5)
+        return loaded
+
+    monkeypatch.setattr(AssetMoves, "load", classmethod(rebuild_after_load))
+    with hook.db() as db:
+        AssetRenamerr(logger=StubLogger()).match_and_apply_assets(db)
+    threads[0].join()
+
+    assert sorted(os.listdir(hook.logos)) == [ARRIVAL_LOGO, DUNE_LOGO]
+
+
 def test_a_title_without_a_poster_still_gets_its_artwork(hook):
     (hook.src / "Dune (2021) {tmdb-438631}.jpg").unlink()
 
@@ -117,51 +168,3 @@ def test_artwork_that_cannot_be_written_is_named_and_the_poster_stays(hook):
     assert "Artwork failed: " in result["message"]
     assert os.listdir(hook.posters) == ["Dune (2021).jpg"]
     assert hook.sent == ["poster_renamerr"]
-
-
-@pytest.mark.parametrize("cached, walks", [(True, 0), (False, 1)], ids=["cached", "empty-cache"])
-def test_artwork_for_plex_walks_the_library_only_when_none_is_cached(
-    hook, monkeypatch, cached, walks
-):
-    """Plex stubbed at its client. The lock keeps another webhook from emptying the poster cache."""
-    walked, uploads = [], []
-
-    class FakePlex:
-        def __init__(self, *_a, **_k):
-            pass
-
-        def is_connected(self):
-            return True
-
-        def section_type(self, _library):
-            return "movie"
-
-        def find_live(self, libraries, _row):
-            return [{"library_name": lib, "plex_id": "501"} for lib in libraries], []
-
-        def upload_logo(self, library_name, _title, **_kw):
-            uploads.append((library_name, _POSTER_CACHE_REBUILD_LOCK.locked()))
-            return True
-
-    hook.cfg.instances.plex["plex1"] = InstanceDetail(url="http://plex:32400", api="x")
-    hook.cfg.asset_renamerr.apply_method = "plex"
-    hook.cfg.asset_renamerr.plex_scope = [
-        PlexScope(instance="plex1", library_names=["Movies"], add_posters=True)
-    ]
-    monkeypatch.setattr("backend.modules.asset_direct_apply.PlexClient", FakePlex)
-    monkeypatch.setattr(
-        "backend.util.plex_refresh.refresh_plex_cache_if_stale",
-        lambda *_a, **_k: walked.append(1),
-    )
-    if cached:
-        with hook.db() as db:
-            db.plex.upsert(
-                {"instance_name": "plex1", "plex_id": "501", "library_name": "Movies",
-                 "asset_type": "movie", "title": "Dune", "normalized_title": "dune", "year": 2021,
-                 "season_number": None, "labels": [], "guids": {"tmdb": "438631"}}
-            )
-
-    result = hook.run()
-
-    assert (len(walked), uploads) == (walks, [("Movies", True)])
-    assert result["message"] == "Successfully processed 1/1 items"
