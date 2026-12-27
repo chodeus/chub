@@ -21,7 +21,7 @@ from backend.util.helper import (
     progress,
 )
 from backend.util.normalization import normalize_titles, stored_title_key
-from backend.util.plex_index import PlexMediaIndex, media_kind, pick_collection
+from backend.util.plex_index import PlexMediaIndex, distinct_copies, media_kind, pick_collection
 from backend.util.ssrf_guard import is_safe_url
 
 # plexapi defaults these to the MAC and hostname, which change per container —
@@ -631,33 +631,61 @@ class PlexClient:
         return [item]
 
     def find_live(
-        self, libraries: Iterable[str], row: Dict[str, Any]
+        self, libraries: Iterable[str], row: Dict[str, Any], known: Iterable[Dict[str, Any]] = ()
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
-        """``row``'s entries in Plex now, and the libraries it could not read."""
+        """``row``'s entries in Plex now, by its title or a ``known`` entry's Plex guid, and the libraries not read."""
+        guids = dict.fromkeys(e.get("plex_guid") or e.get("show_guid") for e in known)
+        searches = [{"title": row.get("title")}, *({"guid": guid} for guid in guids if guid)]
         entries: List[Dict[str, Any]] = []
         unread: List[str] = []
         for library in libraries:
             try:
-                entries += self._find_in(library, row, row.get("title"))
+                found = [e for by in searches for e in self._find_in(library, row, **by)]
             except Exception as e:
                 self.logger.warning(
                     f"Could not search Plex library '{library}' for '{row.get('title')}': {e}"
                 )
                 unread.append(library)
-        return entries, unread
+            else:
+                entries += found
+        return distinct_copies(entries), unread
+
+    def season_rows(
+        self, shows: Iterable[Dict[str, Any]], season_number: Any
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """The season's own row for each of ``find_live``'s shows that has it, and the libraries not read."""
+        rows: List[Dict[str, Any]] = []
+        unread: List[str] = []
+        for show in shows:
+            try:
+                seasons = self._fetch_by_rating_key(show["plex_id"], season_number)
+            except Exception as e:
+                self.logger.warning(f"Could not read the seasons of '{show['title']}': {e}")
+                unread.append(show["library_name"])
+                continue
+            rows += [
+                {**show, "plex_id": str(s.ratingKey), "plex_guid": getattr(s, "parentGuid", None),
+                 "season_number": int(season_number)}
+                for s in seasons or []
+            ]
+        return [row for row in rows if row["library_name"] not in unread], unread
 
     def _find_in(
-        self, library_name: str, row: Dict[str, Any], title: Optional[str]
+        self,
+        library_name: str,
+        row: Dict[str, Any],
+        title: Optional[str] = None,
+        guid: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """``row``'s entries among what one library has for ``title``, picked as the index does."""
+        """``row``'s entries among what one library has for ``title`` or the Plex ``guid``, picked as the index does."""
         kind = media_kind(row)
-        if not kind or not title:
+        if not kind or not (title or guid):
             return []
         # A season is uploaded through its show, as in PlexMediaIndex.show_for_season.
         libtype = "show" if kind == "season" else kind
         if not hasattr(self, "_live_rows"):
             self._live_rows: Dict[tuple, List[Dict[str, Any]]] = {}
-        key = (library_name, libtype, title)
+        key = (library_name, libtype, title, guid)
         if key not in self._live_rows:
             self._live_rows[key] = self._search_rows(*key)
         # The search finds every title that holds these words: the index picks.
@@ -669,15 +697,16 @@ class PlexClient:
         return entries
 
     def _search_rows(
-        self, library_name: str, libtype: str, title: str
+        self, library_name: str, libtype: str, title: Optional[str], guid: Optional[str]
     ) -> List[Dict[str, Any]]:
-        """What Plex finds for ``title`` now, as index rows."""
+        """What Plex finds for ``title`` or ``guid`` now, as index rows."""
         section = self.plex.library.section(library_name)
-        found = section.search(title=title, libtype=libtype)
+        by = {"guid": guid} if guid else {"title": title}
+        found = section.search(libtype=libtype, **by)
         rows = [plex_row(item, section, libtype) for item in found]
         # A search leaves out a show's or artist's folder, which tells namesakes apart.
         for row in rows if libtype in ("show", "artist") else ():
-            if stored_title_key(row["title"]) == stored_title_key(title):
+            if guid or stored_title_key(row["title"]) == stored_title_key(title):
                 item = self.plex.fetchItem(int(row["plex_id"]))
                 row["file_paths"] = list(item.locations or [])
         return rows

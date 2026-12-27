@@ -4,9 +4,8 @@ import os
 import time
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import dataclass
-from functools import partial
-from typing import Any, Callable, Dict, Generator, List, Mapping, Optional, Set, Tuple
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.connector import Connector
@@ -22,6 +21,7 @@ from backend.util.plex_index import (
     collection_sections,
     distinct_copies,
     media_kind,
+    with_live_copies,
 )
 from backend.util.plex_identity import (
     after_skip,
@@ -203,7 +203,7 @@ class PosterUploader:
         self.logger = self.logger.get_adapter("poster_uploader")
         self.manifest = manifest or {}
         self.force = force
-        # Item-scoped runs only: one Plex call per target an unchanged poster would skip.
+        # Item-scoped runs only: a live search per item, and a Plex call per target an unchanged poster would skip.
         self.verify_skips = verify_skips
         # When False, reuse the existing plex_media_cache snapshot instead of
         # re-fetching the whole Plex library. Used by the interactive manual
@@ -478,11 +478,16 @@ class PosterUploader:
 
         try:
             matched_entries, match_type = index.resolve_row(asset)
+            miss: Dict[str, Any] = {}
             if not matched_entries:
                 matched_entries, miss = self._live_fallback_targets(plex_client, asset)
-                if not matched_entries:
-                    return UploadResult(asset_title, asset_type, **miss)
                 match_type = "LIVE"
+            elif self.verify_skips and asset_type in ("movie", "show"):
+                matched_entries, miss = self._with_copies_now(
+                    plex_client, asset, matched_entries
+                )
+            if not matched_entries:
+                return UploadResult(asset_title, asset_type, **miss)
 
             # Every Plex copy gets the poster: each library (HD and 4K), each copy.
             targets = distinct_copies(matched_entries)
@@ -512,7 +517,7 @@ class PosterUploader:
                     plex_client, asset, targets, owed
                 )
                 if not upload_targets:
-                    return UploadResult(
+                    skipped = UploadResult(
                         asset_title=asset_title,
                         asset_type=asset_type,
                         success=True,
@@ -523,6 +528,7 @@ class PosterUploader:
                         library_name=lib_label,
                         match_type=match_type,
                     )
+                    return replace(skipped, **miss)
             else:
                 upload_targets = targets
             # New bytes reset the record; the same bytes keep it, forced or not.
@@ -563,7 +569,7 @@ class PosterUploader:
 
                 self._note_year_discrepancy(asset, matched_entries, match_type)
 
-                return UploadResult(
+                updated = UploadResult(
                     asset_title=asset_title,
                     asset_type=asset_type,
                     success=True,
@@ -574,6 +580,7 @@ class PosterUploader:
                     year=asset.get("year"),
                     season_number=asset.get("season_number"),
                 )
+                return replace(updated, **miss)
             else:
                 return UploadResult(
                     asset_title=asset_title,
@@ -730,10 +737,10 @@ class PosterUploader:
         "album": ("artist",),
     }
 
-    def _live_fallback_targets(
-        self, plex_client: PlexClient, asset: Dict
+    def _search_live(
+        self, plex_client: PlexClient, asset: Dict, known: Iterable[Dict] = ()
     ) -> Tuple[List[Dict], Dict[str, Any]]:
-        """An item the snapshot lacks: its entries in Plex now, else UploadResult fields."""
+        """The asset's entries in Plex now, and UploadResult fields for what could not be read, else {}."""
         asset_type = asset.get("asset_type")
         plex_types = (
             collection_sections(asset.get("library_type"))
@@ -746,16 +753,31 @@ class PosterUploader:
             libs = self._live_libraries_of_types(plex_client, cache_key, plex_types)
         except Exception:  # get_libraries logged it
             return [], _failed("Could not read the list of Plex libraries")
-        found, unread = plex_client.find_live(libs, asset)
-        opted_in = partial(
-            Connector.library_opted_in,
-            self.full_config.instances.plex.get(self._server),
-        )
-        entries = [e for e in found if opted_in(e["library_name"])]
-        unread = [lib for lib in unread if opted_in(lib)]
+        found, unread = plex_client.find_live(libs, asset, known)
+        season = asset.get("season_number")
+        if self.verify_skips and season is not None:
+            found, unseen = plex_client.season_rows(found, season)
+            unread = unread + unseen
+        unread = [lib for lib in dict.fromkeys(unread) if self._opted_in(lib)]
         if unread:
-            return entries, _failed(f"Could not search Plex library {', '.join(unread)}")
-        if found and not entries:
+            return found, _failed(f"Could not search Plex library {', '.join(unread)}")
+        return found, {}
+
+    def _opted_in(self, library_name: Any) -> bool:
+        detail = self.full_config.instances.plex.get(self._server)
+        return Connector.library_opted_in(detail, library_name)
+
+    def _live_fallback_targets(
+        self, plex_client: PlexClient, asset: Dict
+    ) -> Tuple[List[Dict], Dict[str, Any]]:
+        """An item the snapshot lacks: its entries in Plex now, and UploadResult fields for what is missing, else {}."""
+        found, miss = self._search_live(plex_client, asset)
+        entries = [e for e in found if self._opted_in(e["library_name"])]
+        if entries and not self.verify_skips:
+            return entries, {}  # the library not read stays owed to the next run
+        if entries or miss:
+            return entries, miss
+        if found:
             # Not a failure: the settings leave its library out.
             return [], {
                 "success": True,
@@ -763,7 +785,19 @@ class PosterUploader:
                 "reason": HIDDEN,
                 "library_name": ", ".join(dict.fromkeys(e["library_name"] for e in found)),
             }
-        return entries, _failed("No matching Plex entry found")
+        return [], _failed("No matching Plex entry found")
+
+    def _with_copies_now(
+        self, plex_client: PlexClient, asset: Dict, indexed: List[Dict]
+    ) -> Tuple[List[Dict], Dict[str, Any]]:
+        """See with_live_copies: the import that sent a webhook can be a copy newer than the snapshot."""
+        found, miss = self._search_live(plex_client, asset, indexed)
+        live = [e for e in found if self._opted_in(e["library_name"])]
+        if asset.get("season_number") is not None and not miss:
+            # Every library was read: a show standing in for its season does not have it.
+            indexed = [e for e in indexed if e.get("season_number") is not None]
+        copies = with_live_copies(indexed, live)
+        return copies, miss if copies else _failed("No matching Plex entry found")
 
     def _live_libraries_of_types(
         self, plex_client: PlexClient, cache_key: str, plex_types: Tuple[str, ...]

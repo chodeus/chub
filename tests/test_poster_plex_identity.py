@@ -87,7 +87,7 @@ class _Plex:
     def section_type(self, name):
         return "movie"
 
-    def find_live(self, libraries, row):
+    def find_live(self, libraries, row, _known=()):
         return [{"library_name": lib, "title": row["title"]} for lib in libraries], []
 
     def upload_poster(self, *, library_name, plex_id=None, **kw):
@@ -458,11 +458,12 @@ def test_live_search_libraries_are_read_per_plex_server():
             url=url,
             get_libraries=lambda: list(sections),
             section_type=lambda name: sections[name].type,
-            find_live=lambda names, row: ([{"library_name": n} for n in names], []),
+            find_live=lambda names, _row, _known: ([{"library_name": n} for n in names], []),
         )
 
     up = object.__new__(PosterUploader)
     up._live_lib_types, up.full_config, up._server = {}, plex_config(), "plex1"
+    up.verify_skips = False
     asset = {"asset_type": "movie", "title": "Dune", "instance_name": "radarr_main"}
 
     first, *_ = up._live_fallback_targets(client("http://a", "Films"), asset)

@@ -1197,7 +1197,7 @@ def test_wait_finds_a_season_under_plex_title_when_sonarr_names_it_differently(
         "Marvel's Daredevil",
         year=2015,
         season_number=2,
-        plex_matches=[("Daredevil", 2015)],
+        plex_matches=[("Daredevil", 2015, "plex://show/1")],
     )
 
     assert (found, slept) == (True, [])
@@ -1211,7 +1211,7 @@ def test_wait_checks_a_plex_title_against_plex_own_year(monkeypatch):
     found = wp.wait_for_plex_availability(
         "Aliens vs Predator: Requiem",
         year=2008,
-        plex_matches=[("AVPR: Aliens vs Predator - Requiem", 2007)],
+        plex_matches=[("AVPR: Aliens vs Predator - Requiem", 2007, "plex://movie/1")],
     )
 
     assert (found, slept) == (True, [])
@@ -1233,7 +1233,7 @@ def test_a_same_titled_show_from_another_year_does_not_end_the_wait(monkeypatch)
         "The Office (US)",
         year=2005,
         season_number=3,
-        plex_matches=[("The Office", 2005)],
+        plex_matches=[("The Office", 2005, "plex://show/1")],
     )
 
     assert found is False

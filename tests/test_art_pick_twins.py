@@ -34,7 +34,7 @@ class FakePlex:
     def section_type(self, library_name):
         return "movie"
 
-    def find_live(self, libraries, row):
+    def find_live(self, libraries, row, _known=()):
         return [{"library_name": lib} for lib in libraries], []
 
     def _upload(self, method, library_name, filepath, plex_id):

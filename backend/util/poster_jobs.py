@@ -2,11 +2,13 @@
 
 import threading
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.util.constants import plural
 from backend.util.database import ChubDB
+from backend.util.imported_file import ImportedFile, imported_file
 from backend.util.public_error import failure_text
 from backend.util.upload_posters import server_errors
 
@@ -150,12 +152,20 @@ def _process_webhook_job(
                         "error_code": "MEDIA_RETRIEVAL_FAILED",
                     }
 
+                plex_matches, known = _snapshot_copies(
+                    db_context, stored_media, asset_type, webhook_season
+                )
                 return {
                     "success": True,
                     "media": media,
                     "stored_media": stored_media,
-                    "plex_matches": _snapshot_plex_matches(
-                        db_context, stored_media, asset_type
+                    "plex_matches": plex_matches,
+                    "new_file": imported_file(
+                        db_context,
+                        webhook_data,
+                        stored_media,
+                        known,
+                        lambda: _season_files(client, media_id, webhook_season),
                     ),
                 }
 
@@ -179,13 +189,18 @@ def _process_webhook_job(
         media = process_result["media"]
         stored_media = process_result["stored_media"]
 
+        new_file = process_result["new_file"]
+        if new_file and not _places_in_plex(processor.config):
+            new_file = None
         # A season import waits for that season in Plex, not just the show: its poster needs a place to land.
+        search = {
+            "media_title": media["title"],
+            "year": media.get("year"),
+            "season_number": webhook_season if instance_info["type"] == "sonarr" else None,
+            "plex_matches": process_result["plex_matches"],
+        }
         in_plex = processor.wait_for_plex_availability(
-            media["title"],
-            year=media.get("year"),
-            season_number=webhook_season if instance_info["type"] == "sonarr" else None,
-            is_added_event=is_added_event,
-            plex_matches=process_result["plex_matches"],
+            **search, is_added_event=is_added_event, new_file=new_file
         )
 
         # An import names its season: rename only the show's row and that season's.
@@ -216,35 +231,21 @@ def _process_webhook_job(
                 f"Webhook processed successfully: {media['title']}", rename_result
             )
             up = rename_result.get("upload_result")
-            if (
-                up
-                and not up.get("success")
-                and up.get("error_code") != "NO_ENABLED_INSTANCES"
-            ):
+            copy_missing = bool(new_file and not in_plex and _has_images(rename_result, renamer.config))
+            owed = _owed_to_plex(up, copy_missing)
+            if owed:
                 # Queue one poster_rename job: failing here would rerun the whole *arr fetch and rename.
                 # Never forced: posters already in Plex skip by their recorded hashes.
-                label, _message, code = _apply_failure(up)
+                label, reason, code = owed
                 delay = _upload_retry_seconds(in_plex, is_added_event)
-                retry = {
-                    "payload": {"media_items": media_items},
-                    "job_type": "poster_rename",
-                    "scheduled_at": (
-                        datetime.now(timezone.utc) + timedelta(seconds=delay)
-                    ).isoformat(),
-                }
-                try:
-                    if db is not None:
-                        queued = db.worker.enqueue_job("jobs", **retry)
-                    else:
-                        with ChubDB(logger=logger, quiet=True) as tdb:
-                            queued = tdb.worker.enqueue_job("jobs", **retry)
-                except Exception as e:
-                    queued = {"success": False, "message": str(e)}
-                # enqueue_job reports a locked or broken jobs table in its result, not by raising.
-                if not (queued or {}).get("success"):
+                payload = {"media_items": media_items}
+                if copy_missing:
+                    payload["new_copy"] = {**search, "new_file": asdict(new_file)}
+                queued = _queue_retry(payload, delay, logger, db)
+                if not queued.get("success"):
                     log.error(
                         f"[JOB:{job_id}] Failed to enqueue upload retry: "
-                        f"{(queued or {}).get('message')}"
+                        f"{queued.get('message')}"
                     )
                     # Nothing else will retry it: fail so the worker reruns this webhook.
                     return {
@@ -257,7 +258,7 @@ def _process_webhook_job(
                     }
                 log.warning(
                     f"[JOB:{job_id}] {label} "
-                    f"({up.get('message')}); queued a poster_rename retry "
+                    f"({reason}); queued a poster_rename retry "
                     f"in {delay // 60} min"
                 )
                 message += f" ({label}; retry queued)"
@@ -287,26 +288,104 @@ def _process_webhook_job(
         }
 
 
-def _snapshot_plex_matches(db: ChubDB, stored_media: Any, asset_type: str) -> list:
-    """(title, year) of the Plex items this item matches in the cached snapshot, by guid only."""
+def _owed_to_plex(
+    up: Optional[Dict[str, Any]], copy_missing: bool
+) -> Optional[Tuple[str, str, str]]:
+    """(short label, reason, error code) of what a webhook's retry must still place; None when nothing."""
+    if up and not up.get("success") and not _no_server(up):
+        label, _message, code = _apply_failure(up)
+        return label, up.get("message"), code
+    if copy_missing:
+        return "new copy not found in Plex yet", "the wait ran out", "NEW_COPY_NOT_IN_PLEX"
+    return None
+
+
+def _queue_retry(
+    payload: Dict[str, Any], delay: int, logger, db: Optional[ChubDB]
+) -> Dict[str, Any]:
+    """Queue a poster_rename job ``delay`` seconds from now; enqueue_job's result, which also says why it failed."""
+    due = datetime.now(timezone.utc) + timedelta(seconds=delay)
+    retry = {"payload": payload, "job_type": "poster_rename", "scheduled_at": due.isoformat()}
+    try:
+        if db is not None:
+            return db.worker.enqueue_job("jobs", **retry) or {}
+        with ChubDB(logger=logger, quiet=True) as own_db:
+            return own_db.worker.enqueue_job("jobs", **retry) or {}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
+
+
+def _has_images(rename_result: Dict[str, Any], config) -> bool:
+    """Whether a copy Plex lacks is owed a poster or artwork; a dry run owes nothing."""
+    staged = any((rename_result.get("manifest") or {}).values())
+    posters = staged and _posters_in_plex(config) and not config.dry_run
+    if _no_server(rename_result.get("upload_result")):
+        posters = False
+    return posters or bool(rename_result.get("artwork"))
+
+
+def _no_server(up: Optional[Dict[str, Any]]) -> bool:
+    """Whether an upload had no Plex server to go to: the settings turn them off."""
+    return bool(up) and up.get("error_code") == "NO_ENABLED_INSTANCES"
+
+
+def _posters_in_plex(posters) -> bool:
+    return posters.apply_method == "plex" and _check_plex_upload_enabled(posters)
+
+
+def _places_in_plex(config) -> bool:
+    """Whether a webhook puts posters or artwork in Plex itself, not only in Kometa's folders."""
+    posters = config.poster_renamerr
+    artwork = posters.run_asset_renamerr and config.asset_renamerr.apply_method == "plex"
+    return artwork or _posters_in_plex(posters)
+
+
+def _copy_arrived(new_copy: Dict[str, Any], logger) -> bool:
+    """One look for the copy a webhook's wait did not find."""
+    from backend.util.webhook_processor import WebhookProcessor
+
+    search = {**new_copy, "new_file": ImportedFile(**new_copy["new_file"])}
+    return WebhookProcessor(logger).wait_for_plex_availability(**search, is_added_event=True)
+
+
+def _season_files(client: Any, media_id: Any, season: Optional[int]) -> List[Dict[str, Any]]:
+    """Sonarr's records of the season's files; none when it cannot say, or for a film."""
+    from backend.util.arr import ARRPermanentError
+
+    if season is None:
+        return []
+    try:
+        files = client.get_episode_data(media_id)
+    except ARRPermanentError:  # logged; the import's own file is still looked for
+        files = None
+    return [f for f in files or [] if f.get("seasonNumber") == season]
+
+
+def _snapshot_copies(
+    db: ChubDB, stored_media: Any, asset_type: str, season: Optional[int]
+) -> Tuple[list, List[str]]:
+    """In the cached snapshot: (title, year, Plex guid) of the item's copies, by guid only, and the ratingKeys of what was imported."""
     from backend.util.plex_index import PlexMediaIndex, _coerce_year
 
     rows = stored_media if isinstance(stored_media, list) else [stored_media]
     row = next((r for r in rows if r.get("season_number") is None), rows[0])
+    part = next((r for r in rows if r.get("season_number") == season), row)
     try:
-        entries, key = PlexMediaIndex(db.plex.get_all()).resolve(
-            row, media_type=asset_type
-        )
+        index = PlexMediaIndex(db.plex.get_all())
+        entries, key = index.resolve(row, media_type=asset_type)
+        copies, _key = index.resolve_row(part)
     except Exception:
-        return []  # best-effort: the wait still searches by the *arr title
+        return [], []  # best-effort: the wait still searches by the *arr title
+    known = [str(e["plex_id"]) for e in copies if e.get("plex_id")]
     # A title hit is only the *arr title again.
     if key == "TITLE":
-        return []
-    return list(
-        dict.fromkeys(
-            (e["title"], _coerce_year(e.get("year"))) for e in entries if e.get("title")
-        )
+        return [], known
+    found = (
+        (e["title"], _coerce_year(e.get("year")), e.get("plex_guid"))
+        for e in entries
+        if e.get("title")
     )
+    return list(dict.fromkeys(found)), known
 
 
 def _process_media_record(media: dict, asset_type: str) -> list:
@@ -384,9 +463,11 @@ def _process_poster_rename_job(
             "error_code": "MISSING_MEDIA_ITEMS",
         }
 
+    # Looked for before the upload, which then reaches it.
+    new_copy = payload.get("new_copy")
+    arrived = not new_copy or _copy_arrived(new_copy, logger)
     renamer = PosterRenamerr(logger=logger)
-    # A failed upload sends no notification, so its retry doesn't repeat one.
-    result = _adhoc_rename_and_post(renamer, media_items, logger, job_id)
+    result = _adhoc_rename_and_post(renamer, media_items, logger, job_id, retry=True)
     up = result.get("upload_result")
     if result.get("success") and up and not up.get("success"):
         # Fail the job so the worker's backoff retry re-stages (a fresh
@@ -397,6 +478,16 @@ def _process_poster_rename_job(
             "success": False,
             "message": message,
             "error_code": code,
+        }
+    if result.get("success") and not arrived:
+        return {
+            "status": 500,
+            "success": False,
+            "message": (
+                f"Plex does not list the new copy of {new_copy['media_title']} yet; "
+                "the next Poster Renamerr run places its images"
+            ),
+            "error_code": "NEW_COPY_NOT_IN_PLEX",
         }
     if result.get("notes"):
         result["message"] = _with_notes(result["message"], result)
@@ -409,21 +500,21 @@ def _with_notes(message: str, result: Dict[str, Any]) -> str:
 
 
 def _adhoc_rename_and_post(
-    renamer, media_items, logger, job_id: int, force_upload: bool = False
+    renamer, media_items, logger, job_id: int, force_upload: bool = False, retry: bool = False
 ) -> Dict[str, Any]:
     """Rename, border and upload inside one apply_staging(), so the Plex path's temp folder outlives the upload; then the artwork."""
     with renamer.apply_staging():
         result = renamer.run_poster_rename_adhoc(media_items)
         if result.get("success") and result.get("output"):
             upload_result = _handle_post_rename_actions(
-                result, renamer, logger, job_id, force_upload=force_upload
+                result, renamer, logger, job_id, force_upload=force_upload, retry=retry
             )
             if upload_result is not None:
                 # The rename itself succeeded; each caller decides how a
                 # failed upload or apply affects its job result.
                 result["upload_result"] = upload_result
     if result.get("success"):
-        artwork = _apply_artwork(renamer.config, media_items, logger, job_id)
+        artwork, result["artwork"] = _apply_artwork(renamer.config, media_items, logger, job_id)
         servers = server_errors(result.get("upload_result"))
         result["notes"] = list(dict.fromkeys([*servers, *artwork]))
     return result
@@ -444,10 +535,10 @@ def _artwork_turn(media_items) -> Iterator[None]:
             _ARTWORK_TURN.notify_all()
 
 
-def _apply_artwork(config, media_items, logger, job_id: int) -> List[str]:
-    """Asset Renamerr for these rows when Poster Renamerr chains it; what was not applied, and why."""
+def _apply_artwork(config, media_items, logger, job_id: int) -> Tuple[List[str], int]:
+    """Asset Renamerr for these rows when Poster Renamerr chains it: what was not applied, and how many images it has for Plex."""
     if not getattr(config, "run_asset_renamerr", False):
-        return []
+        return [], 0
     log = logger.get_adapter("POST_RENAME")
     try:
         from backend.modules.asset_renamerr import AssetRenamerr
@@ -465,12 +556,15 @@ def _apply_artwork(config, media_items, logger, job_id: int) -> List[str]:
     except Exception as e:
         # Never fails the poster's job; the next scheduled run tries the artwork again.
         log.error(f"[JOB:{job_id}] Artwork not applied: {e}", exc_info=True)
-        return [failure_text("Artwork", e)]
+        return [failure_text("Artwork", e)], 0
     if any(e["applied"] and not e["dry_run"] for e in entries):
         shown = module.notification(output)
         _notify(module.full_config, logger, "asset_renamerr", shown, log, job_id)
     not_applied = [f"{plural(missed, 'artwork image')} not applied"] if missed else []
-    return [*module.servers_down(), *not_applied]
+    for_plex = 0
+    if module.config.apply_method == "plex":
+        for_plex = module.unchanged_in_plex + sum(1 for e in entries if not e["dry_run"])
+    return [*module.servers_down(), *not_applied], for_plex
 
 
 def _notify(full_config, logger, module_name: str, output: Any, log: Any, job_id: int) -> None:
@@ -491,8 +585,9 @@ def _handle_post_rename_actions(
     logger,
     job_id: int,
     force_upload: bool = False,
+    retry: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Border, upload, notify. Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
+    """Border, upload, notify (a ``retry`` only of a poster it uploaded). Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
     log = logger.get_adapter("POST_RENAME")
 
     upload_result: Optional[Dict[str, Any]] = None
@@ -527,6 +622,8 @@ def _handle_post_rename_actions(
                     verify_skips=True,
                 ).run()
             landed = _upload_landed(upload_result, log, job_id)
+            if retry and not (upload_result.get("payload") or {}).get("updated"):
+                landed = False
         else:
             log.info(
                 f"[JOB:{job_id}] Nothing uploaded: Plex upload not enabled or no manifest"

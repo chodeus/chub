@@ -91,7 +91,12 @@ def distinct_copies(entries: Iterable[Dict]) -> List[Dict]:
 def with_live_copies(indexed: List[Dict], live: List[Dict]) -> List[Dict]:
     """``indexed``, but what Plex has now for each library ``live`` found the item in: a snapshot lacks a copy added since."""
     found = {entry.get("library_name") for entry in live}
-    return [entry for entry in indexed if entry.get("library_name") not in found] + live
+    known = {(entry.get("library_name"), entry.get("plex_id")): entry for entry in indexed}
+    # A live row lacks what only the snapshot reads, such as the labels.
+    return [entry for entry in indexed if entry.get("library_name") not in found] + [
+        {**known.get((entry.get("library_name"), entry.get("plex_id")), {}), **entry}
+        for entry in live
+    ]
 
 
 T = TypeVar("T")
@@ -449,8 +454,8 @@ class PlexMediaIndex:
         """Show entries by guid for a season not in the snapshot yet; Plex fetches it via their ratingKey."""
         values = PlexMediaIndex._search_values(asset)
         entries, key = PlexMediaIndex._match(shows, SHOW_GUID_KEYS, values)
-        # Without plex_guid: the show's ratingKey is not the season's Plex identity.
-        return [{**e, "plex_guid": None} for e in entries], key
+        # Under its own name: the show's ratingKey and guid are not the season's Plex identity.
+        return [{**e, "plex_guid": None, "show_guid": e.get("plex_guid")} for e in entries], key
 
     def is_empty(self) -> bool:
         return not (
