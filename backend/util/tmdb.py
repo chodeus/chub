@@ -20,10 +20,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 import requests
+from unidecode import unidecode
 
 from backend.util.config import TMDBConfig
 from backend.util.database import ChubDB
-from backend.util.helper import json_list
+from backend.util.helper import collection_title_fields, json_list
 from backend.util.normalization import normalize_titles
 from backend.util.rename_checks import fold
 
@@ -117,16 +118,18 @@ class TMDBClient:
             lambda: self._fetch(ext_str, source, media_type),
         )
 
-    def find_collection_id(self, title: str) -> Optional[int]:
-        """The TMDB collection named title or "<title> Collection"; else None."""
+    def find_collection_id(
+        self, title: str, language: Optional[str] = None
+    ) -> Optional[int]:
+        """The TMDB collection named title or "<title> Collection", in the library's language or English; else None."""
         name = collection_key(title)
         if not self.enabled or not name:
             return None
         return self._cached_id(
             name,
-            COLLECTION_SOURCE,
+            collection_source(language),
             COLLECTION_TYPE,
-            lambda: self._search_collection(str(title).strip()),
+            lambda: self._find_collection(str(title).strip(), search_language(language)),
         )
 
     def _cached_id(
@@ -303,11 +306,19 @@ class TMDBClient:
         # returned None above.
         return _TMDB_NOT_FOUND
 
-    def _search_collection(self, title: str) -> Any:
+    def _find_collection(self, title: str, language: str) -> Any:
+        """Search in ``language``, then in English for a name TMDB has no translation of."""
+        if language:
+            found = self._search_collection(title, {"language": language})
+            if found is not _TMDB_NOT_FOUND:
+                return found
+        return self._search_collection(title, {})
+
+    def _search_collection(self, title: str, language: Dict[str, str]) -> Any:
         """Search "<title>" or "<title> Collection": an id, _TMDB_NOT_FOUND, or None."""
         resp = self._request_with_retry(
             f"{self.BASE}/search/collection",
-            {"api_key": self.cfg.apikey, "query": title},
+            {"api_key": self.cfg.apikey, "query": title, **language},
             what=f"search/collection {title!r}",
         )
         if resp is None:
@@ -376,7 +387,7 @@ class TMDBClient:
 
     def get_details(self, tmdb_id: int, media_type: str) -> Optional[dict]:
         """Fetch canonical title/original_title/year/alternative_titles for a
-        TMDB id via GET /3/{movie|tv}/{id}, with caching.
+        TMDB id via GET /3/{movie|tv|collection}/{id}, with caching.
 
         Returns one of:
           - a details dict with verified=True   (id resolved)
@@ -391,7 +402,7 @@ class TMDBClient:
         if not self.enabled or not tmdb_id:
             return None
 
-        mt = "movie" if media_type == "movie" else "tv"
+        mt = media_type if media_type in ("movie", COLLECTION_TYPE) else "tv"
         try:
             hit, cached = self.db.tmdb_details_cache.get(
                 int(tmdb_id), mt, self.cfg.cache_expiration
@@ -723,8 +734,59 @@ def backfill_missing_tmdb_ids(
 
 
 def collection_key(title: Any) -> str:
-    """A collection title as its tmdb_id_cache key: trimmed, NFC and case folded."""
-    return fold(str(title or "").strip())
+    """A collection title as its tmdb_id_cache key: in ASCII as collections_cache has it, trimmed and case folded."""
+    return fold(unidecode(str(title or "")).strip())
+
+
+def search_language(language: Optional[str]) -> str:
+    """The TMDB language of a Plex library; "" for English or none ("xn")."""
+    code = str(language or "")
+    return "" if code.split("-")[0].lower() in ("", "en", "xn") else code
+
+
+def collection_source(language: Optional[str]) -> str:
+    """The tmdb_id_cache source of collection names in a library of this language."""
+    code = search_language(language)
+    return f"{COLLECTION_SOURCE}:{code}" if code else COLLECTION_SOURCE
+
+
+def add_english_titles(client: TMDBClient, collections: List[dict], logger) -> None:
+    """Give each movie collection of a library in another language its English TMDB name as one more title."""
+    foreign = [
+        c
+        for c in collections
+        if c["library_type"] == "movie" and search_language(c["library_language"])
+    ]
+    if not client.enabled or not foreign:
+        return
+
+    def english_name(collection: dict) -> Optional[str]:
+        found = client.find_collection_id(
+            collection["plex_title"], collection["library_language"]
+        )
+        details = client.get_details(found, COLLECTION_TYPE) if found else None
+        return details["title"] if details else None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        names = list(pool.map(english_name, foreign))
+    for collection, name in zip(foreign, names):
+        if name:
+            _add_title(collection, name)
+    logger.info(
+        f"TMDB has an English name for {sum(map(bool, names))} of {len(foreign)} "
+        f"collection(s) in '{foreign[0]['library_name']}'"
+    )
+
+
+def _add_title(collection: dict, name: str) -> None:
+    """Add ``name`` and its variants to a collection's two alternate title lists, aligned by index."""
+    fields = collection_title_fields(name)
+    titles = [fields["title"], *fields["alternate_titles"]]
+    normalized = [fields["normalized_title"], *fields["normalized_alternate_titles"]]
+    for title, norm in zip(titles, normalized):
+        if title not in collection["alternate_titles"]:
+            collection["alternate_titles"].append(title)
+            collection["normalized_alternate_titles"].append(norm)
 
 
 def _response_list(resp: requests.Response, field: str) -> Optional[list]:
@@ -738,17 +800,22 @@ def _response_list(resp: requests.Response, field: str) -> Optional[list]:
 
 
 def link_unmatched_collections(db: ChubDB, cfg: TMDBConfig, logger) -> None:
-    """Look up each unmatched movie collection on TMDB; drop every other cached name."""
+    """Look up each unmatched movie collection on TMDB; drop every other cached English name."""
     rows = db.collection.unmatched_in_movie_libraries()
-    titles = {collection_key(r["title"]): r["title"] for r in rows}
+    # Another language's names were looked up by the sync: see add_english_titles.
+    titles = {
+        collection_key(r["title"]): r["title"]
+        for r in rows
+        if not search_language(r["library_language"])
+    }
     # Before the key check, so a removed key still clears names no longer unmatched
     db.tmdb_id_cache.keep_only(COLLECTION_SOURCE, COLLECTION_TYPE, set(titles))
-    if not cfg.apikey or not titles:
+    if not cfg.apikey or not rows:
         return
     client = TMDBClient(cfg, db, logger)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        found = dict(zip(titles, pool.map(client.find_collection_id, titles.values())))
-    linked = sum(1 for r in rows if found[collection_key(r["title"])])
+        list(pool.map(client.find_collection_id, titles.values()))
+    linked = len(collection_links(db, cfg))
     logger.info(
         f"TMDB collection found for {linked} of {len(rows)} unmatched collection(s)"
     )
@@ -765,7 +832,7 @@ def collection_links(db: ChubDB, cfg: TMDBConfig) -> Dict[int, int]:
     for row in db.collection.unmatched_in_movie_libraries():
         hit, tmdb_id = db.tmdb_id_cache.get(
             collection_key(row["title"]),
-            COLLECTION_SOURCE,
+            collection_source(row["library_language"]),
             COLLECTION_TYPE,
             cfg.cache_expiration,
         )

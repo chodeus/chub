@@ -29,6 +29,7 @@ from backend.util.logger import Logger
 from backend.util.plex_index import warn_title_only
 from backend.util.plex_mapping import PlexMapping
 from backend.util.public_error import failure_text, public_reason
+from backend.util.tmdb import TMDBClient, add_english_titles
 
 
 @dataclass
@@ -562,6 +563,7 @@ class Connector(PlexMapping):
             return []
 
         results = []
+        tmdb = TMDBClient(self.config.tmdb, self.db, logger)
         for i, instance_config in enumerate(plex_instances, 1):
             if self._tty:
                 sys.stdout.write(
@@ -569,7 +571,7 @@ class Connector(PlexMapping):
                 )
                 sys.stdout.flush()
 
-            result = self._sync_single_plex_collections(instance_config, logger)
+            result = self._sync_single_plex_collections(instance_config, logger, tmdb)
             results.append(result)
 
             if not result.success and logger:
@@ -585,7 +587,7 @@ class Connector(PlexMapping):
         return results
 
     def _sync_single_plex_collections(
-        self, instance_config: InstanceConfig, logger
+        self, instance_config: InstanceConfig, logger, tmdb: TMDBClient
     ) -> SyncResult:
         """Sync collections for a single Plex instance"""
         start_time = time.time()
@@ -614,6 +616,7 @@ class Connector(PlexMapping):
                         if collections is None:
                             complete = False
                             continue  # gone since listed: its rows stay
+                        self._add_english_titles(tmdb, collections, logger)
                         # Even empty: a deleted last collection leaves the cache.
                         self.db.collection.sync_collections_cache(
                             instance_config.name, library_name, collections, logger
@@ -644,6 +647,14 @@ class Connector(PlexMapping):
                 logger,
                 "Collections sync",
             )
+
+    @staticmethod
+    def _add_english_titles(tmdb: TMDBClient, collections: List[dict], logger) -> None:
+        """Names for matching only: a failure here never stops the sync."""
+        try:
+            add_english_titles(tmdb, collections, logger)
+        except Exception as exc:
+            logger.warning(f"English names of Plex collections skipped: {exc}")
 
     @staticmethod
     def _normalize_library_name(name: str) -> str:

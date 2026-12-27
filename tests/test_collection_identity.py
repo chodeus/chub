@@ -45,7 +45,7 @@ def _sync(db, *held, library="Movies", kind="movie"):
         )
         for t, k, g, *y in held
     ]
-    section = SimpleNamespace(search=lambda libtype: found, type=kind)
+    section = SimpleNamespace(search=lambda libtype: found, type=kind, language="en-US")
     rows = plex.section_collections(section, library)
     db.collection.sync_collections_cache("plex1", library, rows)
 

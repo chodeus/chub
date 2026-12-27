@@ -88,7 +88,7 @@ def _sync(db, library, kind, *titles):
         for i, t in enumerate(titles, 1)
     ]
     section = types.SimpleNamespace(
-        title=library, type=kind, search=lambda libtype: found
+        title=library, type=kind, language="en-US", search=lambda libtype: found
     )
     rows = client.section_collections(section, library, include_smart=True)
     db.collection.sync_collections_cache("plex", library, rows, StubLogger())
@@ -190,7 +190,7 @@ def test_rows_cached_before_the_library_type_get_it_at_the_next_sync(db, http):
     alien = _sync(db, "Films", "movie", "Alien")["Alien"]
 
     assert db.collection.unmatched_in_movie_libraries() == [
-        {"id": alien, "title": "Alien"}
+        {"id": alien, "title": "Alien", "library_language": "en-US"}
     ]
 
 

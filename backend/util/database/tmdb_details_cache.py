@@ -11,7 +11,7 @@ class TmdbDetailsCache(DatabaseBase):
     """TMDB details cache for the optional ID-verification / AKA-hydration
     features.
 
-    Rows store the result of a TMDB GET /3/{movie|tv}/{id} call (title,
+    Rows store the result of a TMDB GET /3/{movie|tv|collection}/{id} call (title,
     original_title, year, alternative_titles) keyed by (tmdb_id, media_type).
     `verified=0` is a negative cache (TMDB has no such id) — surfaced to the
     matcher as a mismatch — and is re-tried sooner than positive rows.

@@ -60,8 +60,8 @@ class CollectionCache(DatabaseBase):
             INSERT INTO collections_cache
                 (asset_type, title, normalized_title, alternate_titles, normalized_alternate_titles, year,
                 tmdb_id, tvdb_id, imdb_id, folder, library_name, library_type,
-                instance_name, plex_id, plex_guid)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                library_language, instance_name, plex_id, plex_guid)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(title, library_name, instance_name)
             DO UPDATE SET
                 year=excluded.year,
@@ -70,6 +70,7 @@ class CollectionCache(DatabaseBase):
                 normalized_alternate_titles=excluded.normalized_alternate_titles,
                 folder=excluded.folder,
                 library_type=excluded.library_type,
+                library_language=excluded.library_language,
                 -- Refresh ids too (a collection can be re-linked to a different
                 -- TMDb id); otherwise a stale id breaks id-based matching.
                 tmdb_id=excluded.tmdb_id,
@@ -92,6 +93,7 @@ class CollectionCache(DatabaseBase):
                 record.get("folder"),
                 record.get("library_name"),
                 record.get("library_type"),
+                record.get("library_language"),
                 record.get("instance_name"),
                 record.get("plex_id"),
                 record.get("plex_guid"),
@@ -227,10 +229,10 @@ class CollectionCache(DatabaseBase):
         )
 
     def unmatched_in_movie_libraries(self) -> list:
-        """Id and title of unmatched, not-ignored collections in movie libraries."""
+        """Id, title and library language of unmatched, not-ignored collections in movie libraries."""
         return (
             self.execute_query(
-                "SELECT id, title FROM collections_cache"
+                "SELECT id, title, library_language FROM collections_cache"
                 " WHERE matched=0 AND (ignored IS NULL OR ignored=0)"
                 " AND library_type='movie'",
                 fetch_all=True,
