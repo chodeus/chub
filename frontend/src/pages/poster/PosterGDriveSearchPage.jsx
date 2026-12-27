@@ -8,6 +8,7 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { useModuleEvents } from '../../hooks/useModuleEvents.js';
 import { formatDate } from '../../utils/datetime.js';
+import { keyedByValue } from '../../utils/keyedByValue.js';
 import { lastSyncedMs, latestSyncMs } from './gdriveSync.js';
 
 const SORT_OPTIONS = [
@@ -36,7 +37,7 @@ const formatLastSynced = ms => (ms == null ? 'Not recorded' : formatDate(ms));
 
 const PosterGDriveSearchPage = () => {
     const toast = useToast();
-    const [syncingFolders, setSyncingFolders] = useState(new Set());
+    const [syncingFolders, setSyncingFolders] = useState(() => new Set());
     const [pickerSelection, setPickerSelection] = useState('');
     const [sortBy, setSortBy] = useState('name');
     const [filterBy, setFilterBy] = useState('all');
@@ -115,6 +116,8 @@ const PosterGDriveSearchPage = () => {
 
         return sorted;
     }, [sources, filterBy, sortBy, now]);
+
+    const sourceRows = keyedByValue(displayedSources, s => s.id || s.name);
 
     const totalFiles = useMemo(
         () => sources.reduce((sum, s) => sum + (s.file_count ?? 0), 0),
@@ -279,7 +282,7 @@ const PosterGDriveSearchPage = () => {
                                 <span>STATUS</span>
                                 <span className="text-right">ACTION</span>
                             </div>
-                            {displayedSources.map((source, i) => {
+                            {sourceRows.map(({ key, item: source }) => {
                                 const syncing = syncingFolders.has(source.name) || isSyncingAll;
                                 const st = syncing
                                     ? { label: 'Syncing', dot: 'running', tone: 'text-accent' }
@@ -288,7 +291,7 @@ const PosterGDriveSearchPage = () => {
                                       : { label: 'No record', dot: 'idle', tone: 'text-fg-subtle' };
                                 return (
                                     <div
-                                        key={source.id || source.name || i}
+                                        key={key}
                                         className="grid grid-cols-[1.4fr_1.4fr_0.8fr_1fr_0.9fr_80px] gap-3.5 items-center px-[18px] py-3 border-b border-border-light hover:bg-row-hover transition-colors"
                                     >
                                         <div className="flex items-center gap-2.5 min-w-0">
