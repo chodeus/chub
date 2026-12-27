@@ -6,7 +6,10 @@ import { postersAPI } from '../../utils/api/posters.js';
 import { Button, LoadingButton, SegmentedControl, StatusDot } from '../../components/ui/index.js';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { useModuleEvents } from '../../hooks/useModuleEvents.js';
 import { formatDate } from '../../utils/datetime.js';
+import { keyedByValue } from '../../utils/keyedByValue.js';
+import { lastSyncedMs, latestSyncMs } from './gdriveSync.js';
 
 const SORT_OPTIONS = [
     { value: 'name', label: 'Name' },
@@ -17,24 +20,11 @@ const SORT_OPTIONS = [
 const FILTER_OPTIONS = [
     { value: 'all', label: 'All' },
     { value: 'stale', label: 'Stale (>7 days)' },
-    { value: 'never', label: 'Never synced' },
+    { value: 'unrecorded', label: 'No sync recorded' },
 ];
 
 const STALE_DAYS = 7;
 const STALE_MS = STALE_DAYS * 24 * 60 * 60 * 1000;
-
-// `last_updated` arrives as either YYYYMMDD or an ISO-ish string.
-// Returns ms-since-epoch, or null if missing/unparseable.
-const parseLastSynced = value => {
-    if (!value) return null;
-    if (typeof value === 'string' && value.length === 8 && /^\d{8}$/.test(value)) {
-        const iso = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
-        const ms = Date.parse(iso);
-        return Number.isNaN(ms) ? null : ms;
-    }
-    const ms = Date.parse(value);
-    return Number.isNaN(ms) ? null : ms;
-};
 
 const formatSize = bytes => {
     if (!bytes || bytes <= 0) return null;
@@ -43,21 +33,32 @@ const formatSize = bytes => {
     return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
 
-const formatLastSynced = ms => (ms == null ? 'Never synced' : formatDate(ms));
+const formatLastSynced = ms => (ms == null ? 'Not recorded' : formatDate(ms));
 
 const PosterGDriveSearchPage = () => {
     const toast = useToast();
-    const [syncingFolders, setSyncingFolders] = useState(new Set());
+    const [syncingFolders, setSyncingFolders] = useState(() => new Set());
     const [pickerSelection, setPickerSelection] = useState('');
     const [sortBy, setSortBy] = useState('name');
     const [filterBy, setFilterBy] = useState('all');
     // Frozen at mount so the staleness threshold is stable across re-renders.
     const [now] = useState(() => Date.now());
 
-    const { data, isLoading, refresh } = useApiData({
-        apiFunction: () => postersAPI.searchGoogleDrive({}),
+    const {
+        data,
+        isLoading: isFetching,
+        error,
+        refresh,
+    } = useApiData({
+        // A signal gives each read its own request: a refresh never joins one sent before the sync ended.
+        apiFunction: () =>
+            postersAPI.searchGoogleDrive({}, { signal: new AbortController().signal }),
         options: { showErrorToast: false },
     });
+    const isLoading = isFetching && !data;
+
+    // Any module's run: Poster Renamerr and Asset Renamerr can sync the drives too.
+    useModuleEvents({ onStatusChange: ({ status }) => status !== 'running' && refresh() });
 
     const sources = useMemo(() => data?.data?.sources || [], [data]);
 
@@ -93,13 +94,13 @@ const PosterGDriveSearchPage = () => {
     const displayedSources = useMemo(() => {
         const enriched = sources.map(s => ({
             ...s,
-            _lastSyncedMs: parseLastSynced(s.last_updated),
+            _lastSyncedMs: lastSyncedMs(s),
         }));
 
         const filtered = enriched.filter(s => {
-            if (filterBy === 'never') return s._lastSyncedMs == null;
+            if (filterBy === 'unrecorded') return s._lastSyncedMs == null;
             if (filterBy === 'stale') {
-                return s._lastSyncedMs == null || now - s._lastSyncedMs > STALE_MS;
+                return s._lastSyncedMs != null && now - s._lastSyncedMs > STALE_MS;
             }
             return true;
         });
@@ -107,7 +108,7 @@ const PosterGDriveSearchPage = () => {
         const sorted = [...filtered].sort((a, b) => {
             if (sortBy === 'size') return (b.size_bytes || 0) - (a.size_bytes || 0);
             if (sortBy === 'last_synced') {
-                // Most-recent first; "never synced" sinks to the bottom.
+                // Most-recent first; a source without a recorded sync sinks to the bottom.
                 const av = a._lastSyncedMs ?? -Infinity;
                 const bv = b._lastSyncedMs ?? -Infinity;
                 return bv - av;
@@ -118,16 +119,15 @@ const PosterGDriveSearchPage = () => {
         return sorted;
     }, [sources, filterBy, sortBy, now]);
 
+    const sourceRows = keyedByValue(displayedSources, s => s.id || s.name);
+
     const totalFiles = useMemo(
         () => sources.reduce((sum, s) => sum + (s.file_count ?? 0), 0),
         [sources]
     );
     const lastSyncLabel = useMemo(() => {
-        const ms = sources
-            .map(s => parseLastSynced(s.last_updated))
-            .filter(v => v != null)
-            .reduce((max, v) => Math.max(max, v), 0);
-        return ms ? formatDate(ms) : '—';
+        const ms = latestSyncMs(sources);
+        return ms == null ? 'no sync recorded' : `last sync ${formatDate(ms)}`;
     }, [sources]);
 
     return (
@@ -174,7 +174,7 @@ const PosterGDriveSearchPage = () => {
                         <div className="text-dense font-semibold text-fg">Google Drive sources</div>
                         <div className="font-mono text-meta text-fg-subtle mt-0.5">
                             {sources.length} sources · {totalFiles.toLocaleString()} posters cached
-                            · last sync {lastSyncLabel}
+                            · {lastSyncLabel}
                         </div>
                     </div>
                 </div>
@@ -241,7 +241,15 @@ const PosterGDriveSearchPage = () => {
 
             {isLoading && <Spinner size="large" text="Loading GDrive sources..." center />}
 
-            {!isLoading && sources.length === 0 && (
+            {!isLoading && error && (
+                <p role="alert" className="text-center py-3 text-fg-subtle">
+                    {data
+                        ? 'The GDrive sources could not be refreshed. This list may be out of date.'
+                        : 'The GDrive sources could not be loaded.'}
+                </p>
+            )}
+
+            {data && sources.length === 0 && (
                 <div className="text-center py-16 text-fg-subtle">
                     <span className="material-symbols-outlined text-5xl mb-4 block opacity-40">
                         cloud_off
@@ -278,16 +286,16 @@ const PosterGDriveSearchPage = () => {
                                 <span>STATUS</span>
                                 <span className="text-right">ACTION</span>
                             </div>
-                            {displayedSources.map((source, i) => {
+                            {sourceRows.map(({ key, item: source }) => {
                                 const syncing = syncingFolders.has(source.name) || isSyncingAll;
                                 const st = syncing
                                     ? { label: 'Syncing', dot: 'running', tone: 'text-accent' }
                                     : source._lastSyncedMs
                                       ? { label: 'Synced', dot: 'success', tone: 'text-success' }
-                                      : { label: 'Never', dot: 'idle', tone: 'text-fg-subtle' };
+                                      : { label: 'No record', dot: 'idle', tone: 'text-fg-subtle' };
                                 return (
                                     <div
-                                        key={source.id || source.name || i}
+                                        key={key}
                                         className="grid grid-cols-[1.4fr_1.4fr_0.8fr_1fr_0.9fr_80px] gap-3.5 items-center px-[18px] py-3 border-b border-border-light hover:bg-row-hover transition-colors"
                                     >
                                         <div className="flex items-center gap-2.5 min-w-0">

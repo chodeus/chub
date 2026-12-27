@@ -223,13 +223,7 @@ const PosterAssetsSearchPage = () => {
             {/* Toolbar */}
             <PageHeader
                 title="Assets"
-                description={
-                    <>
-                        Local + Google Drive poster library ·{' '}
-                        <span className="font-mono text-fg-muted">{total.toLocaleString()}</span>{' '}
-                        cached.
-                    </>
-                }
+                description="Local + Google Drive poster library."
                 actions={
                     <>
                         <LoadingButton

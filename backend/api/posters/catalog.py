@@ -6,7 +6,7 @@ from typing import Any, Optional
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse
 
-from backend.api.posters._shared import router
+from backend.api.posters._shared import configured_gdrive_stats, router
 from backend.api.utils import (
     error,
     get_database,
@@ -99,7 +99,17 @@ def search_posters(
                                 "uploaded": 120,
                             },
                             "poster_cache_count": 500,
-                            "gdrive_stats": {},
+                            "gdrive_stats": [
+                                {
+                                    "id": "1A2b3C",
+                                    "name": "Movie Posters",
+                                    "location": "/posters/movies",
+                                    "file_count": 150,
+                                    "size_bytes": 52428800,
+                                    "last_updated": "20240101",
+                                    "last_synced": "2024-01-02T12:00:00+00:00",
+                                }
+                            ],
                         },
                     }
                 }
@@ -132,7 +142,7 @@ def get_poster_stats(
         logger.debug(f"Serving GET /api/posters/stats groupBy={groupBy}")
         matched = db.stats.get_matched_posters_stats()
         poster_count = db.stats.count_poster_cache()
-        gdrive = db.stats.get_gdrive_stats()
+        gdrive = configured_gdrive_stats(db)
         applied = db.stats.get_applied_breakdowns()
 
         data = {
@@ -158,6 +168,8 @@ def get_poster_stats(
             data["by_source"] = source_counts
 
         return ok("Poster statistics retrieved", data)
+    except ConfigError:
+        raise
     except Exception as e:
         logger.error(f"Error retrieving poster stats: {e}")
         return error(
@@ -251,7 +263,8 @@ def get_poster_collections(
                                     "location": "/posters/movies",
                                     "file_count": 150,
                                     "size_bytes": 52428800,
-                                    "last_updated": "2024-01-01T12:00:00Z",
+                                    "last_updated": "20240101",
+                                    "last_synced": "2024-01-02T12:00:00+00:00",
                                 }
                             ]
                         },
@@ -270,11 +283,7 @@ def search_gdrive_sources(
     db: ChubDB = Depends(get_database),
 ) -> JSONResponse:
     """
-    Search GDrive folder sources with file statistics.
-
-    Returns configured GDrive folders filtered by search query
-    and/or folder identifier, enriched with file count, size,
-    and last-updated timestamps from cached statistics.
+    Search the configured GDrive folders; each comes with its cached statistics.
 
     Args:
         query: Search string to match against folder name or location
@@ -287,42 +296,24 @@ def search_gdrive_sources(
         logger.debug(
             f"Serving GET /api/posters/sources/gdrive/search query={query} folder={folder}"
         )
-        from backend.util.config import load_config
-
-        config = load_config()
-
         gdrive_list = []
-        if hasattr(config, "sync_gdrive") and hasattr(
-            config.sync_gdrive, "gdrive_list"
-        ):
-            for entry in config.sync_gdrive.gdrive_list:
-                item = {"id": entry.id, "name": entry.name, "location": entry.location}
+        for drive in configured_gdrive_stats(db):
+            # Apply folder filter
+            if (
+                folder
+                and folder.lower() not in drive["name"].lower()
+                and folder != drive["id"]
+            ):
+                continue
 
-                # Apply folder filter
-                if (
-                    folder
-                    and folder.lower() not in entry.name.lower()
-                    and folder != entry.id
-                ):
-                    continue
-
-                # Apply query filter
-                if (
-                    query
-                    and query.lower() not in entry.name.lower()
-                    and query.lower() not in entry.location.lower()
-                ):
-                    continue
-                gdrive_list.append(item)
-
-        stats = db.stats.get_gdrive_stats()
-        stats_by_location = {s.get("location", ""): s for s in (stats or [])}
-
-        for item in gdrive_list:
-            loc_stats = stats_by_location.get(item["location"], {})
-            item["file_count"] = loc_stats.get("file_count", 0)
-            item["size_bytes"] = loc_stats.get("size_bytes", 0)
-            item["last_updated"] = loc_stats.get("last_updated")
+            # Apply query filter
+            if (
+                query
+                and query.lower() not in drive["name"].lower()
+                and query.lower() not in drive["location"].lower()
+            ):
+                continue
+            gdrive_list.append(drive)
 
         return ok(f"Found {len(gdrive_list)} GDrive sources", {"sources": gdrive_list})
     except ConfigError:

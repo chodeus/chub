@@ -266,10 +266,8 @@ export const postersAPI = {
         const params = new URLSearchParams(options);
         const url = params.toString() ? `/posters/stats?${params}` : '/posters/stats';
 
-        return apiCore.get(url, {
-            useCache: true,
-            cacheTTL: 5 * 60 * 1000,
-        });
+        // Uncached: a sync, a settings save and a folder delete all change it.
+        return apiCore.get(url, { useCache: false });
     },
 
     /**
@@ -283,9 +281,9 @@ export const postersAPI = {
     searchGoogleDrive: (searchParams = {}, options = {}) => {
         const params = new URLSearchParams(searchParams);
         // Options stay a second argument: only the first is serialised as query params.
+        // Uncached for the same reason as fetchStatistics.
         return apiCore.get(`/posters/sources/gdrive/search?${params}`, {
-            useCache: true,
-            cacheTTL: 2 * 60 * 1000, // 2 minutes cache for GDrive
+            useCache: false,
             ...options,
         });
     },
@@ -302,7 +300,6 @@ export const postersAPI = {
         const resp = await apiCore.post('/posters/gdrive/delete-local', options);
         // Rows were deleted — every cached poster listing is stale (substring match).
         apiCore.clearCache('/posters/list');
-        apiCore.clearCache('/posters/sources/gdrive/search');
         apiCore.clearCache('/posters/browse');
         return resp;
     },
@@ -561,9 +558,7 @@ export const postersAPI = {
      * @returns {Promise<Object>} GDrive sync statistics
      */
     fetchGDriveStats: () => {
-        return apiCore.get('/posters/gdrive/stats', {
-            cacheTTL: 2 * 60 * 1000,
-        });
+        return apiCore.get('/posters/gdrive/stats', { useCache: false });
     },
 
     /**

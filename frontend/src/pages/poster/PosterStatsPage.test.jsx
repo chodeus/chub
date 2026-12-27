@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { UIStateProvider } from '../../contexts/UIStateContext.jsx';
+import { formatDate } from '../../utils/datetime.js';
 
 const answer = data => () => Promise.resolve({ data });
 const applied = [
@@ -15,7 +16,7 @@ const api = {
     fetchStatistics: vi.fn(answer({ poster_cache_count: 1 })),
     fetchUnmatchedDetails: answer({ summary: { grand_total: {} } }),
     fetchMatchedStats: answer({ matched_posters_stats: [] }),
-    fetchGDriveStats: answer({ gdrive_stats: [] }),
+    fetchGDriveStats: vi.fn(answer({ gdrive_stats: [] })),
     fetchLowResolutionPosters: vi.fn(width =>
         answer({ items: width === 1500 ? [{ id: 1, title: 'Dune', width: 1200 }] : [] })()
     ),
@@ -65,6 +66,23 @@ describe('PosterStatsPage', () => {
         expect(screen.queryByRole('button', { name: /Copy poster request/ })).toBeNull();
         expect(screen.queryByRole('radio', { name: 'Albums' })).toBeNull();
         expect(screen.getByText(/^Pick movies or shows to request/)).toBeInTheDocument();
+    });
+
+    it('dates a drive by its last sync, and leaves the date out when none is recorded', async () => {
+        const drive = { file_count: 5, size_bytes: 0, last_updated: '20261128' };
+        const synced = '2026-12-27T12:00:00+00:00';
+        api.fetchGDriveStats.mockImplementationOnce(
+            answer({
+                gdrive_stats: [
+                    { ...drive, location: '/a', last_synced: synced },
+                    { ...drive, location: '/b', file_count: 6, last_synced: null },
+                ],
+            })
+        );
+        render(<PosterStatsPage />, { wrapper: UIStateProvider });
+
+        expect(await screen.findByText(`5 files · ${formatDate(synced)}`)).toBeInTheDocument();
+        expect(screen.getByText('6 files')).toBeInTheDocument();
     });
 
     it('offers no music filter to a library without music posters', async () => {

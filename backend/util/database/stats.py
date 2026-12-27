@@ -156,24 +156,45 @@ class Stats(DatabaseBase):
         return {"items": items, "total": total}
 
     def upsert_gdrive_stat(
-        self, location, folder_name, owner, file_count, size_bytes, last_updated
+        self,
+        location,
+        folder_name,
+        owner,
+        file_count,
+        size_bytes,
+        last_updated,
+        last_synced=None,
+        synced_id=None,
     ):
-        """
-        Upsert (insert or update) a GDrive stat record for the given location.
-        """
+        """Upsert one location's stats; a None sync time or folder id keeps the stored one."""
         self.execute_query(
             """
-            INSERT INTO gdrive_stats (location, folder_name, owner, file_count, size_bytes, last_updated)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO gdrive_stats (location, folder_name, owner, file_count, size_bytes, last_updated, last_synced, synced_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(location) DO UPDATE SET
                 folder_name=excluded.folder_name,
                 owner=excluded.owner,
                 file_count=excluded.file_count,
                 size_bytes=excluded.size_bytes,
-                last_updated=excluded.last_updated
+                last_updated=excluded.last_updated,
+                last_synced=COALESCE(excluded.last_synced, gdrive_stats.last_synced),
+                synced_id=COALESCE(excluded.synced_id, gdrive_stats.synced_id)
             """,
-            (location, folder_name, owner, file_count, size_bytes, last_updated),
+            (
+                location,
+                folder_name,
+                owner,
+                file_count,
+                size_bytes,
+                last_updated,
+                last_synced,
+                synced_id,
+            ),
         )
+
+    def delete_gdrive_stat(self, location: str) -> None:
+        """Forget one location's stats, its last sync time included."""
+        self.execute_query("DELETE FROM gdrive_stats WHERE location=?", (location,))
 
     def get_gdrive_stats(self) -> list:
         """

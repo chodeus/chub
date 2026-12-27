@@ -19,6 +19,12 @@ const STATUS_FILTERS = [
     { key: 'webhook', label: 'Webhook' },
 ];
 
+const noJobsText = filter => {
+    if (filter === 'all') return 'No jobs found';
+    if (filter === 'webhook') return 'No webhook jobs found';
+    return `No jobs found with status "${filter}"`;
+};
+
 // Trigger pill styling — scheduled (brand), manual (neutral), webhook (cyan).
 const TRIGGER_STYLE = {
     scheduled: 'bg-primary/15 text-source-cl2k',
@@ -154,11 +160,12 @@ export const JobsPage = () => {
 
     const [clearingOld, setClearingOld] = useState(false);
 
-    const fetchJobsFiltered = useCallback(() => {
-        if (activeFilter === 'all') return jobsAPI.listJobs({ limit: 100 });
-        if (activeFilter === 'webhook')
-            return jobsAPI.listJobs({ job_type: 'webhook', limit: 100 });
-        return jobsAPI.listJobs({ status: activeFilter, limit: 100 });
+    const fetchJobsFiltered = useCallback(async () => {
+        const filters = { limit: 100 };
+        if (activeFilter === 'webhook') filters.job_type = 'webhook';
+        else if (activeFilter !== 'all') filters.status = activeFilter;
+        const result = await jobsAPI.listJobs(filters);
+        return { filter: activeFilter, jobs: result?.data?.jobs || [] };
     }, [activeFilter]);
 
     const {
@@ -173,6 +180,7 @@ export const JobsPage = () => {
     const {
         data: jobsData,
         isLoading: jobsLoading,
+        error: jobsError,
         refresh: refreshJobs,
     } = useApiData({
         apiFunction: fetchJobsFiltered,
@@ -240,7 +248,8 @@ export const JobsPage = () => {
         };
     }, [statsData]);
 
-    const jobs = useMemo(() => jobsData?.data?.jobs || [], [jobsData]);
+    // Null until this tab's list was read: a failed read keeps the last tab's data.
+    const jobs = jobsData?.filter === activeFilter ? jobsData.jobs : null;
 
     // Tick every second so running-job durations update live. Keeps Date.now()
     // out of render (react-hooks/impure-function-during-render).
@@ -386,13 +395,21 @@ export const JobsPage = () => {
                 ))}
             </div>
 
+            {!jobsLoading && jobsError && (
+                <p role="alert" className="text-center py-3 text-fg-muted">
+                    {jobs
+                        ? 'The jobs could not be refreshed. This list may be out of date.'
+                        : 'The jobs could not be loaded.'}
+                </p>
+            )}
+
             {/* Job list */}
             {jobsLoading ? (
                 <Spinner size="medium" text="Loading jobs..." center />
-            ) : jobs.length === 0 ? (
+            ) : !jobs ? null : jobs.length === 0 ? (
                 <div className="text-center py-12 text-fg-muted">
                     <span className="material-symbols-outlined text-4xl mb-2 block">inbox</span>
-                    No jobs found{activeFilter !== 'all' ? ` with status "${activeFilter}"` : ''}
+                    {noJobsText(activeFilter)}
                 </div>
             ) : isMobile ? (
                 <div className="flex flex-col gap-2">
