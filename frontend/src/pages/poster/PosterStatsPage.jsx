@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useCallback } from 'react';
-import { useApiData } from '../../hooks/useApiData.js';
+import { useApiData, useRefreshAll } from '../../hooks/useApiData.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
+import { apiCore } from '../../utils/api/core.js';
 import { postersAPI } from '../../utils/api/posters.js';
 import { copyText } from '../../utils/clipboard.js';
 import { formatDate } from '../../utils/datetime.js';
@@ -270,9 +271,9 @@ const SummaryCards = ({ stats, grandTotal, totalSyncedBytes, gdriveStats }) => (
 );
 
 const PosterStatsPage = () => {
-    const toast = useToast();
     const [period, setPeriod] = useState('');
     const [activeVariant, setActiveVariant] = useState(null);
+    const [refreshes, setRefreshes] = useState(0);
     // Here, not in LowResolutionPosters: the loading spinner unmounts it. 1000px = backend default.
     const [lowResThreshold, setLowResThreshold] = useState(1000);
 
@@ -296,7 +297,7 @@ const PosterStatsPage = () => {
         options: { showErrorToast: false },
     });
 
-    const { data: matchedDetailData } = useApiData({
+    const { data: matchedDetailData, refresh: refreshMatched } = useApiData({
         apiFunction: postersAPI.fetchMatchedStats,
         options: { showErrorToast: false },
     });
@@ -365,11 +366,18 @@ const PosterStatsPage = () => {
         [matchedStats]
     );
 
+    const { execute: refreshAll } = useRefreshAll(
+        [refreshStats, refreshGDrive, refreshUnmatched, refreshMatched],
+        {
+            done: 'Statistics refreshed',
+            failed: 'Not every figure could be refreshed. Some may be out of date.',
+        }
+    );
     const handleRefresh = () => {
-        refreshStats();
-        refreshGDrive();
-        refreshUnmatched();
-        toast.success('Statistics refreshed');
+        // Two tables read for themselves: a new key makes them read again, uncached
+        apiCore.clearCache('/posters/');
+        setRefreshes(n => n + 1);
+        refreshAll();
     };
 
     if (isLoading) return <Spinner size="large" text="Loading statistics..." center />;
@@ -514,7 +522,7 @@ const PosterStatsPage = () => {
                                 />
                             </div>
                             <AppliedVariantTable
-                                key={activeVariant}
+                                key={`${activeVariant} ${refreshes}`}
                                 style={activeVariant}
                                 countByType={stats.applied_by_type}
                             />
@@ -584,6 +592,7 @@ const PosterStatsPage = () => {
             )}
 
             <LowResolutionPosters
+                key={refreshes}
                 threshold={lowResThreshold}
                 onThresholdChange={setLowResThreshold}
             />

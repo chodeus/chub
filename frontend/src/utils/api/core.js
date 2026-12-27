@@ -4,8 +4,9 @@ const REQUEST_TIMEOUT = 30000; // 30 seconds
 const TOKEN_STORAGE_KEY = 'chub-auth-token';
 
 class CacheEntry {
-    constructor(data, ttl = CACHE_TTL) {
+    constructor(data, ttl = CACHE_TTL, read = 0) {
         this.data = data;
+        this.read = read;
         this.timestamp = Date.now();
         this.ttl = ttl;
     }
@@ -30,12 +31,13 @@ class RequestTracker {
      * @returns {Promise} Request promise
      */
     getOrCreate(key, requestFn) {
-        if (this.requests.has(key)) {
-            return this.requests.get(key);
-        }
+        return this.requests.get(key) ?? this.start(key, requestFn);
+    }
 
+    /** Send a request of its own; later callers of `key` join this one. */
+    start(key, requestFn) {
         const promise = requestFn().finally(() => {
-            this.requests.delete(key);
+            if (this.requests.get(key) === promise) this.requests.delete(key);
         });
 
         this.requests.set(key, promise);
@@ -126,6 +128,23 @@ export const describeError = payload => {
 const apiCore = {
     cache: new Map(),
     requestTracker: new RequestTracker(),
+    reads: 0,
+    readsFresh: false,
+
+    /**
+     * Run `read` with each GET it starts sent to the server: none is answered from
+     * the cache or by a request already open. A GET after an await is not covered.
+     * @param {Function} read - Function that starts the requests
+     * @returns {*} What `read` returns
+     */
+    fresh(read) {
+        this.readsFresh = true;
+        try {
+            return read();
+        } finally {
+            this.readsFresh = false;
+        }
+    },
 
     /**
      * Clear cache entries (all or by pattern)
@@ -190,9 +209,10 @@ const apiCore = {
      * @param {string} cacheKey - Cache key
      * @param {*} data - Data to cache
      * @param {number} ttl - Time to live in milliseconds
+     * @param {number} read - Number of the read that gave the data
      */
-    setCache(cacheKey, data, ttl = CACHE_TTL) {
-        this.cache.set(cacheKey, new CacheEntry(data, ttl));
+    setCache(cacheKey, data, ttl = CACHE_TTL, read = 0) {
+        this.cache.set(cacheKey, new CacheEntry(data, ttl, read));
     },
 
     /**
@@ -385,9 +405,10 @@ const apiCore = {
     async get(url, options = {}) {
         const { useCache = true, cacheTTL, ...requestOptions } = options;
         const cacheKey = this.getCacheKey(url, requestOptions);
+        const fresh = this.readsFresh;
 
         // Check cache first
-        if (useCache) {
+        if (useCache && !fresh) {
             const cachedData = this.getFromCache(cacheKey);
             if (cachedData !== null) {
                 return cachedData;
@@ -395,14 +416,15 @@ const apiCore = {
         }
 
         const run = async () => {
+            const read = (this.reads += 1);
             const data = await this.makeRequest(url, {
                 method: 'GET',
                 ...requestOptions,
             });
 
-            // Cache successful responses
-            if (useCache && data) {
-                this.setCache(cacheKey, data, cacheTTL);
+            // Cache successful responses, unless a later read has answered already
+            if (useCache && data && !(this.cache.get(cacheKey)?.read > read)) {
+                this.setCache(cacheKey, data, cacheTTL, read);
             }
 
             return data;
@@ -416,6 +438,7 @@ const apiCore = {
             return run();
         }
 
+        if (fresh) return this.requestTracker.start(cacheKey, run);
         // Use request tracker to prevent duplicate requests
         return this.requestTracker.getOrCreate(cacheKey, run);
     },

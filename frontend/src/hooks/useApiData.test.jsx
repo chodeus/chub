@@ -5,6 +5,7 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 }));
 
 const { useApiData } = await import('./useApiData.js');
+const { apiCore } = await import('../utils/api/core.js');
 
 /** A request whose promise this test resolves by hand. */
 const deferred = () => {
@@ -174,4 +175,29 @@ describe('useApiData execute() outcome', () => {
         // drop its optimistic value on a resolved-but-failed refresh.
         expect(result.current.data).toEqual({ value: 'ok' });
     });
+});
+
+it('a retried refresh asks the server again, not the cache', async () => {
+    apiCore.clearCache();
+    const answers = [[200, 1], [500], [200, 2]];
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+            const [status, v] = answers.shift();
+            const headers = { 'content-type': 'application/json' };
+            return new Response(JSON.stringify({ v }), { status, headers });
+        })
+    );
+    const { result } = renderHook(() =>
+        useApiData({
+            apiFunction: () => apiCore.get('/figures'),
+            options: { retryAttempts: 1, retryDelay: 0, showErrorToast: false },
+        })
+    );
+    await waitFor(() => expect(result.current.data).toEqual({ v: 1 }));
+
+    await act(async () => result.current.refresh());
+
+    await waitFor(() => expect(result.current.data).toEqual({ v: 2 }));
+    vi.unstubAllGlobals();
 });
