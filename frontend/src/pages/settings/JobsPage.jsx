@@ -8,6 +8,8 @@ import { LoadingButton, IconButton, PageHeader } from '../../components/ui';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { formatDateTime } from '../../utils/datetime.js';
 import { useUIState } from '../../contexts/UIStateContext.jsx';
+import { JobDetail } from './JobDetail.jsx';
+import { formatSeconds } from './jobTime.js';
 
 const STATUS_FILTERS = [
     { key: 'all', label: 'All' },
@@ -62,15 +64,6 @@ const STATUS_COLORS = {
     success: 'bg-success/20 text-success',
     error: 'bg-error/20 text-error',
     cancelled: 'bg-surface-alt/20 text-fg-muted',
-};
-
-// Icon + colour per phase status for the per-job phase timeline.
-const PHASE_META = {
-    success: { icon: 'check_circle', cls: 'text-success' },
-    running: { icon: 'progress_activity', cls: 'text-fg animate-spin' },
-    error: { icon: 'error', cls: 'text-error' },
-    skipped: { icon: 'do_not_disturb_on', cls: 'text-fg-muted' },
-    pending: { icon: 'schedule', cls: 'text-fg-subtle' },
 };
 
 export const JobsPage = () => {
@@ -273,15 +266,6 @@ export const JobsPage = () => {
         return () => clearInterval(id);
     }, [hasActiveJobs, refreshJobs, refreshStats]);
 
-    const formatSeconds = seconds => {
-        if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '-';
-        const s = Math.round(seconds);
-        if (s < 60) return `${s}s`;
-        const minutes = Math.floor(s / 60);
-        const secs = s % 60;
-        return `${minutes}m ${secs}s`;
-    };
-
     // Duration sources, in priority order:
     //   1. result.data.duration — present on module_run success rows that opt in
     //   2. completed_at - started_at — written by the worker on every terminal
@@ -314,45 +298,6 @@ export const JobsPage = () => {
     const formatTime = ts => {
         if (!ts) return '-';
         return formatDateTime(ts);
-    };
-
-    // Per-job phase timeline (poster_renamerr / asset_renamerr emit phases).
-    // Running phases show a live-ticking elapsed time; finished phases show
-    // their recorded duration; pending/skipped show none.
-    const renderPhases = phases => {
-        if (!Array.isArray(phases) || phases.length === 0) return null;
-        return (
-            <div className="col-span-full">
-                <span className="text-fg-subtle capitalize block mb-1">Phases</span>
-                <div className="flex flex-col gap-1">
-                    {phases.map((p, i) => {
-                        const meta = PHASE_META[p.status] || PHASE_META.pending;
-                        let dur = '';
-                        if (typeof p.duration_s === 'number') {
-                            dur = formatSeconds(p.duration_s);
-                        } else if (p.status === 'running' && p.started_at) {
-                            dur = formatSeconds((now - new Date(p.started_at).getTime()) / 1000);
-                        }
-                        return (
-                            <div
-                                key={`${p.name}-${i}`}
-                                className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-surface-alt"
-                            >
-                                <span className="flex items-center gap-1.5 min-w-0">
-                                    <span
-                                        className={`material-symbols-outlined text-base leading-none ${meta.cls}`}
-                                    >
-                                        {meta.icon}
-                                    </span>
-                                    <span className="text-fg truncate">{p.name}</span>
-                                </span>
-                                <span className="text-fg-muted shrink-0 tabular-nums">{dur}</span>
-                            </div>
-                        );
-                    })}
-                </div>
-            </div>
-        );
     };
 
     if (statsLoading && jobsLoading) {
@@ -498,46 +443,11 @@ export const JobsPage = () => {
                                 </div>
                                 {isOpen && (
                                     <div className="border-t border-border pt-2">
-                                        {detailLoading ? (
-                                            <Spinner
-                                                size="small"
-                                                text="Loading..."
-                                                className="text-xs"
-                                            />
-                                        ) : jobDetail ? (
-                                            <div className="grid grid-cols-2 gap-2 text-xs">
-                                                {Object.entries(jobDetail)
-                                                    .filter(
-                                                        ([, v]) =>
-                                                            v != null &&
-                                                            v !== '' &&
-                                                            typeof v !== 'object'
-                                                    )
-                                                    .map(([k, v]) => (
-                                                        <div
-                                                            key={k}
-                                                            className="flex flex-col justify-center gap-1 px-3 py-2 rounded-lg bg-surface-alt"
-                                                        >
-                                                            <span className="text-fg-subtle capitalize block">
-                                                                {k.replace(/_/g, ' ')}
-                                                            </span>
-                                                            <span className="text-fg break-words">
-                                                                {String(v)}
-                                                            </span>
-                                                        </div>
-                                                    ))}
-                                                {renderPhases(jobDetail.phases)}
-                                                {jobDetail.error && (
-                                                    <div className="col-span-full p-2 rounded bg-error/10 text-error text-xs">
-                                                        {jobDetail.error}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        ) : (
-                                            <span className="text-xs text-fg-subtle">
-                                                No detail available
-                                            </span>
-                                        )}
+                                        <JobDetail
+                                            detail={jobDetail}
+                                            loading={detailLoading}
+                                            now={now}
+                                        />
                                     </div>
                                 )}
                             </div>
@@ -621,46 +531,12 @@ export const JobsPage = () => {
                                     {expandedJobId === job.id && (
                                         <tr className="bg-surface-alt/30">
                                             <td colSpan={7} className="px-4 py-3">
-                                                {detailLoading ? (
-                                                    <Spinner
-                                                        size="small"
-                                                        text="Loading..."
-                                                        className="text-xs"
-                                                    />
-                                                ) : jobDetail ? (
-                                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-                                                        {Object.entries(jobDetail)
-                                                            .filter(
-                                                                ([, v]) =>
-                                                                    v != null &&
-                                                                    v !== '' &&
-                                                                    typeof v !== 'object'
-                                                            )
-                                                            .map(([k, v]) => (
-                                                                <div
-                                                                    key={k}
-                                                                    className="flex flex-col justify-center gap-1 px-3 py-2 rounded-lg bg-surface-alt"
-                                                                >
-                                                                    <span className="text-fg-subtle capitalize block">
-                                                                        {k.replace(/_/g, ' ')}
-                                                                    </span>
-                                                                    <span className="text-fg break-words">
-                                                                        {String(v)}
-                                                                    </span>
-                                                                </div>
-                                                            ))}
-                                                        {renderPhases(jobDetail.phases)}
-                                                        {jobDetail.error && (
-                                                            <div className="col-span-full p-2 rounded bg-error/10 text-error text-xs">
-                                                                {jobDetail.error}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-xs text-fg-subtle">
-                                                        No detail available
-                                                    </span>
-                                                )}
+                                                <JobDetail
+                                                    detail={jobDetail}
+                                                    loading={detailLoading}
+                                                    now={now}
+                                                    wide
+                                                />
                                             </td>
                                         </tr>
                                     )}
@@ -678,9 +554,9 @@ export const JobsPage = () => {
                         Recent Module Executions
                     </h2>
                     <div className="space-y-1">
-                        {executionHistory.map((entry, i) => (
+                        {executionHistory.map(entry => (
                             <div
-                                key={entry.id || i}
+                                key={entry.id}
                                 className="flex items-center justify-between p-2 rounded bg-surface border border-border text-sm"
                             >
                                 <div className="flex items-center gap-3">
