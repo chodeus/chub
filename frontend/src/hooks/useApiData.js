@@ -303,12 +303,7 @@ export const useApiMutation = (apiFunction, options = {}) => {
     });
 };
 
-/**
- * One button for several `refresh` functions: says so once all have read again, or that some could not.
- * @param {Function[]} refreshes - `refresh` of each useApiData
- * @param {Object} messages - `done` and `failed` toast texts
- * @returns {Object} Hook state; `execute` runs them
- */
+/** One button for several `refresh` functions: the `done` toast once all have read again, `failed` when one could not. */
 export const useRefreshAll = (refreshes, { done, failed }) =>
     useApiMutation(
         async () => {

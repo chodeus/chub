@@ -130,7 +130,9 @@ def test_syncing_a_drive_lists_no_artwork_when_asset_renamerr_uses_only_fanart(s
     sync.cfg.asset_renamerr.sources = ["fanart"]
     sync.add("Drives/A/Dune (2021) - Logo.png")
 
-    assert sync.refresh("Drives/A") == []
+    rows = sync.refresh("Drives/A")
+
+    assert rows == []
 
 
 def _sync_cfg(sa="", client_id=""):

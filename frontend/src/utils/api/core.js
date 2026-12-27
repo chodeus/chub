@@ -131,12 +131,8 @@ const apiCore = {
     reads: 0,
     readsFresh: false,
 
-    /**
-     * Run `read` with each GET it starts sent to the server: none is answered from
-     * the cache or by a request already open. A GET after an await is not covered.
-     * @param {Function} read - Function that starts the requests
-     * @returns {*} What `read` returns
-     */
+    /** Run `read` with the GETs it starts sent to the server, not answered from the cache
+     * or by a request already open. A GET after an await is not covered. */
     fresh(read) {
         this.readsFresh = true;
         try {
@@ -204,13 +200,7 @@ const apiCore = {
         return null;
     },
 
-    /**
-     * Store data in cache
-     * @param {string} cacheKey - Cache key
-     * @param {*} data - Data to cache
-     * @param {number} ttl - Time to live in milliseconds
-     * @param {number} read - Number of the read that gave the data
-     */
+    /** Store `data` for `ttl` ms; `read` is the number of the read that gave it. */
     setCache(cacheKey, data, ttl = CACHE_TTL, read = 0) {
         this.cache.set(cacheKey, new CacheEntry(data, ttl, read));
     },

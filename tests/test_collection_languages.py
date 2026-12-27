@@ -19,7 +19,8 @@ from tests.conftest import StubLogger
 HARRY = ("Harry Potter Filmreihe", "Harry Potter Collection", 1241)
 FUTURE = ("Zurück in die Zukunft Filmreihe", "Back to the Future Collection", 264)
 PANEM = ("Die Tribute von Panem Filmreihe", "The Hunger Games Collection", 131635)
-KNOWN = (HARRY, FUTURE, PANEM)
+TOM = ("Tom & Jérôme Filmreihe", "Tom & Jerome Collection", 7)
+KNOWN = (HARRY, FUTURE, PANEM, TOM)
 
 
 class _Answer:
@@ -123,15 +124,15 @@ def _poster_for(db, title, *posters):
 )
 def test_a_german_collection_finds_its_english_poster_and_its_tmdb_link(server, stored, collection):
     german, english, tmdb_id = collection
-    assert server.sync(german) == [(german, "de-DE"), (f"collection/{tmdb_id}", None)]
-
+    asked = server.sync(german)
     log = StubLogger()
     tmdb.link_unmatched_collections(server.db, server.cfg.tmdb, log)
 
-    assert _poster_for(server.db, stored, "Alien Collection", english) == f"{english}.jpg"
+    poster = _poster_for(server.db, stored, "Alien Collection", english)
+    assert poster == f"{english}.jpg"
     assert list(tmdb.collection_links(server.db, server.cfg.tmdb).values()) == [tmdb_id]
     assert log.messages["info"] == ["TMDB collection found for 1 of 1 unmatched collection(s)"]
-    assert len(server.asked) == 2  # the link step asked nothing more
+    assert server.asked == asked == [(german, "de-DE"), (f"collection/{tmdb_id}", None)]
 
 
 @pytest.mark.parametrize("posters", [HARRY[:1], HARRY[:2]], ids=["alone", "beside-the-english"])
@@ -145,24 +146,35 @@ def test_the_german_poster_wins_and_needs_no_review(server, posters):
     assert [p["title"] for p in found["matched_candidates"]] == [HARRY[0]]
 
 
+def test_a_collection_plex_names_with_an_html_entity_is_looked_up_without_it(server):
+    asked = server.sync("Tom &amp; Jérôme Filmreihe")
+
+    assert asked[0] == (TOM[0], "de-DE")
+    assert list(tmdb.collection_links(server.db, server.cfg.tmdb).values()) == [TOM[2]]
+
+
 def test_the_next_sync_keeps_the_english_name_and_asks_nothing(server):
     server.sync(HARRY[0])
 
-    assert server.sync(HARRY[0]) == []
-    assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
+    asked = server.sync(HARRY[0])
+    poster = _poster_for(server.db, HARRY[0], HARRY[1])
+
+    assert (asked, poster) == ([], f"{HARRY[1]}.jpg")
 
 
 def test_an_english_name_in_a_german_library_is_found_in_english(server):
-    assert server.sync(HARRY[1])[:2] == [(HARRY[1], "de-DE"), (HARRY[1], None)]
+    asked = server.sync(HARRY[1])
+
+    assert asked[:2] == [(HARRY[1], "de-DE"), (HARRY[1], None)]
     assert list(tmdb.collection_links(server.db, server.cfg.tmdb).values()) == [HARRY[2]]
 
 
 def test_a_collection_tmdb_does_not_know_is_not_asked_for_at_the_next_sync(server):
-    assert server.sync("Meine Lieblingsfilme") == [
-        ("Meine Lieblingsfilme", "de-DE"),
-        ("Meine Lieblingsfilme", None),
-    ]
-    assert server.sync("Meine Lieblingsfilme") == []
+    first = server.sync("Meine Lieblingsfilme")
+    second = server.sync("Meine Lieblingsfilme")
+
+    assert first == [("Meine Lieblingsfilme", "de-DE"), ("Meine Lieblingsfilme", None)]
+    assert second == []
 
 
 @pytest.mark.parametrize(
@@ -174,7 +186,9 @@ def test_a_collection_tmdb_does_not_know_is_not_asked_for_at_the_next_sync(serve
 def test_a_sync_asks_tmdb_only_for_films_in_another_language(server, language, kind, key):
     server.language, server.kind, server.cfg.tmdb.apikey = language, kind, key
 
-    assert server.sync(HARRY[0]) == []
+    asked = server.sync(HARRY[0])
+
+    assert asked == []
     assert [r["title"] for r in server.db.collection.get_all()] == [HARRY[0]]
     assert server.log.messages["warning"] == []
     assert not [line for line in server.log.messages["info"] if "TMDB" in line]
@@ -183,12 +197,13 @@ def test_a_sync_asks_tmdb_only_for_films_in_another_language(server, language, k
 def test_a_tmdb_outage_stores_the_collections_and_the_next_sync_adds_the_name(server):
     server.down = True
     server.sync(HARRY[0])
-    assert _poster_for(server.db, HARRY[0], HARRY[1]) is None
+    during = _poster_for(server.db, HARRY[0], HARRY[1])
 
     server.down = False
     server.sync(HARRY[0])
+    after = _poster_for(server.db, HARRY[0])
 
-    assert _poster_for(server.db, HARRY[0]) == f"{HARRY[1]}.jpg"
+    assert (during, after) == (None, f"{HARRY[1]}.jpg")
 
 
 def _expire(db, *tables):
@@ -206,8 +221,10 @@ def test_a_tmdb_outage_keeps_the_name_an_earlier_sync_stored(server, expired):
     _expire(server.db, *expired)
     server.down = True
 
-    assert server.sync(HARRY[0])  # it did ask
-    assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
+    asked = server.sync(HARRY[0])
+    poster = _poster_for(server.db, HARRY[0], HARRY[1])
+
+    assert (bool(asked), poster) == (True, f"{HARRY[1]}.jpg")
     line = "English TMDB name found for 0 of 1 collection(s) in 'Filme'"
     assert line in server.log.messages["info"]
 
@@ -236,16 +253,20 @@ def test_a_key_taken_out_keeps_the_name(server):
     server.sync(HARRY[0])
     server.cfg.tmdb.apikey = ""
 
-    assert server.sync(HARRY[0]) == []
-    assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
+    asked = server.sync(HARRY[0])
+    poster = _poster_for(server.db, HARRY[0], HARRY[1])
+
+    assert (asked, poster) == ([], f"{HARRY[1]}.jpg")
 
 
 def test_an_answer_that_is_no_object_costs_only_its_own_collection(server):
     server.garbled = f"collection/{FUTURE[2]}"
     server.sync(HARRY[0], FUTURE[0])
 
-    assert _poster_for(server.db, HARRY[0], HARRY[1], FUTURE[1]) == f"{HARRY[1]}.jpg"
-    assert _poster_for(server.db, "Zuruck in die Zukunft Filmreihe") is None
+    harry = _poster_for(server.db, HARRY[0], HARRY[1], FUTURE[1])
+    future = _poster_for(server.db, "Zuruck in die Zukunft Filmreihe")
+
+    assert (harry, future) == (f"{HARRY[1]}.jpg", None)
     assert server.log.messages["warning"] == []
 
 
@@ -255,8 +276,9 @@ def test_a_name_tmdb_no_longer_has_goes(server):
     server.known = ()
 
     server.sync(HARRY[0])
+    poster = _poster_for(server.db, HARRY[0], HARRY[1])
 
-    assert _poster_for(server.db, HARRY[0], HARRY[1]) is None
+    assert poster is None
 
 
 def test_poster_cleanarr_keeps_the_english_poster_while_the_collection_exists(server, tmp_path):
@@ -278,13 +300,32 @@ def test_poster_cleanarr_keeps_the_english_poster_while_the_collection_exists(se
     assert (found["count"], kept.exists(), gone.exists()) == (1, True, False)
 
 
+def test_poster_cleanarr_drops_the_english_poster_when_only_a_namesake_elsewhere_is_left(server, tmp_path):
+    server.sync(HARRY[0])
+    poster = tmp_path / "assets" / f"{HARRY[1]}.jpg"
+    poster.parent.mkdir()
+    poster.write_bytes(b"x")
+    server.cfg.poster_renamerr.source_dirs = [str(poster.parent)]
+    namesake = {"title": HARRY[0], "normalized_title": normalize_titles(HARRY[0]), "library_name": "Kinder"}
+    server.db.collection.upsert(namesake, "plex1")
+    live = [r for r in server.db.collection.get_all() if r["library_name"] == "Kinder"]
+    log = StubLogger()
+
+    found = AssetPasses(log)._run_orphan_pass(
+        server.db, ["plex1"], [str(poster.parent)], "remove", True, log, collections=live
+    )
+
+    assert (len(live), found["count"], poster.exists()) == (1, 1, False)
+
+
 def test_a_broken_name_cache_warns_and_the_stored_name_stays(server):
     server.sync(HARRY[0])
     server.db.collection.execute_query("DROP TABLE tmdb_id_cache")
 
     server.sync(HARRY[0])
+    poster = _poster_for(server.db, HARRY[0], HARRY[1])
 
-    assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
+    assert poster == f"{HARRY[1]}.jpg"
     assert server.log.messages["warning"] == [
         "English TMDB names of the collections in 'Filme' not read: no such table: tmdb_id_cache"
     ]
@@ -319,18 +360,24 @@ def staged(server, tmp_path, monkeypatch):
 
 
 def test_a_moved_german_poster_stays_when_an_english_one_outranks_it(staged):
-    assert staged("move", own=HARRY[0]) == HARRY[0]
-    assert not list(staged.own.iterdir())  # the staged file is the only copy
-    assert staged("move", drive=HARRY[1]) == HARRY[0]
+    first = staged("move", own=HARRY[0])
+    left_in_source = list(staged.own.iterdir())
+    second = staged("move", drive=HARRY[1])
+
+    assert (first, left_in_source, second) == (HARRY[0], [], HARRY[0])
 
 
 def test_a_german_poster_whose_source_is_gone_stays_beside_an_english_one(staged):
     staged("copy", own=HARRY[0])
     (staged.own / f"{HARRY[0]}.jpg").unlink()
-    assert staged("copy", drive=HARRY[1]) == HARRY[0]
+
+    shown = staged("copy", drive=HARRY[1])
+
+    assert shown == HARRY[0]
 
 
 @pytest.mark.parametrize("action", ["copy", "move"])
 def test_a_new_german_poster_replaces_the_staged_english_one(staged, action):
-    assert staged(action, drive=HARRY[1]) == HARRY[1]
-    assert staged(action, own=HARRY[0]) == HARRY[0]
+    shown = [staged(action, drive=HARRY[1]), staged(action, own=HARRY[0])]
+
+    assert shown == [HARRY[1], HARRY[0]]

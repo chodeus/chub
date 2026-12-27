@@ -181,9 +181,12 @@ def test_a_poster_rebuild_drops_the_artwork_of_a_file_that_is_gone(hook, rebuild
 
 
 @pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
-def test_a_poster_rebuild_reads_no_artwork_for_a_disabled_asset_renamerr(hook, rebuild):
+def test_a_poster_rebuild_reads_no_artwork_for_an_asset_renamerr_disabled_since_it_began(hook, rebuild, monkeypatch):
     hook.cfg.poster_renamerr.run_asset_renamerr = False
     hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    at_the_start = hook.cfg.model_copy(deep=True)
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda: at_the_start)
+    monkeypatch.setattr("backend.util.config.load_config", lambda: hook.cfg)
     hook.cfg.general.disabled_modules = ["asset_renamerr"]
 
     rebuild(hook)

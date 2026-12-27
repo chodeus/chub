@@ -754,10 +754,7 @@ def collection_source(language: Optional[str]) -> str:
 def add_english_titles(
     client: TMDBClient, collections: List[dict], stored: List[dict], logger
 ) -> None:
-    """Give each movie collection of a library in another language its English TMDB name as one more title.
-
-    ``stored``: the library's cached rows, whose names stay until TMDB gives another answer.
-    """
+    """Give the movie collections of a library in another language their English TMDB name as one more title, or the one in ``stored`` when TMDB does not answer."""
     foreign = [
         c
         for c in collections

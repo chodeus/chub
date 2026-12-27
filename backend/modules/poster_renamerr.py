@@ -2019,7 +2019,7 @@ class PosterRenamerr(ChubModule):
         from backend.modules.asset_renamerr import AssetRenamerr
         from backend.util.config import module_is_disabled
 
-        if module_is_disabled("asset_renamerr", self.full_config):
+        if module_is_disabled("asset_renamerr"):
             return
 
         AssetRenamerr(logger=self.logger).scan_local_sources(db, under)

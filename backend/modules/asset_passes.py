@@ -6,6 +6,7 @@ import re
 import stat
 import threading
 import time
+from operator import itemgetter
 from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Set, Tuple
 
 from backend.util.config import ChubConfig
@@ -505,8 +506,9 @@ class AssetPasses:
         cached = db.collection.get_all() if include_collections else []
         if collections is not None:
             # Only the cache has a collection's English TMDB name, which its poster may carry
-            live = {(c.get("instance_name"), c.get("title")) for c in collections}
-            cached = [c for c in cached if (c["instance_name"], c["title"]) in live]
+            key = itemgetter("instance_name", "library_name", "title")
+            live = {key(c) for c in collections}
+            cached = [c for c in cached if key(c) in live]
         for row in [*cached, *(collections or ())]:
             _absorb(row)
 

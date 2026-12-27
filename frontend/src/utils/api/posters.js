@@ -631,7 +631,7 @@ export const postersAPI = {
         // `plex_metadata_scan` job, so the default request timeout is fine.
         // Returns `scan_required: true` with empty bundles when no scan is
         // cached; the caller enqueues one via `enqueuePlexMetadataScan`.
-        // Uncached: the pages of one list must come from one scan.
+        // Uncached: the cache could still hold a page of the scan before.
         return apiCore.get(`/posters/plex-metadata/by-media?${qs.toString()}`, { useCache: false });
     },
 
