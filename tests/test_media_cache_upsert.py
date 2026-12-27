@@ -220,12 +220,10 @@ def test_source_file_hash_persists_and_survives_resync(db):
         instance_name="radarr_main",
         id=row["id"],
         source_file_hash="deadbeef",
-        uploaded_libraries='["Movies"]',
         uploaded_items='{"plex1/Movies": "7:plex://movie/a"}',
     )
     got = db.media.get_by_id(row["id"])
     assert got["source_file_hash"] == "deadbeef"
-    assert got["uploaded_libraries"] == '["Movies"]'
 
     # Re-sync (ARR upsert, same id) must NOT wipe the source hash.
     db.media.upsert(_movie("Film Renamed"), "movie", "radarr", "radarr_main")
@@ -237,7 +235,7 @@ def test_source_file_hash_persists_and_survives_resync(db):
 
 def test_collection_skip_columns_survive_resync(db):
     """Collection analogue of the media test above: the plex upload dedup
-    record (source_file_hash / uploaded_libraries / file_hash / file_mtime /
+    record (source_file_hash / uploaded_items / file_hash / file_mtime /
     original_file) must be PRESERVED across a collections re-sync upsert, or
     every collection would re-upload each scheduled run. Guards the
     ON CONFLICT DO UPDATE SET column list in collection_cache.upsert."""
@@ -265,12 +263,12 @@ def test_collection_skip_columns_survive_resync(db):
         original_file="/posters/Marvel Collection.jpg",
         file_hash="feedface",
         file_mtime=123.0,
-        uploaded_libraries='["Movies"]',
+        uploaded_items='{"plex_main/Movies": ""}',
         source_file_hash="deadbeef",
     )
     got = db.collection.get_by_id(row["id"])
     assert got["source_file_hash"] == "deadbeef"
-    assert got["uploaded_libraries"] == '["Movies"]'
+    assert got["uploaded_items"] == '{"plex_main/Movies": ""}'
 
     # Re-sync (same title/library/instance, refreshed id) must refresh arr/plex
     # fields WITHOUT wiping the upload dedup record.
@@ -279,7 +277,7 @@ def test_collection_skip_columns_survive_resync(db):
     assert got2["tmdb_id"] == 200  # sync fields still refresh
     assert got2["folder"] == "/c2"
     assert got2["source_file_hash"] == "deadbeef"  # preserved
-    assert got2["uploaded_libraries"] == '["Movies"]'  # preserved
+    assert got2["uploaded_items"] == '{"plex_main/Movies": ""}'  # preserved
     assert got2["file_hash"] == "feedface"  # preserved
     assert float(got2["file_mtime"]) == 123.0  # preserved
     assert got2["original_file"] == "/posters/Marvel Collection.jpg"  # preserved

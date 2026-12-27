@@ -186,7 +186,7 @@ def _upload_poster(client, tmp_path, snapshot=(), opted=None, webhook=False, **r
     poster = tmp_path / "poster.jpg"
     poster.write_bytes(b"poster")
     uploader = object.__new__(PosterUploader)
-    uploader._server, uploader._holders = "plex1", {}
+    uploader._server = "plex1"
     uploader.force, uploader.verify_skips = not webhook, webhook
     uploader.full_config = plex_config(plex1=InstanceDetail(enabled_libraries=opted))
     uploader.config = SimpleNamespace(upload_delay_ms=0, music_lock_artist_art=True)
