@@ -8,12 +8,20 @@ import { useModuleExecution } from '../../hooks/useModuleExecution.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { useSearch, SEARCH_TYPES } from '../../contexts/SearchCoordinatorContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
-import { Modal } from '../../components/modals/Modal';
 import { Button, LoadingButton, IconButton, Pagination } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { StyleStamp } from '../../components/ui/StyleStamp.jsx';
 import { useConfirm } from '../../contexts/ConfirmContext.jsx';
+import { AssetLightbox } from './AssetLightbox.jsx';
+import {
+    AddToCollectionModal,
+    CreateCollectionModal,
+    DeletePosterModal,
+    DirectoryAnalysisModal,
+    DownloadPosterModal,
+} from './AssetModals.jsx';
+import { TRANSPARENCY_BG, fileName, folderName, isArtworkType, seasonTag } from './posterAsset.js';
 
 // Compact "5d ago" relative time for the GDrive last-sync stat.
 const relTime = ts => {
@@ -52,21 +60,6 @@ const formatBytes = bytes => {
     if (gb >= 1) return `${gb.toFixed(1)} GB`;
     return `${(b / 1024 ** 2).toFixed(0)} MB`;
 };
-
-// Subtle checkerboard so transparent additional-artwork (logos, square art,
-// backgrounds) reads clearly instead of blending into a flat dark panel.
-const TRANSPARENCY_BG = {
-    backgroundColor: '#14121f',
-    backgroundImage:
-        'linear-gradient(45deg,#262238 25%,transparent 25%),' +
-        'linear-gradient(-45deg,#262238 25%,transparent 25%),' +
-        'linear-gradient(45deg,transparent 75%,#262238 75%),' +
-        'linear-gradient(-45deg,transparent 75%,#262238 75%)',
-    backgroundSize: '18px 18px',
-    backgroundPosition: '0 0,0 9px,9px -9px,-9px 0',
-};
-
-const isArtworkType = imageType => !!imageType && imageType !== 'poster';
 
 function PosterThumbnail({ src, alt, imageType }) {
     const [errored, setErrored] = useState(false);
@@ -132,11 +125,8 @@ const PosterAssetsSearchPage = () => {
     const [isUploading, setIsUploading] = useState(false);
     const [analyzeModal, setAnalyzeModal] = useState(null);
     const [showCreateCollection, setShowCreateCollection] = useState(false);
-    const [newCollectionName, setNewCollectionName] = useState('');
     const [downloadTarget, setDownloadTarget] = useState(null);
-    const [downloadOpts, setDownloadOpts] = useState({ size: '', format: '', quality: '85' });
     const [addToCollectionTarget, setAddToCollectionTarget] = useState(null);
-    const [selectedCollectionId, setSelectedCollectionId] = useState('');
     const [expandedCollection, setExpandedCollection] = useState(null);
     const [lightboxItem, setLightboxItem] = useState(null);
 
@@ -231,11 +221,6 @@ const PosterAssetsSearchPage = () => {
         { successMessage: 'Auto-match completed' }
     );
 
-    const { execute: deleteItem, isLoading: isDeleting } = useApiMutation(
-        () => postersAPI.deletePoster(deleteTarget?.id),
-        { successMessage: 'Poster deleted' }
-    );
-
     const { execute: runAnalyze, isLoading: isAnalyzing } = useApiMutation(
         () => postersAPI.analyzeDirectory(),
         {
@@ -251,16 +236,6 @@ const PosterAssetsSearchPage = () => {
         () => postersAPI.optimizeStorage({ mode: 'optimize' }),
         { successMessage: 'Poster optimization started' }
     );
-
-    const { execute: createPosterCollection, isLoading: isCreatingPosterCollection } =
-        useApiMutation(name => postersAPI.createCollection({ name }), {
-            successMessage: 'Collection created',
-            onSuccess: () => {
-                setShowCreateCollection(false);
-                setNewCollectionName('');
-                refreshCollections();
-            },
-        });
 
     const { data: collectionsData, refresh: refreshCollections } = useApiData({
         apiFunction: postersAPI.fetchCollections,
@@ -335,13 +310,6 @@ const PosterAssetsSearchPage = () => {
             setIsUploading(false);
             if (fileInputRef.current) fileInputRef.current.value = '';
         }
-    };
-
-    const handleDelete = async () => {
-        if (!deleteTarget || !(await deleteItem())) return;
-        setDeleteTarget(null);
-        refreshBrowse();
-        refreshCollections();
     };
 
     const selectCls =
@@ -548,8 +516,8 @@ const PosterAssetsSearchPage = () => {
                         </Button>
                     </h2>
                     <div className="grid gap-2">
-                        {collections.map((col, i) => (
-                            <div key={col.id || i}>
+                        {collections.map(col => (
+                            <div key={col.id}>
                                 {/* Toggle and delete are SIBLINGS: IconButton renders a
                                     button, so nesting it would be invalid markup. */}
                                 <div className="p-3 rounded-lg bg-surface border border-border flex items-center justify-between hover:bg-surface-alt">
@@ -671,21 +639,12 @@ const PosterAssetsSearchPage = () => {
                         44px bar it hosts (~150px) — same rule as 2-up phones. */}
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-3">
                         {items.map(item => {
-                            const suffixParts = [
-                                item.year,
-                                item.season_number != null
-                                    ? `S${String(item.season_number).padStart(2, '0')}`
-                                    : null,
-                            ].filter(Boolean);
+                            const suffixParts = [item.year, seasonTag(item)].filter(Boolean);
                             const displayTitle = suffixParts.length
                                 ? `${item.title} (${suffixParts.join(' ')})`
                                 : item.title;
-                            const driveName = item.folder
-                                ? item.folder.replace(/\/$/, '').split('/').pop()
-                                : '';
-                            const fileBase = item.file
-                                ? item.file.replace(/\\/g, '/').split('/').pop()
-                                : '';
+                            const folder = folderName(item);
+                            const fileBase = fileName(item);
                             // Strip {tvdb-...}, {tmdb-...}, {imdb-...} ID braces from
                             // the caption — the full filename remains in the title
                             // tooltip for users who need it.
@@ -789,12 +748,12 @@ const PosterAssetsSearchPage = () => {
                                                 {cleanCaption || fileBase}
                                             </p>
                                         )}
-                                        {driveName && (
+                                        {folder && (
                                             <p
                                                 className="text-fg-subtle text-center truncate mt-auto pt-1"
                                                 style={{ fontSize: '9px' }}
                                             >
-                                                {driveName}
+                                                {folder}
                                             </p>
                                         )}
                                     </div>
@@ -821,339 +780,35 @@ const PosterAssetsSearchPage = () => {
                 </div>
             )}
 
-            {/* Lightbox */}
-            <Modal isOpen={!!lightboxItem} onClose={() => setLightboxItem(null)} size="large">
-                <Modal.Header>
-                    <span
-                        className="block text-base font-semibold text-fg break-words pr-2"
-                        title={[
-                            lightboxItem?.title,
-                            lightboxItem?.year ? `(${lightboxItem.year})` : '',
-                            lightboxItem?.season_number != null
-                                ? `— S${String(lightboxItem.season_number).padStart(2, '0')}`
-                                : '',
-                        ]
-                            .filter(Boolean)
-                            .join(' ')}
-                    >
-                        {lightboxItem?.title}
-                        {lightboxItem?.year && ` (${lightboxItem.year})`}
-                        {lightboxItem?.season_number != null &&
-                            ` — S${String(lightboxItem.season_number).padStart(2, '0')}`}
-                    </span>
-                </Modal.Header>
-                <Modal.Body>
-                    {lightboxItem && (
-                        <div className="flex flex-col gap-3">
-                            <div className="flex items-center justify-center bg-surface-alt rounded-lg p-2">
-                                <img
-                                    // Full-resolution original. Backend thumbnail
-                                    // endpoint caps width at 500 and 422s anything
-                                    // larger, so the lightbox uses the preview path
-                                    // (serves the raw file, no resize) instead.
-                                    src={
-                                        lightboxItem.folder && lightboxItem.file
-                                            ? postersAPI.getPreviewUrl(
-                                                  lightboxItem.folder,
-                                                  lightboxItem.file
-                                              )
-                                            : postersAPI.getThumbnailUrl(lightboxItem.id, 500)
-                                    }
-                                    alt={lightboxItem.title}
-                                    className="w-auto object-contain"
-                                    style={{
-                                        maxHeight: '70vh',
-                                        ...(isArtworkType(lightboxItem.image_type)
-                                            ? TRANSPARENCY_BG
-                                            : {}),
-                                    }}
-                                />
-                            </div>
-                            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-                                {lightboxItem.style && (
-                                    <>
-                                        <dt className="text-fg-muted">Style</dt>
-                                        <dd className="text-fg font-medium">
-                                            {lightboxItem.style}
-                                        </dd>
-                                    </>
-                                )}
-                                {lightboxItem.folder && (
-                                    <>
-                                        <dt className="text-fg-muted">Drive</dt>
-                                        <dd className="text-fg break-all">
-                                            {lightboxItem.folder
-                                                .replace(/\/$/, '')
-                                                .split('/')
-                                                .pop()}
-                                        </dd>
-                                    </>
-                                )}
-                                {lightboxItem.file && (
-                                    <>
-                                        <dt className="text-fg-muted">File name</dt>
-                                        <dd className="text-fg break-all font-mono text-xs">
-                                            {lightboxItem.file.replace(/\\/g, '/').split('/').pop()}
-                                        </dd>
-                                    </>
-                                )}
-                            </dl>
-                        </div>
-                    )}
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setLightboxItem(null)}>
-                        Close
-                    </Button>
-                    {lightboxItem && (
-                        <Button
-                            variant="primary"
-                            icon="download"
-                            onClick={() => {
-                                setDownloadTarget(lightboxItem);
-                                setLightboxItem(null);
-                            }}
-                        >
-                            Download
-                        </Button>
-                    )}
-                </Modal.Footer>
-            </Modal>
-
-            <Modal isOpen={!!deleteTarget} onClose={() => setDeleteTarget(null)} size="small">
-                <Modal.Header>Delete Poster</Modal.Header>
-                <Modal.Body>
-                    <p className="text-fg-muted">
-                        Are you sure you want to delete the poster for{' '}
-                        <span className="font-semibold text-fg">{deleteTarget?.title}</span>? This
-                        action cannot be undone.
-                    </p>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="danger"
-                        icon="delete"
-                        onClick={handleDelete}
-                        disabled={isDeleting}
-                    >
-                        {isDeleting ? 'Deleting...' : 'Delete'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            <Modal isOpen={!!analyzeModal} onClose={() => setAnalyzeModal(null)} size="small">
-                <Modal.Header>Directory Analysis</Modal.Header>
-                <Modal.Body>
-                    <div className="space-y-3">
-                        <div className="flex items-center justify-between p-3 rounded-lg bg-surface-alt">
-                            <span className="text-fg-muted">Files Found</span>
-                            <span className="font-semibold text-fg">{analyzeModal?.fileCount}</span>
-                        </div>
-                        <div className="flex items-center justify-between p-3 rounded-lg bg-surface-alt">
-                            <span className="text-fg-muted">Total Size</span>
-                            <span className="font-semibold text-fg">
-                                {analyzeModal?.totalMB} MB
-                            </span>
-                        </div>
-                    </div>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setAnalyzeModal(null)}>
-                        Close
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Create Collection Modal */}
-            <Modal
+            <AssetLightbox
+                item={lightboxItem}
+                onClose={() => setLightboxItem(null)}
+                onDownload={item => {
+                    setDownloadTarget(item);
+                    setLightboxItem(null);
+                }}
+            />
+            <DeletePosterModal
+                poster={deleteTarget}
+                onClose={() => setDeleteTarget(null)}
+                onDeleted={() => {
+                    refreshBrowse();
+                    refreshCollections();
+                }}
+            />
+            <DirectoryAnalysisModal analysis={analyzeModal} onClose={() => setAnalyzeModal(null)} />
+            <CreateCollectionModal
                 isOpen={showCreateCollection}
-                onClose={() => {
-                    setShowCreateCollection(false);
-                    setNewCollectionName('');
-                }}
-                size="small"
-            >
-                <Modal.Header>Create Poster Collection</Modal.Header>
-                <Modal.Body>
-                    <label className="block text-sm text-fg-muted mb-1">Collection Name</label>
-                    <input
-                        type="text"
-                        value={newCollectionName}
-                        onChange={e => setNewCollectionName(e.target.value)}
-                        placeholder="My Collection"
-                        className="w-full p-2 bg-input border border-border rounded-md text-fg text-sm focus:border-primary focus:outline-none"
-                    />
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setShowCreateCollection(false)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="primary"
-                        icon="add"
-                        onClick={() => createPosterCollection(newCollectionName.trim())}
-                        disabled={isCreatingPosterCollection || !newCollectionName.trim()}
-                    >
-                        {isCreatingPosterCollection ? 'Creating...' : 'Create'}
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Download Options Modal */}
-            <Modal
-                isOpen={!!downloadTarget}
-                onClose={() => {
-                    setDownloadTarget(null);
-                    setDownloadOpts({ size: '', format: '', quality: '85' });
-                }}
-                size="small"
-            >
-                <Modal.Header>Download Poster</Modal.Header>
-                <Modal.Body>
-                    <p className="text-sm text-fg-muted mb-3">
-                        {downloadTarget?.title || 'Poster'} — configure download options
-                    </p>
-                    <div className="space-y-3">
-                        <div>
-                            <label className="block text-xs text-fg-muted mb-1">
-                                Size (width in px, blank for original)
-                            </label>
-                            <input
-                                type="number"
-                                value={downloadOpts.size}
-                                onChange={e =>
-                                    setDownloadOpts(prev => ({ ...prev, size: e.target.value }))
-                                }
-                                placeholder="e.g. 500"
-                                className="w-full p-2 bg-input border border-border rounded-md text-fg text-sm focus:border-primary focus:outline-none"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-xs text-fg-muted mb-1">Format</label>
-                            <select
-                                value={downloadOpts.format}
-                                onChange={e =>
-                                    setDownloadOpts(prev => ({ ...prev, format: e.target.value }))
-                                }
-                                className="w-full h-11 px-2 bg-input border border-border rounded-md text-fg text-sm cursor-pointer"
-                            >
-                                <option value="">Original</option>
-                                <option value="webp">WebP</option>
-                                <option value="jpg">JPEG</option>
-                                <option value="png">PNG</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label className="block text-xs text-fg-muted mb-1">
-                                Quality (1-100)
-                            </label>
-                            <input
-                                type="number"
-                                min="1"
-                                max="100"
-                                value={downloadOpts.quality}
-                                onChange={e =>
-                                    setDownloadOpts(prev => ({ ...prev, quality: e.target.value }))
-                                }
-                                className="w-full p-2 bg-input border border-border rounded-md text-fg text-sm focus:border-primary focus:outline-none"
-                            />
-                        </div>
-                    </div>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setDownloadTarget(null)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="primary"
-                        icon="download"
-                        onClick={async () => {
-                            try {
-                                const opts = {};
-                                if (downloadOpts.size) opts.size = Number(downloadOpts.size);
-                                if (downloadOpts.format) opts.format = downloadOpts.format;
-                                // Quality only applies when re-encoding (a format
-                                // or resize is requested). For plain "Original"
-                                // we send nothing so the raw file is served.
-                                if (
-                                    downloadOpts.quality &&
-                                    (downloadOpts.format || downloadOpts.size)
-                                ) {
-                                    opts.quality = Number(downloadOpts.quality);
-                                }
-                                if (downloadTarget.title) {
-                                    opts.filename = downloadTarget.title;
-                                }
-                                await postersAPI.downloadPoster(downloadTarget.id, opts);
-                                toast.success('Download started');
-                                setDownloadTarget(null);
-                            } catch {
-                                toast.error('Download failed');
-                            }
-                        }}
-                    >
-                        Download
-                    </Button>
-                </Modal.Footer>
-            </Modal>
-
-            {/* Add to Collection Modal */}
-            <Modal
-                isOpen={!!addToCollectionTarget}
-                onClose={() => {
-                    setAddToCollectionTarget(null);
-                    setSelectedCollectionId('');
-                }}
-                size="small"
-            >
-                <Modal.Header>Add to Collection</Modal.Header>
-                <Modal.Body>
-                    <p className="text-sm text-fg-muted mb-3">
-                        Add &ldquo;{addToCollectionTarget?.title || 'poster'}&rdquo; to a collection
-                    </p>
-                    <select
-                        value={selectedCollectionId}
-                        onChange={e => setSelectedCollectionId(e.target.value)}
-                        className="w-full h-11 px-2 bg-input border border-border rounded-md text-fg text-sm cursor-pointer"
-                    >
-                        <option value="">Select a collection...</option>
-                        {collections.map(col => (
-                            <option key={col.id} value={col.id}>
-                                {col.title || col.name}
-                            </option>
-                        ))}
-                    </select>
-                </Modal.Body>
-                <Modal.Footer align="right">
-                    <Button variant="ghost" onClick={() => setAddToCollectionTarget(null)}>
-                        Cancel
-                    </Button>
-                    <Button
-                        variant="primary"
-                        icon="playlist_add"
-                        disabled={!selectedCollectionId}
-                        onClick={async () => {
-                            try {
-                                await postersAPI.addToCollection(
-                                    selectedCollectionId,
-                                    addToCollectionTarget.id
-                                );
-                                toast.success('Added to collection');
-                                setAddToCollectionTarget(null);
-                                setSelectedCollectionId('');
-                                refreshCollections();
-                            } catch {
-                                toast.error('Failed to add to collection');
-                            }
-                        }}
-                    >
-                        Add
-                    </Button>
-                </Modal.Footer>
-            </Modal>
+                onClose={() => setShowCreateCollection(false)}
+                onCreated={refreshCollections}
+            />
+            <DownloadPosterModal poster={downloadTarget} onClose={() => setDownloadTarget(null)} />
+            <AddToCollectionModal
+                poster={addToCollectionTarget}
+                collections={collections}
+                onClose={() => setAddToCollectionTarget(null)}
+                onAdded={refreshCollections}
+            />
         </div>
     );
 };
