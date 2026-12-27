@@ -58,7 +58,6 @@ from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
 from backend.util.plex_identity import (
     after_skip,
-    coverage,
     library_items,
     moved,
     parse_items,
@@ -69,10 +68,8 @@ from backend.util.run_summary import RunSummary
 from backend.util.upload_posters import (
     PosterUploader,
     file_sha256,
-    library_holders,
     upload_enabled_instances,
     upload_index,
-    upload_scopes,
     upload_skip_reason,
 )
 from backend.util.file_ops import (
@@ -1047,7 +1044,7 @@ class PosterRenamerr(ChubModule):
         return [entry for index in lib_indexes for entry in index.resolve_row(row)[0]]
 
     def _is_unchanged_upload(
-        self, row: dict, lib_indexes: List[PlexMediaIndex], holders: Dict[str, str]
+        self, row: dict, lib_indexes: List[PlexMediaIndex]
     ) -> bool:
         """Plex path: the source is unchanged since an upload that reached every targeted server library and Plex item."""
         cfg = self.config
@@ -1056,7 +1053,7 @@ class PosterRenamerr(ChubModule):
         if not getattr(cfg, "skip_unchanged_uploads", True):
             return False
         stored = row.get("source_file_hash")
-        record = coverage(row, holders)
+        record = parse_items(row.get("uploaded_items"))
         if not stored or not record:
             return False
         items = library_items(self._current_targets(row, lib_indexes))
@@ -1444,12 +1441,10 @@ class PosterRenamerr(ChubModule):
         matched_assets = []
         skipped_unchanged = 0
         lib_indexes: List[PlexMediaIndex] = []
-        holders: Dict[str, str] = {}
         if getattr(self.config, "apply_method", "kometa") == "plex" and getattr(
             self.config, "skip_unchanged_uploads", True
         ):
             lib_indexes = self._build_upload_lib_indexes(db)
-            holders = library_holders(db, upload_scopes(self.config.plex_scope))
 
         held = self._held_items(db)
         held_back = 0
@@ -1457,7 +1452,7 @@ class PosterRenamerr(ChubModule):
             if held_by_pick(row, held):
                 held_back += 1
                 continue
-            if self._is_unchanged_upload(row, lib_indexes, holders):
+            if self._is_unchanged_upload(row, lib_indexes):
                 skipped_unchanged += 1
                 if not self.config.dry_run:
                     self._note_uploaded_items(db, row, lib_indexes)

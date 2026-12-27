@@ -280,8 +280,6 @@ class SchemaManager:
                 # file is unchanged (page-cache-friendly fast path). Paired with
                 # file_hash, which remains the authority when mtime differs.
                 ColumnDefinition("file_mtime", "REAL"),
-                # Legacy bare library names (plex_identity.coverage); uploads empty it.
-                ColumnDefinition("uploaded_libraries", "TEXT"),
                 # JSON {"instance/library": Plex items or ""}: where this hash landed.
                 ColumnDefinition("uploaded_items", "TEXT"),
                 # sha256 of the raw SOURCE poster (original_file) at last
@@ -359,8 +357,7 @@ class SchemaManager:
                 # See media_cache.file_mtime — sha256 fast-path.
                 ColumnDefinition("file_hash", "TEXT"),
                 ColumnDefinition("file_mtime", "REAL"),
-                # See media_cache.uploaded_libraries and uploaded_items.
-                ColumnDefinition("uploaded_libraries", "TEXT"),
+                # See media_cache.uploaded_items.
                 ColumnDefinition("uploaded_items", "TEXT"),
                 # See media_cache.source_file_hash — raw-source signature for the
                 # plex "skip unchanged" fast-path.
@@ -529,9 +526,8 @@ class SchemaManager:
                 # JSON list of "instance/library" keys this asset was uploaded
                 # to on the direct path — so a re-run backfills a newly-added or
                 # previously-failed library copy instead of skipping the item
-                # because the source is unchanged (mirrors the poster
-                # uploaded_libraries column). NULL for the library-agnostic
-                # kometa path.
+                # because the source is unchanged. NULL for the
+                # library-agnostic kometa path.
                 ColumnDefinition("applied_libraries", "TEXT"),
                 # JSON {"instance/library": "ratingKey:guid"}: the Plex item an upload reached, as the snapshot last showed it.
                 ColumnDefinition("applied_items", "TEXT"),
@@ -1299,6 +1295,38 @@ class SchemaManager:
             " WHERE source = 'collection_name' AND tmdb_id IS NULL",
             requires_table="tmdb_id_cache",
         )
+        for table in ("media_cache", "collections_cache"):
+            self._retire_uploaded_libraries(conn, table)
+
+    def _retire_uploaded_libraries(self, conn: sqlite3.Connection, table: str) -> None:
+        """Move pre-2.60 upload records (bare library names) to uploaded_items, then drop their column."""
+        if "uploaded_libraries" not in self.get_table_columns(conn, table):
+            return
+        try:
+            # A name two Plex servers hold cannot say which one it meant: not carried over.
+            conn.execute(
+                f"""
+                WITH holders AS MATERIALIZED (
+                    SELECT library_name AS library, MIN(instance_name) AS server
+                    FROM plex_media_cache GROUP BY library_name
+                    HAVING COUNT(DISTINCT instance_name) = 1
+                )
+                UPDATE {table} SET uploaded_items = (
+                    SELECT json_patch(
+                        json_group_object(server || '/' || library, ''),
+                        COALESCE({table}.uploaded_items, '{{}}')
+                    )
+                    FROM json_each({table}.uploaded_libraries)
+                    JOIN holders ON library = value
+                )
+                WHERE IIF(json_valid(uploaded_libraries),
+                    json_array_length(uploaded_libraries), 0) > 0
+                """
+            )
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN uploaded_libraries")
+            logger.info(f"Dropped legacy column uploaded_libraries from {table}")
+        except sqlite3.Error as e:
+            logger.error(f"Failed to retire uploaded_libraries in {table}: {e}")
 
     def _apply_once(
         self,

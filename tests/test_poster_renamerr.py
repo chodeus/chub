@@ -1999,13 +1999,13 @@ def test_is_unchanged_upload_skips_when_source_matches(tmp_path):
     row = {
         "original_file": str(src),
         "source_file_hash": h,
-        "uploaded_libraries": '["Movies"]',
+        "uploaded_items": '{"plex1/Movies": ""}',
     }
-    assert m._is_unchanged_upload(row, [], {"Movies": "plex1"}) is True
+    assert m._is_unchanged_upload(row, []) is True
 
     # Source changed on disk -> hash mismatch -> not skipped.
     src.write_bytes(b"V2-different")
-    assert m._is_unchanged_upload(row, [], {"Movies": "plex1"}) is False
+    assert m._is_unchanged_upload(row, []) is False
 
 
 def test_is_unchanged_upload_fail_safe_cases(tmp_path):
@@ -2016,11 +2016,11 @@ def test_is_unchanged_upload_fail_safe_cases(tmp_path):
     row = {
         "original_file": str(src),
         "source_file_hash": h,
-        "uploaded_libraries": '["L"]',
+        "uploaded_items": '{"plex1/L": ""}',
     }
 
     def unchanged(r):
-        return m._is_unchanged_upload(r, [], {"L": "plex1"})
+        return m._is_unchanged_upload(r, [])
 
     # kometa path never skips (no plex upload record to trust)
     m.config = _plex_cfg(apply_method="kometa")
@@ -2032,7 +2032,7 @@ def test_is_unchanged_upload_fail_safe_cases(tmp_path):
 
     m.config = _plex_cfg()
     # never uploaded before (no upload record) -> must process
-    assert unchanged({**row, "uploaded_libraries": None}) is False
+    assert unchanged({**row, "uploaded_items": None}) is False
     # no stored source signature -> must process
     assert unchanged({**row, "source_file_hash": None}) is False
     # source file gone -> fail safe, process (never a silent skip)
@@ -2040,9 +2040,6 @@ def test_is_unchanged_upload_fail_safe_cases(tmp_path):
 
 
 # Library-aware skip: the record must cover every current server library.
-
-_HOLDERS = {"Movies": "plex1", "Movies 4K": "plex1"}
-
 
 def _movie_lib_index(*libraries, server="plex1"):
     from backend.util.plex_index import PlexMediaIndex
@@ -2061,7 +2058,7 @@ def _movie_lib_index(*libraries, server="plex1"):
     return PlexMediaIndex(rows)
 
 
-def _unchanged_movie_row(tmp_path, uploaded_libraries):
+def _unchanged_movie_row(tmp_path, uploaded_items):
     m = make_module()
     m.config = _plex_cfg()
     src = tmp_path / "p.jpg"
@@ -2072,7 +2069,7 @@ def _unchanged_movie_row(tmp_path, uploaded_libraries):
         "tmdb_id": 1,
         "original_file": str(src),
         "source_file_hash": file_sha256(str(src)),
-        "uploaded_libraries": uploaded_libraries,
+        "uploaded_items": uploaded_items,
     }
     return m, row
 
@@ -2081,31 +2078,31 @@ def test_is_unchanged_upload_backfills_new_library(tmp_path):
     """A currently-targeted library the poster hasn't reached (new opt-in or a
     partial per-library failure) must re-flow to the uploader's backfill; full
     coverage keeps the fast-path skip."""
-    m, row = _unchanged_movie_row(tmp_path, '["Movies"]')
+    m, row = _unchanged_movie_row(tmp_path, '{"plex1/Movies": ""}')
     idx = _movie_lib_index("Movies", "Movies 4K")
-    assert m._is_unchanged_upload(row, [idx], _HOLDERS) is False
+    assert m._is_unchanged_upload(row, [idx]) is False
 
-    row["uploaded_libraries"] = '["Movies", "Movies 4K"]'
-    assert m._is_unchanged_upload(row, [idx], _HOLDERS) is True
+    row["uploaded_items"] = '{"plex1/Movies": "", "plex1/Movies 4K": ""}'
+    assert m._is_unchanged_upload(row, [idx]) is True
 
 
 def test_is_unchanged_upload_skips_when_item_not_in_snapshot(tmp_path):
     """Resolver miss (item absent from every enabled snapshot) keeps the skip
     — the uploader could only fail with 'No matching Plex entry found'."""
-    m, row = _unchanged_movie_row(tmp_path, '["Movies"]')
-    assert m._is_unchanged_upload(row, [_movie_lib_index()], _HOLDERS) is True
-    assert m._is_unchanged_upload(row, [], _HOLDERS) is True
+    m, row = _unchanged_movie_row(tmp_path, '{"plex1/Movies": ""}')
+    assert m._is_unchanged_upload(row, [_movie_lib_index()]) is True
+    assert m._is_unchanged_upload(row, []) is True
 
 
 def test_a_same_named_library_on_a_second_plex_server_is_not_covered(tmp_path):
-    m, row = _unchanged_movie_row(tmp_path, '["Movies"]')
+    m, row = _unchanged_movie_row(tmp_path, '{"plex1/Movies": ""}')
     both = [_movie_lib_index("Movies"), _movie_lib_index("Movies", server="plex2")]
 
-    assert m._is_unchanged_upload(row, both[:1], _HOLDERS) is True
-    assert m._is_unchanged_upload(row, both, _HOLDERS) is False
+    assert m._is_unchanged_upload(row, both[:1]) is True
+    assert m._is_unchanged_upload(row, both) is False
 
-    row["uploaded_items"] = '{"plex2/Movies": ""}'
-    assert m._is_unchanged_upload(row, both, _HOLDERS) is True
+    row["uploaded_items"] = '{"plex1/Movies": "", "plex2/Movies": ""}'
+    assert m._is_unchanged_upload(row, both) is True
 
 
 # --- adhoc match runs under the rebuild lock (webhook clear() race) ---

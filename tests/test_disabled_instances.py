@@ -2,7 +2,6 @@
 
 import contextlib
 import json
-import os
 from types import SimpleNamespace
 
 import pytest
@@ -236,22 +235,6 @@ def test_poster_renamerr_stages_a_poster_again_only_once_that_plex_is_on(db, ple
         [],
         [plexes.dune],
     )
-
-
-def test_a_library_name_two_servers_share_stays_unclaimed_with_one_turned_off(db, plexes):
-    """A record from before servers were named cannot say which one its "Movies" is."""
-    db.media.execute_query(
-        "UPDATE media_cache SET uploaded_libraries='[\"Movies\"]', file_hash='h', file_mtime=? WHERE id=?",
-        (
-            os.stat(db.media.get_by_id(plexes.dune)["renamed_file"]).st_mtime,
-            plexes.dune,
-        ),
-    )
-    plexes.turn("plex2", False)
-
-    _upload(db, plexes.dune)
-
-    assert plexes.calls() == [1, 0]
 
 
 @pytest.fixture

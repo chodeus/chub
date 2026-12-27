@@ -6,7 +6,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Generator, List, Mapping, Optional, Set, Tuple
 
 from backend.util.config import load_config
 from backend.util.connector import Connector
@@ -25,11 +25,11 @@ from backend.util.plex_index import (
 )
 from backend.util.plex_identity import (
     after_skip,
-    coverage,
     coverage_json,
     library_items,
     library_key,
     moved,
+    parse_items,
     rematch_note,
 )
 from backend.util.plex import PlexClient
@@ -109,15 +109,6 @@ def only_on_servers_off(
         return index is not None and bool(index.resolve_row(row)[0])
 
     return any(map(holds, off)) and not any(map(holds, on))
-
-
-def library_holders(db: ChubDB, instances: Iterable[str]) -> Dict[str, str]:
-    """Each library name only one of ``instances`` holds -> that server."""
-    holders: Dict[str, Optional[str]] = {}
-    for instance in instances:
-        for name in db.plex.get_library_names_for_instance(instance):
-            holders[name] = None if name in holders else instance
-    return {name: server for name, server in holders.items() if server}
 
 
 def upload_index(db: ChubDB, instance: str) -> Optional[PlexMediaIndex]:
@@ -221,9 +212,8 @@ class PosterUploader:
         # Live library-type map per instance, for the webhook/manual LIVE
         # fallback when an item isn't in the cached snapshot. Filled on first use.
         self._live_lib_types: Dict[str, Dict[str, Optional[str]]] = {}
-        # This pass's Plex server, and the server each legacy library name counts for.
+        # This pass's Plex server.
         self._server: Optional[str] = None
-        self._holders: Dict[str, str] = {}
 
         # ID-matched uploads whose on-disk folder year (from *arr) disagrees
         # with the Plex item's year by more than the normal lag. Accumulated
@@ -241,11 +231,10 @@ class PosterUploader:
             # Parse instance configuration
             enabled_instances = self._get_enabled_instances()
 
-            scoped = upload_scopes(self.config.plex_scope)
             if not enabled_instances:
                 message = (
                     "Every Plex server to upload to is turned off in Settings → Instances"
-                    if scoped
+                    if upload_scopes(self.config.plex_scope)
                     else "No Plex instances enabled for poster upload"
                 )
                 self.logger.info(message)
@@ -259,8 +248,6 @@ class PosterUploader:
             # interactive single-item apply, which reuses the cached snapshot).
             if self.refresh_plex:
                 self._update_plex_database(enabled_instances)
-            # Every scoped server: a legacy name may be one that is turned off.
-            self._holders = library_holders(self.db, scoped)
 
             # Process each enabled instance
             instance_results = []
@@ -501,7 +488,7 @@ class PosterUploader:
             # this server, or whose Plex item was re-matched or re-added, owes it.
             server = self._server
             current_items = library_items(targets, server)
-            record = coverage(asset, self._holders)
+            record = parse_items(asset.get("uploaded_items"))
             gone = moved(record, current_items)
             owed = (set(current_items) - set(record)) | gone
 
@@ -877,8 +864,6 @@ class PosterUploader:
         uploaded_items: Optional[str] = None,
     ):
         """Persist the upload record: hashes, mtime and the "server/library" -> Plex items reached."""
-        # uploaded_items now holds what the bare names counted for: retire them.
-        uploaded_libraries = None if uploaded_items is None else "[]"
         try:
             if asset.get("asset_type") == "collection":
                 self.db.collection.update(
@@ -891,7 +876,6 @@ class PosterUploader:
                     renamed_file=None,
                     file_hash=file_hash,
                     file_mtime=file_mtime,
-                    uploaded_libraries=uploaded_libraries,
                     uploaded_items=uploaded_items,
                     source_file_hash=source_file_hash,
                     id=asset.get("id"),
@@ -908,7 +892,6 @@ class PosterUploader:
                     renamed_file=None,
                     file_hash=file_hash,
                     file_mtime=file_mtime,
-                    uploaded_libraries=uploaded_libraries,
                     uploaded_items=uploaded_items,
                     source_file_hash=source_file_hash,
                     id=asset.get("id"),

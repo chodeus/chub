@@ -199,7 +199,7 @@ def test_sync_single_asset_uploads_to_all_libraries(tmp_path):
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
     up.force = True  # bypass the mtime/hash skip so the upload path runs
-    up._server, up._holders = "plex1", {}
+    up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(
@@ -266,7 +266,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
     up.force = True
-    up._server, up._holders = "plex1", {}
+    up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
@@ -326,7 +326,7 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
 
     up = object.__new__(PosterUploader)
     up.force = True
-    up._server, up._holders = "plex1", {}
+    up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
@@ -380,7 +380,7 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
 
     up = object.__new__(PosterUploader)
     up.force = True
-    up._server, up._holders = "plex1", {}
+    up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
         warning=lambda *a, **k: None, debug=lambda *a, **k: None
@@ -427,7 +427,7 @@ def test_sync_single_asset_dedupes_same_library(tmp_path):
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
     up.force = True
-    up._server, up._holders = "plex1", {}
+    up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
@@ -467,7 +467,7 @@ def _plex_id_uploader():
 
     up = object.__new__(PosterUploader)
     up.force = True
-    up._server, up._holders = "plex1", {}
+    up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(media=SimpleNamespace(update=lambda **kw: None))
@@ -528,7 +528,7 @@ def test_sync_single_asset_dedupes_identical_plex_id(tmp_path):
     assert fake_plex.uploads == [("Movies", "111")]
 
 
-# Per server-library skip tracking (uploaded_items; legacy uploaded_libraries).
+# Per server-library skip tracking (uploaded_items).
 
 
 def _two_library_index():
@@ -542,7 +542,6 @@ def _make_uploader(updates):
     up.force = False
     up.verify_skips = False
     up._server = "plex1"
-    up._holders = {"Movies": "plex1", "Movies 4K": "plex1"}
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
     up.db = SimpleNamespace(
@@ -579,7 +578,7 @@ def test_sync_skips_when_all_libraries_already_covered(tmp_path):
         "tmdb_id": 438631,
         "renamed_file": str(poster),
         "file_mtime": poster.stat().st_mtime,  # mtime fast-path matches
-        "uploaded_libraries": '["Movies", "Movies 4K"]',
+        "uploaded_items": '{"plex1/Movies": "", "plex1/Movies 4K": ""}',
     }
 
     result = up._sync_single_asset(
@@ -610,7 +609,7 @@ def test_sync_backfills_only_missing_library(tmp_path):
         "tmdb_id": 438631,
         "renamed_file": str(poster),
         "file_mtime": poster.stat().st_mtime,
-        "uploaded_libraries": '["Movies"]',  # 4K not yet covered
+        "uploaded_items": '{"plex1/Movies": ""}',  # 4K not yet covered
     }
 
     result = up._sync_single_asset(
@@ -629,7 +628,7 @@ def test_sync_backfills_only_missing_library(tmp_path):
 
 
 def test_sync_legacy_row_backfills_all_libraries(tmp_path):
-    """A row from before this feature (uploaded_libraries NULL) auto-backfills
+    """A row from before this feature (uploaded_items NULL) auto-backfills
     every library on the next run, even with an unchanged file."""
     poster = tmp_path / "Dune (2021).jpg"
     poster.write_bytes(b"poster-bytes")
@@ -644,7 +643,7 @@ def test_sync_legacy_row_backfills_all_libraries(tmp_path):
         "tmdb_id": 438631,
         "renamed_file": str(poster),
         "file_mtime": poster.stat().st_mtime,
-        # no uploaded_libraries key at all
+        # no uploaded_items key at all
     }
 
     result = up._sync_single_asset(
@@ -690,8 +689,7 @@ def test_sync_dry_run_does_not_persist_libraries(tmp_path):
 
 
 def _covered(update):
-    """The record an uploader write leaves: the legacy names retired into uploaded_items."""
-    assert update["uploaded_libraries"] == "[]"
+    """The record an uploader write leaves."""
     return json.loads(update["uploaded_items"])
 
 
@@ -862,7 +860,7 @@ def _unchanged_dune(tmp_path):
     return {
         "title": "Dune", "asset_type": "movie", "tmdb_id": 438631,
         "renamed_file": str(poster), "file_mtime": poster.stat().st_mtime,
-        "uploaded_libraries": '["Movies", "Movies 4K"]',
+        "uploaded_items": '{"plex1/Movies": "", "plex1/Movies 4K": ""}',
     }
 
 
@@ -958,7 +956,7 @@ def test_a_title_searched_target_reuploads_only_the_copy_that_lost_it(tmp_path):
         library=SimpleNamespace(section=lambda name: section),
     )
     asset = _unchanged_dune(tmp_path)
-    asset["uploaded_libraries"] = '["Movies"]'
+    asset["uploaded_items"] = '{"plex1/Movies": ""}'
     index = PlexMediaIndex([_dune("Movies")])
 
     result = _uploader([], verify_skips=True)._sync_single_asset(

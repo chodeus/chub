@@ -8,7 +8,6 @@ import pytest
 from backend.util.plex import PlexClient
 from backend.util.plex_identity import (
     after_skip,
-    coverage,
     coverage_json,
     item_identity,
     items_json,
@@ -126,27 +125,6 @@ def test_items_json_takes_the_known_item_else_the_recorded_one(
 ):
     result = items_json(current, keys, recorded)
     assert (json.loads(result) if result else None) == expected
-
-
-@pytest.mark.parametrize(
-    "legacy, items, covered",
-    [
-        (None, None, {}),
-        ("not-json", "", {}),
-        ('{"x": 1}', None, {}),
-        ('["A", "B"]', None, {"plex1/A": "", "plex2/B": ""}),
-        ('["A", "Gone"]', None, {"plex1/A": ""}),  # a library no server holds now
-        (
-            '["A"]',
-            '{"plex1/A": "7:g", "plex2/B": ""}',
-            {"plex1/A": "7:g", "plex2/B": ""},
-        ),
-    ],
-)
-def test_a_legacy_library_name_counts_for_the_server_holding_it(legacy, items, covered):
-    row = {"uploaded_libraries": legacy, "uploaded_items": items}
-
-    assert coverage(row, {"A": "plex1", "B": "plex2"}) == covered
 
 
 @pytest.mark.parametrize(
