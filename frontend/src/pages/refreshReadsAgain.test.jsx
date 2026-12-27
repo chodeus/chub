@@ -1,5 +1,5 @@
 /** Refresh, a run's status event and the job poll show the server's figures, through the real API client. */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { UIStateProvider } from '../contexts/UIStateContext.jsx';
 import { apiCore } from '../utils/api/core.js';
@@ -11,6 +11,7 @@ const { default: DashboardPage } = await import('./DashboardPage.jsx');
 const { default: JobsPage } = await import('./settings/JobsPage.jsx');
 const { default: PosterStatsPage } = await import('./poster/PosterStatsPage.jsx');
 const { WebhooksPage } = await import('./settings/WebhooksPage.jsx');
+const { usePlexBundleScan } = await import('./poster/usePlexBundleScan.js');
 
 let answers;
 let down;
@@ -142,6 +143,51 @@ it('Jobs shows a finished job at the next poll, and keeps its rows while it read
     await waitFor(() => expect(row()).toHaveTextContent('success'));
 });
 
+it('Jobs shows each answer when the server takes longer than a poll', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const job = { id: 7, type: 'webhook', status: 'running', received_at: '2026-12-26 10:00:00' };
+    answers['/jobs'] = { jobs: [job] };
+    answers['/jobs/stats'] = { status_counts: { running: 1 } };
+    open(JobsPage);
+    const row = () => screen.getByText('#7').closest('tr');
+    await waitFor(() => expect(row()).toHaveTextContent('running'));
+    await waitFor(() => expect(screen.getByText('RUNNING').parentElement).toHaveTextContent('1'));
+
+    const real = fetch.getMockImplementation();
+    fetch.mockImplementation(async url => {
+        const answer = await real(url);
+        await new Promise(resolve => setTimeout(resolve, 4000));
+        return answer;
+    });
+    answers['/jobs'] = { jobs: [{ ...job, status: 'success' }] };
+    for (let i = 0; i < 8; i += 1) await act(async () => vi.advanceTimersByTimeAsync(1000));
+
+    expect(row()).toHaveTextContent('success');
+});
+
+it('Poster Cleanarr lists every page of the latest scan', async () => {
+    const real = fetch.getMockImplementation();
+    let scan = 'old';
+    fetch.mockImplementation(async url => {
+        const { pathname, searchParams } = new URL(url, 'http://chub');
+        if (pathname.endsWith('/by-media')) {
+            const bundle_path = `${scan} ${searchParams.get('offset')}`;
+            answers['/posters/plex-metadata/by-media'] = { total: 600, bundles: [{ bundle_path }] };
+        }
+        return real(url);
+    });
+    const listed = async () => {
+        const { result, unmount } = renderHook(() => usePlexBundleScan());
+        await waitFor(() => expect(result.current.bundles).toHaveLength(2));
+        unmount();
+        return result.current.bundles.map(b => b.bundle_path);
+    };
+    expect(await listed()).toEqual(['old 0', 'old 500']);
+
+    scan = 'new';
+    expect(await listed()).toEqual(['new 0', 'new 500']);
+});
+
 const setStatistics = matched => {
     const owners = [{ owner: 'Solen', media_matched: matched, media_total: 90 }];
     answers['/posters/matched/stats'] = { matched_posters_stats: owners };
@@ -210,4 +256,35 @@ describe.each([
         expect(toast.success).not.toHaveBeenCalled();
         await see(3);
     });
+});
+
+it('Statistics says when the posters of a variant could not be read again', async () => {
+    setStatistics(3);
+    open(PosterStatsPage);
+    fireEvent.click(await screen.findByText('CL2K'));
+    expect(screen.queryByText('No matched media for this variant/type.')).toBeNull();
+    expect(await screen.findByText('Show 3')).toBeInTheDocument();
+
+    down = ['/posters/applied'];
+    press('Refresh statistics');
+
+    const line = await screen.findByText('Could not load the posters of this variant: db locked');
+    expect(screen.queryByText('No matched media for this variant/type.')).toBeNull();
+    expect(line.parentElement).not.toHaveTextContent('0 items');
+});
+
+it('Webhooks reports no failure when a second button reads the callers again', async () => {
+    setWebhooks(3);
+    open(WebhooksPage);
+    await screen.findByText('Total 3 · success: 3');
+
+    setWebhooks(4);
+    press('Refresh webhook status');
+    press('Refresh recent callers');
+
+    await screen.findByText('Total 4 · success: 4');
+    await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledExactlyOnceWith('Webhook status refreshed')
+    );
+    expect(toast.error).not.toHaveBeenCalled();
 });

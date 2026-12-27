@@ -2122,7 +2122,7 @@ def test_adhoc_match_runs_under_rebuild_lock(monkeypatch):
 
     class _StubDB:
         def __init__(self, *a, **kw):
-            self.poster = SimpleNamespace(clear=lambda keep_artwork_under=(): None)
+            self.poster = SimpleNamespace(clear=lambda: None)
 
         def __enter__(self):
             return self
@@ -2134,12 +2134,12 @@ def test_adhoc_match_runs_under_rebuild_lock(monkeypatch):
 
     m = object.__new__(PosterRenamerr)
     m.logger = _StubLogger()
-    m.config = SimpleNamespace(run_asset_renamerr=False)
     m.full_config = None
     m.ensure_destination_dir = lambda: None
     m._scan_source_dirs = lambda: []
     m.merge_assets = lambda **kw: None
     m.merge_gdrive_search_index = lambda db: None
+    m.read_unchained_artwork = lambda db: None
 
     observed = []
 

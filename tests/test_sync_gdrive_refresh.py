@@ -10,8 +10,9 @@ only assigned on the owned branch, so syncing an "Extras" drive threw
 
 import os
 import sys
-import tempfile
 from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -28,88 +29,99 @@ def _logger():
     )
 
 
-class _StubPosterRenamerr:
-    """Stand-in PosterRenamerr with no source_dirs (so any folder is
-    non-owned). _get_assets_files echoes back the search_only flag it's
-    handed, so the test verifies the refresh passes search_only=1 on the
-    gdrive-only path."""
+@pytest.fixture
+def sync(tmp_path, monkeypatch):
+    """The real per-folder refresh over the real modules; ``cfg`` is live."""
+    from backend.modules.sync_gdrive import SyncGDrive
+    from backend.util.config import ChubConfig
+    from tests.conftest import StubLogger
 
-    def __init__(self, logger=None):
-        self.logger = logger
-        self.config = SimpleNamespace(source_dirs=[], run_asset_renamerr=False)
-        self.full_config = SimpleNamespace(
-            asset_renamerr=SimpleNamespace(source_dirs=[])
+    cfg = ChubConfig()
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda: cfg)
+    monkeypatch.setattr(SyncGDrive, "get_rclone_path", lambda self: "/usr/bin/rclone")
+    with ChubDB(_logger(), db_path=str(tmp_path / "chub.db")) as db:
+        module = SyncGDrive(logger=StubLogger())
+        module.db = db
+
+        def add(path):
+            file = tmp_path / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"x")
+            return file
+
+        def refresh(folder):
+            module._refresh_poster_cache_for_folder(str(tmp_path / folder))
+            assert module.logger.messages["error"] == []
+            rows = db.poster.execute_query(
+                "SELECT * FROM poster_cache ORDER BY file", fetch_all=True
+            )
+            return [
+                (os.path.relpath(r["file"], tmp_path), r["image_type"], r["search_only"])
+                for r in rows
+            ]
+
+        yield SimpleNamespace(
+            cfg=cfg, db=db, add=add, refresh=refresh, root=tmp_path, module=module
         )
 
-    def _matchable_source_dirs(self):
-        return []
 
-    def _get_assets_files(
-        self, source_dir, priority=0, include_assets=False, search_only=0
-    ):
-        return [
-            {
-                "title": "Extras Logo Movie",
-                "normalized_title": "extraslogomovie",
-                "year": 2023,
-                "tmdb_id": None,
-                "tvdb_id": None,
-                "imdb_id": None,
-                "season_number": None,
-                "folder": os.path.basename(source_dir.rstrip("/")),
-                "file": os.path.join(
-                    source_dir, "Extras Logo Movie (2023) - Logo.png"
-                ),
-                "style": None,
-                "priority": priority,
-                "image_type": "logo",
-                "asset_type": "movie",
-                "search_only": search_only,
-            }
-        ]
+def test_refresh_marks_gdrive_only_folder_search_only(sync):
+    sync.add("Extras/Tarantula212/Dune (2021) - Logo.png")
+
+    rows = sync.refresh("Extras/Tarantula212")
+
+    assert rows == [("Extras/Tarantula212/Dune (2021) - Logo.png", "logo", 1)]
+    # Findable, and excluded from matching.
+    assert len(sync.db.poster.browse(image_type="artwork")["items"]) == 1
+    assert sync.db.poster.get_by_normalized_title("dune", image_type="logo") is None
 
 
-def test_refresh_marks_gdrive_only_folder_search_only(monkeypatch):
-    import backend.modules.poster_renamerr as pr_mod
+@pytest.mark.parametrize("listed", ["Drives/A", "Drives", "Drives/A/Logos"])
+def test_syncing_a_drive_reads_the_artwork_of_a_separate_asset_renamerr(sync, listed):
+    """Asset Renamerr lists the drive, its parent or a folder in it, and runs on its own schedule."""
+    sync.cfg.poster_renamerr.source_dirs = [str(sync.root / "Drives/A")]
+    sync.cfg.asset_renamerr.source_dirs = [str(sync.root / "Local"), str(sync.root / listed)]
+    sync.add("Local/Dune (2021) - Logo.png")
+    sync.add("Drives/A/Dune (2021).jpg")
+    sync.add("Drives/B/Dune (2021) - Logo.png")
+    gone = sync.add("Drives/A/Logos/Arrival (2016) - Logo.png")
+    before = sync.refresh("Drives/A")
 
-    monkeypatch.setattr(pr_mod, "PosterRenamerr", _StubPosterRenamerr)
+    gone.unlink()
+    sync.add("Drives/A/Logos/Dune (2021) - Logo.png")
+    after = sync.refresh("Drives/A")
 
-    from backend.modules.sync_gdrive import SyncGDrive
+    poster = ("Drives/A/Dune (2021).jpg", "poster", 0)
+    assert before == [poster, ("Drives/A/Logos/Arrival (2016) - Logo.png", "logo", 0)]
+    assert after == [poster, ("Drives/A/Logos/Dune (2021) - Logo.png", "logo", 0)]
+    logo = sync.db.poster.get_by_normalized_title("dune", image_type="logo")
+    assert logo["priority"] == 1
 
-    with tempfile.TemporaryDirectory() as tmp:
-        loc = os.path.join(tmp, "Extras", "Tarantula212")
-        os.makedirs(loc)
-        with ChubDB(_logger(), db_path=os.path.join(tmp, "chub.db")) as db:
-            # Capture logger.error: the bug threw UnboundLocalError at the
-            # trailing log line, which the method's try/except swallowed and
-            # logged. The upserts ran *before* the throw, so only an
-            # error-was-logged check distinguishes the buggy path.
-            errors = []
-            log = _logger()
-            log.error = lambda *a, **k: errors.append(a)
 
-            sg = object.__new__(SyncGDrive)
-            sg.logger = log
-            sg.db = db
+def test_no_lookup_sees_the_synced_drive_half_read(sync, monkeypatch):
+    from backend.modules.asset_renamerr import AssetRenamerr
+    from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
 
-            sg._refresh_poster_cache_for_folder(loc)
+    locked = []
+    monkeypatch.setattr(
+        AssetRenamerr,
+        "scan_local_sources",
+        lambda *_: locked.append(_POSTER_CACHE_REBUILD_LOCK.locked()),
+    )
+    sync.add("Drives/A/Dune (2021).jpg")
+    sync.refresh("Drives/A")
 
-            # Regression: no swallowed UnboundLocalError on the search-only path.
-            assert errors == []
+    assert locked == [True]
+    assert not _POSTER_CACHE_REBUILD_LOCK.locked()
 
-            # Indexed as a search-only logo row...
-            artwork = db.poster.browse(image_type="artwork")["items"]
-            assert len(artwork) == 1
-            assert artwork[0]["search_only"] == 1
-            assert artwork[0]["image_type"] == "logo"
 
-            # ...and excluded from matching.
-            assert (
-                db.poster.get_by_normalized_title(
-                    "extraslogomovie", image_type="logo"
-                )
-                is None
-            )
+def test_syncing_a_drive_lists_no_artwork_when_asset_renamerr_uses_only_fanart(sync):
+    drive = str(sync.root / "Drives/A")
+    sync.cfg.poster_renamerr.source_dirs = sync.cfg.asset_renamerr.source_dirs = [drive]
+    sync.cfg.asset_renamerr.sources = ["fanart"]
+    sync.add("Drives/A/Dune (2021) - Logo.png")
+
+    assert sync.refresh("Drives/A") == []
 
 
 def _sync_cfg(sa="", client_id=""):
@@ -165,31 +177,19 @@ def test_missing_attributes_are_treated_as_unset():
     assert uses_shared_rclone_client_id(SimpleNamespace()) is True
 
 
-def test_a_poster_replaced_at_the_same_name_gets_its_new_size(tmp_path, monkeypatch):
+def test_a_poster_replaced_at_the_same_name_gets_its_new_size(sync):
     """The per-folder refresh re-reads a changed file instead of keeping its old size."""
     from PIL import Image
 
-    from backend.modules.sync_gdrive import SyncGDrive
-    from backend.util.config import ChubConfig
-    from tests.conftest import StubLogger
-
-    monkeypatch.setattr("backend.util.base_module.load_config", ChubConfig)
-    monkeypatch.setattr(SyncGDrive, "get_rclone_path", lambda self: "/usr/bin/rclone")
-    loc = tmp_path / "Extras" / "Contributor"
-    loc.mkdir(parents=True)
-    poster = loc / "Dune (2021).jpg"
+    poster = sync.add("Extras/Contributor/Dune (2021).jpg")
     Image.new("RGB", (600, 900)).save(poster, format="JPEG")
     os.utime(poster, ns=(1_000_000_000, 1_000_000_000))
-    with ChubDB(_logger(), db_path=str(tmp_path / "chub.db")) as db:
-        sg = SyncGDrive(logger=StubLogger())
-        sg.db = db
-        sg._refresh_poster_cache_for_folder(str(loc))
-        first = [(r["title"], r["width"]) for r in db.poster.find_low_resolution()]
+    sync.refresh("Extras/Contributor")
+    first = [(r["title"], r["width"]) for r in sync.db.poster.find_low_resolution()]
 
-        Image.new("RGB", (2000, 3000)).save(poster, format="JPEG")
-        sg._refresh_poster_cache_for_folder(str(loc))
-        rows = db.poster.find_low_resolution(min_width=2500)
+    Image.new("RGB", (2000, 3000)).save(poster, format="JPEG")
+    sync.refresh("Extras/Contributor")
+    rows = sync.db.poster.find_low_resolution(min_width=2500)
 
     assert first == [("Dune", 600)]
     assert [(r["title"], r["width"]) for r in rows] == [("Dune", 2000)]
-    assert sg.logger.messages["error"] == []

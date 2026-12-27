@@ -83,11 +83,17 @@ const APPLIED_PAGE_SIZE = 50;
 
 /** Media using a given poster variant. Each row but music has a "copy request"
  * button (same Discord block as Unmatched Assets): it links to TMDb or TVDb. */
+/** The line shown in place of the rows: the error, a wait, or none found. */
+const variantStatus = (error, data) => {
+    if (error) return `Could not load the posters of this variant: ${error.message}`;
+    return data ? 'No matched media for this variant/type.' : 'Loading…';
+};
+
 const AppliedVariantTable = ({ style, countByType = {} }) => {
     const toast = useToast();
     const [typeKey, setTypeKey] = useState('all');
     const [offset, setOffset] = useState(0);
-    const { data } = useApiData({
+    const { data, error } = useApiData({
         apiFunction: useCallback(
             () =>
                 postersAPI.fetchAppliedByStyle(style, {
@@ -131,8 +137,8 @@ const AppliedVariantTable = ({ style, countByType = {} }) => {
         <div className="p-5 rounded-xl bg-surface border border-border">
             <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
                 <p className="text-sm text-fg-muted">
-                    <span className="text-fg font-medium">{style}</span> posters —{' '}
-                    {total.toLocaleString()} items
+                    <span className="text-fg font-medium">{style}</span> posters
+                    {data && !error && ` — ${total.toLocaleString()} items`}
                 </p>
                 <SegmentedControl
                     size="sm"
@@ -148,8 +154,10 @@ const AppliedVariantTable = ({ style, countByType = {} }) => {
                     onChange={selectType}
                 />
             </div>
-            {items.length === 0 ? (
-                <p className="text-sm text-fg-subtle">No matched media for this variant/type.</p>
+            {error || items.length === 0 ? (
+                <p className={`text-sm ${error ? 'text-error' : 'text-fg-subtle'}`}>
+                    {variantStatus(error, data)}
+                </p>
             ) : (
                 <>
                     <div

@@ -35,6 +35,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
     // commit on this so a slow earlier response can't overwrite a newer one
     // (stale-data render on rapid dependency changes).
     const requestSeqRef = useRef(0);
+    const lastReadRef = useRef(Promise.resolve());
+    const queuedRef = useRef(null); // the refresh waiting for that read
 
     const cleanup = useCallback(() => {
         if (abortControllerRef.current) {
@@ -54,6 +56,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
     const abandonInFlight = useCallback(() => {
         cleanup();
         requestSeqRef.current += 1;
+        lastReadRef.current = Promise.resolve();
+        queuedRef.current = null;
         setIsLoading(false);
     }, [cleanup]);
 
@@ -89,7 +93,7 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
             // sequence for a fresh (non-retry) call.
             const seq = retryAttempt > 0 ? requestSeqRef.current : (requestSeqRef.current += 1);
 
-            return Promise.resolve()
+            const request = Promise.resolve()
                 .then(() => {
                     // A cancel or clear between scheduling and this microtask supersedes
                     // us; starting would raise a spinner the guarded finally never lowers.
@@ -150,6 +154,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
                         setIsLoading(false);
                     }
                 });
+            lastReadRef.current = request;
+            return request;
         },
         [
             apiFunction,
@@ -188,9 +194,18 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
     }, [error, executeRequest]);
 
     // Reads from the server: never from the cache, nor by joining a request already open.
+    // Waits for this hook's own open read: a poll faster than its answers would replace each one.
     const refresh = useCallback(() => {
-        return executeRequest(0, {}, true);
-    }, [executeRequest]);
+        if (!queuedRef.current) {
+            const queued = lastReadRef.current.then(() => {
+                if (queuedRef.current !== queued) return false;
+                queuedRef.current = null;
+                return executeRequestRef.current(0, {}, true);
+            });
+            queuedRef.current = queued;
+        }
+        return queuedRef.current;
+    }, []);
 
     // Effect for automatic execution
     useEffect(() => {

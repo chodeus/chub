@@ -4,6 +4,7 @@ import os
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -142,7 +143,7 @@ def test_a_run_of_its_own_finds_its_logos_after_a_poster_rebuild(hook, rebuild):
     hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
     with hook.db() as db:
         module = AssetRenamerr(logger=StubLogger())
-        module._scan_local_sources(db)
+        module.scan_local_sources(db)
 
         rebuild(hook)
 
@@ -151,19 +152,71 @@ def test_a_run_of_its_own_finds_its_logos_after_a_poster_rebuild(hook, rebuild):
 
 
 @pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
-def test_a_poster_rebuild_keeps_the_artwork_of_a_music_folder(hook, rebuild):
-    music = hook.src.parent / "music" / "Queen"
-    music.mkdir(parents=True)
-    (music / "logo.png").write_bytes(b"logo")
+def test_a_poster_rebuild_lists_the_artwork_of_a_music_folder(hook, rebuild):
+    logo = hook.src.parent / "music" / "Queen" / "logo.png"
+    logo.parent.mkdir(parents=True)
+    logo.write_bytes(b"logo")
     hook.cfg.poster_renamerr.run_asset_renamerr = False
-    hook.cfg.asset_renamerr.music_source_dirs = [str(music.parent)]
+    hook.cfg.asset_renamerr.music_source_dirs = [str(logo.parent.parent)]
+
+    rebuild(hook)
+
     with hook.db() as db:
-        AssetRenamerr(logger=StubLogger())._scan_local_sources(db)
-        [logo] = db.poster.get_all()
+        rows = [r["title"] for r in db.poster.get_all() if r["image_type"] == "logo"]
+    assert rows == ["Queen"]
 
-        rebuild(hook)
 
-        assert logo["file"] in [r["file"] for r in db.poster.get_all()]
+@pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
+def test_a_poster_rebuild_drops_the_artwork_of_a_file_that_is_gone(hook, rebuild):
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    rebuild(hook)
+    (hook.src / "Arrival (2016) {tmdb-329865} - Logo.png").unlink()
+
+    rebuild(hook)
+
+    with hook.db() as db:
+        logos = [r["title"] for r in db.poster.get_all() if r["image_type"] == "logo"]
+    assert logos == ["Dune"]
+
+
+def test_a_cancelled_poster_rebuild_leaves_the_drive_to_the_next_sync(hook):
+    """A sync that finds any row of a drive takes its posters as listed too."""
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    module = PosterRenamerr(logger=StubLogger())
+    module._cancel_event = threading.Event()
+    module._cancel_event.set()
+
+    module.run()
+
+    with hook.db() as db:
+        assert not db.poster.has_rows_under_prefix(str(hook.src))
+
+
+@pytest.mark.parametrize(
+    "run",
+    [*REBUILDS.values(), lambda hook: AssetRenamerr(logger=StubLogger()).run()],
+    ids=[*REBUILDS, "own-run"],
+)
+def test_no_lookup_sees_the_artwork_half_read(hook, monkeypatch, run):
+    """Every lookup and every other rebuild waits for the lock."""
+    module, scan, locked = "backend.modules.asset_renamerr", AssetRenamerr.scan_local_sources, []
+    monkeypatch.setattr(f"{module}.ChubDB", hook.db)
+    monkeypatch.setattr(f"{module}.Connector", lambda **_: MagicMock())
+    monkeypatch.setattr(f"{module}.NotificationManager", MagicMock())
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+
+    def spy(self, *args):
+        locked.append(_POSTER_CACHE_REBUILD_LOCK.locked())
+        scan(self, *args)
+
+    monkeypatch.setattr(AssetRenamerr, "scan_local_sources", spy)
+    run(hook)
+
+    assert locked == [True]
+    assert not _POSTER_CACHE_REBUILD_LOCK.locked()
 
 
 @pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
@@ -171,7 +224,7 @@ def test_a_poster_rebuild_drops_the_artwork_of_a_folder_taken_out(hook, rebuild)
     hook.cfg.poster_renamerr.run_asset_renamerr = False
     hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
     with hook.db() as db:
-        AssetRenamerr(logger=StubLogger())._scan_local_sources(db)
+        AssetRenamerr(logger=StubLogger()).scan_local_sources(db)
         hook.cfg.asset_renamerr.source_dirs = []
 
         rebuild(hook)
@@ -180,15 +233,18 @@ def test_a_poster_rebuild_drops_the_artwork_of_a_folder_taken_out(hook, rebuild)
 
 
 @pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
-def test_a_poster_rebuild_that_reads_the_artwork_itself_lists_each_logo_once(hook, rebuild):
-    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+def test_a_chained_asset_renamerr_uses_the_folders_of_the_poster_run(hook, rebuild):
+    own = hook.src.parent / "own"
+    own.mkdir()
+    (own / "Dune (2021) {tmdb-438631} - Logo.png").write_bytes(b"own logo")
+    hook.cfg.asset_renamerr.source_dirs = [str(own), str(hook.src)]
+
+    rebuild(hook)
+
     with hook.db() as db:
-        AssetRenamerr(logger=StubLogger())._scan_local_sources(db)
-
-        rebuild(hook)
-
         logos = [r["file"] for r in db.poster.get_all() if r["image_type"] == "logo"]
-    assert len(logos) == len(set(logos)) == 2
+    assert sorted(map(os.path.dirname, logos)) == [str(hook.src)] * 2
+    assert (hook.logos / DUNE_LOGO).read_bytes() == b"logo"
 
 
 def test_a_title_without_a_poster_still_gets_its_artwork(hook):

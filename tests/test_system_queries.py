@@ -405,25 +405,6 @@ def test_poster_clear_returns_the_rows_it_deleted(db):
     assert db.poster.clear() == 0
 
 
-def test_a_poster_clear_keeps_only_matchable_artwork_under_the_named_folders(db):
-    """`_` in a folder name is no wildcard, and a search-only row is rebuilt with the posters."""
-    rows = [
-        ("/src/My_Art/a.png", "logo", 0),
-        ("/src/My_Art/a.jpg", "poster", 0),
-        ("/src/My_Art/b.png", "logo", 1),
-        ("/src/MyXArt/c.png", "logo", 0),
-        ("/src/My_Art2/d.png", "logo", 0),
-        ("/extra/e.png", "background", 0),
-    ]
-    for row in rows:
-        db.poster.execute_query(
-            "INSERT INTO poster_cache (file, image_type, search_only) VALUES (?, ?, ?)", row
-        )
-
-    assert db.poster.clear(keep_artwork_under=["/src/My_Art/", "/extra"]) == 4
-    assert [r["file"] for r in db.poster.get_all()] == ["/src/My_Art/a.png", "/extra/e.png"]
-
-
 def test_artwork_clear_keep_ignored_counts_only_what_it_deleted(db):
     """A user_confirmed row survives, so it must not be counted as deleted."""
     db.media_asset_matches.upsert(

@@ -2012,14 +2012,13 @@ class PosterRenamerr(ChubModule):
                 out.append(rp)
         return out
 
-    def _clear_poster_cache(self, db: ChubDB) -> None:
-        """Empty the cache for a rebuild, but not of artwork the rebuild leaves out: Asset Renamerr may be matching it."""
-        kept: List[str] = []
-        if not getattr(self.config, "run_asset_renamerr", False):
-            assets = getattr(getattr(self, "full_config", None), "asset_renamerr", None)
-            for field in ("source_dirs", "music_source_dirs"):
-                kept.extend(d for d in getattr(assets, field, None) or [] if d)
-        db.poster.clear(keep_artwork_under=kept)
+    def read_unchained_artwork(self, db: ChubDB, under: Optional[str] = None) -> None:
+        """Put back the artwork a rebuild left out: Asset Renamerr on its own schedule may be matching it."""
+        if getattr(self.config, "run_asset_renamerr", False) or self.is_cancelled():
+            return
+        from backend.modules.asset_renamerr import AssetRenamerr
+
+        AssetRenamerr(logger=self.logger).scan_local_sources(db, under)
 
     def merge_gdrive_search_index(self, db: ChubDB):
         """Index gdrive_list locations that aren't a renamer source_dir into
@@ -2148,11 +2147,12 @@ class PosterRenamerr(ChubModule):
                 # small webhook payloads, so holding it across the match+rename
                 # loop is cheap (see _POSTER_CACHE_REBUILD_LOCK).
                 with _POSTER_CACHE_REBUILD_LOCK, self._kept_sources_batch():
-                    self._clear_poster_cache(db)
+                    db.poster.clear()
                     self.merge_assets(source_dirs=self._scan_source_dirs(), db=db)
                     # Index gdrive_list folders outside source_dirs as
                     # search-only so Assets Search covers all local assets.
                     self.merge_gdrive_search_index(db)
+                    self.read_unchained_artwork(db)
 
                     # Process each media item
                     output = {
@@ -2307,11 +2307,12 @@ class PosterRenamerr(ChubModule):
                 # other path just inserted.
                 with self._phase("merge cache"), _POSTER_CACHE_REBUILD_LOCK:
                     self.logger.info("Clearing poster cache for rebuild")
-                    self._clear_poster_cache(db)
+                    db.poster.clear()
                     self.merge_assets(source_dirs=self._scan_source_dirs(), db=db)
                     # Index gdrive_list folders outside source_dirs as
                     # search-only so Assets Search covers all local assets.
                     self.merge_gdrive_search_index(db)
+                    self.read_unchained_artwork(db)
                     db.poster.prune_dimensions()
                     # Refresh planner stats before the match phase reads them.
                     db.poster.analyze()
