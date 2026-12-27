@@ -396,19 +396,8 @@ class TMDBClient:
         }
 
     def get_details(self, tmdb_id: int, media_type: str) -> Optional[dict]:
-        """Fetch canonical title/original_title/year/alternative_titles for a
-        TMDB id via GET /3/{movie|tv|collection}/{id}, with caching.
-
-        Returns one of:
-          - a details dict with verified=True   (id resolved)
-          - a dict with verified=False          (genuine 404 — TMDB has no
-                                                  such id; negative-cached)
-          - None                                (disabled, or a TRANSIENT
-                                                  failure — rate limit, network,
-                                                  5xx, auth; NOT cached, so the
-                                                  caller skips and retries later
-                                                  rather than mislabelling it)
-        """
+        """Titles and year of a TMDB id, cached: ``verified=False`` for a 404, None when disabled or the call failed."""
+        # A failure is not cached, so the caller tries again later instead of calling the id wrong.
         if not self.enabled or not tmdb_id:
             return None
 

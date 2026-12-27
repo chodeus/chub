@@ -8,18 +8,9 @@ from .db_base import DatabaseBase
 
 
 class TmdbDetailsCache(DatabaseBase):
-    """TMDB details cache for the optional ID-verification / AKA-hydration
-    features.
+    """What TMDB answered per (tmdb_id, media_type): titles and year, or ``verified=0`` for an id it does not have."""
 
-    Rows store the result of a TMDB GET /3/{movie|tv|collection}/{id} call (title,
-    original_title, year, alternative_titles) keyed by (tmdb_id, media_type).
-    `verified=0` is a negative cache (TMDB has no such id) — surfaced to the
-    matcher as a mismatch — and is re-tried sooner than positive rows.
-
-    Like tmdb_id_cache, expiration is enforced here in Python, not by SQL, so a
-    single window covers repeated syncs without re-hitting TMDB's rate limits.
-    """
-
+    # Age is checked here, not in SQL; an id TMDB does not have is asked again sooner.
     NEGATIVE_CACHE_DAYS = 7
 
     def get(
