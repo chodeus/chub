@@ -56,7 +56,9 @@ const PosterGDriveSearchPage = () => {
     const isLoading = isFetching && !data;
 
     // Any module's run: Poster Renamerr and Asset Renamerr can sync the drives too.
-    useModuleEvents({ onStatusChange: ({ status }) => status !== 'running' && refresh() });
+    useModuleEvents({
+        onStatusChange: events => events.some(({ status }) => status !== 'running') && refresh(),
+    });
 
     const sources = useMemo(() => data?.data?.sources || [], [data]);
 

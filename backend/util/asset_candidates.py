@@ -6,10 +6,27 @@ Returns scored rows only; each caller owns the JSON shape it renders.
 """
 
 import difflib
-from typing import Any, Dict, List, Optional, Tuple
+from functools import partial
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.util.helper import is_match, parse_alternate_titles
-from backend.util.normalization import normalize_titles
+from backend.util.normalization import normalize_titles, title_prefix
+
+
+def with_film_files_of_shows(
+    media: Dict[str, Any], asset_type: Optional[str], fetch: Callable[..., List[Dict[str, Any]]]
+) -> List[Dict[str, Any]]:
+    """``fetch(asset_type=…)``'s rows; for a film, also its own among the shows': see classify_asset_records."""
+    rows = fetch(asset_type=asset_type)
+    if asset_type != "movie":
+        return rows
+    ids = [(key, media[key]) for key in ("tmdb_id", "imdb_id", "tvdb_id") if media.get(key)]
+    return rows + [
+        row
+        for row in fetch(asset_type="show")
+        if row.get("normalized_title") == media.get("normalized_title")
+        and any(row.get(key) == value for key, value in ids)
+    ]
 
 
 def rank_candidates(
@@ -24,22 +41,13 @@ def rank_candidates(
     search_titles = [row.get("title")] + parse_alternate_titles(row.get("alternate_titles"))
     row_norm = row.get("normalized_title") or normalize_titles(row.get("title") or "")
 
-    seen = set()
-    gathered = []
-    for st in search_titles:
-        # Checked per title too: an inner break alone lets each alternate
-        # title add another 800 rows before anything is scored.
-        if len(gathered) >= 800:
-            break
-        for c in db.poster.get_candidates_by_prefix(
-            st or "", asset_type=asset_type, image_type=image_type
-        ):
-            f = c.get("file")
-            if f and f not in seen:
-                seen.add(f)
-                gathered.append(c)
-            if len(gathered) >= 800:
-                break
+    # Every row of a prefix is scored: "the" has thousands, and the title's own can be the last.
+    gathered: Dict[str, Dict[str, Any]] = {}
+    for title in {title_prefix(title or ""): title or "" for title in search_titles}.values():
+        by_prefix = partial(db.poster.get_candidates_by_prefix, title, image_type=image_type)
+        for c in with_film_files_of_shows(row, asset_type, by_prefix):
+            if c.get("file"):
+                gathered.setdefault(c["file"], c)
 
     # Score every candidate by title similarity. The prefix bucket alone is
     # NOT relevance — without this, the picker showed every poster sharing
@@ -47,7 +55,7 @@ def rank_candidates(
     # title. Rank real matches first, then by similarity, and drop posters
     # that neither match nor resemble the title.
     scored = []
-    for c in gathered:
+    for c in gathered.values():
         cs = c.get("season_number")
         if season_number is not None and cs != season_number:
             continue

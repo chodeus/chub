@@ -35,14 +35,15 @@ class MediaAssetMatches(DatabaseBase):
         detail: Optional[str] = None,
         matched_at: Optional[str] = None,
         unless_locked: bool = False,
+        unless_applied: bool = False,
     ) -> None:
-        """Insert or refresh the match row for one (target, image_type); ``unless_locked`` leaves a user-locked row as it is."""
+        """Insert or refresh the match row for one (target, image_type); ``unless_…`` leaves a user-locked or an applied row as it is."""
         matched_at = matched_at or datetime.now(timezone.utc).isoformat()
-        keep_lock = (
-            "WHERE COALESCE(media_asset_matches.user_confirmed, 0) = 0"
-            if unless_locked
-            else ""
-        )
+        only = ["1"]
+        if unless_locked:
+            only.append("COALESCE(media_asset_matches.user_confirmed, 0) = 0")
+        if unless_applied:
+            only.append("COALESCE(media_asset_matches.match_status, '') != 'applied'")
         self.execute_query(
             f"""
             INSERT INTO media_asset_matches
@@ -63,7 +64,7 @@ class MediaAssetMatches(DatabaseBase):
                 match_status=excluded.match_status,
                 detail=excluded.detail,
                 matched_at=excluded.matched_at
-            {keep_lock}
+            WHERE {" AND ".join(only)}
             """,
             (
                 target_kind,

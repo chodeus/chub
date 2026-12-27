@@ -7,18 +7,21 @@ import shutil
 import tempfile
 import threading
 from datetime import datetime
+from functools import partial
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.card_leftovers import CardLeftovers
 from backend.modules.poster_staging import (
-    held_by_pick,
     kept_gone,
     note_source_mtime,
+    pick_over,
     picked_items,
     source_mtime,
     source_updated,
     staged_from_elsewhere,
+    with_picks,
 )
+from backend.util.asset_candidates import with_film_files_of_shows
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector
 from backend.util.constants import (
@@ -597,14 +600,15 @@ class PosterRenamerr(ChubModule):
             id_val = media.get(id_field)
             if not id_val:
                 continue
-            for c in db.poster.get_all_by_id(
+            by_id = partial(
+                db.poster.get_all_by_id,
                 id_field,
                 id_val,
                 season_number,
-                asset_type=expected_asset_type,
                 image_type=image_type,
                 conn=conn,
-            ):
+            )
+            for c in with_film_files_of_shows(media, expected_asset_type, by_id):
                 if c.get("file") in seen_files:
                     continue
                 seen_files.add(c.get("file"))
@@ -1265,9 +1269,9 @@ class PosterRenamerr(ChubModule):
             return False
         return True
 
-    def _held_items(self, db: ChubDB) -> Set[str]:
-        """Plex apply: the Plex items a pick holds against the other rows sent there."""
-        return picked_items(db) if self._staging_dir else set()
+    def _held_items(self, db: ChubDB) -> Dict[str, dict]:
+        """Plex apply: the Plex items a pick holds against the other rows sent there, with the pick."""
+        return picked_items(db) if self._staging_dir else {}
 
     def _dry_run_leaves(self, *paths: Optional[str]) -> bool:
         """True in a dry run while a file sits at any of ``paths``: it records none."""
@@ -1460,8 +1464,8 @@ class PosterRenamerr(ChubModule):
 
         held = self._held_items(db)
         held_back = 0
-        for row in self._to_stage(db):
-            if held_by_pick(row, held):
+        for row in self._to_stage(with_picks(self._rows_in_scope(db), held), db):
+            if pick_over(row, held):
                 held_back += 1
                 continue
             if self._is_unchanged_upload(row, lib_indexes):
@@ -1503,9 +1507,9 @@ class PosterRenamerr(ChubModule):
             uploaded_items=noted,
         )
 
-    def _to_stage(self, db: ChubDB) -> Iterator[dict]:
-        """Rows to stage this run; on a real run the others settle (_settle)."""
-        for row, carry, adopted in self._with_carried_files(self._rows_in_scope(db)):
+    def _to_stage(self, rows: List[dict], db: ChubDB) -> Iterator[dict]:
+        """Those of ``rows`` to stage this run; on a real run the others settle (_settle)."""
+        for row, carry, adopted in self._with_carried_files(rows):
             # A moved poster's row goes unmatched once its source is gone, but its file still follows the destination.
             if (row.get("matched") or carry) and self._needs_staging(row, db):
                 yield row
@@ -2182,46 +2186,31 @@ class PosterRenamerr(ChubModule):
                     for media_item in self._rows_now(db, media_items):
                         # Match poster to media
                         is_collection = media_item.get("asset_type") == "collection"
-                        match_result = self.match_item(media_item, db, is_collection)
-
-                        if match_result["matched"]:
-                            matched_count += 1
-                            # Get the updated item from DB after matching
-                            if is_collection:
-                                updated_item = db.collection.get_by_id(
-                                    media_item.get("id")
-                                )
-                            else:
-                                updated_item = db.media.get_by_id(media_item.get("id"))
-
-                            if updated_item and held_by_pick(updated_item, held):
-                                log.info(
-                                    f"Not uploading {updated_item.get('title')}:"
-                                    " another row for the same Plex item has a"
-                                    " picked poster"
-                                )
-                                continue
-                            if updated_item:
-                                # Rename the file
-                                rename_result = self.rename_file(
-                                    item=updated_item, db=db
-                                )
-
-                                if rename_result:
-                                    asset_type = updated_item.get("asset_type", "movie")
-                                    output.setdefault(asset_type, []).append(
-                                        rename_result
-                                    )
-
-                                    # Add to manifest
-                                    if asset_type == "collection":
-                                        manifest["collections_cache"].append(
-                                            updated_item["id"]
-                                        )
-                                    else:
-                                        manifest["media_cache"].append(
-                                            updated_item["id"]
-                                        )
+                        self.match_item(media_item, db, is_collection)
+                        table = db.collection if is_collection else db.media
+                        updated_item = table.get_by_id(media_item.get("id")) or {}
+                        pick = pick_over(updated_item, held)
+                        if pick and not self._has_source(pick):
+                            log.warning(
+                                f"{pick.get('title')}: the file picked as its poster on"
+                                f" {pick.get('instance_name')} is gone; pick another poster"
+                            )
+                            continue
+                        if pick:
+                            log.info(
+                                f"{pick.get('title')}: using the poster picked on"
+                                f" {pick.get('instance_name')}, for the same Plex item"
+                            )
+                            updated_item = pick
+                        if not updated_item.get("matched"):
+                            continue
+                        matched_count += 1
+                        kind = "collections_cache" if is_collection else "media_cache"
+                        rename_result = self.rename_file(item=updated_item, db=db)
+                        if rename_result:
+                            asset_type = updated_item.get("asset_type", "movie")
+                            output.setdefault(asset_type, []).append(rename_result)
+                            manifest[kind].append(updated_item["id"])
 
                 log.info(
                     f"Processed {len(media_items)} media items, {matched_count} matched"

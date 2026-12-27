@@ -681,33 +681,37 @@ def test_match_candidates_route_says_why_a_poster_would_not_match(db):
     ]
 
 
-def test_rank_candidates_caps_the_pool_across_alternate_titles(db):
-    """The 800 cap is absolute: extra alternate titles must not each add another 800."""
+def test_rank_candidates_finds_a_title_among_thousands_that_start_alike(db):
+    """Its poster can sit in the lowest drive, under every other "The ..." film's."""
+    from backend.util.asset_candidates import rank_candidates
+
+    _seed_poster(db, "The Matrix", file="/src/The Matrix (1999).jpg", year=1999, priority=1)
+    for number in range(900):
+        _seed_poster(db, f"The Film {number}", file=f"/src/{number}.jpg", priority=2)
+    row = db.media.get_by_id(_seed_media(db, "The Matrix", year=1999))
+
+    ranked = rank_candidates(db, row, "movie")
+
+    assert [(c["title"], matched) for c, matched, *_ in ranked] == [("The Matrix", True)]
+
+
+def test_rank_candidates_reads_the_posters_of_a_prefix_once(db, monkeypatch):
+    """A film has dozens of alternate titles, and many start alike."""
     from backend.util.asset_candidates import rank_candidates
 
     calls = []
+    read = db.poster.get_candidates_by_prefix
+    monkeypatch.setattr(
+        db.poster, "get_candidates_by_prefix", lambda title, **kw: calls.append(title) or read(title, **kw)
+    )
+    _seed_poster(db, "Duna", file="/src/Duna (2021).jpg")
+    _seed_poster(db, "Blade", file="/src/Blade (2021).jpg")
+    row = {"title": "Dune", "year": 2021, "alternate_titles": '["Duna", "Dune: Part One", "Blade"]'}
 
-    class _Poster:
-        def get_candidates_by_prefix(self, prefix, **kw):
-            calls.append(prefix)
-            return [
-                {"file": f"/src/{prefix}-{i}.jpg", "title": "Dune", "id": i}
-                for i in range(800)
-            ]
+    ranked = rank_candidates(db, row, "show")
 
-    class _DB:
-        poster = _Poster()
-
-    row = {
-        "title": "Dune",
-        "normalized_title": "dune",
-        "alternate_titles": '["Duna", "Dyuna"]',
-    }
-
-    rank_candidates(_DB(), row, "movie")
-
-    # One title fills the pool; the remaining two must never be queried.
-    assert len(calls) == 1, calls
+    assert len(calls) == 2
+    assert ranked == []
 
 
 def test_rank_candidates_scopes_to_the_requested_image_type(db):

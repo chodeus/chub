@@ -2493,6 +2493,42 @@ def test_a_chained_asset_folder_it_cannot_write_stops_the_run_before_any_poster(
     assert (os.listdir(posters), sent) == ([], [])
 
 
+@pytest.mark.parametrize(
+    "poster, season_poster, placed",
+    [
+        ("Dune (2021) {tmdb-438631}.jpg", "Dune (2021) {tvdb-121361} - Season 1.jpg", True),
+        ("Dune (2021) {tmdb-999}.jpg", "Dune (2021) {tvdb-121361} - Season 1.jpg", False),
+        ("Daredevil (2021) {tmdb-438631}.jpg", "Daredevil (2021) {tmdb-438631} - Season 1.jpg", False),
+        ("Dune (1984) {tmdb-438631}.jpg", "Dune (1984) {tmdb-438631} - Season 1.jpg", False),
+    ],
+    ids=["its-own-id", "another-id", "a-show-with-that-number", "another-year"],
+)
+def test_a_film_poster_filed_as_a_shows_is_found_by_the_films_own_id(
+    tmp_path, monkeypatch, poster, season_poster, placed
+):
+    m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    src = tmp_path / "src"
+    (src / "Dune (2021) {tmdb-438631}.jpg").rename(src / poster)
+    (src / season_poster).write_bytes(b"season")
+
+    m.run()
+
+    assert os.listdir(posters) == (["Dune (2021).jpg"] if placed else [])
+
+
+def test_a_film_takes_the_highest_drives_poster_however_it_was_filed(tmp_path, monkeypatch):
+    m, _sent, posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    top = tmp_path / "top"
+    top.mkdir()
+    (top / "Dune (2021) {tmdb-438631}.jpg").write_bytes(b"top")
+    (top / "Dune (2021) {tvdb-121361} - Season 1.jpg").write_bytes(b"season")
+    m.config.source_dirs = [str(tmp_path / "src"), str(top)]
+
+    m.run()
+
+    assert (posters / "Dune (2021).jpg").read_bytes() == b"top"
+
+
 def test_chained_assets_on_writable_folders_notify_both_modules(tmp_path, monkeypatch):
     m, sent, posters, logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
     m.run()

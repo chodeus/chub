@@ -19,6 +19,7 @@ from backend.util.public_error import public_reason
 SCHEDULER_POLL_INTERVAL_SECONDS = 5
 SCHEDULER_UPTIME_LOG_INTERVAL_SECONDS = 600
 SCHEDULER_HEALTH_CHECK_INTERVAL_SECONDS = 6 * 3600  # every 6h
+SCHEDULER_HEALTH_RECHECK_SECONDS = 5 * 60  # after a check that found an instance down
 SCHEDULER_HEALTH_RETENTION_DAYS = 30
 
 # Last minute each module (and media_sync) was queued; check_schedule is a pure
@@ -418,7 +419,8 @@ class ChubScheduler:
         self.logger = logger
         self.module_orchestrator = module_orchestrator
         self.running = False
-        self._last_health_check: float = 0.0
+        self._next_health_check: float = 0.0
+        self._health_recheck: int = SCHEDULER_HEALTH_RECHECK_SECONDS
 
     def start(self) -> None:
         """Start the scheduler loop"""
@@ -737,34 +739,38 @@ class ChubScheduler:
             queued_modules.add(module_name)
 
     def _system_tick(self) -> None:
-        """
-        Built-in periodic tasks that don't need a config entry: probe instance
-        health every 6h and write a snapshot row. The snapshots feed the
-        dashboard and digest endpoints. Failures here must never crash the
-        scheduler loop.
-
-        The health probe hits every configured Plex/ARR instance with a short
-        HTTP GET, so we run it in a daemon thread — otherwise N instances
-        times 3s timeout blocks the main scheduler tick loop.
-        """
+        """Probe the instances in a thread of its own every 6h, sooner while one is down; its failures are only logged."""
         now = time.monotonic()
-        if now - self._last_health_check < SCHEDULER_HEALTH_CHECK_INTERVAL_SECONDS:
+        if now < self._next_health_check:
             return
-        self._last_health_check = now
+        self._next_health_check = now + SCHEDULER_HEALTH_CHECK_INTERVAL_SECONDS
 
         def _run() -> None:
+            all_healthy = False
             try:
-                self._write_health_snapshot()
+                all_healthy = self._write_health_snapshot()
                 self._prune_old_health_snapshots()
             except Exception as e:
                 if self.logger:
                     self.logger.get_adapter("SCHEDULER").error(
                         f"System tick error: {e}", exc_info=True
                     )
+            self._plan_health_check(all_healthy)
 
         threading.Thread(target=_run, name="chub-health-snapshot", daemon=True).start()
 
-    def _write_health_snapshot(self) -> None:
+    def _plan_health_check(self, all_healthy: bool) -> None:
+        """While an instance is down, check in 5 min, then after twice as long each time, 6h at most: CHUB can start first."""
+        if all_healthy:
+            self._health_recheck = SCHEDULER_HEALTH_RECHECK_SECONDS
+            return
+        self._next_health_check = time.monotonic() + self._health_recheck
+        self._health_recheck = min(
+            self._health_recheck * 2, SCHEDULER_HEALTH_CHECK_INTERVAL_SECONDS
+        )
+
+    def _write_health_snapshot(self) -> bool:
+        """Probe every enabled instance and record the answers; whether all are healthy."""
         import time as _t
         from concurrent.futures import ThreadPoolExecutor
 
@@ -838,11 +844,12 @@ class ChubScheduler:
                 rows.extend(pool.map(_probe, probes))
 
         if not rows:
-            return
+            return True
         # Failures propagate to _run's handler, which logs them — a silent
         # drop here left dead instances looking merely un-probed.
         with ChubDB(logger=self.logger, quiet=True) as db:
             db.system_health.record_snapshots(rows)
+        return all(status == "healthy" for _at, _service, _name, status, *_rest in rows)
 
     def _prune_old_health_snapshots(self) -> None:
         from backend.util.database import ChubDB

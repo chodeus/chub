@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.util.base_module import ChubModule
 from backend.modules.asset_direct_apply import IMAGE_TYPE_TO_PLEX_METHOD, DirectApply
 from backend.modules.asset_moves import AssetMoves
-from backend.modules.poster_staging import art_held_by_pick, art_key, picked_art
+from backend.modules.poster_staging import (
+    ArtPicks,
+    art_for_plex,
+    art_held_by_pick,
+    art_key,
+    picked_art,
+)
 from backend.util.connector import Connector
 from backend.util.constants import ASSET_IMAGE_EXTENSIONS, illegal_chars_regex
 from backend.util.database import ChubDB
@@ -18,7 +24,6 @@ from backend.util.notification import NotificationManager
 from backend.util.plex import PlexClient
 from backend.util.public_error import PublicError, failure_text
 from backend.util.fanart import FanartClient
-from backend.util.release_readiness import is_release_ready
 from backend.util.path_safety import resolve_folder
 from backend.util.file_ops import (
     copy_into_place,
@@ -721,7 +726,18 @@ class AssetRenamerr(DirectApply, ChubModule):
                     (_row.get("target_kind"), int(_tid), _row.get("image_type"))
                 ] = _row
 
-        total = len(targets)
+        # Plex path: an item's media rows upload to the same Plex copies, so an art pick Plex has holds them against its other rows.
+        held: ArtPicks = {}
+        work = [(media, applicable) for media in targets]
+        if apply_method == "plex":
+            held = picked_art(db, applied_map.values())
+            work = art_for_plex(targets, held, applicable, self.logger)
+            if len(targets) > len(work):
+                self.logger.debug(
+                    f"↳ skipping {len(targets) - len(work)} item(s): not released / no "
+                    "downloaded file — nothing in Plex to apply artwork to"
+                )
+        total = len(work)
         # One reused read-only connection for the loop's poster_cache lookups
         # (find_asset_candidate fires several per item). This replaces the
         # per-query connect/PRAGMA/close churn with a single connect for the
@@ -734,10 +750,8 @@ class AssetRenamerr(DirectApply, ChubModule):
         refusals: List[WriteRefused] = []
         kept_sources: List[OSError] = []
         attempted = 0
-        # Plex path: an item's media rows upload to the same Plex copies, so an art pick Plex has holds them against its other rows.
-        held = picked_art(db, applied_map.values()) if apply_method == "plex" else set()
         held_back = 0
-        for idx, media in enumerate(targets, 1):
+        for idx, (media, image_types) in enumerate(work, 1):
             if self.is_cancelled():
                 break
             # Report Jobs-page progress over the media loop (the dominant phase:
@@ -750,21 +764,7 @@ class AssetRenamerr(DirectApply, ChubModule):
             target_kind = "collection" if is_collection else "media"
             target_id = media.get("id")
 
-            # Release-readiness gate (Plex apply only): an unreleased or
-            # undownloaded *arr item has nothing in Plex to attach artwork to,
-            # so a direct upload can only ever fail with "not found in any
-            # configured Plex library". Skip it instead of recording a noisy
-            # false-positive failure — the unmatched report already hides these
-            # via the same shared gate (release_readiness). The Kometa path is
-            # exempt: it writes to asset folders by name regardless of Plex.
-            if apply_method == "plex" and not is_release_ready(media):
-                self.logger.debug(
-                    f"↳ skipping {media.get('title')}: not released / no "
-                    "downloaded file — nothing in Plex to apply artwork to"
-                )
-                continue
-
-            for image_type in applicable:
+            for image_type in image_types:
                 # Never recorded, so it never sits in Unmatched as "missing".
                 if self._never_applies(media, image_type, apply_method):
                     continue
@@ -840,19 +840,16 @@ class AssetRenamerr(DirectApply, ChubModule):
                             db, poster_conn, target_kind, target_id, image_type, locked
                         )
                     ):
-                        # Read now: a webhook may have placed this art since applied_map.
-                        now = db.media_asset_matches.get_one(
-                            target_kind, target_id, image_type, conn=poster_conn
+                        # A webhook may have placed this art since applied_map.
+                        db.media_asset_matches.upsert(
+                            target_kind=target_kind,
+                            target_id=target_id,
+                            image_type=image_type,
+                            match_status="missing",
+                            detail="no source artwork found",
+                            unless_locked=unlocked_at_start,
+                            unless_applied=True,
                         )
-                        if not (now and now.get("match_status") == "applied"):
-                            db.media_asset_matches.upsert(
-                                target_kind=target_kind,
-                                target_id=target_id,
-                                image_type=image_type,
-                                match_status="missing",
-                                detail="no source artwork found",
-                                unless_locked=unlocked_at_start,
-                            )
                     continue
                 source, file, url = resolved
 
@@ -926,7 +923,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                         src_mtime,
                     )
                     if applied and not unlocked_at_start:
-                        held.add(art_key(media, image_type))  # a pick row's upload landed
+                        held[art_key(media, image_type)] = media, file  # a pick row's upload landed
                 else:
                     attempted += 1
                     # Copy, never move, a file another item placed (lent) or still

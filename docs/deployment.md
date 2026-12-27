@@ -139,7 +139,7 @@ The container exposes `/api/health` and the compose file wires Docker's built-in
 curl http://localhost:8000/api/health
 ```
 
-The scheduler also runs a **system tick** every 6 hours that writes instance-reachability snapshots to the `system_health_snapshots` table — visible at `GET /api/system/health/snapshots` or the Settings → System page.
+The scheduler also runs a **system tick** every 6 hours, sooner while an instance does not answer, that writes instance-reachability snapshots to the `system_health_snapshots` table — visible at `GET /api/system/health/snapshots` or the Settings → System page.
 
 ---
 

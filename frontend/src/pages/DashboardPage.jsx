@@ -97,13 +97,6 @@ const DashboardPage = () => {
     const refreshSeconds = dashboardCfg.dashboard_refresh_seconds ?? 30;
     const upcomingLimit = dashboardCfg.dashboard_upcoming_limit ?? UPCOMING_LIMIT;
 
-    // Countdown / poll-fallback tick. refreshSeconds = 0 turns auto-refresh off.
-    useEffect(() => {
-        if (refreshSeconds <= 0) return undefined;
-        const id = setInterval(() => setTick(Date.now()), refreshSeconds * 1000);
-        return () => clearInterval(id);
-    }, [refreshSeconds]);
-
     // Most-recent errored job — drives the "Last failure" health card. A
     // single-row fetch so it stays cheap; surfaces a usable signal instead of
     // the all-time "failed count" which grows monotonically and tells you
@@ -119,12 +112,21 @@ const DashboardPage = () => {
         options: { showErrorToast: false },
     });
 
-    // Scheduler-written health snapshots — used to compute uptime % per
-    // instance over the last 7 days and the most-recent reachability state.
-    const { data: healthSnapshotsData } = useApiData({
-        apiFunction: useCallback(() => systemAPI.getHealthSnapshots({ limit: 500 }), []),
+    // The scheduler's latest health checks, newest first; each check covers every enabled instance.
+    const { data: healthSnapshotsData, refresh: refreshHealth } = useApiData({
+        apiFunction: useCallback(() => systemAPI.getHealthSnapshots({ limit: 100 }), []),
         options: { showErrorToast: false },
     });
+
+    // Countdown tick. The health checks send no event, so they are read here. refreshSeconds = 0 turns auto-refresh off.
+    useEffect(() => {
+        if (refreshSeconds <= 0) return undefined;
+        const id = setInterval(() => {
+            setTick(Date.now());
+            refreshHealth();
+        }, refreshSeconds * 1000);
+        return () => clearInterval(id);
+    }, [refreshSeconds, refreshHealth]);
 
     const handleStatusChange = useCallback(() => {
         refreshRunStates();
@@ -160,7 +162,8 @@ const DashboardPage = () => {
         refreshJobStats();
         refreshModules();
         refreshSchedules();
-    }, [refreshRunStates, refreshJobStats, refreshModules, refreshSchedules]);
+        refreshHealth();
+    }, [refreshRunStates, refreshJobStats, refreshModules, refreshSchedules, refreshHealth]);
 
     const handleCancel = useCallback(
         async (moduleName, jobId) => {
@@ -304,8 +307,7 @@ const DashboardPage = () => {
         // Combine configured-instances state (from /api/instances) with the
         // scheduler's periodic reachability snapshots (system_health_snapshots).
         // The static config tells us how many instances exist and which are
-        // enabled; the snapshots tell us which were actually reachable in the
-        // last probe and what the 7-day uptime % looks like.
+        // enabled; the snapshots tell us which were reachable in the last probe.
         const byType = instancesRaw?.data || instancesRaw || {};
         let total = 0;
         let enabled = 0;
@@ -325,38 +327,23 @@ const DashboardPage = () => {
 
         const snapshots = healthSnapshotsData?.data?.snapshots || [];
         const latestByInstance = new Map();
-        const samplesByInstance = new Map();
         for (const snap of snapshots) {
             const name = snap.instance_name;
             if (!enabledNames.has(name)) continue;
             if (!latestByInstance.has(name)) latestByInstance.set(name, snap);
-            const bucket = samplesByInstance.get(name) || { ok: 0, total: 0 };
-            bucket.total += 1;
-            if (snap.status === 'healthy') bucket.ok += 1;
-            samplesByInstance.set(name, bucket);
         }
 
         let reachable = 0;
         let probedCount = 0;
-        let uptimeNumerator = 0;
-        let uptimeDenominator = 0;
         for (const name of enabledNames) {
             const latest = latestByInstance.get(name);
             if (latest) {
                 probedCount += 1;
                 if (latest.status === 'healthy') reachable += 1;
             }
-            const samples = samplesByInstance.get(name);
-            if (samples) {
-                uptimeNumerator += samples.ok;
-                uptimeDenominator += samples.total;
-            }
         }
 
-        const uptimePct =
-            uptimeDenominator > 0 ? Math.round((uptimeNumerator / uptimeDenominator) * 100) : null;
-
-        return { total, enabled, reachable, probedCount, uptimePct };
+        return { total, enabled, reachable, probedCount };
     }, [instancesRaw, healthSnapshotsData]);
 
     const scheduledRuns = useMemo(() => {
