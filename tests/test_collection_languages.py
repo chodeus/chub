@@ -9,7 +9,7 @@ import requests
 from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util import tmdb
-from backend.util.config import ChubConfig, InstanceDetail
+from backend.util.config import ChubConfig, InstanceDetail, PlexScope
 from backend.util.connector import Connector, plex_collections
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
@@ -23,10 +23,10 @@ KNOWN = (HARRY, FUTURE, PANEM)
 
 
 class _Answer:
-    ok, status_code, headers = True, 200, {}
+    headers = {}
 
-    def __init__(self, body):
-        self.json = lambda: body
+    def __init__(self, body, status=200):
+        self.ok, self.status_code, self.json = status == 200, status, lambda: body
 
 
 @pytest.fixture
@@ -35,6 +35,7 @@ def server(tmp_path, monkeypatch):
     s = SimpleNamespace(
         titles=[], language="de-DE", kind="movie", asked=[], down=False, known=KNOWN
     )
+    s.status, s.garbled = 200, None
     cfg = ChubConfig()
     cfg.tmdb.apikey = "k"
     cfg.instances.plex["plex1"] = InstanceDetail(
@@ -46,6 +47,8 @@ def server(tmp_path, monkeypatch):
         s.asked.append((params.get("query") or url.partition("/3/")[2], params.get("language")))
         if s.down:
             raise requests.ConnectionError("no route")
+        if s.status != 200 or s.garbled == s.asked[-1][0]:
+            return _Answer(None, s.status)
         shown = 0 if params.get("language") == "de-DE" else 1
         if "query" in params:
             found = [c for c in s.known if params["query"] in c]
@@ -80,12 +83,14 @@ def server(tmp_path, monkeypatch):
         "backend.util.connector.ConnectionManager.get_plex_client", plex_client
     )
 
-    def sync(*titles):
+    def sync(*titles, servers=("plex1",)):
         s.titles, s.asked = titles, []
         s.log = StubLogger()
-        connector = Connector(db=s.db, logger=s.log, instance_map={"plex": {"plex1": []}})
-        [result] = connector.update_collections_database()
-        assert (result.success, result.complete) == (True, True)
+        connector = Connector(
+            db=s.db, logger=s.log, instance_map={"plex": {name: [] for name in servers}}
+        )
+        results = connector.update_collections_database()
+        assert [(r.success, r.complete) for r in results] == [(True, True)] * len(servers)
         return s.asked
 
     s.cfg, s.sync = cfg, sync
@@ -150,7 +155,7 @@ def test_an_english_name_in_a_german_library_is_found_in_english(server):
     assert list(tmdb.collection_links(server.db, server.cfg.tmdb).values()) == [HARRY[2]]
 
 
-def test_a_collection_tmdb_does_not_know_is_asked_for_once(server):
+def test_a_collection_tmdb_does_not_know_is_not_asked_for_at_the_next_sync(server):
     assert server.sync("Meine Lieblingsfilme") == [
         ("Meine Lieblingsfilme", "de-DE"),
         ("Meine Lieblingsfilme", None),
@@ -201,10 +206,43 @@ def test_a_tmdb_outage_keeps_the_name_an_earlier_sync_stored(server, expired):
 
     assert server.sync(HARRY[0])  # it did ask
     assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
-    assert (
-        "TMDB has an English name for 0 of 1 collection(s) in 'Filme'; "
-        "no answer for 1, a name found earlier stays"
-    ) in server.log.messages["info"]
+    line = "English TMDB name found for 0 of 1 collection(s) in 'Filme'"
+    assert line in server.log.messages["info"]
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [("tmdb_id_cache", "tmdb_details_cache"), ("tmdb_details_cache",)],
+    ids=["id-and-name", "name-only"],
+)
+def test_a_refused_key_keeps_the_names_of_every_server(server, tables):
+    server.cfg.instances.plex["plex2"] = server.cfg.instances.plex["plex1"].model_copy()
+    server.sync(HARRY[0], servers=("plex1", "plex2"))
+    _expire(server.db, *tables)
+    server.status = 401
+
+    server.sync(HARRY[0], servers=("plex1", "plex2"))
+
+    held = {r["instance_name"]: HARRY[1] in r["alternate_titles"] for r in server.db.collection.get_all()}
+    assert held == {"plex1": True, "plex2": True}
+    assert not [line for line in server.log.messages["info"] if "TMDB name" in line]
+
+
+def test_a_key_taken_out_keeps_the_name(server):
+    server.sync(HARRY[0])
+    server.cfg.tmdb.apikey = ""
+
+    assert server.sync(HARRY[0]) == []
+    assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
+
+
+def test_an_answer_that_is_no_object_costs_only_its_own_collection(server):
+    server.garbled = f"collection/{FUTURE[2]}"
+    server.sync(HARRY[0], FUTURE[0])
+
+    assert _poster_for(server.db, HARRY[0], HARRY[1], FUTURE[1]) == f"{HARRY[1]}.jpg"
+    assert _poster_for(server.db, "Zuruck in die Zukunft Filmreihe") is None
+    assert server.log.messages["warning"] == []
 
 
 def test_a_name_tmdb_no_longer_has_goes(server):
@@ -236,12 +274,59 @@ def test_poster_cleanarr_keeps_the_english_poster_while_the_collection_exists(se
     assert (found["count"], kept.exists(), gone.exists()) == (1, True, False)
 
 
-def test_a_broken_name_cache_warns_and_the_collections_are_still_stored(server):
+def test_a_broken_name_cache_warns_and_the_stored_name_stays(server):
+    server.sync(HARRY[0])
     server.db.collection.execute_query("DROP TABLE tmdb_id_cache")
 
     server.sync(HARRY[0])
 
-    assert [r["title"] for r in server.db.collection.get_all()] == [HARRY[0]]
+    assert _poster_for(server.db, HARRY[0], HARRY[1]) == f"{HARRY[1]}.jpg"
     assert server.log.messages["warning"] == [
-        "English names of Plex collections skipped: no such table: tmdb_id_cache"
+        "English TMDB names of the collections in 'Filme' not read: no such table: tmdb_id_cache"
     ]
+
+
+@pytest.fixture
+def staged(server, tmp_path, monkeypatch):
+    """``run(action, own=..., drive=...)``: the real Poster Renamerr run; what the asset folder then shows."""
+    folders = {name: tmp_path / name for name in ("own", "drive", "assets")}
+    for folder in folders.values():
+        folder.mkdir()
+    server.titles = [HARRY[0]]
+    cfg = server.cfg.poster_renamerr
+    cfg.source_dirs = [str(folders["own"]), str(folders["drive"])]  # the last one wins
+    cfg.destination_dir, cfg.asset_folders = str(folders["assets"]), True
+    cfg.plex_scope = [PlexScope(instance="plex1", library_names=["Filme"], match_collections=True)]
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda: server.cfg)
+    monkeypatch.setattr(
+        "backend.modules.poster_renamerr.ChubDB",
+        lambda *a, **k: ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")),
+    )
+
+    def run(action, **new):
+        for name, title in new.items():
+            (folders[name] / f"{title}.jpg").write_text(title)
+        cfg.action_type = action
+        PosterRenamerr(logger=StubLogger()).run()
+        return (folders["assets"] / HARRY[0] / "poster.jpg").read_text()
+
+    run.own = folders["own"]
+    return run
+
+
+def test_a_moved_german_poster_stays_when_an_english_one_outranks_it(staged):
+    assert staged("move", own=HARRY[0]) == HARRY[0]
+    assert not list(staged.own.iterdir())  # the staged file is the only copy
+    assert staged("move", drive=HARRY[1]) == HARRY[0]
+
+
+def test_a_german_poster_whose_source_is_gone_stays_beside_an_english_one(staged):
+    staged("copy", own=HARRY[0])
+    (staged.own / f"{HARRY[0]}.jpg").unlink()
+    assert staged("copy", drive=HARRY[1]) == HARRY[0]
+
+
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_a_new_german_poster_replaces_the_staged_english_one(staged, action):
+    assert staged(action, drive=HARRY[1]) == HARRY[1]
+    assert staged(action, own=HARRY[0]) == HARRY[0]

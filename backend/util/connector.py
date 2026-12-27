@@ -616,9 +616,10 @@ class Connector(PlexMapping):
                         if collections is None:
                             complete = False
                             continue  # gone since listed: its rows stay
-                        self._add_english_titles(
-                            tmdb, collections, instance_config.name, library_name, logger
+                        stored = self.db.collection.get_by_instance_and_library(
+                            instance_config.name, library_name
                         )
+                        add_english_titles(tmdb, collections, stored, logger)
                         # Even empty: a deleted last collection leaves the cache.
                         self.db.collection.sync_collections_cache(
                             instance_config.name, library_name, collections, logger
@@ -649,16 +650,6 @@ class Connector(PlexMapping):
                 logger,
                 "Collections sync",
             )
-
-    def _add_english_titles(
-        self, tmdb: TMDBClient, collections: List[dict], instance: str, library: str, logger
-    ) -> None:
-        """Names for matching only: a failure here never stops the sync."""
-        try:
-            stored = self.db.collection.get_by_instance_and_library(instance, library)
-            add_english_titles(tmdb, collections, stored, logger)
-        except Exception as exc:
-            logger.warning(f"English names of Plex collections skipped: {exc}")
 
     @staticmethod
     def _normalize_library_name(name: str) -> str:

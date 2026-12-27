@@ -137,7 +137,8 @@ class TMDBClient:
         found = self.find_collection_id(title, language)
         if found is None:
             key = (collection_key(title), collection_source(language), COLLECTION_TYPE)
-            return "" if key in self._memo else None
+            # In the memo, None is TMDB's own "no such collection".
+            return "" if self._memo.get(key, "not read") is None else None
         details = self.get_details(found, COLLECTION_TYPE)
         return None if details is None else details["title"] or ""
 
@@ -479,6 +480,8 @@ class TMDBClient:
             data = resp.json()
         except ValueError:
             return None
+        if not isinstance(data, dict):
+            return None
 
         if mt == "movie":
             title = data.get("title")
@@ -764,24 +767,17 @@ def add_english_titles(
 ) -> None:
     """Give each movie collection of a library in another language its English TMDB name as one more title.
 
-    ``stored``: the library's cached rows, whose names stay while TMDB does not answer.
+    ``stored``: the library's cached rows, whose names stay until TMDB gives another answer.
     """
     foreign = [
         c
         for c in collections
         if c["library_type"] == "movie" and search_language(c["library_language"])
     ]
-    if not client.enabled or not foreign:
+    if not foreign:
         return
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        names = list(
-            pool.map(
-                lambda c: client.english_collection_name(c["plex_title"], c["library_language"]),
-                foreign,
-            )
-        )
     before = {row["title"]: row for row in stored}
+    names = _english_names(client, foreign, logger)
     for collection, name in zip(foreign, names):
         if name:
             new = collection_title_fields(name)
@@ -794,12 +790,27 @@ def add_english_titles(
                 json_list(old["alternate_titles"]),
                 json_list(old["normalized_alternate_titles"]),
             )
-    unanswered = names.count(None)
-    logger.info(
-        f"TMDB has an English name for {sum(map(bool, names))} of {len(foreign)} "
-        f"collection(s) in '{foreign[0]['library_name']}'"
-        + (f"; no answer for {unanswered}, a name found earlier stays" if unanswered else "")
-    )
+    if client.enabled:
+        logger.info(
+            f"English TMDB name found for {sum(map(bool, names))} of {len(foreign)} "
+            f"collection(s) in '{foreign[0]['library_name']}'"
+        )
+
+
+def _english_names(client: TMDBClient, collections: List[dict], logger) -> List[Optional[str]]:
+    """english_collection_name() of each collection; None for all when a lookup raises."""
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return list(
+                pool.map(
+                    lambda c: client.english_collection_name(c["plex_title"], c["library_language"]),
+                    collections,
+                )
+            )
+    except Exception as exc:
+        library = collections[0]["library_name"]
+        logger.warning(f"English TMDB names of the collections in '{library}' not read: {exc}")
+        return [None] * len(collections)
 
 
 def _add_titles(collection: dict, titles: List[str], normalized: List[str]) -> None:
