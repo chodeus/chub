@@ -19,6 +19,12 @@ const STATUS_FILTERS = [
     { key: 'webhook', label: 'Webhook' },
 ];
 
+const noJobsText = filter => {
+    if (filter === 'all') return 'No jobs found';
+    if (filter === 'webhook') return 'No webhook jobs found';
+    return `No jobs found with status "${filter}"`;
+};
+
 // Trigger pill styling — scheduled (brand), manual (neutral), webhook (cyan).
 const TRIGGER_STYLE = {
     scheduled: 'bg-primary/15 text-source-cl2k',
@@ -173,6 +179,7 @@ export const JobsPage = () => {
     const {
         data: jobsData,
         isLoading: jobsLoading,
+        error: jobsError,
         refresh: refreshJobs,
     } = useApiData({
         apiFunction: fetchJobsFiltered,
@@ -389,10 +396,14 @@ export const JobsPage = () => {
             {/* Job list */}
             {jobsLoading ? (
                 <Spinner size="medium" text="Loading jobs..." center />
+            ) : jobsError ? (
+                <p role="alert" className="text-center py-12 text-fg-muted">
+                    The jobs could not be loaded.
+                </p>
             ) : jobs.length === 0 ? (
                 <div className="text-center py-12 text-fg-muted">
                     <span className="material-symbols-outlined text-4xl mb-2 block">inbox</span>
-                    No jobs found{activeFilter !== 'all' ? ` with status "${activeFilter}"` : ''}
+                    {noJobsText(activeFilter)}
                 </div>
             ) : isMobile ? (
                 <div className="flex flex-col gap-2">

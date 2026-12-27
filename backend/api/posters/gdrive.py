@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from backend.api.posters._shared import router
+from backend.api.posters._shared import configured_gdrive_stats, router
 from backend.api.utils import (
     BODY_TOO_LARGE,
     body_too_large_error,
@@ -77,11 +77,19 @@ def _already_queued(
                         "success": True,
                         "message": "GDrive statistics retrieved and refreshed",
                         "data": {
-                            "gdrive_stats": {
-                                "total_folders": 5,
-                                "synced_posters": 500,
-                                "pending_sync": 25,
-                            }
+                            "gdrive_stats": [
+                                {
+                                    "id": "1A2b3C",
+                                    "name": "Movie Posters",
+                                    "location": "/posters/movies",
+                                    "owner": "Movie Posters",
+                                    "folder_name": "Movie Posters",
+                                    "file_count": 150,
+                                    "size_bytes": 52428800,
+                                    "last_updated": "20240101",
+                                    "last_synced": "2024-01-02T12:00:00+00:00",
+                                }
+                            ]
                         },
                     }
                 }
@@ -92,16 +100,7 @@ def _already_queued(
 def get_gdrive_stats(
     logger: Any = Depends(get_logger), db: ChubDB = Depends(get_database)
 ) -> JSONResponse:
-    """
-    Retrieve GDrive synchronization statistics.
-
-    Refreshes poster statistics from GDrive and returns current
-    sync status, folder counts, and transfer metrics for monitoring
-    GDrive integration health.
-
-    Returns:
-        Current GDrive sync statistics and folder information
-    """
+    """Recount each configured drive's files on disk, then return one row per drive."""
     try:
         logger.debug("Serving GET /api/posters/gdrive/stats")
         gdrive_logger = logger.get_adapter("GDriveStats")
@@ -109,13 +108,15 @@ def get_gdrive_stats(
         syncer = SyncGDrive(logger=gdrive_logger)
         syncer.refresh_all_poster_stats()
 
-        stats = db.stats.get_gdrive_stats()
+        stats = configured_gdrive_stats(db)
 
         return ok(
             "GDrive statistics retrieved and refreshed",
             {"gdrive_stats": stats},
         )
 
+    except ConfigError:
+        raise
     except Exception as e:
         logger.error(f"Error retrieving GDrive stats: {e}")
         return error(
@@ -379,6 +380,7 @@ async def delete_gdrive_local(
         deleted_rows = db.poster.delete_by_path_prefix(matched.location)
         if req_real != matched.location:
             deleted_rows += db.poster.delete_by_path_prefix(req_real)
+        db.stats.delete_gdrive_stat(matched.location)
 
         logger.info(
             f"Deleted local GDrive folder '{matched.name or matched.location}' "

@@ -60,3 +60,58 @@ describe('JobsPage Retry', () => {
         expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     });
 });
+
+describe('JobsPage without jobs', () => {
+    beforeEach(() => {
+        apiCore.cache.clear();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => json({ success: true, data: { jobs: [] } }))
+        );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+        ['All', 'No jobs found'],
+        ['Error', 'No jobs found with status "error"'],
+        ['Webhook', 'No webhook jobs found'],
+    ])('says what the %s tab has none of', async (tab, text) => {
+        render(
+            <UIStateProvider>
+                <JobsPage />
+            </UIStateProvider>
+        );
+
+        fireEvent.click(await screen.findByRole('button', { name: tab }));
+
+        expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+});
+
+it('JobsPage says when the jobs could not be loaded, and lists them once they can be', async () => {
+    apiCore.cache.clear();
+    let readable = false;
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async url => {
+            if (!new URL(url, 'http://chub').pathname.endsWith('/jobs')) return json({ data: {} });
+            return readable
+                ? json({ success: true, data: { jobs: [] } })
+                : json({ success: false, message: 'db locked' }, 500);
+        })
+    );
+    render(
+        <UIStateProvider>
+            <JobsPage />
+        </UIStateProvider>
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('The jobs could not be loaded.');
+    expect(screen.queryByText(/No .*jobs found/)).toBeNull();
+
+    readable = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Webhook' }));
+
+    expect(await screen.findByText('No webhook jobs found')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    vi.unstubAllGlobals();
+});

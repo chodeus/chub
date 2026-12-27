@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from shutil import rmtree, which
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -663,7 +664,7 @@ class SyncGDrive(ChubModule):
     def gather_folder_stats(self, folder_path):
         """
         Returns (file_count, size_bytes, last_updated) for all files under folder_path.
-        last_updated is the most recent mtime (as ISO string), or '' if no files.
+        last_updated is the newest file's date (YYYYMMDD), or '' if no files.
         """
         file_count = 0
         size_bytes = 0
@@ -713,7 +714,7 @@ class SyncGDrive(ChubModule):
                 )
                 self.logger.debug(
                     f"Updated gdrive_stats for {sync_location}: "
-                    f"{file_count} files, {size_bytes} bytes, last updated {last_updated}"
+                    f"{file_count} files, {size_bytes} bytes, newest file {last_updated}"
                 )
 
     def _sync_one(
@@ -748,6 +749,10 @@ class SyncGDrive(ChubModule):
             file_count, size_bytes, last_updated = self.gather_folder_stats(
                 sync_location
             )
+            last_synced = synced_id = None
+            if success and not self.config.dry_run:
+                last_synced = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                synced_id = sync_item.id
             owner = sync_item.name
             self.db.stats.upsert_gdrive_stat(
                 location=sync_location,
@@ -756,12 +761,14 @@ class SyncGDrive(ChubModule):
                 file_count=file_count,
                 size_bytes=size_bytes,
                 last_updated=last_updated,
+                last_synced=last_synced,
+                synced_id=synced_id,
             )
             # debug, not info — one per Drive folder (~45 lines) is routine
             # bookkeeping noise; the run's counter summary covers the outcome.
             self.logger.debug(
                 f"Updated gdrive_stats for {sync_location}: {file_count} files, "
-                f"{size_bytes} bytes, last updated {last_updated}"
+                f"{size_bytes} bytes, newest file {last_updated}"
             )
 
             # Refresh this folder's poster_cache slice unless the caller does a

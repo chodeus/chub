@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useApiData } from '../../hooks/useApiData.js';
 import { postersAPI } from '../../utils/api/posters.js';
+import { latestSyncMs } from './gdriveSync.js';
 
 // Compact "5d ago" relative time for the GDrive last-sync stat.
 const relTime = ts => {
@@ -13,19 +14,6 @@ const relTime = ts => {
     if (h > 0) return `${h}h ago`;
     const m = Math.floor(diff / 60000);
     return m > 0 ? `${m}m ago` : 'just now';
-};
-
-// Epoch ms, 0 when unparseable. gdrive_stats.last_updated is "YYYYMMDD", which
-// `new Date()` can't read; other values take the native parse.
-const parseSyncDate = v => {
-    if (!v) return 0;
-    const s = String(v);
-    if (/^\d{8}$/.test(s)) {
-        const t = new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)).getTime();
-        return Number.isNaN(t) ? 0 : t;
-    }
-    const t = new Date(s).getTime();
-    return Number.isNaN(t) ? 0 : t;
 };
 
 // Human-readable byte size for the synced-library storage stat (GB and TB to 1 decimal,
@@ -42,15 +30,11 @@ const formatBytes = bytes => {
 const summarize = payload => {
     const s = payload?.data || {};
     const gdrive = Array.isArray(s.gdrive_stats) ? s.gdrive_stats : [];
-    const lastSync = gdrive.reduce((latest, g) => {
-        const t = parseSyncDate(g.last_updated);
-        return t > latest ? t : latest;
-    }, 0);
     const storageBytes = gdrive.reduce((a, g) => a + (Number(g.size_bytes) || 0), 0);
     return {
         cached: s.poster_cache_count || 0,
         storageBytes,
-        lastSync,
+        lastSync: latestSyncMs(gdrive),
         sources: gdrive.length,
     };
 };

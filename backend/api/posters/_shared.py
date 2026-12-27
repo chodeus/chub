@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 
 from backend.api.utils import get_module_logger
 from backend.util.config import load_config
+from backend.util.database import ChubDB
 from backend.util.gdrive_source import build_drive_map, resolve_drive_for_path
 
 router = APIRouter(
@@ -27,6 +28,30 @@ def get_cleanarr_logger(request: Request) -> Any:
     not just scheduled module runs.
     """
     return get_module_logger(request, "poster_cleanarr")
+
+
+def configured_gdrive_stats(db: ChubDB) -> List[dict]:
+    """One row per configured drive, with the stats stored for its location, if any."""
+    stored = {row["location"]: row for row in db.stats.get_gdrive_stats()}
+    rows = []
+    for drive in load_config().sync_gdrive.gdrive_list:
+        stats = stored.get(drive.location, {})
+        # A sync time from another Google folder is not this drive's.
+        same_folder = stats.get("synced_id") == drive.id
+        rows.append(
+            {
+                "id": drive.id,
+                "name": drive.name,
+                "location": drive.location,
+                "owner": drive.name,
+                "folder_name": drive.name,
+                "file_count": stats.get("file_count", 0),
+                "size_bytes": stats.get("size_bytes", 0),
+                "last_updated": stats.get("last_updated"),
+                "last_synced": stats.get("last_synced") if same_folder else None,
+            }
+        )
+    return rows
 
 
 def annotate_drive(rows: Optional[List[dict]], path_key: str = "file") -> None:

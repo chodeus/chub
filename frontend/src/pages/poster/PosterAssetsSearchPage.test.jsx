@@ -100,6 +100,30 @@ describe('PosterAssetsSearchPage', () => {
         expect(screen.getByText('0')).toBeInTheDocument();
     });
 
+    it('dates the last sync by the sync, not by the newest file', async () => {
+        const hoursAgo = hours => new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+        const drives = [
+            { location: '/a', last_updated: '20200101', last_synced: hoursAgo(50) },
+            { location: '/b', last_updated: '20200101', last_synced: hoursAgo(2.5) },
+            { location: '/c', last_updated: '20200101', last_synced: null },
+        ];
+        renderPage({ stats: () => json({ success: true, data: { gdrive_stats: drives } }) });
+
+        expect(await screen.findByText('3 GDrive sources')).toBeInTheDocument();
+        expect(screen.getByText('2h ago')).toBeInTheDocument();
+    });
+
+    it('keeps the cached figure when a filter finds nothing', async () => {
+        renderPage({
+            items: [],
+            stats: () => json({ success: true, data: { poster_cache_count: 71234 } }),
+        });
+
+        expect(await screen.findByText('No posters found')).toBeInTheDocument();
+        expect(await screen.findByText((71234).toLocaleString())).toBeInTheDocument();
+        expect(screen.getAllByText(/cached/i)).toHaveLength(1);
+    });
+
     it('counts the files on each click', async () => {
         const data = { file_count: 1234, size_bytes: 5 * 1024 * 1024, files: [] };
         renderPage({ analyze: () => json({ success: true, data }) });

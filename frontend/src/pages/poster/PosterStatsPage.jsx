@@ -3,6 +3,7 @@ import { useApiData } from '../../hooks/useApiData.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
 import { copyText } from '../../utils/clipboard.js';
+import { formatDate } from '../../utils/datetime.js';
 import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
 import { IconButton, PageHeader, SegmentedControl, StatCard } from '../../components/ui/index.js';
 import { BarList, StatGrid } from '../../components/statistics/index.js';
@@ -23,10 +24,6 @@ const formatSize = bytes => {
     if (mb >= 1024 * 1024) return `${(mb / 1024 / 1024).toFixed(1)} TB`;
     return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(0)} MB`;
 };
-
-/** Normalize a YYYYMMDD (or already-formatted) sync date to YYYY-MM-DD. */
-const formatSyncDate = val =>
-    val?.length === 8 ? `${val.slice(0, 4)}-${val.slice(4, 6)}-${val.slice(6, 8)}` : val;
 
 /** Turn a {label: count} map into sorted bar data. `topN` collapses the tail
  * into an "Others" row; `labelMap` renames raw keys for display. */
@@ -613,7 +610,7 @@ const PosterStatsPage = () => {
                                 <span className="shrink-0 text-xs text-fg-subtle whitespace-nowrap">
                                     {stat.file_count || 0} files
                                     {stat.size_bytes > 0 && ` · ${formatSize(stat.size_bytes)}`}
-                                    {stat.last_updated && ` · ${formatSyncDate(stat.last_updated)}`}
+                                    {stat.last_synced && ` · ${formatDate(stat.last_synced)}`}
                                 </span>
                             </div>
                         ))}

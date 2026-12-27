@@ -382,7 +382,11 @@ class SchemaManager:
                 ColumnDefinition("folder_name", "TEXT"),
                 ColumnDefinition("file_count", "INTEGER"),
                 ColumnDefinition("size_bytes", "INTEGER"),
+                # last_updated: newest file's date (YYYYMMDD); last_synced: last
+                # finished sync (UTC ISO), from the Google folder synced_id.
                 ColumnDefinition("last_updated", "TEXT"),
+                ColumnDefinition("last_synced", "TEXT"),
+                ColumnDefinition("synced_id", "TEXT"),
             ],
         )
         self._add_table(gdrive_stats)
