@@ -40,8 +40,8 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
 class DirectApply:
     """AssetRenamerr's Plex upload path; uses its config, full_config, logger, _plex_clients, _media_year and _recorded_libraries."""
 
-    # A webhook's run: its rows are looked up in Plex now, not in the Plex cache alone.
-    _few_rows = False
+    # A webhook's run: what Plex answered for each (server, row), looked up now; None in a full run, which trusts its Plex cache.
+    _live_answers: Optional[Dict[Tuple[str, Any], List[dict]]] = None
 
     def _enabled_plex_instances(self) -> List[Tuple[str, List[str]]]:
         """(instance_name, library_names) of each Plex server uploaded to, as poster_renamerr reads them."""
@@ -146,7 +146,7 @@ class DirectApply:
             opted = {lib for lib in opted_libs if lib}
             if resolved:
                 resolved = [e for e in resolved if not opted or e.get("library_name") in opted]
-                if self._few_rows:
+                if self._live_answers is not None:
                     live = self._live_entries(instance_name, opted_libs, media)
                     resolved = with_live_copies(resolved, [e for e in live if not e.get("unread")])
             else:
@@ -173,6 +173,17 @@ class DirectApply:
         return out
 
     def _live_entries(
+        self, instance_name: str, libraries: List[str], media: dict
+    ) -> List[dict]:
+        """See _search_plex; a webhook's run asks once per row, so its images don't each wait out a slow library."""
+        if self._live_answers is None:
+            return self._search_plex(instance_name, libraries, media)
+        key = (instance_name, media.get("id"))
+        if key not in self._live_answers:
+            self._live_answers[key] = self._search_plex(instance_name, libraries, media)
+        return self._live_answers[key]
+
+    def _search_plex(
         self, instance_name: str, libraries: List[str], media: dict
     ) -> List[dict]:
         """``media``'s entries in Plex now, and an ``unread`` one per failed library."""

@@ -37,7 +37,7 @@ def plex(hook, monkeypatch):  # noqa: F811
     """Posters go to Kometa, a logo, square art and background to the servers added. Plex stubbed at its client."""
     state = SimpleNamespace(
         down=set(), tries=[], sent=[], landed=[], on_upload=lambda _title: None,
-        items={"Movies": {"plex_id": "501"}}, unread=set(),
+        items={"Movies": {"plex_id": "501"}}, unread=set(), searches=[],
     )
 
     class FakePlex:
@@ -51,7 +51,8 @@ def plex(hook, monkeypatch):  # noqa: F811
         def section_type(self, _library):
             return "movie"
 
-        def find_live(self, libraries, _row):
+        def find_live(self, libraries, row):
+            state.searches.append(row["title"])
             held = [lib for lib in libraries if lib in state.items and lib not in state.unread]
             return [{"library_name": lib, **state.items[lib]} for lib in held], sorted(state.unread)
 
@@ -215,6 +216,17 @@ def test_artwork_in_place_stays_so_when_plex_cannot_be_read(hook, plex, fault, n
 
     assert (plex.sent, "asset_renamerr" in hook.sent) == ([], False)
     assert result["message"] == f"Successfully processed 1/1 items{note}"
+
+
+@pytest.mark.parametrize("known", ["Dune", "Other"], ids=["in-snapshot", "new-import"])
+def test_a_library_that_does_not_answer_is_searched_once_for_all_three_images(hook, plex, known):  # noqa: F811
+    plex.add("plex1")
+    _snapshot(hook, "plex1", known, "438631" if known == "Dune" else "1")
+    plex.unread = {"Movies"}
+
+    hook.run()
+
+    assert plex.searches == ["Dune"]
 
 
 def test_a_title_waiting_on_plex_holds_up_no_other_title(hook, plex):  # noqa: F811

@@ -591,7 +591,7 @@ class AssetRenamerr(DirectApply, ChubModule):
     ) -> Dict[str, List[dict]]:
         """Match and apply every configured image_type, from caches the caller filled; ``media_ids``: only these media_cache rows."""
         apply_method = self.config.apply_method
-        self._few_rows = media_ids is not None
+        self._live_answers = None if media_ids is None else {}
 
         # Resolve which configured types are actually applicable for this apply
         # method ONCE (banner is never applicable; squareart needs "plex").
@@ -662,7 +662,7 @@ class AssetRenamerr(DirectApply, ChubModule):
 
                 enabled = {name: libs for name, libs in self._enabled_plex_instances()}
                 # A few rows are searched live, so they need the walk only when nothing is cached.
-                if not self._few_rows or db.plex.count() == 0:
+                if media_ids is None or db.plex.count() == 0:
                     refresh_plex_cache_if_stale(
                         db, self.full_config, self.logger, enabled
                     )
