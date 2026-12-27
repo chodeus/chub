@@ -2466,7 +2466,7 @@ class PosterRenamerr(ChubModule):
                     # governs (mirrors how each chained module owns its policy).
                     NotificationManager(
                         asset_module.full_config, self.logger, module_name="asset_renamerr"
-                    ).send_notification(asset_output)
+                    ).send_notification(asset_module.notification(asset_output))
 
                 # Last, so a first fill of every poster never delays the apply.
                 from backend.util.poster_dimensions import refresh_poster_dimensions

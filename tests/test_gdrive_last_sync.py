@@ -216,7 +216,7 @@ def test_an_unreadable_config_is_not_shown_as_a_server_without_drives(server, pa
         server.drives(path)
 
 
-def test_a_stalled_download_ends_after_a_minute_not_rclones_five(server):
+def test_a_sync_gives_rclone_a_one_minute_timeout(server):
     server.configure("Posters")
     server.sync()
 

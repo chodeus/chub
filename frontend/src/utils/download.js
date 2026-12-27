@@ -25,11 +25,7 @@ export function downloadBlob(blob, filename) {
     }
 }
 
-/**
- * The file name a Content-Disposition header gives, without its quotation marks.
- * @param {string|null} disposition - The header's value
- * @returns {string|null} Null when the header names no file
- */
+/** The file name a Content-Disposition header gives, without its quotation marks; null when it names none. */
 export function dispositionFilename(disposition) {
     const [, quoted, bare] = /filename=(?:"([^"]+)"|([^";]+))/.exec(disposition || '') ?? [];
     return quoted ?? bare?.trim() ?? null;

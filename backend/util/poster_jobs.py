@@ -1,16 +1,18 @@
 """The webhook and poster rename jobs of job_processor."""
 
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.public_error import failure_text
 from backend.util.upload_posters import server_errors
 
-# One webhook's artwork at a time: two imports of one show would each place the same art.
-_ARTWORK_LOCK = threading.Lock()
+# (title, year) of what a job is placing artwork for now; read and changed under _ARTWORK_TURN.
+_ARTWORK_TITLES: Set[Tuple[Any, Any]] = set()
+_ARTWORK_TURN = threading.Condition()
 
 
 def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
@@ -427,6 +429,21 @@ def _adhoc_rename_and_post(
     return result
 
 
+@contextmanager
+def _artwork_turn(media_items) -> Iterator[None]:
+    """One job at a time per title: two imports of one show would each place the same art."""
+    titles = {(item.get("title"), item.get("year")) for item in media_items}
+    with _ARTWORK_TURN:
+        _ARTWORK_TURN.wait_for(lambda: _ARTWORK_TITLES.isdisjoint(titles))
+        _ARTWORK_TITLES.update(titles)
+    try:
+        yield
+    finally:
+        with _ARTWORK_TURN:
+            _ARTWORK_TITLES.difference_update(titles)
+            _ARTWORK_TURN.notify_all()
+
+
 def _apply_artwork(config, media_items, logger, job_id: int) -> List[str]:
     """Asset Renamerr for these rows when Poster Renamerr chains it; what was not applied, and why."""
     if not getattr(config, "run_asset_renamerr", False):
@@ -436,7 +453,7 @@ def _apply_artwork(config, media_items, logger, job_id: int) -> List[str]:
         from backend.modules.asset_renamerr import AssetRenamerr
 
         module = AssetRenamerr(logger=logger)
-        with _ARTWORK_LOCK, ChubDB(logger=logger) as db:
+        with _artwork_turn(media_items), ChubDB(logger=logger) as db:
             output = module.match_and_apply_assets(
                 db, media_ids={item["id"] for item in media_items if item.get("id")}
             )
@@ -450,7 +467,8 @@ def _apply_artwork(config, media_items, logger, job_id: int) -> List[str]:
         log.error(f"[JOB:{job_id}] Artwork not applied: {e}", exc_info=True)
         return [failure_text("Artwork", e)]
     if any(e["applied"] and not e["dry_run"] for e in entries):
-        _notify(module.full_config, logger, "asset_renamerr", output, log, job_id)
+        shown = module.notification(output)
+        _notify(module.full_config, logger, "asset_renamerr", shown, log, job_id)
     not_applied = [f"{plural(missed, 'artwork image')} not applied"] if missed else []
     return [*module.servers_down(), *not_applied]
 

@@ -1,6 +1,4 @@
-/**
- * A saved backup keeps the server's own file name, so Restore (.zip only) lists it.
- */
+/** A saved backup keeps the server's own file name, so Restore (.zip only) lists it. */
 import { downloadBlob } from '../download.js';
 import { systemAPI } from './system.js';
 

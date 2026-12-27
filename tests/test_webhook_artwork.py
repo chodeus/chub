@@ -32,24 +32,28 @@ def hook(tmp_path, monkeypatch):
                    "year": 2016, "tmdb_id": 329865, "folder": "Arrival (2016)",
                    "status": "released", "has_content": 1}
         db.media.upsert(arrival, "movie", "radarr", "radarr1")
-        dune = dict(db.media.get_by_id(1))
-    assert dune["title"] == "Dune"
+        titles = {row["title"]: dict(row) for row in (db.media.get_by_id(1), db.media.get_by_id(2))}
+    assert list(titles) == ["Dune", "Arrival"]
 
-    sent = []
+    sent, notes = [], {}
+
+    def manager(_cfg, _log, module_name):
+        def send(output):
+            sent.append(module_name)
+            notes[module_name] = output
+
+        return SimpleNamespace(send_notification=send)
+
     monkeypatch.setattr("backend.util.poster_jobs.ChubDB", open_db)
-    monkeypatch.setattr(
-        "backend.util.notification.NotificationManager",
-        lambda cfg, log, module_name: SimpleNamespace(
-            send_notification=lambda out: sent.append(module_name)
-        ),
-    )
+    for place in ("util.notification", "modules.poster_renamerr", "modules.asset_renamerr"):
+        monkeypatch.setattr(f"backend.{place}.NotificationManager", manager)
 
-    def run():
+    def run(title="Dune"):
         sent.clear()
-        return _process_poster_rename_job({"media_items": [dune]}, StubLogger(), 1)
+        return _process_poster_rename_job({"media_items": [titles[title]]}, StubLogger(), 1)
 
     return SimpleNamespace(
-        run=run, sent=sent, posters=posters, logos=logos, db=open_db,
+        run=run, sent=sent, notes=notes, whole_run=m.run, posters=posters, logos=logos, db=open_db,
         cfg=m.full_config, src=tmp_path / "src",
     )
 

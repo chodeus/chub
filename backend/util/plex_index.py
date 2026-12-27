@@ -88,6 +88,12 @@ def distinct_copies(entries: Iterable[Dict]) -> List[Dict]:
     return copies
 
 
+def with_live_copies(indexed: List[Dict], live: List[Dict]) -> List[Dict]:
+    """``indexed``, but what Plex has now for each library ``live`` found the item in: a snapshot lacks a copy added since."""
+    found = {entry.get("library_name") for entry in live}
+    return [entry for entry in indexed if entry.get("library_name") not in found] + live
+
+
 T = TypeVar("T")
 
 

@@ -591,6 +591,7 @@ class AssetRenamerr(DirectApply, ChubModule):
     ) -> Dict[str, List[dict]]:
         """Match and apply every configured image_type, from caches the caller filled; ``media_ids``: only these media_cache rows."""
         apply_method = self.config.apply_method
+        self._few_rows = media_ids is not None
 
         # Resolve which configured types are actually applicable for this apply
         # method ONCE (banner is never applicable; squareart needs "plex").
@@ -660,8 +661,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                 from backend.util.plex_refresh import refresh_plex_cache_if_stale
 
                 enabled = {name: libs for name, libs in self._enabled_plex_instances()}
-                # A few rows walk the library only when none is cached: the lazy search finds them.
-                if media_ids is None or db.plex.count() == 0:
+                # A few rows are searched live, so they need the walk only when nothing is cached.
+                if not self._few_rows or db.plex.count() == 0:
                     refresh_plex_cache_if_stale(
                         db, self.full_config, self.logger, enabled
                     )
@@ -1104,7 +1105,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="asset_renamerr"
                 )
-                manager.send_notification(output)
+                manager.send_notification(self.notification(output))
                 self._report_progress(100)
         except KeyboardInterrupt:
             self.logger.info("Asset Renamerr interrupted. Exiting...")

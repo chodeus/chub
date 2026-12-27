@@ -8,7 +8,7 @@ from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.instance_names import PLEX_TURNED_OFF
 from backend.util.plex import PlexClient
-from backend.util.plex_index import distinct_copies
+from backend.util.plex_index import distinct_copies, with_live_copies
 from backend.util.plex_identity import (
     after_skip,
     items_json,
@@ -39,6 +39,9 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
 
 class DirectApply:
     """AssetRenamerr's Plex upload path; uses its config, full_config, logger, _plex_clients, _media_year and _recorded_libraries."""
+
+    # A webhook's run: its rows are looked up in Plex now, not in the Plex cache alone.
+    _few_rows = False
 
     def _enabled_plex_instances(self) -> List[Tuple[str, List[str]]]:
         """(instance_name, library_names) of each Plex server uploaded to, as poster_renamerr reads them."""
@@ -115,7 +118,7 @@ class DirectApply:
     def _resolve_apply_targets(
         self, db: ChubDB, media: dict, is_collection: bool
     ) -> List[Tuple[str, List[dict]]]:
-        """(instance, [{library_name, title, year, plex_id}]) to upload to: a collection's own, else index hits by ratingKey, else a live search; uploads and records both read it."""
+        """(instance, [{library_name, title, year, plex_id}]) to upload to: a collection's own, else index hits by ratingKey, else a live search (always one for a run of a few rows); uploads and records both read it."""
         media_title = media.get("title")
         media_year = self._media_year(media)
         if is_collection:
@@ -143,6 +146,9 @@ class DirectApply:
             opted = {lib for lib in opted_libs if lib}
             if resolved:
                 resolved = [e for e in resolved if not opted or e.get("library_name") in opted]
+                if self._few_rows:
+                    live = self._live_entries(instance_name, opted_libs, media)
+                    resolved = with_live_copies(resolved, [e for e in live if not e.get("unread")])
             else:
                 # No snapshot, or the snapshot predates this item.
                 resolved = self._live_entries(instance_name, opted_libs, media)
@@ -245,6 +251,10 @@ class DirectApply:
     def servers_down(self) -> List[str]:
         """Each Plex server that did not answer, in the words the poster upload uses."""
         return [failure_text(f"Instance {name}", PlexConnectionError()) for name in self._plex_down]
+
+    def notification(self, output: Dict[str, List[dict]]) -> Dict[str, Any]:
+        """``output`` as its notification shows it: with the Plex servers that did not answer."""
+        return {**output, "server_errors": self.servers_down()}
 
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
         """Build (and cache) a connected PlexClient for an instance, or None."""
