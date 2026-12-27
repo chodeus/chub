@@ -77,7 +77,7 @@ def test_auth_status_does_not_report_unconfigured_when_config_is_unreadable(
 def test_a_config_that_cannot_be_reached_neither_opens_the_api_nor_offers_setup(
     client, monkeypatch, tmp_path
 ):
-    """Any failed stat but "no such file" means a config is there; it is not a first run."""
+    """Only "no such file" is a first run; a stat that fails otherwise denies."""
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     config = ChubConfig()
     config.auth.username = "admin"
