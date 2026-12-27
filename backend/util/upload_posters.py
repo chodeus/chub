@@ -477,15 +477,9 @@ class PosterUploader:
             )
 
         try:
-            matched_entries, match_type = index.resolve_row(asset)
-            miss: Dict[str, Any] = {}
-            if not matched_entries:
-                matched_entries, miss = self._live_fallback_targets(plex_client, asset)
-                match_type = "LIVE"
-            elif self.verify_skips and asset_type in ("movie", "show"):
-                matched_entries, miss = self._with_copies_now(
-                    plex_client, asset, matched_entries
-                )
+            matched_entries, match_type, miss = self._plex_entries(
+                plex_client, asset, index
+            )
             if not matched_entries:
                 return UploadResult(asset_title, asset_type, **miss)
 
@@ -736,6 +730,19 @@ class PosterUploader:
         "artist": ("artist",),
         "album": ("artist",),
     }
+
+    def _plex_entries(
+        self, plex_client: PlexClient, asset: Dict, index: PlexMediaIndex
+    ) -> Tuple[List[Dict], Optional[str], Dict[str, Any]]:
+        """The asset's entries in Plex, how they were matched, and UploadResult fields for what is missing, else {}."""
+        entries, match_type = index.resolve_row(asset)
+        if not entries:
+            entries, miss = self._live_fallback_targets(plex_client, asset)
+            return entries, "LIVE", miss
+        if self.verify_skips and asset.get("asset_type") in ("movie", "show"):
+            entries, miss = self._with_copies_now(plex_client, asset, entries)
+            return entries, match_type, miss
+        return entries, match_type, {}
 
     def _search_live(
         self, plex_client: PlexClient, asset: Dict, known: Iterable[Dict] = ()

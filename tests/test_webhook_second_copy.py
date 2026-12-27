@@ -2,9 +2,9 @@
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from xml.etree import ElementTree
 
 import pytest
+from defusedxml import ElementTree
 from plexapi.exceptions import NotFound
 from plexapi.video import Episode, Movie, Season, Show
 
