@@ -7,7 +7,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.api import auth as auth_api
-from backend.util.config import ConfigError
+from backend.api.main import AuthMiddleware
+from backend.util.auth import generate_jwt_secret, hash_password
+from backend.util.config import ChubConfig, ConfigError, load_config, save_config
 
 
 @pytest.fixture
@@ -70,3 +72,32 @@ def test_auth_status_does_not_report_unconfigured_when_config_is_unreadable(
     assert resp.status_code == 500
     assert resp.json()["error_code"] == "CONFIG_INVALID"
     assert resp.json().get("data", {}).get("configured") is not False
+
+
+def test_a_config_that_cannot_be_reached_neither_opens_the_api_nor_offers_setup(
+    client, monkeypatch, tmp_path
+):
+    """Any failed stat but "no such file" means a config is there; it is not a first run."""
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    config = ChubConfig()
+    config.auth.username = "admin"
+    config.auth.password_hash = hash_password("correct-horse-battery")
+    config.auth.jwt_secret = generate_jwt_secret()
+    save_config(config)
+    client.app.add_middleware(AuthMiddleware)
+    client.app.add_api_route("/api/media/1", lambda: {"ok": True})
+    assert client.get("/api/media/1").status_code == 401
+
+    # A link to itself: stat fails with ELOOP, also when the tests run as root.
+    path = tmp_path / "config.yml"
+    path.unlink()
+    path.symlink_to(path)
+
+    assert client.get("/api/media/1").status_code == 503
+    setup = client.post(
+        "/api/auth/setup", json={"username": "attacker", "password": "hunter2hunter2"}
+    )
+    assert setup.status_code == 500
+    assert path.is_symlink(), "a new login was written over the unreachable config"
+    with pytest.raises(ConfigError):
+        load_config()

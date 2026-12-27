@@ -1255,11 +1255,14 @@ def config_write(fn):
 
 
 def _config_file_version(path: str) -> Optional[tuple]:
-    """Stat signature identifying a config file's contents; None if unreadable."""
+    """Stat signature identifying a config file's contents; None if there is no file."""
     try:
         st = os.stat(path)
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as e:
+        # Not a first run: the defaults carry no login, so they would open the API.
+        raise ConfigParseError(f"Failed to read {path}") from e
     return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 

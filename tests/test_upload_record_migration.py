@@ -110,15 +110,21 @@ def test_a_name_goes_to_the_only_server_that_gets_posters_else_the_only_one_with
     assert _items(conn) == expected
 
 
+@pytest.mark.parametrize("fault", ["not yaml", "not reachable"])
 def test_a_config_that_does_not_load_stops_the_start_and_keeps_the_records(
-    conn, tmp_path, monkeypatch
+    conn, tmp_path, monkeypatch, fault
 ):
     _configure(tmp_path, monkeypatch, "poster_renamerr: [")
+    path = tmp_path / "config.yml"
+    if fault == "not reachable":
+        path.unlink()
+        path.symlink_to(path)
     _record(conn, "media_cache", '["Kids"]')
 
     with pytest.raises(ConfigError):
         SchemaManager.init_database(conn)
     kept = "uploaded_libraries" in _columns(conn, "media_cache")
+    path.unlink()
     _configure(tmp_path, monkeypatch, _scopes(plex1=True))
     SchemaManager.init_database(conn)
 
