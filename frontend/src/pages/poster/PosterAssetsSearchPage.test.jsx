@@ -22,7 +22,7 @@ const HEAT = { id: 1, title: 'Heat', file: '/posters/Heat (1995).jpg' };
 const listed = collections => json({ success: true, data: { collections } });
 const unreadable = () => json({ success: false, message: 'db locked' }, 500);
 
-/** `collections`: the list, or a function that answers its request. */
+/** `collections`: the list, or a function that answers its request, as `browse` and `stats` are. */
 const renderPage = ({ collections = [], items = [HEAT], ...rest }) => {
     const answers = {
         ...rest,
@@ -36,7 +36,9 @@ const renderPage = ({ collections = [], items = [HEAT], ...rest }) => {
             if (init.method === 'DELETE') return answers.delete(path);
             if (init.method === 'POST') return answers.post(url, init.body);
             if (path.endsWith('/posters/analyze')) return answers.analyze();
+            if (path.endsWith('/posters/stats') && answers.stats) return answers.stats();
             if (path.endsWith('/posters/browse')) {
+                if (answers.browse) return answers.browse();
                 return json({ success: true, data: { items, total: items.length } });
             }
             if (path.endsWith('/collections')) return answers.collections();
@@ -67,6 +69,35 @@ describe('PosterAssetsSearchPage', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
+    });
+
+    it('says that the posters could not be loaded, and loads them on Retry', async () => {
+        let answer = unreadable;
+        renderPage({ browse: () => answer() });
+        expect(await screen.findByText('Error loading posters: db locked')).toBeInTheDocument();
+        expect(screen.queryByText('No posters found')).toBeNull();
+
+        answer = () => json({ success: true, data: { items: [HEAT], total: 1 } });
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+        expect(await screen.findByText('Posters (1)')).toBeInTheDocument();
+        expect(screen.queryByText(/Error loading posters/)).toBeNull();
+    });
+
+    it('shows no figures when the stats could not be loaded', async () => {
+        renderPage({ stats: unreadable });
+
+        expect(await screen.findAllByText('could not be loaded')).toHaveLength(3);
+        expect(screen.getAllByText('—')).toHaveLength(3);
+    });
+
+    it('shows a real zero when nothing is cached yet', async () => {
+        renderPage({
+            stats: () => json({ success: true, data: { poster_cache_count: 0, gdrive_stats: [] } }),
+        });
+
+        expect(await screen.findByText('0 GDrive sources')).toBeInTheDocument();
+        expect(screen.getByText('0')).toBeInTheDocument();
     });
 
     it('counts the files on each click', async () => {
@@ -256,7 +287,7 @@ describe('PosterAssetsSearchPage', () => {
 
         const dialog = await openAdd();
 
-        expect(dialog.getByText('The collections could not be loaded.')).toBeInTheDocument();
+        expect(dialog.getByText(UNREAD)).toBeInTheDocument();
         expect(dialog.queryByText(/There is no collection/)).toBeNull();
     });
 
@@ -290,6 +321,10 @@ describe('PosterAssetsSearchPage', () => {
 
         expect(await screen.findByText(UNREAD)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /Favourites/ })).toBeInTheDocument();
+
+        const dialog = await openAdd();
+        expect(dialog.getByText(UNREAD)).toBeInTheDocument();
+        expect(dialog.getByRole('option', { name: 'Favourites' })).toBeInTheDocument();
     });
 
     it('forgets the picked collection on Cancel', async () => {

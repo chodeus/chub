@@ -7,7 +7,7 @@ import { useModuleExecution } from '../../hooks/useModuleExecution.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { useSearch, SEARCH_TYPES } from '../../contexts/SearchCoordinatorContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
-import { LoadingButton, Pagination } from '../../components/ui/index.js';
+import { Button, LoadingButton, Pagination } from '../../components/ui/index.js';
 import { PageHeader } from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner.jsx';
 import { AssetCollections } from './AssetCollections.jsx';
@@ -136,6 +136,7 @@ const PosterAssetsSearchPage = () => {
     const {
         data: browseData,
         isLoading,
+        error: browseError,
         refresh: refreshBrowse,
     } = useApiData({
         apiFunction: useCallback(() => postersAPI.browsePosters(browseParams), [browseParams]),
@@ -312,6 +313,13 @@ const PosterAssetsSearchPage = () => {
             {/* Poster Grid */}
             {isLoading ? (
                 <Spinner size="large" text="Loading posters..." center />
+            ) : browseError ? (
+                <div className="text-center py-12">
+                    <p className="text-error">Error loading posters: {browseError.message}</p>
+                    <Button variant="primary" onClick={() => refreshBrowse()} className="mt-4">
+                        Retry
+                    </Button>
+                </div>
             ) : items.length > 0 ? (
                 <section>
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">

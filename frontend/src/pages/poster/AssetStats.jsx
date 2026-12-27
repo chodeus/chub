@@ -55,6 +55,8 @@ const summarize = payload => {
     };
 };
 
+const UNREAD = 'could not be loaded';
+
 const Stat = ({ label, value, tone = 'text-fg', sub }) => (
     <div className="rounded-xl bg-surface border border-border p-4">
         <div className="eyebrow">{label}</div>
@@ -65,28 +67,29 @@ const Stat = ({ label, value, tone = 'text-fg', sub }) => (
 
 /** The strip above the Assets grid; every figure comes from /posters/stats. */
 export const AssetStats = () => {
-    const { data } = useApiData({
+    const { data, error } = useApiData({
         apiFunction: postersAPI.fetchStatistics,
         options: { showErrorToast: false },
     });
     const stats = useMemo(() => summarize(data), [data]);
+    const sources = `${stats.sources} GDrive source${stats.sources === 1 ? '' : 's'}`;
     return (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Stat
                 label="CACHED ASSETS"
-                value={stats.cached.toLocaleString()}
-                sub="posters + artwork"
+                value={data ? stats.cached.toLocaleString() : '—'}
+                sub={error ? UNREAD : 'posters + artwork'}
             />
             <Stat
                 label="LIBRARY SIZE"
                 value={formatBytes(stats.storageBytes)}
-                sub="across synced GDrives"
+                sub={error ? UNREAD : 'across synced GDrives'}
             />
             <Stat
                 label="LAST SYNC"
                 value={relTime(stats.lastSync)}
                 tone="text-accent"
-                sub={`${stats.sources} GDrive source${stats.sources === 1 ? '' : 's'}`}
+                sub={error ? UNREAD : data ? sources : 'GDrive sources'}
             />
         </div>
     );

@@ -204,9 +204,9 @@ export const DownloadPosterModal = ({ poster, onClose }) => {
     );
 };
 
-const NOTHING_TO_PICK = {
+const COLLECTION_NOTES = {
     loading: 'Loading the collections...',
-    failed: 'The collections could not be loaded.',
+    failed: 'The current collections could not be loaded.',
     ready: 'There is no collection yet. Create one first, under Collections on this page.',
 };
 
@@ -241,7 +241,10 @@ export const AddToCollectionModal = ({
                 <p className="text-sm text-fg-muted mb-3">
                     Add &ldquo;{poster.title || 'poster'}&rdquo; to a collection
                 </p>
-                {collections.length > 0 ? (
+                {(collectionsState === 'failed' || collections.length === 0) && (
+                    <p className="text-sm text-fg mb-3">{COLLECTION_NOTES[collectionsState]}</p>
+                )}
+                {collections.length > 0 && (
                     <select
                         value={collectionId}
                         onChange={e => setCollectionId(e.target.value)}
@@ -254,8 +257,6 @@ export const AddToCollectionModal = ({
                             </option>
                         ))}
                     </select>
-                ) : (
-                    <p className="text-sm text-fg">{NOTHING_TO_PICK[collectionsState]}</p>
                 )}
             </Modal.Body>
             <Modal.Footer align="right">
