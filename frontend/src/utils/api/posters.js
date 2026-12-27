@@ -627,10 +627,7 @@ export const postersAPI = {
         if (params.library_id) qs.set('library_id', params.library_id);
         if (params.variant_kind && params.variant_kind !== 'all')
             qs.set('variant_kind', params.variant_kind);
-        // Cheap cache read now — the heavy walk runs in the background
-        // `plex_metadata_scan` job, so the default request timeout is fine.
-        // Returns `scan_required: true` with empty bundles when no scan is
-        // cached; the caller enqueues one via `enqueuePlexMetadataScan`.
+        // `scan_required: true` = no scan yet: see `enqueuePlexMetadataScan`.
         // Uncached: the cache could still hold a page of the scan before.
         return apiCore.get(`/posters/plex-metadata/by-media?${qs.toString()}`, { useCache: false });
     },
