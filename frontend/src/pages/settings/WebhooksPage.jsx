@@ -650,9 +650,9 @@ export const WebhooksPage = () => {
                                 </tr>
                             </thead>
                             <tbody>
-                                {rows.map((r, idx) => (
+                                {rows.map(r => (
                                     <tr
-                                        key={`${r.client_host}-${idx}`}
+                                        key={`${r.client_host} ${r.endpoint}`}
                                         className="border-b border-border-light last:border-0 hover:bg-row-hover transition-colors"
                                     >
                                         <td className="px-5 py-3 text-sm font-semibold text-fg whitespace-nowrap">
