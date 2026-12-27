@@ -81,14 +81,14 @@ const APPLIED_TYPE_FILTERS = [
 const MUSIC_TYPES = ['artist', 'album'];
 const APPLIED_PAGE_SIZE = 50;
 
-/** Media using a given poster variant. Each row but music has a "copy request"
- * button (same Discord block as Unmatched Assets): it links to TMDb or TVDb. */
 /** The line shown in place of the rows: the error, a wait, or none found. */
 const variantStatus = (error, data) => {
     if (error) return `Could not load the posters of this variant: ${error.message}`;
     return data ? 'No matched media for this variant/type.' : 'Loading…';
 };
 
+/** Media using a given poster variant. Each row but music has a "copy request"
+ * button (same Discord block as Unmatched Assets): it links to TMDb or TVDb. */
 const AppliedVariantTable = ({ style, countByType = {} }) => {
     const toast = useToast();
     const [typeKey, setTypeKey] = useState('all');
@@ -382,7 +382,7 @@ const PosterStatsPage = () => {
         }
     );
     const handleRefresh = () => {
-        // Two tables read for themselves: a new key makes them read again, uncached
+        // Two tables read for themselves and name their own errors: a new key makes them read again
         apiCore.clearCache('/posters/');
         setRefreshes(n => n + 1);
         refreshAll();

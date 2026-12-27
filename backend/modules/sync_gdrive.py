@@ -647,9 +647,7 @@ class SyncGDrive(ChubModule):
 
             with _POSTER_CACHE_REBUILD_LOCK:
                 deleted = self.db.poster.delete_by_path_prefix(sync_location)
-                # Batch the upserts: one transaction per chunk instead of a fresh
-                # connection + commit(fsync) per row. On a spinning/FUSE array this
-                # is the difference between ~25-37ms/row and a near-instant write.
+                # One transaction per chunk: a commit per row takes ~25-37ms on a FUSE array.
                 self.db.poster.bulk_upsert(assets)
                 pr.read_unchained_artwork(self.db, under=sync_location)
             scope = "search-only" if not is_owned else f"priority={priority}"

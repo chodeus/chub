@@ -104,13 +104,7 @@ export const AssetCollections = ({ collections, state, onCreate, onChanged }) =>
                     collections_bookmark
                 </span>
                 Collections{collections.length > 0 && ` (${collections.length})`}
-                {/* Off during the first read: a refresh would join it and miss the new collection */}
-                <Button
-                    variant="ghost"
-                    icon="add"
-                    onClick={onCreate}
-                    disabled={state === 'loading'}
-                >
+                <Button variant="ghost" icon="add" onClick={onCreate}>
                     Create
                 </Button>
             </h2>

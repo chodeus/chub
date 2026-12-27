@@ -157,16 +157,8 @@ class AssetRenamerr(DirectApply, ChubModule):
     # ----- scan (when not chained) ----------------------------------------
 
     def scan_local_sources(self, db: ChubDB, under: Optional[str] = None) -> None:
-        """Scan source_dirs, or only their part in the folder ``under``, and upsert
-        asset rows (image_type != poster) into poster_cache. When chained from
-        poster_renamerr the shared merge_assets scan has already populated these rows.
-        The caller holds _POSTER_CACHE_REBUILD_LOCK.
-
-        Posters (suffix-less files) are intentionally skipped here so this run
-        never disturbs the poster rows that poster_renamerr owns. A full
-        poster_renamerr run remains the authoritative clear-and-rebuild of the
-        shared cache.
-        """
+        """Re-read the artwork rows of source_dirs, or of their part in ``under``; poster rows stay as they are."""
+        # The caller holds _POSTER_CACHE_REBUILD_LOCK.
         from backend.modules.poster_renamerr import (
             build_asset_record,
             classify_asset_records,
@@ -179,11 +171,11 @@ class AssetRenamerr(DirectApply, ChubModule):
         music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
         scan_plan = [(d, False) for d in regular] + [(d, True) for d in music_dirs]
         for priority, (source_dir, is_music) in enumerate(scan_plan):
-            if not source_dir or not os.path.isdir(source_dir):
-                self.logger.warning(f"Source dir not found: '{source_dir}'")
+            folder = _shared_folder(source_dir, under) if source_dir and under else source_dir
+            if under and not folder:
                 continue
-            folder = _shared_folder(source_dir, under) if under else source_dir
-            if not folder:
+            if not folder or not os.path.isdir(folder):
+                self.logger.warning(f"Source dir not found: '{source_dir}'")
                 continue
             # Drop stale asset rows for this folder before re-inserting.
             deleted = db.poster.delete_asset_rows_by_path_prefix(folder)

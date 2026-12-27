@@ -91,8 +91,8 @@ from backend.util.writable import ensure_writable_dir, log_kept_sources, note_ke
 # different worker pools (module-run vs webhook), each opening its own ChubDB
 # with a distinct per-accessor lock — so without this, a webhook firing mid-run
 # could DELETE rows the other path just inserted, leaving the matcher to read a
-# half-empty cache and mark posters as unmatched. Both rebuild sites take this
-# lock so the clear+rebuild is atomic with respect to each other.
+# half-empty cache and mark posters as unmatched. A drive sync's refresh and Asset
+# Renamerr's own scan delete and re-add rows too, so they take this lock as well.
 _POSTER_CACHE_REBUILD_LOCK = threading.Lock()
 
 _IDENTITY_ID_FIELDS = ("tmdb_id", "imdb_id", "tvdb_id")
@@ -2017,6 +2017,10 @@ class PosterRenamerr(ChubModule):
         if getattr(self.config, "run_asset_renamerr", False) or self.is_cancelled():
             return
         from backend.modules.asset_renamerr import AssetRenamerr
+        from backend.util.config import module_is_disabled
+
+        if module_is_disabled("asset_renamerr", self.full_config):
+            return
 
         AssetRenamerr(logger=self.logger).scan_local_sources(db, under)
 

@@ -180,6 +180,18 @@ def test_a_poster_rebuild_drops_the_artwork_of_a_file_that_is_gone(hook, rebuild
     assert logos == ["Dune"]
 
 
+@pytest.mark.parametrize("rebuild", REBUILDS.values(), ids=REBUILDS)
+def test_a_poster_rebuild_reads_no_artwork_for_a_disabled_asset_renamerr(hook, rebuild):
+    hook.cfg.poster_renamerr.run_asset_renamerr = False
+    hook.cfg.asset_renamerr.source_dirs = [str(hook.src)]
+    hook.cfg.general.disabled_modules = ["asset_renamerr"]
+
+    rebuild(hook)
+
+    with hook.db() as db:
+        assert {r["image_type"] for r in db.poster.get_all()} == {"poster"}
+
+
 def test_a_cancelled_poster_rebuild_leaves_the_drive_to_the_next_sync(hook):
     """A sync that finds any row of a drive takes its posters as listed too."""
     hook.cfg.poster_renamerr.run_asset_renamerr = False

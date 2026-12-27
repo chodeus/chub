@@ -98,6 +98,15 @@ def test_syncing_a_drive_reads_the_artwork_of_a_separate_asset_renamerr(sync, li
     assert logo["priority"] == 1
 
 
+def test_syncing_a_drive_does_not_warn_about_a_missing_folder_elsewhere(sync):
+    sync.cfg.asset_renamerr.source_dirs = [str(sync.root / "Gone")]
+    sync.add("Drives/A/Dune (2021).jpg")
+
+    sync.refresh("Drives/A")
+
+    assert "Source dir not found" not in str(sync.module.logger.messages["warning"])
+
+
 def test_no_lookup_sees_the_synced_drive_half_read(sync, monkeypatch):
     from backend.modules.asset_renamerr import AssetRenamerr
     from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
