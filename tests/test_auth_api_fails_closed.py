@@ -86,17 +86,20 @@ def test_a_config_that_cannot_be_reached_neither_opens_the_api_nor_offers_setup(
     save_config(config)
     client.app.add_middleware(AuthMiddleware)
     client.app.add_api_route("/api/media/1", lambda: {"ok": True})
-    assert client.get("/api/media/1").status_code == 401
+    reachable = client.get("/api/media/1")
 
     # A link to itself: stat fails with ELOOP, also when the tests run as root.
     path = tmp_path / "config.yml"
     path.unlink()
     path.symlink_to(path)
 
-    assert client.get("/api/media/1").status_code == 503
+    unreachable = client.get("/api/media/1")
     setup = client.post(
         "/api/auth/setup", json={"username": "attacker", "password": "hunter2hunter2"}
     )
+
+    assert reachable.status_code == 401
+    assert unreachable.status_code == 503
     assert setup.status_code == 500
     assert path.is_symlink(), "a new login was written over the unreachable config"
     with pytest.raises(ConfigError):
