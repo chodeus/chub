@@ -239,9 +239,11 @@ const PosterGDriveSearchPage = () => {
 
             {isLoading && <Spinner size="large" text="Loading GDrive sources..." center />}
 
-            {!isLoading && !data && error && (
-                <p role="alert" className="text-center py-16 text-fg-subtle">
-                    The GDrive sources could not be loaded.
+            {!isLoading && error && (
+                <p role="alert" className="text-center py-3 text-fg-subtle">
+                    {data
+                        ? 'The GDrive sources could not be refreshed. This list may be out of date.'
+                        : 'The GDrive sources could not be loaded.'}
                 </p>
             )}
 

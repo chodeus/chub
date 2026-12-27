@@ -18,12 +18,16 @@ const json = (body, status = 200) =>
     });
 const ok = data => json({ success: true, data });
 
+const EMPTY = { file_count: 0, size_bytes: 0, last_synced: null };
+
 let drives;
 let readable;
 let stream;
 
 const answer = path => {
-    if (path.endsWith('/config') || path.endsWith('/delete-local')) drives = drives.slice(0, 1);
+    if (path.endsWith('/config')) drives = drives.slice(0, 1);
+    // The drive stays configured: only its folder and its stored figures go.
+    if (path.endsWith('/delete-local')) drives = [drives[0], { ...drives[1], ...EMPTY }];
     if (path.endsWith('/posters/stats') || path.endsWith('/gdrive/search')) {
         if (!readable) return json({ success: false, message: 'db locked' }, 500);
         return ok({ gdrive_stats: drives, sources: drives });
@@ -37,7 +41,8 @@ beforeEach(() => {
     clearStreamToken();
     readable = true;
     stream = null;
-    drives = ['Anime', 'Movies'].map(name => ({ name, location: `/${name}`, last_synced: null }));
+    const full = { ...EMPTY, file_count: 10, size_bytes: 1024 ** 3 };
+    drives = ['Anime', 'Movies'].map(name => ({ name, location: `/${name}`, ...full }));
     vi.stubGlobal(
         'fetch',
         vi.fn(async url => answer(new URL(url, 'http://chub').pathname))
@@ -73,31 +78,37 @@ const openPage = async () => {
     await screen.findByRole('button', { name: 'Sync Anime' });
 };
 
-const SHRINK = [
-    ['a settings save that removes one', () => configAPI.updateConfig({ sync_gdrive: {} })],
-    ["the delete of one's folder", () => postersAPI.deleteGdriveLocal({ location: '/Movies' })],
-];
+const SAVE = 'a settings save that removes one';
+const saveSettings = () => configAPI.updateConfig({ sync_gdrive: {} });
+const DELETE = "the delete of one's folder";
+const deleteFolder = () => postersAPI.deleteGdriveLocal({ location: '/Movies' });
 
-it.each(SHRINK)('the Assets strip counts the drives again after %s', async (_label, change) => {
+it.each([
+    [SAVE, saveSettings, '2 GDrive sources', '1 GDrive source'],
+    [DELETE, deleteFolder, '2.0 GB', '1.0 GB'],
+])('the Assets strip counts again after %s', async (_label, change, before, after) => {
     openStrip();
-    await screen.findByText('2 GDrive sources');
+    await screen.findByText(before);
     cleanup();
 
     await change();
 
     openStrip();
-    expect(await screen.findByText('1 GDrive source')).toBeInTheDocument();
+    expect(await screen.findByText(after)).toBeInTheDocument();
 });
 
-it.each(SHRINK)('GDrive Sources lists the drives again after %s', async (_label, change) => {
+it.each([
+    [SAVE, saveSettings, /^1 sources · 10 posters cached/],
+    [DELETE, deleteFolder, /^2 sources · 10 posters cached/],
+])('GDrive Sources counts again after %s', async (_label, change, after) => {
     await openPage();
-    expect(screen.getByRole('button', { name: 'Sync Movies' })).toBeInTheDocument();
+    expect(screen.getByText(/^2 sources · 20 posters cached/)).toBeInTheDocument();
     cleanup();
 
     await change();
 
     await openPage();
-    expect(screen.queryByRole('button', { name: 'Sync Movies' })).toBeNull();
+    expect(screen.getByText(after)).toBeInTheDocument();
 });
 
 it('GDrive Sources shows a sync that finished since the last visit', async () => {
@@ -130,6 +141,19 @@ it('an open GDrive Sources page shows a sync once its run ends, and keeps its ta
 
     await waitFor(() => expect(screen.queryByText('Not recorded')).toBeNull());
     expect(screen.getAllByText('Synced')).toHaveLength(2);
+});
+
+it('an open GDrive Sources page keeps its table when a refresh fails, and says so', async () => {
+    await openPage();
+    await waitFor(() => expect(stream).not.toBeNull());
+
+    readable = false;
+    await send('success');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The GDrive sources could not be refreshed. This list may be out of date.'
+    );
+    expect(screen.getByRole('button', { name: 'Sync Anime' })).toBeInTheDocument();
 });
 
 it('GDrive Sources says when the sources could not be loaded', async () => {

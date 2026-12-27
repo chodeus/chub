@@ -115,3 +115,39 @@ it('JobsPage says when the jobs could not be loaded, and lists them once they ca
     expect(screen.queryByRole('alert')).toBeNull();
     vi.unstubAllGlobals();
 });
+
+it('JobsPage keeps its rows when a refresh fails, but not under another tab', async () => {
+    apiCore.cache.clear();
+    let readable = true;
+    const job = { id: 7, type: 'webhook', status: 'success', received_at: '2026-12-26 10:00:00' };
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async url => {
+            if (!new URL(url, 'http://chub').pathname.endsWith('/jobs')) return json({ data: {} });
+            return readable
+                ? json({ success: true, data: { jobs: [job] } })
+                : json({ success: false, message: 'db locked' }, 500);
+        })
+    );
+    render(
+        <UIStateProvider>
+            <JobsPage />
+        </UIStateProvider>
+    );
+    expect(await screen.findByText('#7')).toBeInTheDocument();
+
+    readable = false;
+    apiCore.cache.clear();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh jobs' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The jobs could not be refreshed. This list may be out of date.'
+    );
+    expect(screen.getByText('#7')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Error' }));
+
+    expect(await screen.findByText('The jobs could not be loaded.')).toBeInTheDocument();
+    expect(screen.queryByText('#7')).toBeNull();
+    vi.unstubAllGlobals();
+});

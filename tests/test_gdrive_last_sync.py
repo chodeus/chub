@@ -18,6 +18,8 @@ from tests.conftest import StubLogger
 
 # Stands in for the rclone binary: `config create` works, `sync` ends as told.
 FAKE_RCLONE = '#!/bin/sh\n[ "$1" = sync ] || exit 0\nexit "${FAKE_RCLONE_EXIT:-0}"\n'
+# Noon local time: gather_folder_stats dates a file in the host's time zone.
+FILE_TIME = datetime(2020, 9, 13, 12).timestamp()
 LISTS = ("sources/gdrive/search", "gdrive/stats", "stats")
 
 
@@ -32,9 +34,8 @@ class Server:
         rclone.chmod(0o755)
         monkeypatch.setenv("CONFIG_DIR", str(root))
         monkeypatch.setenv("RCLONE_PATH", str(rclone))
-        # Must exist first: without it get_db_path may pick a developer's own chub.db.
-        with ChubDB(StubLogger(), db_path=str(root / "chub.db"), quiet=True):
-            pass
+        # Create the file now: without it get_db_path may pick a developer's own chub.db.
+        DatabaseBase.init_schema(str(root / "chub.db"))
 
     def configure(self, *names, dry_run=False):
         drives = [
@@ -46,7 +47,7 @@ class Server:
             os.makedirs(drive["location"], exist_ok=True)
             with open(poster, "w") as f:
                 f.write("x")
-            os.utime(poster, (1_600_000_000, 1_600_000_000))
+            os.utime(poster, (FILE_TIME, FILE_TIME))
         config = {"sync_gdrive": {"gdrive_list": drives, "dry_run": dry_run}}
         (self.root / "config.yml").write_text(yaml.safe_dump(config))
         clear_config_cache()
@@ -111,15 +112,18 @@ def test_the_time_of_the_last_finished_sync_is_kept(server):
         db.stats.execute_query("UPDATE gdrive_stats SET last_synced=?", (earlier,))
 
     server.sync(exit_code=1)
-    assert server.drives("stats")["Movies"]["last_synced"] == earlier
+    after_failure = server.drives("stats")["Movies"]
+    assert after_failure["last_synced"] == earlier
     server.configure("Movies", dry_run=True)
     server.sync()
-    assert server.drives("stats")["Movies"]["last_synced"] == earlier
-    assert server.drives("gdrive/stats")["Movies"]["last_synced"] == earlier
+    after_dry_run = server.drives("stats")["Movies"]
+    recounted = server.drives("gdrive/stats")["Movies"]
+    assert after_dry_run["last_synced"] == recounted["last_synced"] == earlier
 
     server.configure("Movies")
     server.sync()
-    assert server.drives("stats")["Movies"]["last_synced"] > earlier
+    after_sync = server.drives("stats")["Movies"]
+    assert after_sync["last_synced"] > earlier
 
 
 @pytest.mark.parametrize("path", LISTS)
@@ -130,10 +134,12 @@ def test_a_removed_drive_leaves_the_statistics_and_returns_with_its_time(server,
     assert set(synced) == {"Movies", "Extras"}
 
     server.configure("Movies")
-    assert set(server.drives(path)) == {"Movies"}
+    without_extras = server.drives(path)
+    assert set(without_extras) == {"Movies"}
 
     server.configure("Movies", "Extras")
-    assert server.drives(path)["Extras"]["last_synced"] == synced["Extras"]["last_synced"]
+    returned = server.drives(path)
+    assert returned["Extras"]["last_synced"] == synced["Extras"]["last_synced"]
 
 
 @pytest.mark.parametrize("path", LISTS)
@@ -145,11 +151,14 @@ def test_another_google_folder_at_the_same_location_has_no_sync_until_its_own(se
     (server.root / "config.yml").write_text(config.replace("id-Movies", "id-Other"))
     clear_config_cache()
 
-    assert server.drives(path)["Movies"]["last_synced"] is None
+    before_sync = server.drives(path)["Movies"]
+    assert before_sync["last_synced"] is None
     server.sync(exit_code=1)
-    assert server.drives(path)["Movies"]["last_synced"] is None
+    after_failure = server.drives(path)["Movies"]
+    assert after_failure["last_synced"] is None
     server.sync()
-    assert server.drives(path)["Movies"]["last_synced"] is not None
+    after_sync = server.drives(path)["Movies"]
+    assert after_sync["last_synced"] is not None
 
 
 @pytest.mark.parametrize("path", LISTS)
