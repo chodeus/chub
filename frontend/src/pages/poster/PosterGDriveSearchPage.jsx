@@ -50,7 +50,9 @@ const PosterGDriveSearchPage = () => {
         error,
         refresh,
     } = useApiData({
-        apiFunction: () => postersAPI.searchGoogleDrive({}),
+        // A signal gives each read its own request: a refresh never joins one sent before the sync ended.
+        apiFunction: () =>
+            postersAPI.searchGoogleDrive({}, { signal: new AbortController().signal }),
         options: { showErrorToast: false },
     });
     const isLoading = isFetching && !data;

@@ -143,6 +143,29 @@ it('an open GDrive Sources page shows a sync once its run ends, and keeps its ta
     expect(screen.getAllByText('Synced')).toHaveLength(2);
 });
 
+it('GDrive Sources shows a sync that ends while an earlier read is still open', async () => {
+    let release;
+    const early = answer('/gdrive/search');
+    fetch.mockImplementation(async url => {
+        const { pathname } = new URL(url, 'http://chub');
+        if (release || !pathname.endsWith('/gdrive/search')) return answer(pathname);
+        return new Promise(resolve => (release = resolve));
+    });
+    render(
+        <MemoryRouter>
+            <PosterGDriveSearchPage />
+        </MemoryRouter>
+    );
+    await waitFor(() => expect(stream).not.toBeNull());
+
+    finishSync();
+    await send('success');
+    expect(await screen.findAllByText('Synced')).toHaveLength(2);
+
+    await act(async () => release(early));
+    expect(screen.getAllByText('Synced')).toHaveLength(2);
+});
+
 it('an open GDrive Sources page keeps its table when a refresh fails, and says so', async () => {
     await openPage();
     await waitFor(() => expect(stream).not.toBeNull());
