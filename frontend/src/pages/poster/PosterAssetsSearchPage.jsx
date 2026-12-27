@@ -166,7 +166,11 @@ const PosterAssetsSearchPage = () => {
         { successMessage: 'Poster optimization started' }
     );
 
-    const { data: collectionsData, refresh: refreshCollections } = useApiData({
+    const {
+        data: collectionsData,
+        error: collectionsError,
+        refresh: refreshCollections,
+    } = useApiData({
         apiFunction: postersAPI.fetchCollections,
         options: { showErrorToast: false },
     });
@@ -175,10 +179,9 @@ const PosterAssetsSearchPage = () => {
     const total = useMemo(() => browseData?.data?.total || 0, [browseData]);
     const owners = useMemo(() => browseData?.data?.owners || [], [browseData]);
     const styles = useMemo(() => browseData?.data?.styles || [], [browseData]);
-    const collections = useMemo(
-        () => collectionsData?.data?.collections || collectionsData?.data || [],
-        [collectionsData]
-    );
+    const collections = useMemo(() => collectionsData?.data?.collections || [], [collectionsData]);
+    const settled = collectionsData ? 'ready' : 'loading';
+    const collectionsState = collectionsError ? 'failed' : settled;
 
     const totalPages = Math.ceil(total / PAGE_SIZE);
     const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
@@ -301,6 +304,7 @@ const PosterAssetsSearchPage = () => {
 
             <AssetCollections
                 collections={collections}
+                state={collectionsState}
                 onCreate={() => setShowCreateCollection(true)}
                 onChanged={refreshCollections}
             />
@@ -379,6 +383,7 @@ const PosterAssetsSearchPage = () => {
             <AddToCollectionModal
                 poster={addToCollectionTarget}
                 collections={collections}
+                collectionsState={collectionsState}
                 onClose={() => setAddToCollectionTarget(null)}
                 onAdded={refreshCollections}
             />

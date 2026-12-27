@@ -19,8 +19,15 @@ const json = (body, status = 200) =>
 
 const HEAT = { id: 1, title: 'Heat', file: '/posters/Heat (1995).jpg' };
 
+const listed = collections => json({ success: true, data: { collections } });
+const unreadable = () => json({ success: false, message: 'db locked' }, 500);
+
+/** `collections`: the list, or a function that answers its request. */
 const renderPage = ({ collections = [], items = [HEAT], ...rest }) => {
-    const answers = { collections, ...rest };
+    const answers = {
+        ...rest,
+        collections: Array.isArray(collections) ? () => listed(collections) : collections,
+    };
     vi.stubGlobal(
         'fetch',
         vi.fn(async (url, init = {}) => {
@@ -32,8 +39,8 @@ const renderPage = ({ collections = [], items = [HEAT], ...rest }) => {
             if (path.endsWith('/posters/browse')) {
                 return json({ success: true, data: { items, total: items.length } });
             }
-            const data = path.endsWith('/collections') ? { collections: answers.collections } : {};
-            return json({ success: true, data });
+            if (path.endsWith('/collections')) return answers.collections();
+            return json({ success: true, data: {} });
         })
     );
     render(
@@ -53,6 +60,7 @@ describe('PosterAssetsSearchPage', () => {
     beforeEach(() => {
         localStorage.clear();
         apiCore.cache.clear();
+        apiCore.requestTracker.requests.clear();
         clearStreamToken();
         vi.clearAllMocks();
     });
@@ -201,12 +209,12 @@ describe('PosterAssetsSearchPage', () => {
         ]);
     });
 
-    it('creates a collection under the typed name and lists it', async () => {
-        const collections = [{ id: 3, name: 'Favourites', posters: [], poster_count: 0 }];
+    it('creates the first collection under the typed name and lists it', async () => {
+        const collections = [];
         renderPage({
             collections,
             post: (_url, body) => {
-                collections.push({ id: 4, posters: [], poster_count: 0, ...JSON.parse(body) });
+                collections.push({ id: 3, posters: [], poster_count: 0, ...JSON.parse(body) });
                 return json({ success: true });
             },
         });
@@ -217,7 +225,85 @@ describe('PosterAssetsSearchPage', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /Create/ }));
 
         expect(await screen.findByRole('button', { name: /Night/ })).toBeInTheDocument();
-        expect(collections[1].name).toBe('Night');
+        expect(collections[0].name).toBe('Night');
         expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    const openAdd = async () => {
+        fireEvent.click(await screen.findByRole('button', { name: 'Add to collection' }));
+        return within(await screen.findByRole('dialog'));
+    };
+    const UNREAD = 'The current collections could not be loaded.';
+
+    it('says how to get a collection when there is none to add a poster to', async () => {
+        renderPage({});
+        await waitFor(() => expect(screen.getByRole('button', { name: /Create/ })).toBeEnabled());
+
+        const dialog = await openAdd();
+
+        expect(dialog.getByText(/^There is no collection yet/)).toBeInTheDocument();
+        expect(dialog.queryByRole('combobox')).toBeNull();
+        expect(dialog.getByRole('button', { name: /Add/ })).toBeDisabled();
+        expect(screen.queryByText(UNREAD)).toBeNull();
+        expect(
+            screen.getByText('Collections', { exact: false, selector: 'h2' })
+        ).not.toHaveTextContent('(');
+    });
+
+    it('does not call unread collections none, on the page or in the dialog', async () => {
+        renderPage({ collections: unreadable });
+        expect(await screen.findByText(UNREAD)).toBeInTheDocument();
+
+        const dialog = await openAdd();
+
+        expect(dialog.getByText('The collections could not be loaded.')).toBeInTheDocument();
+        expect(dialog.queryByText(/There is no collection/)).toBeNull();
+    });
+
+    it('waits for the first read before it offers Create or says there is none', async () => {
+        let answer;
+        renderPage({ collections: () => new Promise(resolve => (answer = resolve)) });
+        expect(await screen.findByRole('button', { name: /Create/ })).toBeDisabled();
+        const dialog = await openAdd();
+        expect(dialog.getByText('Loading the collections...')).toBeInTheDocument();
+
+        answer(listed([{ id: 3, name: 'Favourites', posters: [], poster_count: 0 }]));
+
+        expect(await dialog.findByRole('option', { name: 'Favourites' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Create/, hidden: true })).toBeEnabled();
+    });
+
+    it('says so when the list left after a delete could not be read again', async () => {
+        let answer = () => listed([{ id: 3, name: 'Favourites', posters: [], poster_count: 0 }]);
+        renderPage({
+            collections: () => answer(),
+            delete: () => {
+                answer = unreadable;
+                return json({ success: true });
+            },
+        });
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete collection' }));
+
+        fireEvent.click(
+            within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' })
+        );
+
+        expect(await screen.findByText(UNREAD)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Favourites/ })).toBeInTheDocument();
+    });
+
+    it('forgets the picked collection on Cancel', async () => {
+        renderPage({
+            collections: [{ id: 3, name: 'Favourites', posters: [], poster_count: 0 }],
+        });
+        await screen.findByRole('button', { name: /Favourites/ });
+        const first = await openAdd();
+        fireEvent.change(first.getByRole('combobox'), { target: { value: '3' } });
+        fireEvent.click(first.getByRole('button', { name: 'Cancel' }));
+
+        const second = await openAdd();
+
+        expect(second.getByRole('combobox')).toHaveValue('');
+        expect(second.getByRole('button', { name: /Add/ })).toBeDisabled();
     });
 });

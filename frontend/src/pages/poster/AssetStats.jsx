@@ -15,9 +15,8 @@ const relTime = ts => {
     return m > 0 ? `${m}m ago` : 'just now';
 };
 
-// gdrive_stats.last_updated is stored as a compact "YYYYMMDD" string, which
-// `new Date()` can't parse (→ NaN). Parse that shape explicitly; fall back to
-// native parsing for any ISO-ish values. Returns epoch ms, or 0 if unparseable.
+// Epoch ms, 0 when unparseable. gdrive_stats.last_updated is "YYYYMMDD", which
+// `new Date()` can't read; other values take the native parse.
 const parseSyncDate = v => {
     if (!v) return 0;
     const s = String(v);

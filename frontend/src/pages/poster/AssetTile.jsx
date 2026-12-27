@@ -13,9 +13,8 @@ function PosterThumbnail({ src, alt, imageType }) {
             </div>
         );
     }
-    // Posters fill the 2:3 frame (object-cover). Additional artwork is the
-    // wrong shape for that frame, so it's letterboxed (object-contain) on a
-    // transparency backdrop — the whole asset shows instead of a harsh crop.
+    // Posters fill the 2:3 frame; additional artwork has another shape, so it is
+    // letterboxed on a transparency backdrop instead of cropped.
     const artwork = isArtworkType(imageType);
     return (
         <img
@@ -57,7 +56,7 @@ const TileActions = ({ onAddToCollection, onDownload, onDelete }) => (
         <IconButton
             icon="playlist_add"
             aria-label="Add to collection"
-            title="Add this poster to an existing or new collection"
+            title="Add this poster to a collection"
             variant="ghost"
             size="small"
             onClick={onAddToCollection}

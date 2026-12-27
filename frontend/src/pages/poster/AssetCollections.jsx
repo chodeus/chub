@@ -70,8 +70,8 @@ const CollectionHeader = ({ collection, open, onToggle, onDelete }) => (
     </div>
 );
 
-/** The poster collections above the Assets grid; one open at a time. */
-export const AssetCollections = ({ collections, onCreate, onChanged }) => {
+/** The poster collections above the Assets grid; `state`: loading (first read), failed or ready. */
+export const AssetCollections = ({ collections, state, onCreate, onChanged }) => {
     const toast = useToast();
     const confirm = useConfirm();
     const [openId, setOpenId] = useState(null);
@@ -94,7 +94,6 @@ export const AssetCollections = ({ collections, onCreate, onChanged }) => {
         }
     };
 
-    if (!Array.isArray(collections) || collections.length === 0) return null;
     return (
         <section>
             <h2 className="font-display text-heading font-semibold text-fg mb-3 flex items-center gap-2.5">
@@ -104,11 +103,22 @@ export const AssetCollections = ({ collections, onCreate, onChanged }) => {
                 >
                     collections_bookmark
                 </span>
-                Collections ({collections.length})
-                <Button variant="ghost" icon="add" onClick={onCreate}>
+                Collections{collections.length > 0 && ` (${collections.length})`}
+                {/* Off during the first read: a refresh would join it and miss the new collection */}
+                <Button
+                    variant="ghost"
+                    icon="add"
+                    onClick={onCreate}
+                    disabled={state === 'loading'}
+                >
                     Create
                 </Button>
             </h2>
+            {state === 'failed' && (
+                <p className="text-sm text-fg-muted mb-2">
+                    The current collections could not be loaded.
+                </p>
+            )}
             <div className="grid gap-2">
                 {collections.map(collection => {
                     const open = openId === collection.id;
