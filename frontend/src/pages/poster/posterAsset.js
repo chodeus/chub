@@ -17,8 +17,8 @@ export const isArtworkType = imageType => !!imageType && imageType !== 'poster';
 export const seasonTag = item =>
     item.season_number != null ? `S${String(item.season_number).padStart(2, '0')}` : null;
 
-/** The last folder of a poster's path, which names its drive. */
-export const driveName = item =>
+/** The name of the folder that holds the poster's file. */
+export const folderName = item =>
     item.folder ? item.folder.replace(/\/$/, '').split('/').pop() : '';
 
 export const fileName = item => (item.file ? item.file.replace(/\\/g, '/').split('/').pop() : '');

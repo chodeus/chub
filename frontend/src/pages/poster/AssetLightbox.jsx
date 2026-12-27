@@ -1,9 +1,9 @@
 import { postersAPI } from '../../utils/api/posters.js';
 import { Modal } from '../../components/modals/Modal';
 import { Button } from '../../components/ui/index.js';
-import { TRANSPARENCY_BG, driveName, fileName, isArtworkType, seasonTag } from './posterAsset.js';
+import { TRANSPARENCY_BG, fileName, folderName, isArtworkType, seasonTag } from './posterAsset.js';
 
-// The original file: the thumbnail endpoint refuses a width over 500.
+// The original file when its place is known: the thumbnail endpoint refuses a width over 500.
 const fullImageUrl = item =>
     item.folder && item.file
         ? postersAPI.getPreviewUrl(item.folder, item.file)
@@ -47,8 +47,8 @@ export const AssetLightbox = ({ item, onClose, onDownload }) => {
                         )}
                         {item.folder && (
                             <>
-                                <dt className="text-fg-muted">Drive</dt>
-                                <dd className="text-fg break-all">{driveName(item)}</dd>
+                                <dt className="text-fg-muted">Folder</dt>
+                                <dd className="text-fg break-all">{folderName(item)}</dd>
                             </>
                         )}
                         {item.file && (

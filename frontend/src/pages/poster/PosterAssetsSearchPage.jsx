@@ -21,7 +21,7 @@ import {
     DirectoryAnalysisModal,
     DownloadPosterModal,
 } from './AssetModals.jsx';
-import { TRANSPARENCY_BG, driveName, fileName, isArtworkType, seasonTag } from './posterAsset.js';
+import { TRANSPARENCY_BG, fileName, folderName, isArtworkType, seasonTag } from './posterAsset.js';
 
 // Compact "5d ago" relative time for the GDrive last-sync stat.
 const relTime = ts => {
@@ -643,7 +643,7 @@ const PosterAssetsSearchPage = () => {
                             const displayTitle = suffixParts.length
                                 ? `${item.title} (${suffixParts.join(' ')})`
                                 : item.title;
-                            const drive = driveName(item);
+                            const folder = folderName(item);
                             const fileBase = fileName(item);
                             // Strip {tvdb-...}, {tmdb-...}, {imdb-...} ID braces from
                             // the caption — the full filename remains in the title
@@ -748,12 +748,12 @@ const PosterAssetsSearchPage = () => {
                                                 {cleanCaption || fileBase}
                                             </p>
                                         )}
-                                        {drive && (
+                                        {folder && (
                                             <p
                                                 className="text-fg-subtle text-center truncate mt-auto pt-1"
                                                 style={{ fontSize: '9px' }}
                                             >
-                                                {drive}
+                                                {folder}
                                             </p>
                                         )}
                                     </div>
