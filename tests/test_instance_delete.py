@@ -30,7 +30,13 @@ FILM = {
     "folder": "Dune (2021)",
     "status": "released",
 }
-SAGA = {"title": "Saga", "normalized_title": "saga", "library_name": "Films"}
+SAGA = {
+    "title": "Saga",
+    "normalized_title": "saga",
+    "library_name": "Films",
+    "library_type": "movie",
+    "library_language": "en-US",
+}
 RADARR = {"name": "Films", "service": "radarr", "url": "http://r:7878", "api": "k"}
 
 

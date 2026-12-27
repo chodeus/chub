@@ -5,6 +5,7 @@ vi.mock('../contexts/ToastContext.jsx', () => ({
 }));
 
 const { useApiData } = await import('./useApiData.js');
+const { apiCore } = await import('../utils/api/core.js');
 
 /** A request whose promise this test resolves by hand. */
 const deferred = () => {
@@ -174,4 +175,83 @@ describe('useApiData execute() outcome', () => {
         // drop its optimistic value on a resolved-but-failed refresh.
         expect(result.current.data).toEqual({ value: 'ok' });
     });
+});
+
+describe('useApiData refresh() while a read is open', () => {
+    const openReads = ({ key = 'a' } = {}) => {
+        const reads = [];
+        const apiFunction = vi.fn(() => new Promise(resolve => reads.push(resolve)));
+        const hook = renderHook(
+            props => useApiData({ apiFunction, dependencies: [props.key], options: {} }),
+            { initialProps: { key } }
+        );
+        return { reads, ...hook };
+    };
+
+    it('shows the open answer first, then reads once more for every refresh', async () => {
+        const { reads, result } = openReads();
+        await waitFor(() => expect(reads).toHaveLength(1));
+
+        const refreshes = [result.current.refresh(), result.current.refresh()];
+        await act(async () => reads[0]({ value: 'open' }));
+        expect(result.current.data).toEqual({ value: 'open' });
+        expect(reads).toHaveLength(2);
+
+        await act(async () => reads[1]({ value: 'fresh' }));
+        expect(result.current.data).toEqual({ value: 'fresh' });
+        expect(await Promise.all(refreshes)).toEqual([true, true]);
+        expect(reads).toHaveLength(2);
+    });
+
+    it.each([
+        ['a cancel', hook => hook.result.current.cancel(), 1],
+        ['leaving the page', hook => hook.unmount(), 1],
+        ['a changed filter, which reads itself', hook => hook.rerender({ key: 'b' }), 2],
+    ])('%s drops the waiting refresh', async (_, drop, expected) => {
+        const hook = openReads();
+        await waitFor(() => expect(hook.reads).toHaveLength(1));
+
+        const waiting = hook.result.current.refresh();
+        act(() => drop(hook));
+        await act(async () => hook.reads[0]({ value: 'old' }));
+
+        expect(await waiting).toBe(false);
+        expect(hook.reads).toHaveLength(expected);
+        expect(hook.result.current.data).toBeNull();
+    });
+
+    it('does not wait for a read that was cancelled', async () => {
+        const { reads, result } = openReads();
+        await waitFor(() => expect(reads).toHaveLength(1));
+
+        act(() => result.current.cancel());
+        await act(async () => void result.current.refresh());
+
+        expect(reads).toHaveLength(2);
+    });
+});
+
+it('a retried refresh asks the server again, not the cache', async () => {
+    apiCore.clearCache();
+    const answers = [[200, 1], [500], [200, 2]];
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+            const [status, v] = answers.shift();
+            const headers = { 'content-type': 'application/json' };
+            return new Response(JSON.stringify({ v }), { status, headers });
+        })
+    );
+    const { result } = renderHook(() =>
+        useApiData({
+            apiFunction: () => apiCore.get('/figures'),
+            options: { retryAttempts: 1, retryDelay: 0, showErrorToast: false },
+        })
+    );
+    await waitFor(() => expect(result.current.data).toEqual({ v: 1 }));
+
+    await act(async () => result.current.refresh());
+
+    await waitFor(() => expect(result.current.data).toEqual({ v: 2 }));
+    vi.unstubAllGlobals();
 });

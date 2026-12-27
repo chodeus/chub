@@ -4,7 +4,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useToast } from '../contexts/ToastContext.jsx';
-import { APIError } from '../utils/api/core.js';
+import { APIError, apiCore } from '../utils/api/core.js';
 
 export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => {
     const {
@@ -35,6 +35,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
     // commit on this so a slow earlier response can't overwrite a newer one
     // (stale-data render on rapid dependency changes).
     const requestSeqRef = useRef(0);
+    const lastReadRef = useRef(Promise.resolve());
+    const queuedRef = useRef(null); // the refresh waiting for that read
 
     const cleanup = useCallback(() => {
         if (abortControllerRef.current) {
@@ -54,6 +56,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
     const abandonInFlight = useCallback(() => {
         cleanup();
         requestSeqRef.current += 1;
+        lastReadRef.current = Promise.resolve();
+        queuedRef.current = null;
         setIsLoading(false);
     }, [cleanup]);
 
@@ -82,14 +86,14 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
     // callbacks (never synchronously in the function body). This keeps the
     // hook callable from useEffect without tripping react-hooks/set-state-in-effect.
     const executeRequest = useCallback(
-        (retryAttempt = 0, executeOptions = {}) => {
+        (retryAttempt = 0, executeOptions = {}, fresh = false) => {
             cleanup();
             abortControllerRef.current = new AbortController();
             // A retry continues the same logical request, so only bump the
             // sequence for a fresh (non-retry) call.
             const seq = retryAttempt > 0 ? requestSeqRef.current : (requestSeqRef.current += 1);
 
-            return Promise.resolve()
+            const request = Promise.resolve()
                 .then(() => {
                     // A cancel or clear between scheduling and this microtask supersedes
                     // us; starting would raise a spinner the guarded finally never lowers.
@@ -102,7 +106,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
                     if (!apiFunction) {
                         throw new Error('API function is required');
                     }
-                    return apiFunction(executeOptions);
+                    const read = () => apiFunction(executeOptions);
+                    return fresh ? apiCore.fresh(read) : read();
                 })
                 .then(result => {
                     // Ignore a superseded (out-of-order) response.
@@ -125,7 +130,7 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
                     if (shouldAttemptRetry(err, retryAttempt)) {
                         retryTimeoutRef.current = setTimeout(() => {
                             if (isMountedRef.current && executeRequestRef.current) {
-                                executeRequestRef.current(retryAttempt + 1, executeOptions);
+                                executeRequestRef.current(retryAttempt + 1, executeOptions, fresh);
                             }
                         }, retryDelay);
                         return false;
@@ -149,6 +154,8 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
                         setIsLoading(false);
                     }
                 });
+            lastReadRef.current = request;
+            return request;
         },
         [
             apiFunction,
@@ -186,10 +193,19 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
         }
     }, [error, executeRequest]);
 
-    // Refresh function (alias for execute)
+    // Reads from the server: never from the cache, nor by joining a request already open.
+    // Waits for this hook's own open read: a poll faster than its answers would replace each one.
     const refresh = useCallback(() => {
-        return execute();
-    }, [execute]);
+        if (!queuedRef.current) {
+            const queued = lastReadRef.current.then(() => {
+                if (queuedRef.current !== queued) return false;
+                queuedRef.current = null;
+                return executeRequestRef.current(0, {}, true);
+            });
+            queuedRef.current = queued;
+        }
+        return queuedRef.current;
+    }, []);
 
     // Effect for automatic execution
     useEffect(() => {
@@ -233,7 +249,7 @@ export const useApiData = ({ apiFunction, options = {}, dependencies = [] }) => 
         /** Retry failed request */
         retry,
 
-        /** Refresh data (alias for execute) */
+        /** Read again from the server */
         refresh,
 
         /** Clear current data and error */
@@ -286,3 +302,13 @@ export const useApiMutation = (apiFunction, options = {}) => {
         },
     });
 };
+
+/** One button for several `refresh` functions: the `done` toast once all have read again, `failed` when one could not. */
+export const useRefreshAll = (refreshes, { done, failed }) =>
+    useApiMutation(
+        async () => {
+            const read = await Promise.all(refreshes.map(refresh => refresh()));
+            if (!read.every(Boolean)) throw new Error(failed);
+        },
+        { successMessage: done }
+    );

@@ -85,6 +85,15 @@ FANART_IMAGE_KEY = {
 }
 
 
+def _shared_folder(source_dir: str, folder: str) -> Optional[str]:
+    """The part of ``source_dir`` that is in ``folder``, or the other way round, on ``source_dir``'s own path; None when they are apart."""
+    source, other = os.path.realpath(source_dir), os.path.realpath(folder)
+    common = os.path.commonpath([source, other])
+    if common == other:
+        return source_dir
+    return os.path.join(source_dir, os.path.relpath(other, source)) if common == source else None
+
+
 class NoAssetWritten(PublicError):
     """Every asset the run tried was refused by its destination, so the job must not report success."""
 
@@ -145,36 +154,34 @@ class AssetRenamerr(DirectApply, ChubModule):
         year = AssetRenamerr._media_year(media)
         return f"{title} ({year})" if year else title
 
-    # ----- scan (standalone path only) ------------------------------------
+    # ----- scan (when not chained) ----------------------------------------
 
-    def _scan_local_sources(self, db: ChubDB) -> None:
-        """Scan source_dirs and upsert asset rows (image_type != poster) into
-        poster_cache. Standalone path only — when chained from poster_renamerr
-        the shared merge_assets scan has already populated these rows.
-
-        Posters (suffix-less files) are intentionally skipped here so this run
-        never disturbs the poster rows that poster_renamerr owns. A full
-        poster_renamerr run remains the authoritative clear-and-rebuild of the
-        shared cache.
-        """
+    def scan_local_sources(self, db: ChubDB, under: Optional[str] = None) -> None:
+        """Re-read the artwork rows of source_dirs, or of their part in ``under``; poster rows stay as they are."""
+        # The caller holds _POSTER_CACHE_REBUILD_LOCK.
         from backend.modules.poster_renamerr import (
             build_asset_record,
             classify_asset_records,
         )
 
+        if "local" not in self._sources():
+            return
         active = set(self._active_asset_types())
         regular = self.config.source_dirs or []
         music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
         scan_plan = [(d, False) for d in regular] + [(d, True) for d in music_dirs]
         for priority, (source_dir, is_music) in enumerate(scan_plan):
-            if not source_dir or not os.path.isdir(source_dir):
+            folder = _shared_folder(source_dir, under) if source_dir and under else source_dir
+            if under and not folder:
+                continue
+            if not folder or not os.path.isdir(folder):
                 self.logger.warning(f"Source dir not found: '{source_dir}'")
                 continue
-            # Drop stale asset rows for this source_dir before re-inserting.
-            deleted = db.poster.delete_asset_rows_by_path_prefix(source_dir)
-            self.logger.debug(f"Cleared {deleted} stale asset rows for '{source_dir}'")
+            # Drop stale asset rows for this folder before re-inserting.
+            deleted = db.poster.delete_asset_rows_by_path_prefix(folder)
+            self.logger.debug(f"Cleared {deleted} stale asset rows for '{folder}'")
             parsed = []
-            for root, dirs, files in os.walk(source_dir):
+            for root, dirs, files in os.walk(folder):
                 dirs.sort(key=str.lower)
                 for fname in sorted(files, key=str.lower):
                     if not fname.lower().endswith(ASSET_IMAGE_EXTENSIONS):
@@ -192,7 +199,7 @@ class AssetRenamerr(DirectApply, ChubModule):
             records = [r for r in parsed if r.get("image_type") in active]
             # Batch the upserts: one transaction per chunk, not per row.
             count = db.poster.bulk_upsert(records)
-            self.logger.info(f"Scanned {count} asset files from '{source_dir}'")
+            self.logger.info(f"Scanned {count} asset files from '{folder}'")
 
     # ----- source resolution ----------------------------------------------
 
@@ -1084,8 +1091,12 @@ class AssetRenamerr(DirectApply, ChubModule):
                     self.set_progress_window(10, 100)
 
                 if "local" in self._sources():
-                    with self._phase("scan"):
-                        self._scan_local_sources(db)
+                    from backend.modules.poster_renamerr import (
+                        _POSTER_CACHE_REBUILD_LOCK,
+                    )
+
+                    with self._phase("scan"), _POSTER_CACHE_REBUILD_LOCK:
+                        self.scan_local_sources(db)
 
                 from backend.util.connector import build_instance_map
 

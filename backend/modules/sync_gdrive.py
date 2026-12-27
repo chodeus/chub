@@ -602,7 +602,10 @@ class SyncGDrive(ChubModule):
         try:
             # Reuse poster_renamerr's parser/classifier so per-folder
             # refresh and the full merge produce byte-identical records.
-            from backend.modules.poster_renamerr import PosterRenamerr
+            from backend.modules.poster_renamerr import (
+                _POSTER_CACHE_REBUILD_LOCK,
+                PosterRenamerr,
+            )
             from backend.util.poster_dimensions import refresh_poster_dimensions
 
             pr = PosterRenamerr(logger=self.logger)
@@ -642,11 +645,11 @@ class SyncGDrive(ChubModule):
                     search_only=1,
                 )
 
-            deleted = self.db.poster.delete_by_path_prefix(sync_location)
-            # Batch the upserts: one transaction per chunk instead of a fresh
-            # connection + commit(fsync) per row. On a spinning/FUSE array this
-            # is the difference between ~25-37ms/row and a near-instant write.
-            self.db.poster.bulk_upsert(assets)
+            with _POSTER_CACHE_REBUILD_LOCK:
+                deleted = self.db.poster.delete_by_path_prefix(sync_location)
+                # One transaction per chunk: a commit per row takes ~25-37ms on a FUSE array.
+                self.db.poster.bulk_upsert(assets)
+                pr.read_unchained_artwork(self.db, under=sync_location)
             scope = "search-only" if not is_owned else f"priority={priority}"
             self.logger.info(
                 f"Refreshed poster_cache for {sync_location}: "

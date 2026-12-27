@@ -40,7 +40,7 @@ def plex_server(sections, photos=()):
             ]
 
         kind = "photo" if name in photos else "movie"
-        return SimpleNamespace(title=name, type=kind, search=search)
+        return SimpleNamespace(title=name, type=kind, language="en-US", search=search)
 
     def listing():
         if isinstance(sections, Exception):

@@ -39,6 +39,7 @@ from backend.util.helper import (
     as_list,
     parse_alternate_titles,
     classify_match,
+    collection_title_fields,
     is_id_match_reason,
     create_table,
     extract_ids,
@@ -90,8 +91,8 @@ from backend.util.writable import ensure_writable_dir, log_kept_sources, note_ke
 # different worker pools (module-run vs webhook), each opening its own ChubDB
 # with a distinct per-accessor lock — so without this, a webhook firing mid-run
 # could DELETE rows the other path just inserted, leaving the matcher to read a
-# half-empty cache and mark posters as unmatched. Both rebuild sites take this
-# lock so the clear+rebuild is atomic with respect to each other.
+# half-empty cache and mark posters as unmatched. A drive sync's refresh and Asset
+# Renamerr's own scan delete and re-add rows too, so they take this lock as well.
 _POSTER_CACHE_REBUILD_LOCK = threading.Lock()
 
 _IDENTITY_ID_FIELDS = ("tmdb_id", "imdb_id", "tvdb_id")
@@ -645,6 +646,8 @@ class PosterRenamerr(ChubModule):
         )
         passed.extend(title_passed)
         missed.extend(title_missed)
+        if is_collection:
+            passed = PosterRenamerr._own_title_first(passed, media)
 
         passed.sort(
             key=lambda p: PosterRenamerr._match_rank(p, beside_id_hit=bool(id_hits)),
@@ -670,6 +673,14 @@ class PosterRenamerr(ChubModule):
             "near_miss": bool(missed) and not passed,
             "beside_id_hit": bool(id_hits),
         }
+
+    @staticmethod
+    def _own_title_first(
+        passed: List[Tuple[dict, str]], collection: dict
+    ) -> List[Tuple[dict, str]]:
+        """The posters that fit a collection's Plex title; if none does, those of its English TMDB name."""
+        own = {**collection, **collection_title_fields(collection.get("title") or "")}
+        return [p for p in passed if is_match(p[0], own)[0]] or passed
 
     @staticmethod
     def _fetch_title_candidates(
@@ -2001,6 +2012,18 @@ class PosterRenamerr(ChubModule):
                 out.append(rp)
         return out
 
+    def read_unchained_artwork(self, db: ChubDB, under: Optional[str] = None) -> None:
+        """Put back the artwork a rebuild left out: Asset Renamerr on its own schedule may be matching it."""
+        if getattr(self.config, "run_asset_renamerr", False) or self.is_cancelled():
+            return
+        from backend.modules.asset_renamerr import AssetRenamerr
+        from backend.util.config import module_is_disabled
+
+        if module_is_disabled("asset_renamerr"):
+            return
+
+        AssetRenamerr(logger=self.logger).scan_local_sources(db, under)
+
     def merge_gdrive_search_index(self, db: ChubDB):
         """Index gdrive_list locations that aren't a renamer source_dir into
         poster_cache as SEARCH-ONLY rows.
@@ -2133,6 +2156,7 @@ class PosterRenamerr(ChubModule):
                     # Index gdrive_list folders outside source_dirs as
                     # search-only so Assets Search covers all local assets.
                     self.merge_gdrive_search_index(db)
+                    self.read_unchained_artwork(db)
 
                     # Process each media item
                     output = {
@@ -2292,6 +2316,7 @@ class PosterRenamerr(ChubModule):
                     # Index gdrive_list folders outside source_dirs as
                     # search-only so Assets Search covers all local assets.
                     self.merge_gdrive_search_index(db)
+                    self.read_unchained_artwork(db)
                     db.poster.prune_dimensions()
                     # Refresh planner stats before the match phase reads them.
                     db.poster.analyze()

@@ -292,11 +292,10 @@ describe('PosterAssetsSearchPage', () => {
 
     it('says how to get a collection when there is none to add a poster to', async () => {
         renderPage({});
-        await waitFor(() => expect(screen.getByRole('button', { name: /Create/ })).toBeEnabled());
 
         const dialog = await openAdd();
 
-        expect(dialog.getByText(/^There is no collection yet/)).toBeInTheDocument();
+        expect(await dialog.findByText(/^There is no collection yet/)).toBeInTheDocument();
         expect(dialog.queryByRole('combobox')).toBeNull();
         expect(dialog.getByRole('button', { name: /Add/ })).toBeDisabled();
         expect(screen.queryByText(UNREAD)).toBeNull();
@@ -315,17 +314,41 @@ describe('PosterAssetsSearchPage', () => {
         expect(dialog.queryByText(/There is no collection/)).toBeNull();
     });
 
-    it('waits for the first read before it offers Create or says there is none', async () => {
+    it('lists a collection created while the first read is open', async () => {
+        const collections = [];
+        const open = [];
+        renderPage({
+            collections: () => {
+                const answer = listed([...collections]);
+                return new Promise(resolve => open.push(() => resolve(answer)));
+            },
+            post: (_url, body) => {
+                collections.push({ id: 3, posters: [], poster_count: 0, ...JSON.parse(body) });
+                return json({ success: true });
+            },
+        });
+        fireEvent.click(await screen.findByRole('button', { name: /Create/ }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Night' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: /Create/ }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+        open[0]();
+        await waitFor(() => expect(open).toHaveLength(2));
+        open[1]();
+
+        expect(await screen.findByRole('button', { name: /Night/ })).toBeInTheDocument();
+    });
+
+    it('waits for the first read before it says there is none', async () => {
         let answer;
         renderPage({ collections: () => new Promise(resolve => (answer = resolve)) });
-        expect(await screen.findByRole('button', { name: /Create/ })).toBeDisabled();
         const dialog = await openAdd();
         expect(dialog.getByText('Loading the collections...')).toBeInTheDocument();
 
         answer(listed([{ id: 3, name: 'Favourites', posters: [], poster_count: 0 }]));
 
         expect(await dialog.findByRole('option', { name: 'Favourites' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Create/, hidden: true })).toBeEnabled();
     });
 
     it('says so when the list left after a delete could not be read again', async () => {

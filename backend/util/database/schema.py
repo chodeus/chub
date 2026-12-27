@@ -334,6 +334,8 @@ class SchemaManager:
                 ColumnDefinition("library_name", "TEXT"),
                 # The Plex section type (movie, show, artist), set by each sync
                 ColumnDefinition("library_type", "TEXT"),
+                # The Plex library's language (de-DE; xn is none), set by each sync
+                ColumnDefinition("library_language", "TEXT"),
                 ColumnDefinition("instance_name", "TEXT"),
                 # The collection's Plex ratingKey and guid at the last sync.
                 ColumnDefinition("plex_id", "TEXT"),
@@ -887,7 +889,7 @@ class SchemaManager:
         )
         self._add_table(tmdb_id_cache)
 
-        # TMDB details cache — stores the result of GET /3/{movie|tv}/{id}
+        # TMDB details cache — stores the result of GET /3/{movie|tv|collection}/{id}
         # (title, original_title, year, alternative_titles) so the optional
         # ID-verification and AKA-hydration features don't re-hit TMDB for the
         # same id. `verified` records whether the id actually resolved (a

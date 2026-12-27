@@ -147,6 +147,19 @@ def test_year_less_asset_with_imdb_id_is_movie():
     assert rec["asset_type"] == "movie"
 
 
+def test_a_second_scan_lists_each_file_once_and_drops_one_that_is_gone(tmp_path, db):
+    logos = [tmp_path / f"{title} - Logo.png" for title in ("Dune (2021)", "Heat (1995)")]
+    for logo in logos:
+        logo.write_bytes(b"x")
+    m = make_module(source_dirs=[str(tmp_path)])
+    m.scan_local_sources(db)
+    logos[0].unlink()
+
+    m.scan_local_sources(db)
+
+    assert [r["title"] for r in db.poster.get_all()] == ["Heat"]
+
+
 def test_standalone_scan_classes_assets_like_the_poster_scan(tmp_path, db):
     """A run of its own files a film's logo beside its namesake show, and an id-less show's background, as merge_assets does."""
     src = tmp_path / "Artwork"
@@ -163,7 +176,7 @@ def test_standalone_scan_classes_assets_like_the_poster_scan(tmp_path, db):
         (src / rel).write_bytes(b"x")
     m = make_module(source_dirs=[str(src)])
 
-    m._scan_local_sources(db)
+    m.scan_local_sources(db)
 
     rows = db.poster.execute_query(
         "SELECT file, asset_type FROM poster_cache", fetch_all=True

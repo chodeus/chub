@@ -73,12 +73,17 @@ def _still_wins(
     )
     if not found["candidate"]:
         return True
+    pair = [(old, old_reason), (found["candidate"], found["win_reason"])]
+    if row.get("asset_type") == "collection":
+        pair = PosterRenamerr._own_title_first(pair, row)
+        if len(pair) == 1:
+            return pair[0][0] is old
     beside_id_hit = found["beside_id_hit"] or is_id_match_reason(old_reason)
     old_rank, new_rank = (
         # An id hit outranks a title poster of its priority: those are not fetched.
         PosterRenamerr._match_rank(passed, beside_id_hit)[:2]
         + (is_id_match_reason(passed[1]),)
-        for passed in ((old, old_reason), (found["candidate"], found["win_reason"]))
+        for passed in pair
     )
     return old_rank > new_rank
 

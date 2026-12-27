@@ -560,7 +560,7 @@ def _plex_sync(db, titles, library="Movies", instance="plex1"):
         )
         for i, t in enumerate(titles, 1)
     ]
-    section = SimpleNamespace(search=lambda libtype: found, type="movie")
+    section = SimpleNamespace(search=lambda libtype: found, type="movie", language="en-US")
     client = PlexClient.__new__(PlexClient)
     client.logger = _StubLog()
     client.plex = SimpleNamespace(library=SimpleNamespace(section=lambda name: section))

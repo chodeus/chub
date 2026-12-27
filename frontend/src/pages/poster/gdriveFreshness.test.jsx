@@ -160,10 +160,9 @@ it('GDrive Sources shows a sync that ends while an earlier read is still open', 
 
     finishSync();
     await send('success');
-    expect(await screen.findAllByText('Synced')).toHaveLength(2);
-
     await act(async () => release(early));
-    expect(screen.getAllByText('Synced')).toHaveLength(2);
+
+    expect(await screen.findAllByText('Synced')).toHaveLength(2);
 });
 
 it('an open GDrive Sources page keeps its table when a refresh fails, and says so', async () => {

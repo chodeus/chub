@@ -2139,6 +2139,7 @@ def test_adhoc_match_runs_under_rebuild_lock(monkeypatch):
     m._scan_source_dirs = lambda: []
     m.merge_assets = lambda **kw: None
     m.merge_gdrive_search_index = lambda db: None
+    m.read_unchained_artwork = lambda db: None
 
     observed = []
 

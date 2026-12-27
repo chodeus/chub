@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useCallback } from 'react';
-import { useApiData } from '../../hooks/useApiData.js';
+import { useApiData, useRefreshAll } from '../../hooks/useApiData.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
+import { apiCore } from '../../utils/api/core.js';
 import { postersAPI } from '../../utils/api/posters.js';
 import { copyText } from '../../utils/clipboard.js';
 import { formatDate } from '../../utils/datetime.js';
@@ -80,13 +81,19 @@ const APPLIED_TYPE_FILTERS = [
 const MUSIC_TYPES = ['artist', 'album'];
 const APPLIED_PAGE_SIZE = 50;
 
+/** The line shown in place of the rows: the error, a wait, or none found. */
+const variantStatus = (error, data) => {
+    if (error) return `Could not load the posters of this variant: ${error.message}`;
+    return data ? 'No matched media for this variant/type.' : 'Loading…';
+};
+
 /** Media using a given poster variant. Each row but music has a "copy request"
  * button (same Discord block as Unmatched Assets): it links to TMDb or TVDb. */
 const AppliedVariantTable = ({ style, countByType = {} }) => {
     const toast = useToast();
     const [typeKey, setTypeKey] = useState('all');
     const [offset, setOffset] = useState(0);
-    const { data } = useApiData({
+    const { data, error } = useApiData({
         apiFunction: useCallback(
             () =>
                 postersAPI.fetchAppliedByStyle(style, {
@@ -130,8 +137,8 @@ const AppliedVariantTable = ({ style, countByType = {} }) => {
         <div className="p-5 rounded-xl bg-surface border border-border">
             <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
                 <p className="text-sm text-fg-muted">
-                    <span className="text-fg font-medium">{style}</span> posters —{' '}
-                    {total.toLocaleString()} items
+                    <span className="text-fg font-medium">{style}</span> posters
+                    {data && !error && ` — ${total.toLocaleString()} items`}
                 </p>
                 <SegmentedControl
                     size="sm"
@@ -147,8 +154,10 @@ const AppliedVariantTable = ({ style, countByType = {} }) => {
                     onChange={selectType}
                 />
             </div>
-            {items.length === 0 ? (
-                <p className="text-sm text-fg-subtle">No matched media for this variant/type.</p>
+            {error || items.length === 0 ? (
+                <p className={`text-sm ${error ? 'text-error' : 'text-fg-subtle'}`}>
+                    {variantStatus(error, data)}
+                </p>
             ) : (
                 <>
                     <div
@@ -270,9 +279,9 @@ const SummaryCards = ({ stats, grandTotal, totalSyncedBytes, gdriveStats }) => (
 );
 
 const PosterStatsPage = () => {
-    const toast = useToast();
     const [period, setPeriod] = useState('');
     const [activeVariant, setActiveVariant] = useState(null);
+    const [refreshes, setRefreshes] = useState(0);
     // Here, not in LowResolutionPosters: the loading spinner unmounts it. 1000px = backend default.
     const [lowResThreshold, setLowResThreshold] = useState(1000);
 
@@ -296,7 +305,7 @@ const PosterStatsPage = () => {
         options: { showErrorToast: false },
     });
 
-    const { data: matchedDetailData } = useApiData({
+    const { data: matchedDetailData, refresh: refreshMatched } = useApiData({
         apiFunction: postersAPI.fetchMatchedStats,
         options: { showErrorToast: false },
     });
@@ -365,11 +374,18 @@ const PosterStatsPage = () => {
         [matchedStats]
     );
 
+    const { execute: refreshAll } = useRefreshAll(
+        [refreshStats, refreshGDrive, refreshUnmatched, refreshMatched],
+        {
+            done: 'Statistics refreshed',
+            failed: 'Not every figure could be refreshed. Some may be out of date.',
+        }
+    );
     const handleRefresh = () => {
-        refreshStats();
-        refreshGDrive();
-        refreshUnmatched();
-        toast.success('Statistics refreshed');
+        // Two tables read for themselves and name their own errors: a new key makes them read again
+        apiCore.clearCache('/posters/');
+        setRefreshes(n => n + 1);
+        refreshAll();
     };
 
     if (isLoading) return <Spinner size="large" text="Loading statistics..." center />;
@@ -514,7 +530,7 @@ const PosterStatsPage = () => {
                                 />
                             </div>
                             <AppliedVariantTable
-                                key={activeVariant}
+                                key={`${activeVariant} ${refreshes}`}
                                 style={activeVariant}
                                 countByType={stats.applied_by_type}
                             />
@@ -584,6 +600,7 @@ const PosterStatsPage = () => {
             )}
 
             <LowResolutionPosters
+                key={refreshes}
                 threshold={lowResThreshold}
                 onThresholdChange={setLowResThreshold}
             />

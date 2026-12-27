@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router';
-import { useApiData } from '../../hooks/useApiData.js';
+import { useApiData, useRefreshAll } from '../../hooks/useApiData.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { webhooksAPI } from '../../utils/api/webhooks.js';
 import { copyText } from '../../utils/clipboard.js';
@@ -535,11 +535,10 @@ export const WebhooksPage = () => {
         }
     };
 
-    const handleRefreshAll = () => {
-        refreshWiring();
-        refreshOrigins();
-        toast.success('Webhook status refreshed');
-    };
+    const { execute: refreshAll } = useRefreshAll([refreshWiring, refreshOrigins], {
+        done: 'Webhook status refreshed',
+        failed: 'The webhook status could not be refreshed. It may be out of date.',
+    });
 
     return (
         <div className="flex flex-col gap-5">
@@ -552,7 +551,7 @@ export const WebhooksPage = () => {
                             icon="refresh"
                             aria-label="Refresh webhook status"
                             variant="ghost"
-                            onClick={handleRefreshAll}
+                            onClick={() => refreshAll()}
                         />
                     </>
                 }

@@ -1,3 +1,4 @@
+import html
 import itertools
 import os
 import re
@@ -358,11 +359,14 @@ class PlexClient:
                 tvdb_id = None
                 media_item = {
                     **titles,
+                    # As in Plex: the title above has its accents and scripts spelled in ASCII.
+                    "plex_title": html.unescape(collection.title),
                     "location": library_name,
                     "year": year,
                     "folder": folder,
                     "library_name": library_name,
                     "library_type": library.type,
+                    "library_language": library.language,
                     "asset_type": "collection",
                     "tmdb_id": tmdb_id,
                     "imdb_id": imdb_id,

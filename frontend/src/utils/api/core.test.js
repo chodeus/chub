@@ -342,3 +342,71 @@ describe('describeError — malformed validation details', () => {
         expect(msg).not.toContain('is invalid');
     });
 });
+
+describe('apiCore.fresh', () => {
+    let settle;
+    beforeEach(() => {
+        apiCore.clearCache();
+        settle = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(() => new Promise(resolve => settle.push(v => resolve(jsonResponse({ v })))))
+        );
+    });
+    afterEach(() => vi.unstubAllGlobals());
+    const read = () => apiCore.get('/figures');
+
+    it('asks the server although the answer is cached, and caches the new one', async () => {
+        const first = read();
+        settle[0](1);
+        await first;
+
+        const again = apiCore.fresh(read);
+        settle[1](2);
+
+        expect(await again).toEqual({ v: 2 });
+        expect(await read()).toEqual({ v: 2 });
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not join an open request, whose late answer never replaces the newer one', async () => {
+        const early = read();
+        const fresh = apiCore.fresh(read);
+        const joined = read();
+
+        settle[1](2);
+        expect(await fresh).toEqual({ v: 2 });
+        expect(await joined).toEqual({ v: 2 });
+        settle[0](1);
+        expect(await early).toEqual({ v: 1 });
+
+        expect(await read()).toEqual({ v: 2 });
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('is the request later reads join, also once the older one has ended', async () => {
+        const uncached = () => apiCore.get('/figures', { useCache: false });
+        const early = uncached();
+        const fresh = apiCore.fresh(uncached);
+        settle[0](1);
+        await early;
+
+        const joined = uncached();
+        settle[1](2);
+        expect(await Promise.all([fresh, joined])).toEqual([{ v: 2 }, { v: 2 }]);
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('covers only the requests its function starts, also when that function throws', async () => {
+        expect(() =>
+            apiCore.fresh(() => {
+                throw new Error('no');
+            })
+        ).toThrow('no');
+
+        const pair = [read(), read()];
+        settle[0](1);
+        await Promise.all(pair);
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+});

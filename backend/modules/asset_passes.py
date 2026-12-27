@@ -6,6 +6,7 @@ import re
 import stat
 import threading
 import time
+from operator import itemgetter
 from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Set, Tuple
 
 from backend.util.config import ChubConfig
@@ -472,7 +473,7 @@ class AssetPasses:
         include_collections: bool,
         collections: Optional[List[dict]] = None,
     ) -> Set[str]:
-        """Titles of `instances`: media plus `collections`, or the cache if kept."""
+        """Titles of `instances`: media, plus the cached collections if kept; `collections` = those Plex has now."""
         wanted = set(instances)
         titles: Set[str] = set()
 
@@ -502,9 +503,13 @@ class AssetPasses:
 
         for row in db.media.get_all():
             _absorb(row)
-        if include_collections and collections is None:
-            collections = db.collection.get_all()
-        for row in collections or ():
+        cached = db.collection.get_all() if include_collections else []
+        if collections is not None:
+            # Only the cache has a collection's English TMDB name, which its poster may carry
+            key = itemgetter("instance_name", "library_name", "title")
+            live = {key(c) for c in collections}
+            cached = [c for c in cached if key(c) in live]
+        for row in [*cached, *(collections or ())]:
             _absorb(row)
 
         return titles

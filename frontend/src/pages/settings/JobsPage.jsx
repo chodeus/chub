@@ -309,7 +309,7 @@ export const JobsPage = () => {
         return formatDateTime(ts);
     };
 
-    if (statsLoading && jobsLoading) {
+    if (statsLoading && !statsData && jobsLoading && !jobsData) {
         return <Spinner size="large" text="Loading jobs..." center />;
     }
 
@@ -404,7 +404,7 @@ export const JobsPage = () => {
             )}
 
             {/* Job list */}
-            {jobsLoading ? (
+            {jobsLoading && !jobs ? (
                 <Spinner size="medium" text="Loading jobs..." center />
             ) : !jobs ? null : jobs.length === 0 ? (
                 <div className="text-center py-12 text-fg-muted">

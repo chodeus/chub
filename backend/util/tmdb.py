@@ -20,10 +20,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 import requests
+from unidecode import unidecode
 
 from backend.util.config import TMDBConfig
 from backend.util.database import ChubDB
-from backend.util.helper import json_list
+from backend.util.helper import collection_title_fields, json_list
 from backend.util.normalization import normalize_titles
 from backend.util.rename_checks import fold
 
@@ -117,17 +118,29 @@ class TMDBClient:
             lambda: self._fetch(ext_str, source, media_type),
         )
 
-    def find_collection_id(self, title: str) -> Optional[int]:
-        """The TMDB collection named title or "<title> Collection"; else None."""
+    def find_collection_id(
+        self, title: str, language: Optional[str] = None
+    ) -> Optional[int]:
+        """The TMDB collection named title or "<title> Collection", in the library's language or English; else None."""
         name = collection_key(title)
         if not self.enabled or not name:
             return None
         return self._cached_id(
             name,
-            COLLECTION_SOURCE,
+            collection_source(language),
             COLLECTION_TYPE,
-            lambda: self._search_collection(str(title).strip()),
+            lambda: self._find_collection(str(title).strip(), search_language(language)),
         )
+
+    def english_collection_name(self, title: str, language: str) -> Optional[str]:
+        """The English TMDB name of a collection; "" when TMDB has none, None when it did not answer."""
+        found = self.find_collection_id(title, language)
+        if found is None:
+            key = (collection_key(title), collection_source(language), COLLECTION_TYPE)
+            # In the memo, None is TMDB's own "no such collection".
+            return "" if self._memo.get(key, "not read") is None else None
+        details = self.get_details(found, COLLECTION_TYPE)
+        return None if details is None else details["title"] or ""
 
     def _cached_id(
         self, key_id: str, source: str, media_type: str, fetch: Callable[[], Any]
@@ -303,11 +316,19 @@ class TMDBClient:
         # returned None above.
         return _TMDB_NOT_FOUND
 
-    def _search_collection(self, title: str) -> Any:
+    def _find_collection(self, title: str, language: str) -> Any:
+        """Search in ``language``, then in English for a name TMDB has no translation of."""
+        if language:
+            found = self._search_collection(title, {"language": language})
+            if found is not _TMDB_NOT_FOUND:
+                return found
+        return self._search_collection(title, {})
+
+    def _search_collection(self, title: str, language: Dict[str, str]) -> Any:
         """Search "<title>" or "<title> Collection": an id, _TMDB_NOT_FOUND, or None."""
         resp = self._request_with_retry(
             f"{self.BASE}/search/collection",
-            {"api_key": self.cfg.apikey, "query": title},
+            {"api_key": self.cfg.apikey, "query": title, **language},
             what=f"search/collection {title!r}",
         )
         if resp is None:
@@ -375,23 +396,12 @@ class TMDBClient:
         }
 
     def get_details(self, tmdb_id: int, media_type: str) -> Optional[dict]:
-        """Fetch canonical title/original_title/year/alternative_titles for a
-        TMDB id via GET /3/{movie|tv}/{id}, with caching.
-
-        Returns one of:
-          - a details dict with verified=True   (id resolved)
-          - a dict with verified=False          (genuine 404 — TMDB has no
-                                                  such id; negative-cached)
-          - None                                (disabled, or a TRANSIENT
-                                                  failure — rate limit, network,
-                                                  5xx, auth; NOT cached, so the
-                                                  caller skips and retries later
-                                                  rather than mislabelling it)
-        """
+        """Titles and year of a TMDB id, cached: ``verified=False`` for a 404, None when disabled or the call failed."""
+        # A failure is not cached, so the caller tries again later instead of calling the id wrong.
         if not self.enabled or not tmdb_id:
             return None
 
-        mt = "movie" if media_type == "movie" else "tv"
+        mt = media_type if media_type in ("movie", COLLECTION_TYPE) else "tv"
         try:
             hit, cached = self.db.tmdb_details_cache.get(
                 int(tmdb_id), mt, self.cfg.cache_expiration
@@ -458,6 +468,8 @@ class TMDBClient:
         try:
             data = resp.json()
         except ValueError:
+            return None
+        if not isinstance(data, dict):
             return None
 
         if mt == "movie":
@@ -723,8 +735,76 @@ def backfill_missing_tmdb_ids(
 
 
 def collection_key(title: Any) -> str:
-    """A collection title as its tmdb_id_cache key: trimmed, NFC and case folded."""
-    return fold(str(title or "").strip())
+    """A collection title as its tmdb_id_cache key: in ASCII as collections_cache has it, trimmed and case folded."""
+    return fold(unidecode(str(title or "")).strip())
+
+
+def search_language(language: Optional[str]) -> str:
+    """The TMDB language of a Plex library; "" for English or none ("xn")."""
+    code = str(language or "")
+    return "" if code.split("-")[0].lower() in ("", "en", "xn") else code
+
+
+def collection_source(language: Optional[str]) -> str:
+    """The tmdb_id_cache source of collection names in a library of this language."""
+    code = search_language(language)
+    return f"{COLLECTION_SOURCE}:{code}" if code else COLLECTION_SOURCE
+
+
+def add_english_titles(
+    client: TMDBClient, collections: List[dict], stored: List[dict], logger
+) -> None:
+    """Give the movie collections of a library in another language their English TMDB name as one more title, or the one in ``stored`` when TMDB does not answer."""
+    foreign = [
+        c
+        for c in collections
+        if c["library_type"] == "movie" and search_language(c["library_language"])
+    ]
+    if not foreign:
+        return
+    before = {row["title"]: row for row in stored}
+    names = _english_names(client, foreign, logger)
+    for collection, name in zip(foreign, names):
+        if name:
+            new = collection_title_fields(name)
+            _add_titles(collection, [new["title"]], [new["normalized_title"]])
+            _add_titles(collection, new["alternate_titles"], new["normalized_alternate_titles"])
+        elif name is None and collection["title"] in before:
+            old = before[collection["title"]]
+            _add_titles(
+                collection,
+                json_list(old["alternate_titles"]),
+                json_list(old["normalized_alternate_titles"]),
+            )
+    if client.enabled:
+        logger.info(
+            f"English TMDB name found for {sum(map(bool, names))} of {len(foreign)} "
+            f"collection(s) in '{foreign[0]['library_name']}'"
+        )
+
+
+def _english_names(client: TMDBClient, collections: List[dict], logger) -> List[Optional[str]]:
+    """english_collection_name() of each collection; None for all when a lookup raises."""
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return list(
+                pool.map(
+                    lambda c: client.english_collection_name(c["plex_title"], c["library_language"]),
+                    collections,
+                )
+            )
+    except Exception as exc:
+        library = collections[0]["library_name"]
+        logger.warning(f"English TMDB names of the collections in '{library}' not read: {exc}")
+        return [None] * len(collections)
+
+
+def _add_titles(collection: dict, titles: List[str], normalized: List[str]) -> None:
+    """Add the new ones of ``titles`` to a collection's two alternate title lists, aligned by index."""
+    for title, norm in zip(titles, normalized):
+        if title not in collection["alternate_titles"]:
+            collection["alternate_titles"].append(title)
+            collection["normalized_alternate_titles"].append(norm)
 
 
 def _response_list(resp: requests.Response, field: str) -> Optional[list]:
@@ -738,17 +818,22 @@ def _response_list(resp: requests.Response, field: str) -> Optional[list]:
 
 
 def link_unmatched_collections(db: ChubDB, cfg: TMDBConfig, logger) -> None:
-    """Look up each unmatched movie collection on TMDB; drop every other cached name."""
+    """Look up each unmatched movie collection on TMDB; drop every other cached English name."""
     rows = db.collection.unmatched_in_movie_libraries()
-    titles = {collection_key(r["title"]): r["title"] for r in rows}
+    # Another language's names were looked up by the sync: see add_english_titles.
+    titles = {
+        collection_key(r["title"]): r["title"]
+        for r in rows
+        if not search_language(r["library_language"])
+    }
     # Before the key check, so a removed key still clears names no longer unmatched
     db.tmdb_id_cache.keep_only(COLLECTION_SOURCE, COLLECTION_TYPE, set(titles))
-    if not cfg.apikey or not titles:
+    if not cfg.apikey or not rows:
         return
     client = TMDBClient(cfg, db, logger)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        found = dict(zip(titles, pool.map(client.find_collection_id, titles.values())))
-    linked = sum(1 for r in rows if found[collection_key(r["title"])])
+        list(pool.map(client.find_collection_id, titles.values()))
+    linked = len(collection_links(db, cfg))
     logger.info(
         f"TMDB collection found for {linked} of {len(rows)} unmatched collection(s)"
     )
@@ -765,7 +850,7 @@ def collection_links(db: ChubDB, cfg: TMDBConfig) -> Dict[int, int]:
     for row in db.collection.unmatched_in_movie_libraries():
         hit, tmdb_id = db.tmdb_id_cache.get(
             collection_key(row["title"]),
-            COLLECTION_SOURCE,
+            collection_source(row["library_language"]),
             COLLECTION_TYPE,
             cfg.cache_expiration,
         )

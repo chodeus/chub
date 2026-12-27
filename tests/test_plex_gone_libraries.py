@@ -11,6 +11,7 @@ from backend.util.database import ChubDB
 from backend.util.instance_connections import ConnectionManager, InstanceConfig
 from backend.util.plex import PlexClient
 from backend.util.plex_refresh import walk_plex_libraries
+from backend.util.tmdb import TMDBClient
 from tests.conftest import StubLogger
 
 
@@ -82,6 +83,14 @@ def _connector(db, sections, items=None):
     return connector
 
 
+def _run_sync(connector, sync, log):
+    """One of the two Plex syncs; the collections one also takes a TMDB client (no key here)."""
+    args = [_PLEX1, log]
+    if sync == "_sync_single_plex_collections":
+        args.append(TMDBClient(connector.config.tmdb, connector.db, log))
+    return getattr(connector, sync)(*args)
+
+
 def _libraries(db, instance):
     return (
         sorted(db.plex.get_library_names_for_instance(instance)),
@@ -106,7 +115,7 @@ _GONE = (
 def test_a_library_gone_from_plex_leaves_that_syncs_cache(db, sync, left):
     log = StubLogger()
 
-    result = getattr(_connector(db, ["Movies"]), sync)(_PLEX1, log)
+    result = _run_sync(_connector(db, ["Movies"]), sync, log)
 
     assert result.success
     assert _libraries(db, "plex1") == left
@@ -209,7 +218,7 @@ def test_a_library_renamed_only_in_case_leaves_no_stale_twin(db):
     "sync", ["_sync_single_plex_instance", "_sync_single_plex_collections"]
 )
 def test_a_library_list_plex_fails_to_give_keeps_the_cache(db, sync, sections):
-    getattr(_connector(db, sections), sync)(_PLEX1, StubLogger())
+    _run_sync(_connector(db, sections), sync, StubLogger())
 
     assert _libraries(db, "plex1") == (["Old Movies"], ["Old Movies"])
 

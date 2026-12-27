@@ -13,6 +13,7 @@ from backend.util.database import ChubDB
 from backend.util.instance_connections import InstanceConfig
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
+from backend.util.tmdb import TMDBClient
 from tests.conftest import StubLogger
 
 
@@ -34,7 +35,7 @@ def _sync(db, titles):
             )
             for i, t in enumerate(titles, 1)
         ]
-        return SimpleNamespace(search=lambda libtype: found, type="movie")
+        return SimpleNamespace(search=lambda libtype: found, type="movie", language="en-US")
 
     client = PlexClient.__new__(PlexClient)
     client.logger = StubLogger()
@@ -57,7 +58,7 @@ def _sync(db, titles):
     connector.connection_manager = SimpleNamespace(get_plex_client=plex_client)
     instance = InstanceConfig(name="plex1", type="plex", url="http://p", api_key="k")
     log = StubLogger()
-    result = connector._sync_single_plex_collections(instance, log)
+    result = connector._sync_single_plex_collections(instance, log, TMDBClient(cfg.tmdb, db, log))
     rows = db.collection.get_by_instance_and_library("plex1", "Movies") or []
     return result.success, sorted(r["title"] for r in rows), log.messages["warning"]
 
