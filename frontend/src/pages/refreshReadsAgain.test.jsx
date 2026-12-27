@@ -128,6 +128,7 @@ it('Jobs shows a finished job at the next poll, and keeps its rows while it read
     open(JobsPage);
     const row = () => screen.getByText('#7').closest('tr');
     await waitFor(() => expect(row()).toHaveTextContent('running'));
+    await waitFor(() => expect(screen.getByText('RUNNING').parentElement).toHaveTextContent('1'));
 
     answers['/jobs'] = { jobs: [{ ...job, status: 'success' }] };
     const real = fetch.getMockImplementation();
