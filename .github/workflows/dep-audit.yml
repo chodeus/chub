@@ -38,6 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
           MANIFESTS: |-
             requirements.txt
             requirements-cl2k.txt
@@ -49,6 +50,11 @@ jobs:
           set -euo pipefail
           # Not a pull request (weekly, by hand, a push the paths let through): always scan.
           if [ -z "$PR" ]; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # GitHub lists at most 3000 files of a pull request: one that may have more is scanned.
+          if ! [ "${COUNT:-none}" -lt 3000 ] 2> /dev/null; then
             echo "scan=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
