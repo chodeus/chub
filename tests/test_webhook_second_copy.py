@@ -509,7 +509,8 @@ def test_kometa_posters_with_artwork_in_plex_wait_for_the_new_copy(plex, monkeyp
     result = plex.webhook(**NEW_FILM)
 
     assert (len(plex.slept), logos, result["message"]) == (3, [1], OWED)
-    assert _retry(plex)["message"].endswith("the next Poster Renamerr run places its images")
+    retried = _retry(plex)
+    assert retried["message"].endswith("the next Poster Renamerr run places its images")
 
 
 def test_artwork_the_older_copy_has_is_still_owed_to_the_new_one(plex, monkeypatch):
@@ -523,7 +524,8 @@ def test_artwork_the_older_copy_has_is_still_owed_to_the_new_one(plex, monkeypat
 
     assert (result["message"], logos) == (OWED, [1])
     plex.libraries["Movies 4K"].append(_uhd_film())
-    assert (_retry(plex)["success"], 2 in logos) == (True, True)
+    retried = _retry(plex)
+    assert (retried["success"], 2 in logos) == (True, True)
 
 
 def test_artwork_is_retried_when_only_the_poster_server_is_off(plex, monkeypatch):
@@ -549,7 +551,8 @@ def test_a_retry_notifies_only_of_what_it_uploads(plex, monkeypatch, posters):
 
     assert (sent, failed, len(plex.notices)) == (2, [False, False], 2)
     plex.libraries["Movies 4K"].append(_uhd_film())
-    assert (_retry(plex)["success"], len(plex.notices)) == (True, 4 if posters == "plex" else 3)
+    retried = _retry(plex)
+    assert (retried["success"], len(plex.notices)) == (True, 4 if posters == "plex" else 3)
 
 
 def test_a_library_that_stops_answering_after_the_wait_is_retried(plex):
@@ -568,7 +571,8 @@ def test_a_library_that_stops_answering_after_the_wait_is_retried(plex):
     assert (hd.uploads, uhd.uploads) == (1, 0)
     assert result["message"] == f"{DONE} (Plex upload failed; retry queued)"
     plex.broken = lambda *_a: False
-    assert (_retry(plex)["success"], hd.uploads, uhd.uploads) == (True, 1, 1)
+    retried = _retry(plex)
+    assert (retried["success"], hd.uploads, uhd.uploads) == (True, 1, 1)
 
 
 @pytest.mark.parametrize("change", [lambda _plex: None, _cache_lacks_the_film], ids=["cached", "not-cached"])
