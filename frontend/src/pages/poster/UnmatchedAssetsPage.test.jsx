@@ -33,6 +33,7 @@ let runStatesPayload = null;
 // The page calls useApiData three times; only the first (unmatched details)
 // carries the fixture. Keyed on apiFunction so order changes don't break this.
 let unmatchedPayload = null;
+let artworkPayload = null;
 let detailsError = null;
 let runStatesError = null;
 const refresh = vi.fn();
@@ -41,9 +42,11 @@ vi.mock('../../hooks/useApiData.js', () => ({
         data:
             apiFunction === mockPostersAPI.fetchUnmatchedDetails
                 ? { data: unmatchedPayload }
-                : apiFunction === mockModulesAPI.fetchRunStates
-                  ? { data: runStatesPayload }
-                  : null,
+                : apiFunction === mockPostersAPI.fetchUnmatchedArtwork
+                  ? { data: artworkPayload }
+                  : apiFunction === mockModulesAPI.fetchRunStates
+                    ? { data: runStatesPayload }
+                    : null,
         isLoading: false,
         error:
             apiFunction === mockPostersAPI.fetchUnmatchedDetails
@@ -114,6 +117,7 @@ const sortedIgnoreCalls = () =>
 
 beforeEach(() => {
     unmatchedPayload = null;
+    artworkPayload = null;
     mockPostersAPI.setMatchIgnored.mockResolvedValue({});
     mockPostersAPI.fetchMatchCandidates.mockResolvedValue({ data: { candidates: [] } });
 });
@@ -311,6 +315,44 @@ describe('Unmatched tab — music', () => {
 
         expect(rowOf('Jazz')).toHaveTextContent('Jazz by Queen');
         expect(within(rowOf('Jazz')).getByText('Album')).toBeInTheDocument();
+    });
+});
+
+describe('Summary cards — coverage', () => {
+    const cardOf = label => screen.getByRole('button', { name: label, pressed: false });
+
+    it('gives a type with no items its total and no percentage', () => {
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        render(<UnmatchedAssetsPage />);
+
+        expect(cardOf(/Movies/)).toHaveTextContent('of 1 total — 0.0% complete');
+        expect(cardOf(/Collections/)).toHaveTextContent(/of 0 total$/);
+    });
+
+    it('does not read 100% with one item left', () => {
+        const count = { total: 2465, unmatched: 1, percent_complete: (2464 / 2465) * 100 };
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        Object.assign(unmatchedPayload.summary, { movies: count, grand_total: count });
+        render(<UnmatchedAssetsPage />);
+
+        expect(cardOf(/Movies/)).toHaveTextContent('of 2465 total — 99.9% complete');
+        expect(screen.getByText(/unmatched · /)).toHaveTextContent('1 unmatched · 99.9% complete');
+    });
+
+    it('says the same on the artwork cards', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        artworkPayload = {
+            types: {
+                logo: { total: 4, missing: 1, percent_complete: 75 },
+                background: { total: 0, missing: 0, percent_complete: 0 },
+            },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+
+        expect(cardOf(/Logos/)).toHaveTextContent('of 4 total — 75.0% complete');
+        expect(cardOf(/Backgrounds/)).toHaveTextContent(/of 0 total$/);
     });
 });
 

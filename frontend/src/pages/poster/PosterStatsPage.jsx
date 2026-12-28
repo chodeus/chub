@@ -9,6 +9,7 @@ import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
 import { IconButton, PageHeader, SegmentedControl, StatCard } from '../../components/ui/index.js';
 import { BarList, StatGrid } from '../../components/statistics/index.js';
 import Spinner from '../../components/ui/Spinner.jsx';
+import { percentComplete } from '../../utils/coverage.js';
 import { keyedByValue } from '../../utils/keyedByValue.js';
 import LowResolutionPosters from './LowResolutionPosters.jsx';
 
@@ -246,37 +247,40 @@ const AppliedVariantTable = ({ style, countByType = {} }) => {
 };
 
 /** The four headline cards above the breakdowns. */
-const SummaryCards = ({ stats, grandTotal, totalSyncedBytes, gdriveStats }) => (
-    <StatGrid columns={4}>
-        <StatCard
-            label="Cached Assets"
-            value={stats.poster_cache_count || 0}
-            subtext="posters + artwork"
-        />
-        <StatCard
-            label="Matched"
-            value={`${(grandTotal.percent_complete || 0).toFixed(1)}%`}
-            valueColor="success"
-            subtext={
-                grandTotal.total > 0
-                    ? `${(grandTotal.total - (grandTotal.unmatched ?? 0)).toLocaleString()} linked to library`
-                    : undefined
-            }
-        />
-        <StatCard
-            label="Unmatched"
-            value={grandTotal.unmatched ?? 0}
-            valueColor={(grandTotal.unmatched ?? 0) > 0 ? 'warning' : ''}
-            subtext="no library item"
-        />
-        <StatCard
-            label="Synced Size"
-            value={formatSize(totalSyncedBytes)}
-            valueColor="accent"
-            subtext={`${gdriveStats.length} GDrive source${gdriveStats.length === 1 ? '' : 's'}`}
-        />
-    </StatGrid>
-);
+const SummaryCards = ({ stats, grandTotal, totalSyncedBytes, gdriveStats }) => {
+    const percent = percentComplete(grandTotal);
+    return (
+        <StatGrid columns={4}>
+            <StatCard
+                label="Cached Assets"
+                value={stats.poster_cache_count || 0}
+                subtext="posters + artwork"
+            />
+            <StatCard
+                label="Matched"
+                value={percent == null ? '—' : `${percent}%`}
+                valueColor={percent == null ? '' : 'success'}
+                subtext={
+                    grandTotal.total > 0
+                        ? `${(grandTotal.total - (grandTotal.unmatched ?? 0)).toLocaleString()} linked to library`
+                        : undefined
+                }
+            />
+            <StatCard
+                label="Unmatched"
+                value={grandTotal.unmatched ?? '—'}
+                valueColor={(grandTotal.unmatched ?? 0) > 0 ? 'warning' : ''}
+                subtext="library items with no poster"
+            />
+            <StatCard
+                label="Synced Size"
+                value={formatSize(totalSyncedBytes)}
+                valueColor="accent"
+                subtext={`${gdriveStats.length} GDrive source${gdriveStats.length === 1 ? '' : 's'}`}
+            />
+        </StatGrid>
+    );
+};
 
 const PosterStatsPage = () => {
     const [period, setPeriod] = useState('');
@@ -589,7 +593,13 @@ const PosterStatsPage = () => {
                                     <div className="flex items-center justify-between text-xs text-fg-subtle pt-1 border-t border-border">
                                         <span>Overall</span>
                                         <span className="font-medium">
-                                            {stat.overall_pct?.toFixed(1) || 0}% matched
+                                            {percentComplete({
+                                                total: stat.overall_total,
+                                                percent_complete:
+                                                    (stat.overall_matched / stat.overall_total) *
+                                                    100,
+                                            })}
+                                            % matched
                                         </span>
                                     </div>
                                 </div>

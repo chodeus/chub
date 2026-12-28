@@ -820,7 +820,8 @@ def format_for_discord(
         """Discord fields for unmatched_assets: counts only, it changes nothing."""
         rows = (o.get("summary") if isinstance(o, dict) else None) or []
         lines = [
-            f"{row[0]}: {row[2]} of {row[1]} unmatched ({row[3]} complete)"
+            f"{row[0]}: {row[2]} of {row[1]} unmatched"
+            + (f" ({row[3]} complete)" if row[1] else "")
             for row in rows[1:]
             if isinstance(row, (list, tuple)) and len(row) >= 4
         ]

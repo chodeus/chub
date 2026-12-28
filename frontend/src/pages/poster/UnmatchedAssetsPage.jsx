@@ -11,6 +11,7 @@ import { formatTimeAgo } from '../../utils/schedule.js';
 import { copyText } from '../../utils/clipboard.js';
 import { buildPosterRequestText, formatId } from '../../utils/posterRequest.js';
 import { nextSort, sortRows } from '../../utils/tableSort.js';
+import { percentComplete } from '../../utils/coverage.js';
 import { musicBrainzUrl } from '../../utils/musicBrainz.js';
 import { extensionCapability } from '../../extensions/index.js';
 import { Button, ChipGroup, IconButton, Modal, SortHeader } from '../../components/ui/index.js';
@@ -69,6 +70,22 @@ const REEL_PAGE_SIZE = 10;
 // CL2K / MM2K are the *built* poster styles, which get a style stamp on the
 // thumbnail. Every poster shows its source drive underneath, built or not.
 const BUILT_STYLES = new Set(['CL2K', 'MM2K']);
+
+/** The foot of a summary card: the total and, when there is one, how much of it is complete. */
+const Coverage = ({ row }) => {
+    const percent = percentComplete(row);
+    if (percent == null) return <p className="text-xs text-fg-subtle mt-1">of 0 total</p>;
+    return (
+        <>
+            <p className="text-xs text-fg-subtle mt-1">
+                of {row.total} total &mdash; {percent}% complete
+            </p>
+            <div className="mt-2 h-2 bg-surface-alt rounded-full overflow-hidden">
+                <div className="h-full bg-success rounded-full" style={{ width: `${percent}%` }} />
+            </div>
+        </>
+    );
+};
 
 /** A single poster in the reel: thumbnail, a style stamp for built posters, and
  *  the configured drive it came from. */
@@ -1309,18 +1326,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
                                 {label}
                             </p>
                             <p className="text-2xl font-bold text-warning">{t.missing ?? 0}</p>
-                            <p className="text-xs text-fg-subtle mt-1">
-                                of {t.total || 0} total &mdash;{' '}
-                                {t.percent_complete?.toFixed(1) || 0}% complete
-                            </p>
-                            {t.total > 0 && (
-                                <div className="mt-2 h-2 bg-surface-alt rounded-full overflow-hidden">
-                                    <div
-                                        className="h-full bg-success rounded-full"
-                                        style={{ width: `${t.percent_complete || 0}%` }}
-                                    />
-                                </div>
-                            )}
+                            <Coverage row={t} />
                         </button>
                     );
                 })}
@@ -2127,7 +2133,7 @@ const UnmatchedAssetsPage = () => {
                     grandTotal.total > 0 && (
                         <span className="font-mono text-xs text-fg-subtle whitespace-nowrap">
                             <span className="text-warning">{grandTotal.unmatched || 0}</span>{' '}
-                            unmatched · {(grandTotal.percent_complete || 0).toFixed(1)}% complete
+                            unmatched · {percentComplete(grandTotal)}% complete
                         </span>
                     )
                 }
@@ -2279,20 +2285,7 @@ const UnmatchedAssetsPage = () => {
                                         <p className="text-2xl font-bold text-warning">
                                             {typeData.unmatched || 0}
                                         </p>
-                                        <p className="text-xs text-fg-subtle mt-1">
-                                            of {typeData.total || 0} total &mdash;{' '}
-                                            {typeData.percent_complete?.toFixed(1) || 0}% complete
-                                        </p>
-                                        {typeData.total > 0 && (
-                                            <div className="mt-2 h-2 bg-surface-alt rounded-full overflow-hidden">
-                                                <div
-                                                    className="h-full bg-success rounded-full"
-                                                    style={{
-                                                        width: `${typeData.percent_complete || 0}%`,
-                                                    }}
-                                                />
-                                            </div>
-                                        )}
+                                        <Coverage row={typeData} />
                                     </button>
                                 );
                             })}

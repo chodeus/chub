@@ -41,6 +41,14 @@ def _coverage(total: int, unmatched: int) -> Dict[str, Any]:
     }
 
 
+def _percent_text(row: Dict[str, Any]) -> str:
+    """A summary row's percentage; "n/a" when it has no items. Below 100 it never rounds up to 100."""
+    if not row["total"]:
+        return "n/a"
+    percent = row["percent_complete"]
+    return f"{min(percent, 99.99) if percent < 100 else percent:.2f}%"
+
+
 def _summary_table(summary: Dict[str, Any]) -> List[List[Any]]:
     """The summary as a table; a music row only when there is music to report."""
     keys = ["movies", "series", "seasons", "collections", "grand_total"]
@@ -50,7 +58,7 @@ def _summary_table(summary: Dict[str, Any]) -> List[List[Any]]:
             key.replace("_", " ").title(),
             summary[key]["total"],
             summary[key]["unmatched"],
-            f"{summary[key]['percent_complete']:.2f}%",
+            _percent_text(summary[key]),
         ]
         for key in keys
     ]

@@ -14,8 +14,8 @@ const api = {
         return answer({ items, total: items.length })();
     }),
     fetchStatistics: vi.fn(answer({ poster_cache_count: 1 })),
-    fetchUnmatchedDetails: answer({ summary: { grand_total: {} } }),
-    fetchMatchedStats: answer({ matched_posters_stats: [] }),
+    fetchUnmatchedDetails: vi.fn(answer({ summary: { grand_total: {} } })),
+    fetchMatchedStats: vi.fn(answer({ matched_posters_stats: [] })),
     fetchGDriveStats: vi.fn(answer({ gdrive_stats: [] })),
     fetchLowResolutionPosters: vi.fn(width =>
         answer({ items: width === 1500 ? [{ id: 1, title: 'Dune', width: 1200 }] : [] })()
@@ -83,6 +83,65 @@ describe('PosterStatsPage', () => {
 
         expect(await screen.findByText(`5 files · ${formatDate(synced)}`)).toBeInTheDocument();
         expect(screen.getByText('6 files')).toBeInTheDocument();
+    });
+
+    const tileOf = async label => (await screen.findByText(label)).parentElement;
+    const renderWithTotals = grandTotal => {
+        api.fetchUnmatchedDetails.mockImplementationOnce(
+            answer({ summary: { grand_total: grandTotal } })
+        );
+        render(<PosterStatsPage />, { wrapper: UIStateProvider });
+    };
+
+    it('shows no match percentage for a library with nothing to match', async () => {
+        renderWithTotals({ total: 0, unmatched: 0, percent_complete: 0 });
+
+        await waitFor(async () =>
+            expect(await tileOf('Unmatched')).toHaveTextContent('Unmatched0')
+        );
+        expect(await tileOf('Matched')).toHaveTextContent('Matched—');
+    });
+
+    it('does not read 100% matched with one item left', async () => {
+        renderWithTotals({ total: 2465, unmatched: 1, percent_complete: (2464 / 2465) * 100 });
+
+        await waitFor(async () =>
+            expect(await tileOf('Matched')).toHaveTextContent('Matched99.9%')
+        );
+        expect(await tileOf('Unmatched')).toHaveTextContent(
+            'Unmatched1library items with no poster'
+        );
+    });
+
+    it('does not read 100% matched for a drive with one item left', async () => {
+        const drive = { media_total: 2465, collections_matched: 0, collections_total: 0 };
+        api.fetchMatchedStats.mockImplementationOnce(
+            answer({
+                matched_posters_stats: [
+                    {
+                        ...drive,
+                        owner: 'Solen',
+                        media_matched: 2464,
+                        overall_matched: 2464,
+                        overall_total: 2465,
+                        overall_pct: 100.0,
+                    },
+                ],
+            })
+        );
+        render(<PosterStatsPage />, { wrapper: UIStateProvider });
+
+        expect((await screen.findByText('Overall')).parentElement).toHaveTextContent(
+            'Overall99.9% matched'
+        );
+    });
+
+    it('shows no match figures when they could not be read', async () => {
+        api.fetchUnmatchedDetails.mockRejectedValueOnce(new Error('down'));
+        render(<PosterStatsPage />, { wrapper: UIStateProvider });
+
+        expect(await tileOf('Matched')).toHaveTextContent('Matched—');
+        expect(await tileOf('Unmatched')).toHaveTextContent('Unmatched—');
     });
 
     it('offers no music filter to a library without music posters', async () => {
