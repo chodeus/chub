@@ -107,11 +107,11 @@ def plex(tmp_path, monkeypatch):
             self.library = SimpleNamespace(sections=sections, section=self._section)
 
         def _section(self, name):
-            def search(title="", guid=None, **_kwargs):
+            def search(title="", guid=None, year=(), **_kwargs):
                 if env.broken(name, guid):
                     raise TimeoutError(name)
                 named = [i for i in self._shown[name] if title.lower() in i.title.lower()]
-                return [i for i in named if guid in (None, i.guid)]
+                return [i for i in named if guid in (None, i.guid) and (not year or i.year in year)]
 
             kind = {"TV": "show", "TV 4K": "show", "Music": "artist"}.get(name, "movie")
             return SimpleNamespace(title=name, type=kind, search=search)

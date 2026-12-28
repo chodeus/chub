@@ -122,15 +122,19 @@ class _Section:
 
     def search(self, title=None, libtype=None, **filters):
         """Plex's search: any title holding the words, of the section's own type."""
-        if None in filters.values():
+        year = filters.get("year", ())
+        years = year if isinstance(year, (list, tuple)) else [year]
+        if None in [*filters.values(), *years]:
             raise TypeError("plexapi: int() argument must not be 'NoneType'")
-        year = filters.get("year")
+        if years and self.type == "artist":
+            raise NotFound("Unknown filter field \"year\"")
         return [
             self._hit(i)
             for i in self.items
-            if title.lower() in i.title.lower()
+            if (title or "").lower() in i.title.lower()
             and i.TYPE == (libtype or self.type)
-            and year in (None, i.year)
+            and (not years or i.year in years)
+            and filters.get("guid") in (None, i.guid)
         ]
 
     @staticmethod
@@ -297,6 +301,31 @@ def test_a_new_item_plex_matched_wrongly_is_known_by_its_folder(
     send(client, tmp_path, folder="Dune (2021)", **row)
 
     assert (elsewhere, item.uploads[:1]) == ([], [_SENT[send]])
+
+
+@BOTH
+@pytest.mark.parametrize("kind, source", [("movie", "tmdb"), ("show", "tvdb")])
+def test_new_items_in_another_language_are_found_by_their_ids(send, kind, source, tmp_path):
+    chihiro = _Item(1, "Chihiros Reise ins Zauberland", kind, year=2002, **{source: "129"})
+    freunde = _Item(2, "Ziemlich beste Freunde", kind, year=2011, **{source: "77338"})
+    other = _Item(3, "Shrek", kind, year=2001, **{source: "808"})
+    client = _client(_Section("Lib", kind, [chihiro, freunde, other]), _Section("Lib 4K", kind, []))
+
+    send(client, tmp_path, asset_type=kind, title="Spirited Away", year=2001, **{f"{source}_id": 129})
+    send(client, tmp_path, asset_type=kind, title="The Intouchables", year=2011, **{f"{source}_id": 77338})
+
+    assert [i.uploads for i in (chihiro, freunde, other)] == [[_SENT[send]], [_SENT[send]], []]
+
+
+@pytest.mark.parametrize("kind", ["artist", "album"])
+def test_music_plex_does_not_have_is_reported_as_not_found(kind, tmp_path):
+    client = _client(_Section("Lib", "artist", []))
+
+    result, _records = _upload_poster(
+        client, tmp_path, asset_type=kind, title="Weezer", parent_title="Weezer", year=1994
+    )
+
+    assert result.reason == "No matching Plex entry found"
 
 
 def test_a_live_upload_records_only_the_libraries_that_hold_the_item(tmp_path):

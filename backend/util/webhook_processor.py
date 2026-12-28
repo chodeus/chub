@@ -4,7 +4,7 @@ import ipaddress
 import socket
 import time
 from functools import partial
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
 from backend.util.config import load_config
@@ -12,7 +12,7 @@ from backend.util.helper import YEAR_MATCH_TOLERANCE
 from backend.util.imported_file import ImportedFile
 from backend.util.instance_names import renamed_from
 from backend.util.normalization import stored_title_key
-from backend.util.plex import item_guids
+from backend.util.plex import item_guids, years_in_plex
 from backend.util.plex_identity import ids_agree
 
 # Short-lived DNS cache for resolving a configured instance hostname (e.g. a
@@ -57,13 +57,13 @@ class _Lookup(NamedTuple):
     def is_item(self, item: Any) -> bool:
         """Whether a found item is the import: by its ids, else by title and year."""
         same_id = self._same_id(item)
-        if same_id:
-            return True
-        # Plex can have matched this very film wrongly: with another id only the exact year counts.
-        slack = YEAR_MATCH_TOLERANCE if same_id is None else 0
+        if same_id or not _same_title(item.title, self.title):
+            return bool(same_id)
         year = getattr(item, "year", None)
-        same_year = None in (self.year, year) or abs(year - self.year) <= slack
-        return same_year and _same_title(item.title, self.title)
+        # Plex can have matched this very film wrongly: with another id only the exact year counts.
+        if same_id is False:
+            return year is not None and year == self.year
+        return None in (self.year, year) or abs(year - self.year) <= YEAR_MATCH_TOLERANCE
 
 
 def _lookups(title: str, year, plex_matches, ids, kind) -> List[_Lookup]:
@@ -509,12 +509,20 @@ class WebhookProcessor:
 
     @staticmethod
     def _search(section, errors: list, **by) -> list:
-        """A section's search by title or guid; a failure goes to errors, not read as no match."""
+        """A section's search by title, guid or year; a failure goes to errors, not read as no match."""
         try:
             return section.search(**by)
         except Exception as e:
             errors.append(e)
             return []
+
+    @classmethod
+    def _candidates(cls, section, errors: list, lookup: _Lookup) -> Iterator[Any]:
+        """What the section has for the title, then of its years, as find_live does."""
+        yield from cls._search(section, errors, title=lookup.title)
+        years = years_in_plex(lookup.year)
+        if years:
+            yield from cls._search(section, errors, year=list(years))
 
     @staticmethod
     def _season_episodes(show, season_number) -> list:
@@ -545,7 +553,7 @@ class WebhookProcessor:
         for section in plex.library.sections():
             if getattr(section, "type", None) != "show":
                 continue
-            for show in cls._search(section, errors, title=lookup.title):
+            for show in cls._candidates(section, errors, lookup):
                 try:
                     if lookup.is_item(show) and cls._season_episodes(show, season_number):
                         return True
@@ -555,14 +563,14 @@ class WebhookProcessor:
 
     @classmethod
     def _item_present(cls, plex, lookup: _Lookup, errors=None) -> bool:
-        """True when a library of its kind has the item. By title, not by ``recentlyAdded``: a re-import can be old."""
+        """True when a library of its kind has the item. Not by ``recentlyAdded``: a re-import can be old."""
         errors = [] if errors is None else errors
         # A show or a band can have the film's name, and a show its TMDB number.
         kinds = (lookup.kind,) if lookup.kind else ("movie", "show")
         for section in plex.library.sections():
             if getattr(section, "type", None) not in kinds:
                 continue
-            for item in cls._search(section, errors, title=lookup.title):
+            for item in cls._candidates(section, errors, lookup):
                 try:
                     if lookup.is_item(item):
                         return True
@@ -603,15 +611,15 @@ class WebhookProcessor:
 
     @classmethod
     def _file_present(cls, plex, lookups, season_number, errors, has_file) -> bool:
-        """True when a film, or an episode of the season, that a lookup finds by title or Plex guid passes ``has_file``."""
+        """True when a film, or an episode of the season, that a lookup finds passes ``has_file``."""
         kind = "movie" if season_number is None else "show"
         guids = [lookup.guid for lookup in lookups if lookup.guid]
         for section in plex.library.sections():
             if getattr(section, "type", None) != kind:
                 continue
             for lookup in {lookup.title: lookup for lookup in lookups}.values():
-                found = cls._search(section, errors, title=lookup.title)
-                items = [item for item in found if lookup.is_named(item)]
+                found = cls._candidates(section, errors, lookup)
+                items = (item for item in found if lookup.is_named(item))
                 if cls._any_has(items, season_number, errors, has_file):
                     return True
             for guid in dict.fromkeys(guids):

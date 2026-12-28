@@ -214,6 +214,11 @@ def art_for_plex(
 ) -> List[Tuple[dict, List[str]]]:
     """(row, its image types) for each of ``targets`` that can be in Plex, then for the picks made on any other row of their items."""
     ready = [media for media in targets if is_release_ready(media)]
+    if len(targets) > len(ready):
+        logger.debug(
+            f"↳ skipping {len(targets) - len(ready)} item(s): not released / no "
+            "downloaded file — nothing in Plex to apply artwork to"
+        )
     work = [(media, image_types) for media in ready]
     if not picked:
         return work

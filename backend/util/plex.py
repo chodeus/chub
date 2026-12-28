@@ -186,6 +186,17 @@ def item_guids(item: Any) -> Dict[str, str]:
     return guids
 
 
+def years_in_plex(year: Any) -> Tuple[int, ...]:
+    """The years Plex can have for a film or show of ``year`` (see YEAR_MATCH_TOLERANCE); () when it is not known."""
+    try:
+        known = int(year or 0)
+    except (TypeError, ValueError):
+        known = 0
+    if not known:
+        return ()
+    return tuple(range(known - YEAR_MATCH_TOLERANCE, known + YEAR_MATCH_TOLERANCE + 1))
+
+
 def plex_row(
     item: Any, section: Any, asset_type: str, instance_name: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -633,14 +644,18 @@ class PlexClient:
     def find_live(
         self, libraries: Iterable[str], row: Dict[str, Any], known: Iterable[Dict[str, Any]] = ()
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
-        """``row``'s entries in Plex now, by its title or a ``known`` entry's Plex guid, and the libraries not read."""
+        """``row``'s entries in Plex now, by its title, a ``known`` entry's Plex guid or else its year, and the libraries not read."""
         guids = dict.fromkeys(e.get("plex_guid") or e.get("show_guid") for e in known)
         searches = [{"title": row.get("title")}, *({"guid": guid} for guid in guids if guid)]
+        dated = media_kind(row) in ("movie", "show", "season")
+        years = years_in_plex(row.get("year")) if dated else ()
         entries: List[Dict[str, Any]] = []
         unread: List[str] = []
         for library in libraries:
             try:
                 found = [e for by in searches for e in self._find_in(library, row, **by)]
+                # A German library has "Spirited Away" under a title that search does not know.
+                found = found or self._find_in(library, row, years=years)
             except Exception as e:
                 self.logger.warning(
                     f"Could not search Plex library '{library}' for '{row.get('title')}': {e}"
@@ -676,16 +691,17 @@ class PlexClient:
         row: Dict[str, Any],
         title: Optional[str] = None,
         guid: Optional[str] = None,
+        years: Tuple[int, ...] = (),
     ) -> List[Dict[str, Any]]:
-        """``row``'s entries among what one library has for ``title`` or the Plex ``guid``, picked as the index does."""
+        """``row``'s entries among what one library has for ``title``, the Plex ``guid`` or ``years``, picked as the index does."""
         kind = media_kind(row)
-        if not kind or not (title or guid):
+        if not kind or not (title or guid or years):
             return []
         # A season is uploaded through its show, as in PlexMediaIndex.show_for_season.
         libtype = "show" if kind == "season" else kind
         if not hasattr(self, "_live_rows"):
             self._live_rows: Dict[tuple, List[Dict[str, Any]]] = {}
-        key = (library_name, libtype, title, guid)
+        key = (library_name, libtype, title, guid, years)
         if key not in self._live_rows:
             self._live_rows[key] = self._search_rows(*key)
         # The search finds every title that holds these words: the index picks.
@@ -697,12 +713,17 @@ class PlexClient:
         return entries
 
     def _search_rows(
-        self, library_name: str, libtype: str, title: Optional[str], guid: Optional[str]
+        self,
+        library_name: str,
+        libtype: str,
+        title: Optional[str],
+        guid: Optional[str],
+        years: Tuple[int, ...],
     ) -> List[Dict[str, Any]]:
-        """What Plex finds for ``title`` or ``guid`` now, as index rows."""
+        """What Plex finds for ``title``, ``guid`` or ``years`` now, as index rows."""
         section = self.plex.library.section(library_name)
-        by = {"guid": guid} if guid else {"title": title}
-        found = section.search(libtype=libtype, **by)
+        by = {"guid": guid, "title": title, "year": list(years)}
+        found = section.search(libtype=libtype, **{k: v for k, v in by.items() if v})
         rows = [plex_row(item, section, libtype) for item in found]
         # A search leaves out a show's or artist's folder, which tells namesakes apart.
         for row in rows if libtype in ("show", "artist") else ():

@@ -112,7 +112,7 @@ const DashboardPage = () => {
         options: { showErrorToast: false },
     });
 
-    // The scheduler's latest health checks, newest first; each check covers every enabled instance.
+    // The scheduler's latest health checks, newest first; one row per enabled instance with a URL.
     const { data: healthSnapshotsData, refresh: refreshHealth } = useApiData({
         apiFunction: useCallback(() => systemAPI.getHealthSnapshots({ limit: 100 }), []),
         options: { showErrorToast: false },
@@ -304,10 +304,7 @@ const DashboardPage = () => {
     }, [lastFailureData]);
 
     const instanceHealth = useMemo(() => {
-        // Combine configured-instances state (from /api/instances) with the
-        // scheduler's periodic reachability snapshots (system_health_snapshots).
-        // The static config tells us how many instances exist and which are
-        // enabled; the snapshots tell us which were reachable in the last probe.
+        // /api/instances says which instances exist and are on, the snapshots which answered last.
         const byType = instancesRaw?.data || instancesRaw || {};
         let total = 0;
         let enabled = 0;

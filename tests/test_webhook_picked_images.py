@@ -19,6 +19,7 @@ from tests.test_webhook_second_copy import (
     _Art,
     _episode,
     _logos_to_plex,
+    _Movie,
     _no_poster,
     _retry,
     _show,
@@ -27,6 +28,8 @@ from tests.test_webhook_second_copy import (
     _with_hd_show,
 )
 from tests.test_webhook_second_copy import plex as plex  # noqa: PLC0414
+
+HD_PICK, UHD_PICK = (1, b"pick"), (2, b"pick")
 
 
 def _pick_poster(plex, instance="hd", season=None):
@@ -85,6 +88,19 @@ def test_a_pick_reaches_the_new_copy_of_a_retry_too(plex, posters):
     assert (result["success"], posters) == (True, {1: b"pick", 2: b"pick"})
 
 
+def _logos_sent(plex, monkeypatch):
+    """_logos_to_plex, with the bytes of each logo beside its ratingKey."""
+    sent = []
+
+    def upload(self, url=None, filepath=None):
+        with open(filepath, "rb") as image:
+            sent.append((self.ratingKey, image.read()))
+
+    _logos_to_plex(plex, monkeypatch)
+    monkeypatch.setattr(_Movie, "uploadLogo", upload)
+    return sent
+
+
 def _pick_logo(plex, instance="hd"):
     """The user picks a logo for this instance's film, and Plex takes it."""
     pick = plex.drive.parent / "logo.png"
@@ -101,15 +117,15 @@ def _pick_logo(plex, instance="hd"):
 @pytest.mark.parametrize("types", [["logo"], ["background"]], ids=["logos-on", "logos-off"])
 def test_the_new_copy_gets_the_logo_picked_on_the_other_instance(plex, monkeypatch, types):
     _with_hd_film(plex)
-    sent = _logos_to_plex(plex, monkeypatch)
+    sent = _logos_sent(plex, monkeypatch)
     _pick_logo(plex)
-    assert sent == [1]
+    assert sent == [HD_PICK]
     plex.cfg.asset_renamerr.asset_types = types
     plex.scans.append(lambda: plex.libraries["Movies 4K"].append(_uhd_film()))
 
     result = plex.webhook(**NEW_FILM)
 
-    assert (sent, result["message"]) == ([1, 2] if types == ["logo"] else [1], DONE)
+    assert (sent, result["message"]) == ([HD_PICK, UHD_PICK] if types == ["logo"] else [HD_PICK], DONE)
 
 
 def test_a_season_poster_picked_on_the_other_instance_reaches_the_new_copy(plex, posters):
@@ -138,20 +154,20 @@ def _hd_left_out(plex):
 @pytest.mark.parametrize("change", [_hd_file_gone, _hd_left_out])
 def test_a_logo_picked_on_a_row_that_gets_no_other_art_reaches_the_new_copy(plex, monkeypatch, change):
     _with_hd_film(plex)
-    sent = _logos_to_plex(plex, monkeypatch)
+    sent = _logos_sent(plex, monkeypatch)
     _pick_logo(plex)
     change(plex)
     plex.libraries["Movies 4K"].append(_uhd_film())
 
     result = plex.webhook(**NEW_FILM)
 
-    assert (sent, result["message"]) == ([1, 2], DONE)
+    assert (sent, result["message"]) == ([HD_PICK, UHD_PICK], DONE)
 
 
 @pytest.mark.parametrize("change", [lambda _plex: None, _hd_file_gone, _hd_left_out], ids=["covered", "no-file", "left-out"])
 def test_a_scheduled_run_takes_the_picked_images_to_a_copy_scanned_since(plex, posters, monkeypatch, change):
     _with_hd_film(plex)
-    logos = _logos_to_plex(plex, monkeypatch)
+    logos = _logos_sent(plex, monkeypatch)
     plex.cfg.poster_renamerr.instances = ["hd", "uhd"]
     _pick_poster(plex)
     _pick_logo(plex)
@@ -167,12 +183,12 @@ def test_a_scheduled_run_takes_the_picked_images_to_a_copy_scanned_since(plex, p
         carried = [row["original_file"] for row in renamer.get_matched_assets(db)]
         AssetRenamerr(logger=StubLogger()).match_and_apply_assets(db)
 
-    assert (carried, logos) == ([str(plex.drive.parent / "pick.jpg")], [1, 2])
+    assert (carried, logos) == ([str(plex.drive.parent / "pick.jpg")], [HD_PICK, UHD_PICK])
 
 
 def test_a_picked_logo_that_plex_takes_in_a_run_is_not_replaced_by_the_next_row(plex, monkeypatch):
     _with_hd_film(plex)
-    sent = _logos_to_plex(plex, monkeypatch)
+    sent = _logos_sent(plex, monkeypatch)
     plex.webhook("hd")  # reads the drive's own logo
     _pick_logo(plex)
     with plex.db() as db:
@@ -182,7 +198,7 @@ def test_a_picked_logo_that_plex_takes_in_a_run_is_not_replaced_by_the_next_row(
         sent.clear()
         AssetRenamerr(logger=StubLogger()).match_and_apply_assets(db)
 
-    assert sent == [1]
+    assert sent == [HD_PICK]
 
 
 def _posters_in_kometa(plex):
@@ -192,16 +208,16 @@ def _posters_in_kometa(plex):
 @pytest.mark.parametrize("change", [_posters_in_kometa, _no_poster])
 def test_a_picked_logo_is_retried_until_plex_lists_the_new_copy(plex, monkeypatch, change):
     _with_hd_film(plex)
-    sent = _logos_to_plex(plex, monkeypatch)
+    sent = _logos_sent(plex, monkeypatch)
     _pick_logo(plex)
     change(plex)
 
     result = plex.webhook(**NEW_FILM)
     plex.libraries["Movies 4K"].append(_uhd_film())
 
-    assert (result["message"], sent) == (OWED, [1])
+    assert (result["message"], sent) == (OWED, [HD_PICK])
     retried = _retry(plex)
-    assert (retried["success"], sent) == (True, [1, 2])
+    assert (retried["success"], sent) == (True, [HD_PICK, UHD_PICK])
 
 
 def test_a_picked_poster_whose_file_is_gone_is_not_replaced_and_is_named(plex, posters, monkeypatch):
@@ -262,6 +278,21 @@ def test_a_collection_with_the_picks_row_number_does_not_stand_in_for_it(plex):
     assert [row["id"] for row, _types in art[2:]] == [pick["id"]]
 
 
+@pytest.mark.parametrize("picked_elsewhere", [False, True])
+def test_the_run_counts_each_film_that_is_not_out_yet(plex, picked_elsewhere):
+    logger, logo = StubLogger(), _pick_poster(plex)
+    with plex.db() as db:
+        pick = dict(db.media.get_by_title_year_instance("Dune", 2021, "hd")[0])
+    held = {**pick, "id": pick["id"] + 1}
+    waiting = [{**pick, "id": pick["id"] + n, "title": "Dune 3", "has_content": 0} for n in (2, 3)]
+    picked = {(MediaCache.media_identity(held), "logo"): (pick, str(logo))} if picked_elsewhere else {}
+
+    work = art_for_plex([held, *waiting], picked, ["logo"], logger)
+
+    assert len(work) == 1 + picked_elsewhere
+    assert [m for m in logger.messages["debug"] if "skipping 2 item(s)" in m]
+
+
 def test_a_film_pick_and_a_collection_pick_of_one_row_number_are_both_carried():
     film = {"asset_type": "movie", "title": "Dune", "year": 2021, "tmdb_id": 438631}
     collection = {"asset_type": "collection", "title": "Dune Collection", "library_type": "movie"}
@@ -297,7 +328,7 @@ def test_of_two_picks_for_one_film_the_later_one_counts(plex, monkeypatch, lates
 
 def test_a_picked_logo_whose_file_is_gone_stays_in_plex_and_is_named(plex, monkeypatch):
     _with_hd_film(plex)
-    sent = _logos_to_plex(plex, monkeypatch)
+    sent = _logos_sent(plex, monkeypatch)
     _pick_logo(plex).unlink()
     plex.libraries["Movies 4K"].append(_uhd_film())
     warned = []
@@ -305,5 +336,5 @@ def test_a_picked_logo_whose_file_is_gone_stays_in_plex_and_is_named(plex, monke
 
     plex.webhook(**NEW_FILM)
 
-    assert sent == [1]
+    assert sent == [HD_PICK]
     assert "Dune: the file picked as its logo on hd is gone; pick another one" in warned

@@ -732,11 +732,6 @@ class AssetRenamerr(DirectApply, ChubModule):
         if apply_method == "plex":
             held = picked_art(db, applied_map.values())
             work = art_for_plex(targets, held, applicable, self.logger)
-            if len(targets) > len(work):
-                self.logger.debug(
-                    f"↳ skipping {len(targets) - len(work)} item(s): not released / no "
-                    "downloaded file — nothing in Plex to apply artwork to"
-                )
         total = len(work)
         # One reused read-only connection for the loop's poster_cache lookups
         # (find_asset_candidate fires several per item). This replaces the
