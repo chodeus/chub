@@ -2,6 +2,14 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.62.1](https://github.com/chodeus/chub/compare/v2.62.0...v2.62.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **posters:** show no percentage for a type with no items, and 100% only when none is left ([#956](https://github.com/chodeus/chub/issues/956)) ([80770ff](https://github.com/chodeus/chub/commit/80770ff534ebb959a33c698b5c3233abf050fd0a))
+* **posters:** the CL2K icon lines up with the buttons beside it and has no underline ([#960](https://github.com/chodeus/chub/issues/960)) ([a8616e6](https://github.com/chodeus/chub/commit/a8616e6a9f65fbca4e1ba32562c93b2943825e32))
+
 ## [2.62.0](https://github.com/chodeus/chub/compare/v2.61.0...v2.62.0) (2026-12-28)
 
 
