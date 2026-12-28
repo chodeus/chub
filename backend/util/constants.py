@@ -55,9 +55,8 @@ asset_type_regex = re.compile(
     r"(?:\s{0,8}-\s{0,8}|_)(Logo|SquareArt|Square|Background|Banner)\b", re.IGNORECASE
 )
 
-# An episode title card: "S01E01" with no letter or digit beside it (" - S01E01",
-# "_S01E01_title", a foldered "S01E01"), or "S01E01E02", "S01E01-E02", "S01E01-S01E02".
-# Never a poster.
+# An episode title card, never a poster: "S01E01" with no letter or digit beside it, or
+# a season's "S01E01E02", "S01E01-E02", "S01E01-S01E02".
 episode_card_regex = re.compile(
     r"(?<![^\W_])S(\d{1,4})\s{0,2}E\d{1,4}"
     r"(?:[\s._-]{0,3}(?:S\1\s{0,2})?E\d{1,4})*(?![^\W_])",
