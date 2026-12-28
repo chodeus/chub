@@ -665,16 +665,16 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                             <td className="px-4 py-2.5">
                                                 <div className="flex items-center gap-2 justify-end">
                                                     {action && (
-                                                        <Link
+                                                        <IconButton
+                                                            as={Link}
                                                             to={action.to}
-                                                            className="inline-flex items-center justify-center w-8 h-8 rounded-[7px] text-fg-subtle hover:text-accent hover:bg-surface-inset"
+                                                            icon={action.icon}
+                                                            size="small"
+                                                            variant="ghost"
+                                                            textClass="text-fg-subtle hover:text-accent"
                                                             aria-label={action.ariaLabel}
                                                             title={action.title}
-                                                        >
-                                                            <span className="material-symbols-outlined text-[18px]">
-                                                                {action.icon}
-                                                            </span>
-                                                        </Link>
+                                                        />
                                                     )}
                                                     {/* A request links to TMDb or TVDb */}
                                                     {['movie', 'series'].includes(item._type) && (
@@ -1523,16 +1523,16 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
                                                             (item[cfg.typesKey] || [])[0]
                                                         );
                                                         return cl2k ? (
-                                                            <Link
+                                                            <IconButton
+                                                                as={Link}
                                                                 to={cl2k.to}
-                                                                className="inline-flex items-center justify-center w-8 h-8 rounded-[7px] text-source-cl2k hover:bg-surface-inset align-middle"
+                                                                icon={cl2k.icon}
+                                                                size="small"
+                                                                variant="ghost"
+                                                                textClass="text-source-cl2k"
                                                                 aria-label={cl2k.ariaLabel}
                                                                 title={cl2k.title}
-                                                            >
-                                                                <span className="material-symbols-outlined text-[18px]">
-                                                                    {cl2k.icon}
-                                                                </span>
-                                                            </Link>
+                                                            />
                                                         ) : null;
                                                     })()}
                                                 {!isIgnoredTab && (

@@ -19,9 +19,16 @@ const mockPostersAPI = {
 vi.mock('../../utils/api/posters.js', () => ({ postersAPI: mockPostersAPI }));
 vi.mock('../../utils/api/system.js', () => ({ systemAPI: { resetPosterMatches: vi.fn() } }));
 vi.mock('../../hooks/useStreamToken.js', () => ({ useStreamToken: () => null }));
-vi.mock('../../extensions/index.js', () => ({ extensionCapability: () => null }));
+let rowAction = null;
+vi.mock('../../extensions/index.js', () => ({
+    extensionCapability: () => item => rowAction && rowAction(item),
+}));
 vi.mock('react-router', () => ({
-    Link: ({ children, ...rest }) => <a {...rest}>{children}</a>,
+    Link: ({ children, to, ...rest }) => (
+        <a href={to} {...rest}>
+            {children}
+        </a>
+    ),
 }));
 
 const toast = { success: vi.fn(), error: vi.fn() };
@@ -118,6 +125,7 @@ const sortedIgnoreCalls = () =>
 beforeEach(() => {
     unmatchedPayload = null;
     artworkPayload = null;
+    rowAction = null;
     mockPostersAPI.setMatchIgnored.mockResolvedValue({});
     mockPostersAPI.fetchMatchCandidates.mockResolvedValue({ data: { candidates: [] } });
 });
@@ -187,6 +195,49 @@ describe('Unmatched tab — row actions', () => {
 
 /** The IDs cell of the row that shows `title`: the sixth column. */
 const idsCell = title => within(screen.getByText(title).closest('tr')).getAllByRole('cell')[5];
+
+describe('CL2K link', () => {
+    beforeEach(() => {
+        rowAction = item => ({
+            to: `/poster/cl2k-maker?tmdb_id=${item.tmdb_id}`,
+            title: 'Make a CL2K poster',
+            ariaLabel: 'Make a CL2K poster',
+            icon: 'wallpaper',
+        });
+    });
+
+    /** A control's classes, without its text colour. */
+    const shapeOf = el =>
+        [...el.classList].filter(c => !/^(hover:)?text-(fg|source|accent)/.test(c));
+
+    const expectSameShape = button => {
+        const link = screen.getByRole('link', { name: 'Make a CL2K poster' });
+        expect(link).toHaveAttribute('href', '/poster/cl2k-maker?tmdb_id=335984');
+        expect(link).toHaveTextContent('wallpaper');
+        expect(link).toHaveClass('no-underline');
+        expect(shapeOf(link)).toEqual(shapeOf(button));
+    };
+
+    it('has the shape of the Ignore button beside it in the poster list', () => {
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        render(<UnmatchedAssetsPage />);
+
+        expectSameShape(ignoreButtonsIn()[0]);
+    });
+
+    it('has the shape of the buttons beside it in the artwork list', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = payload({ movies: [A_MOVIE] });
+        artworkPayload = {
+            types: { logo: { total: 1, missing: 1, percent_complete: 0 } },
+            media: { unmatched: [{ ...A_MOVIE, missing: ['logo'] }] },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+
+        expectSameShape(screen.getByRole('button', { name: 'Choose artwork' }));
+    });
+});
 
 describe('Unmatched tab — music', () => {
     const AN_ARTIST = {
