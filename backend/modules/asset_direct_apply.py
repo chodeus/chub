@@ -2,7 +2,7 @@
 
 import time
 from functools import partial
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
@@ -147,7 +147,7 @@ class DirectApply:
             if resolved:
                 resolved = [e for e in resolved if not opted or e.get("library_name") in opted]
                 if self._live_answers is not None:
-                    live = self._live_entries(instance_name, opted_libs, media)
+                    live = self._live_entries(instance_name, opted_libs, media, resolved)
                     resolved = with_live_copies(resolved, [e for e in live if not e.get("unread")])
             else:
                 # No snapshot, or the snapshot predates this item.
@@ -173,18 +173,18 @@ class DirectApply:
         return out
 
     def _live_entries(
-        self, instance_name: str, libraries: List[str], media: dict
+        self, instance_name: str, libraries: List[str], media: dict, known: Sequence[dict] = ()
     ) -> List[dict]:
         """See _search_plex; a webhook's run asks once per row, so its images don't each wait out a slow library."""
         if self._live_answers is None:
-            return self._search_plex(instance_name, libraries, media)
+            return self._search_plex(instance_name, libraries, media, known)
         key = (instance_name, media.get("id"))
         if key not in self._live_answers:
-            self._live_answers[key] = self._search_plex(instance_name, libraries, media)
+            self._live_answers[key] = self._search_plex(instance_name, libraries, media, known)
         return self._live_answers[key]
 
     def _search_plex(
-        self, instance_name: str, libraries: List[str], media: dict
+        self, instance_name: str, libraries: List[str], media: dict, known: Sequence[dict]
     ) -> List[dict]:
         """``media``'s entries in Plex now, and an ``unread`` one per failed library."""
         client = self._plex_client_for(instance_name)
@@ -199,7 +199,7 @@ class DirectApply:
         else:
             kinds = (None, self._PLEX_SECTION_TYPE.get(media.get("asset_type")))
             entries, unread = client.find_live(
-                [lib for lib in wanted if client.section_type(lib) in kinds], media
+                [lib for lib in wanted if client.section_type(lib) in kinds], media, known
             )
         return entries + [{"library_name": lib, "unread": True} for lib in unread]
 

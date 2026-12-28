@@ -730,6 +730,8 @@ def _plex_row(title, tvdb, season=None, year="2015"):
         "season_number": season,
         "year": year,
         "guids": {"tvdb": tvdb},
+        "plex_guid": "plex://show/daredevil",
+        "plex_id": "7" if season is None else f"7{season}",
     }
 
 
@@ -774,7 +776,7 @@ def test_webhook_wait_also_looks_under_the_plex_title(monkeypatch):
     result = pj._process_webhook_job({"webhook_data": {}}, _logger(), 1, db)
 
     assert result["success"] is True
-    assert waits[0]["plex_matches"] == [("Daredevil", 2015)]
+    assert waits[0]["plex_matches"] == [("Daredevil", 2015, "plex://show/daredevil")]
 
 
 def test_plex_matches_come_from_the_snapshot_by_guid():
@@ -782,12 +784,14 @@ def test_plex_matches_come_from_the_snapshot_by_guid():
 
     rows = [_plex_row("Daredevil", "281662"), _plex_row("Daredevil", "281662", 1)]
     db = NS(plex=NS(get_all=lambda: rows))
-    stored = {"title": "Marvel's Daredevil", "tvdb_id": 281662, "season_number": None}
+    show = {"title": "Marvel's Daredevil", "tvdb_id": 281662, "season_number": None, "asset_type": "show"}
+    stored = [show, {**show, "season_number": 1}]
 
-    matches = pj._snapshot_plex_matches(db, stored, "show")
-    unreadable = pj._snapshot_plex_matches(NS(plex=None), stored, "show")
+    matches, known = pj._snapshot_copies(db, stored, "show", 1)
+    unreadable = pj._snapshot_copies(NS(plex=None), stored, "show", 1)
 
-    assert (matches, unreadable) == ([("Daredevil", 2015)], [])
+    assert matches == [("Daredevil", 2015, "plex://show/daredevil")]
+    assert (known, unreadable) == (["71"], ([], []))
 
 
 def test_item_scoped_upload_rechecks_the_posters_it_would_skip(monkeypatch):
@@ -817,11 +821,9 @@ def test_a_title_only_snapshot_match_adds_no_plex_title():
 
     rows = [{**_plex_row("Shōgun", None, year="1980"), "guids": {}}]
     db = NS(plex=NS(get_all=lambda: rows))
-    stored = {"title": "Shogun", "year": 1980, "season_number": None}
+    stored = {"title": "Shogun", "year": 1980, "season_number": None, "asset_type": "show"}
 
-    matches = pj._snapshot_plex_matches(db, stored, "show")
-
-    assert matches == []
+    assert pj._snapshot_copies(db, stored, "show", None) == ([], ["7"])
 
 
 _SECRET = "http://radarr:7878/api?apikey=hunter2"

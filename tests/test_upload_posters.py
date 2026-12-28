@@ -198,7 +198,7 @@ def test_sync_single_asset_uploads_to_all_libraries(tmp_path):
 
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
-    up.force = True  # bypass the mtime/hash skip so the upload path runs
+    up.force, up.verify_skips = True, False  # bypass the mtime/hash skip so the upload path runs
     up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
@@ -252,7 +252,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
         def section_type(self, name):
             return "show" if name == "TV Programmes" else "movie"
 
-        def find_live(self, libraries, row):
+        def find_live(self, libraries, row, _known=()):
             self.searched += libraries
             return [{"library_name": "Films", "title": row["title"]}], []
 
@@ -265,7 +265,7 @@ def test_sync_single_asset_live_fallback_when_absent_from_cache(tmp_path):
 
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
-    up.force = True
+    up.force, up.verify_skips = True, False
     up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
@@ -315,7 +315,7 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
         def section_type(self, name):
             return "movie"
 
-        def find_live(self, libraries, row):
+        def find_live(self, libraries, row, _known=()):
             return [], []
 
         def upload_poster(self, **kw):
@@ -325,7 +325,7 @@ def test_sync_single_asset_no_live_match_reports_not_found(tmp_path):
             pass
 
     up = object.__new__(PosterUploader)
-    up.force = True
+    up.force, up.verify_skips = True, False
     up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
@@ -369,7 +369,7 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
         def section_type(self, name):
             return "movie"
 
-        def find_live(self, libraries, row):
+        def find_live(self, libraries, row, _known=()):
             return [{"library_name": lib, "title": row["title"]} for lib in libraries], []
 
         def upload_poster(self, **kw):
@@ -379,7 +379,7 @@ def test_sync_single_asset_live_target_that_uploads_nothing_reports_upload_faile
             pass
 
     up = object.__new__(PosterUploader)
-    up.force = True
+    up.force, up.verify_skips = True, False
     up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(
@@ -426,7 +426,7 @@ def test_sync_single_asset_dedupes_same_library(tmp_path):
 
     fake_plex = FakePlex()
     up = object.__new__(PosterUploader)
-    up.force = True
+    up.force, up.verify_skips = True, False
     up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
@@ -466,7 +466,7 @@ def _plex_id_uploader():
             pass
 
     up = object.__new__(PosterUploader)
-    up.force = True
+    up.force, up.verify_skips = True, False
     up._server = "plex1"
     up.config = SimpleNamespace(upload_delay_ms=0)
     up.logger = SimpleNamespace(warning=lambda *a, **k: None)
@@ -808,7 +808,7 @@ def _real_client(items):
     client.logger = _quiet()
     client.plex = SimpleNamespace(
         fetchItem=lambda key: items[key],
-        library=SimpleNamespace(section=no_title_search),
+        library=SimpleNamespace(section=no_title_search, sections=lambda: []),
     )
     return client
 
@@ -953,7 +953,7 @@ def test_a_title_searched_target_reuploads_only_the_copy_that_lost_it(tmp_path):
     client.logger = _quiet()
     client.plex = SimpleNamespace(
         fetchItem=lambda key: {1: kept, 2: lost}[int(key)],
-        library=SimpleNamespace(section=lambda name: section),
+        library=SimpleNamespace(section=lambda name: section, sections=lambda: []),
     )
     asset = _unchanged_dune(tmp_path)
     asset["uploaded_items"] = '{"plex1/Movies": ""}'

@@ -27,8 +27,14 @@ def two_servers(tmp_path, monkeypatch):
         def is_connected(self):
             return self.host not in down
 
+        def get_libraries(self):
+            return ["Movies"]
+
         def section_type(self, _library):
             return "movie"
+
+        def find_live(self, libraries, row, _known=()):
+            return [{"library_name": lib, "plex_id": "501", "title": row["title"]} for lib in libraries], []
 
         def upload_poster(self, **_kw):
             return True

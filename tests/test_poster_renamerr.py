@@ -2123,6 +2123,7 @@ def test_adhoc_match_runs_under_rebuild_lock(monkeypatch):
     class _StubDB:
         def __init__(self, *a, **kw):
             self.poster = SimpleNamespace(clear=lambda: None)
+            self.media = SimpleNamespace(get_by_id=lambda _id: {"asset_type": "movie", "id": _id})
 
         def __enter__(self):
             return self

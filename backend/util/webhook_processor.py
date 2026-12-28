@@ -7,7 +7,9 @@ from typing import Iterable, Optional, Tuple
 from urllib.parse import urlparse
 
 from backend.util.config import load_config
+from backend.util.imported_file import ImportedFile
 from backend.util.instance_names import renamed_from
+from backend.util.normalization import stored_title_key
 
 # Short-lived DNS cache for resolving a configured instance hostname (e.g. a
 # Docker service name like "sonarr") to IP(s), so an inbound webhook's peer IP
@@ -23,6 +25,12 @@ _DNS_TTL_SECONDS = 60
 # lookups are cached, so a transient arr outage never suppresses a valid name.
 _NAME_CACHE: dict = {}
 _NAME_TTL_SECONDS = 300
+
+
+def _same_title(theirs: str, ours: str) -> bool:
+    """Compared as the uploader's index does, so the two agree on what Plex has."""
+    key = stored_title_key(ours)
+    return theirs.lower() == ours.lower() or bool(key and key == stored_title_key(theirs))
 
 
 def _normalize_host(h):
@@ -461,13 +469,35 @@ class WebhookProcessor:
         return name
 
     @staticmethod
-    def _search(section, title: str, errors: list) -> list:
-        """A section's title search; a failure goes to errors, not read as no match."""
+    def _search(section, errors: list, **by) -> list:
+        """A section's search by title or guid; a failure goes to errors, not read as no match."""
         try:
-            return section.search(title=title)
+            return section.search(**by)
         except Exception as e:
             errors.append(e)
             return []
+
+    @staticmethod
+    def _season_episodes(show, season_number) -> list:
+        """The show's episodes of one season."""
+        seasons = [
+            s for s in show.seasons() if int(getattr(s, "index", -1)) == int(season_number)
+        ]
+        return seasons[0].episodes() if seasons else []
+
+    @classmethod
+    def _any_has(cls, items, season_number, errors, new_file) -> bool:
+        """True when a film of ``items``, or an episode of a show's season, has ``new_file``."""
+        for item in items:
+            try:
+                videos = (
+                    [item] if season_number is None else cls._season_episodes(item, season_number)
+                )
+                if any(new_file.is_in(video) for video in videos):
+                    return True
+            except Exception as e:
+                errors.append(e)
+        return False
 
     @classmethod
     def _season_present(
@@ -480,18 +510,13 @@ class WebhookProcessor:
         for section in plex.library.sections():
             if getattr(section, "type", None) != "show":
                 continue
-            for show in cls._search(section, media_title, errors):
-                if show.title.lower() != media_title.lower():
+            for show in cls._search(section, errors, title=media_title):
+                if not _same_title(show.title, media_title):
                     continue
                 if year is not None and getattr(show, "year", None) not in (None, year):
                     continue
                 try:
-                    seasons = [
-                        s
-                        for s in show.seasons()
-                        if int(getattr(s, "index", -1)) == int(season_number)
-                    ]
-                    if seasons and seasons[0].episodes():
+                    if cls._season_episodes(show, season_number):
                         return True
                 except Exception as e:
                     errors.append(e)
@@ -507,9 +532,9 @@ class WebhookProcessor:
         budget on re-imports and existing shows."""
         errors = [] if errors is None else errors
         for section in plex.library.sections():
-            for item in cls._search(section, media_title, errors):
+            for item in cls._search(section, errors, title=media_title):
                 try:
-                    if item.title.lower() != media_title.lower():
+                    if not _same_title(item.title, media_title):
                         continue
                 except Exception:
                     continue
@@ -537,22 +562,43 @@ class WebhookProcessor:
         return f"{slow} Could not check {failed}. {unreachable}" if failed else slow
 
     @classmethod
-    def _found(cls, plex, lookups, season_number, errors) -> bool:
-        """True when any (title, year) lookup finds the item, or its season, in this Plex."""
+    def _found(cls, plex, lookups, season_number, errors, new_file=None) -> bool:
+        """True when any lookup finds the item, its season, or ``new_file`` when given, in this Plex."""
+        if new_file:
+            return cls._file_present(plex, lookups, season_number, errors, new_file)
         return any(
             cls._season_present(plex, title, title_year, season_number, errors)
             if season_number is not None
             else cls._item_present(plex, title, title_year, errors)
-            for title, title_year in lookups
+            for title, title_year in dict.fromkeys(lookup[:2] for lookup in lookups)
         )
 
     @classmethod
-    def _search_server(cls, plex_server, url, token, lookups, season_number):
+    def _file_present(cls, plex, lookups, season_number, errors, new_file) -> bool:
+        """True when a film, or an episode of the season, that a lookup finds by title or Plex guid has ``new_file``."""
+        kind = "movie" if season_number is None else "show"
+        guids = [guid for _title, _year, guid in lookups if guid]
+        for section in plex.library.sections():
+            if getattr(section, "type", None) != kind:
+                continue
+            for title in dict.fromkeys(lookup[0] for lookup in lookups):
+                named = cls._search(section, errors, title=title)
+                items = [item for item in named if _same_title(item.title, title)]
+                if cls._any_has(items, season_number, errors, new_file):
+                    return True
+            for guid in dict.fromkeys(guids):
+                items = cls._search(section, errors, guid=guid)
+                if cls._any_has(items, season_number, errors, new_file):
+                    return True
+        return False
+
+    @classmethod
+    def _search_server(cls, plex_server, url, token, lookups, season_number, new_file=None):
         """(found, why the check could not finish: None when every search answered)."""
         errors = []
         try:
             plex = plex_server(url, token, timeout=10)
-            if cls._found(plex, lookups, season_number, errors):
+            if cls._found(plex, lookups, season_number, errors, new_file):
                 return True, None
         except Exception as e:
             errors.append(e)
@@ -564,34 +610,10 @@ class WebhookProcessor:
         year=None,
         season_number=None,
         is_added_event=False,
-        plex_matches: Iterable[Tuple[str, Optional[int]]] = (),
+        plex_matches: Iterable[Tuple[str, Optional[int], Optional[str]]] = (),
+        new_file: Optional[ImportedFile] = None,
     ) -> bool:
-        """
-        Ensure a media item is in Plex before processing its posters, without
-        blocking longer than necessary.
-
-        Returns immediately when the item (or the specific season) is ALREADY in
-        Plex — a re-import, quality upgrade, or a long-present show needs no wait.
-        Only a genuinely new import Plex hasn't scanned yet falls through to the
-        initial-delay + retry loop. Previously the non-season path only checked
-        `recentlyAdded`, so an existing item was never "found" and every such
-        webhook waited the full ~5.5 min budget.
-
-        Pre-download "added" events (Sonarr SeriesAdd / Radarr MovieAdded) have
-        no new file to wait for, so when `is_added_event` is set and the item is
-        not already present it returns at once instead of waiting for a scan this
-        event will never trigger.
-
-        Args:
-            media_title: Title of the media to look for.
-            year: Optional year for matching.
-            season_number: When set (Sonarr import), require that specific season
-                folder to be scanned, not just the show.
-            is_added_event: True for pre-download SeriesAdd / MovieAdded events.
-
-        Returns:
-            bool: True if the item (or season) is present in Plex.
-        """
+        """Whether Plex lists the item, its season, or ``new_file`` when given; an import waits for Plex's scan, an added event never."""
         log = self.logger.get_adapter("WEBHOOK")
 
         try:
@@ -622,8 +644,8 @@ class WebhookProcessor:
             if not targets:
                 return True  # Nothing checkable — don't block.
 
-            # Plex's own (title, year) for the items the snapshot matched by guid.
-            lookups = list(dict.fromkeys([(media_title, year), *plex_matches]))
+            # Plex's own (title, year, guid) for the items the snapshot matched by guid.
+            lookups = list(dict.fromkeys([(media_title, year, None), *map(tuple, plex_matches)]))
 
             outcomes = {}  # each instance's last check: None, or why it failed
 
@@ -633,7 +655,7 @@ class WebhookProcessor:
                 # instances from multiplying the wait to M × retries × delay.
                 for name, url, token in targets:
                     found, error = self._search_server(
-                        PlexServer, url, token, lookups, season_number
+                        PlexServer, url, token, lookups, season_number, new_file
                     )
                     if found:
                         return True
@@ -646,7 +668,7 @@ class WebhookProcessor:
                 f"'{media_title}' Season {season_number}"
                 if season_number is not None
                 else f"'{media_title}'"
-            )
+            ) + (" (new copy)" if new_file else "")
 
             # Already in Plex → no wait at all.
             if _present():
@@ -655,7 +677,7 @@ class WebhookProcessor:
 
             # A pre-download add produces no new scan; don't wait for one.
             if is_added_event:
-                log.debug(f"{label} not in Plex (pre-download add) — not waiting")
+                log.debug(f"{label} not in Plex — not waiting")
                 return False
 
             # Genuinely new import Plex hasn't scanned yet: wait, then retry.

@@ -599,6 +599,7 @@ class AssetRenamerr(DirectApply, ChubModule):
         """Match and apply every configured image_type, from caches the caller filled; ``media_ids``: only these media_cache rows."""
         apply_method = self.config.apply_method
         self._live_answers = None if media_ids is None else {}
+        self.unchanged_in_plex = 0  # images this run leaves as they are
 
         # Resolve which configured types are actually applicable for this apply
         # method ONCE (banner is never applicable; squareart needs "plex").
@@ -884,6 +885,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                         f"↳ unchanged, skipping {image_type} for {media.get('title')}"
                     )
                     if apply_method == "plex":
+                        self.unchanged_in_plex += 1
                         key = (target_kind, target_id, image_type)
                         self._note_applied_items(db, prev, media, is_collection, key)
                     continue

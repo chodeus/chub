@@ -2124,6 +2124,15 @@ class PosterRenamerr(ChubModule):
         self.logger.info("Finished running border_replacerr.")
         return counts
 
+    @staticmethod
+    def _rows_now(db: ChubDB, items: List[dict]) -> Iterator[dict]:
+        """The rows of ``items`` as they are now: a job waits for minutes, and a poster may be picked meanwhile."""
+        for item in items:
+            table = db.collection if item.get("asset_type") == "collection" else db.media
+            row = table.get_by_id(item.get("id"))
+            if row:
+                yield row
+
     def run_poster_rename_adhoc(self, media_items: List[dict]) -> dict:
         """
         Process specific media items directly.
@@ -2170,7 +2179,7 @@ class PosterRenamerr(ChubModule):
 
                     held = self._held_items(db)
                     matched_count = 0
-                    for media_item in media_items:
+                    for media_item in self._rows_now(db, media_items):
                         # Match poster to media
                         is_collection = media_item.get("asset_type") == "collection"
                         match_result = self.match_item(media_item, db, is_collection)

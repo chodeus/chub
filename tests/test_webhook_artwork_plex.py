@@ -51,7 +51,7 @@ def plex(hook, monkeypatch):  # noqa: F811
         def section_type(self, _library):
             return "movie"
 
-        def find_live(self, libraries, row):
+        def find_live(self, libraries, row, _known=()):
             state.searches.append(row["title"])
             held = [lib for lib in libraries if lib in state.items and lib not in state.unread]
             return [{"library_name": lib, **state.items[lib]} for lib in held], sorted(state.unread)

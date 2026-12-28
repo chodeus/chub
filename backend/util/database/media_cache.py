@@ -676,6 +676,20 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
 
         return self.execute_query(query, tuple(params), fetch_all=True)
 
+    def in_another_instance(self, row: dict) -> bool:
+        """Whether another *arr instance has ``row``'s film or series."""
+        own = _ARR_OWN_ID.get(row.get("asset_type"))
+        if not own or not row.get(own):
+            return False
+        return bool(
+            self.execute_query(
+                f"SELECT 1 FROM media_cache WHERE asset_type=? AND {own}=? "
+                f"AND instance_name != ? LIMIT 1",
+                (row["asset_type"], row[own], row.get("instance_name")),
+                fetch_one=True,
+            )
+        )
+
     def delete_by_id(self, id: int) -> None:
         """Delete a single record by its unique integer ID."""
         self.execute_query("DELETE FROM media_cache WHERE id=?", (id,))
