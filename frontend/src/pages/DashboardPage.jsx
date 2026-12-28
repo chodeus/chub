@@ -23,6 +23,7 @@ import {
     formatTimeUntil,
     formatTimeAgo,
 } from '../utils/schedule.js';
+import ModuleRow from './dashboard/ModuleRow.jsx';
 
 const UPCOMING_LIMIT = 5;
 
@@ -97,13 +98,6 @@ const DashboardPage = () => {
     const refreshSeconds = dashboardCfg.dashboard_refresh_seconds ?? 30;
     const upcomingLimit = dashboardCfg.dashboard_upcoming_limit ?? UPCOMING_LIMIT;
 
-    // Countdown / poll-fallback tick. refreshSeconds = 0 turns auto-refresh off.
-    useEffect(() => {
-        if (refreshSeconds <= 0) return undefined;
-        const id = setInterval(() => setTick(Date.now()), refreshSeconds * 1000);
-        return () => clearInterval(id);
-    }, [refreshSeconds]);
-
     // Most-recent errored job — drives the "Last failure" health card. A
     // single-row fetch so it stays cheap; surfaces a usable signal instead of
     // the all-time "failed count" which grows monotonically and tells you
@@ -119,12 +113,21 @@ const DashboardPage = () => {
         options: { showErrorToast: false },
     });
 
-    // Scheduler-written health snapshots — used to compute uptime % per
-    // instance over the last 7 days and the most-recent reachability state.
-    const { data: healthSnapshotsData } = useApiData({
-        apiFunction: useCallback(() => systemAPI.getHealthSnapshots({ limit: 500 }), []),
+    // The scheduler's latest health checks, newest first; each check adds one row per enabled instance with a URL.
+    const { data: healthSnapshotsData, refresh: refreshHealth } = useApiData({
+        apiFunction: useCallback(() => systemAPI.getHealthSnapshots({ limit: 100 }), []),
         options: { showErrorToast: false },
     });
+
+    // Countdown tick. The health checks send no event, so they are read here. refreshSeconds = 0 turns auto-refresh off.
+    useEffect(() => {
+        if (refreshSeconds <= 0) return undefined;
+        const id = setInterval(() => {
+            setTick(Date.now());
+            refreshHealth();
+        }, refreshSeconds * 1000);
+        return () => clearInterval(id);
+    }, [refreshSeconds, refreshHealth]);
 
     const handleStatusChange = useCallback(() => {
         refreshRunStates();
@@ -160,7 +163,8 @@ const DashboardPage = () => {
         refreshJobStats();
         refreshModules();
         refreshSchedules();
-    }, [refreshRunStates, refreshJobStats, refreshModules, refreshSchedules]);
+        refreshHealth();
+    }, [refreshRunStates, refreshJobStats, refreshModules, refreshSchedules, refreshHealth]);
 
     const handleCancel = useCallback(
         async (moduleName, jobId) => {
@@ -301,11 +305,7 @@ const DashboardPage = () => {
     }, [lastFailureData]);
 
     const instanceHealth = useMemo(() => {
-        // Combine configured-instances state (from /api/instances) with the
-        // scheduler's periodic reachability snapshots (system_health_snapshots).
-        // The static config tells us how many instances exist and which are
-        // enabled; the snapshots tell us which were actually reachable in the
-        // last probe and what the 7-day uptime % looks like.
+        // /api/instances says which instances exist and are on, the snapshots which answered last.
         const byType = instancesRaw?.data || instancesRaw || {};
         let total = 0;
         let enabled = 0;
@@ -325,38 +325,23 @@ const DashboardPage = () => {
 
         const snapshots = healthSnapshotsData?.data?.snapshots || [];
         const latestByInstance = new Map();
-        const samplesByInstance = new Map();
         for (const snap of snapshots) {
             const name = snap.instance_name;
             if (!enabledNames.has(name)) continue;
             if (!latestByInstance.has(name)) latestByInstance.set(name, snap);
-            const bucket = samplesByInstance.get(name) || { ok: 0, total: 0 };
-            bucket.total += 1;
-            if (snap.status === 'healthy') bucket.ok += 1;
-            samplesByInstance.set(name, bucket);
         }
 
         let reachable = 0;
         let probedCount = 0;
-        let uptimeNumerator = 0;
-        let uptimeDenominator = 0;
         for (const name of enabledNames) {
             const latest = latestByInstance.get(name);
             if (latest) {
                 probedCount += 1;
                 if (latest.status === 'healthy') reachable += 1;
             }
-            const samples = samplesByInstance.get(name);
-            if (samples) {
-                uptimeNumerator += samples.ok;
-                uptimeDenominator += samples.total;
-            }
         }
 
-        const uptimePct =
-            uptimeDenominator > 0 ? Math.round((uptimeNumerator / uptimeDenominator) * 100) : null;
-
-        return { total, enabled, reachable, probedCount, uptimePct };
+        return { total, enabled, reachable, probedCount };
     }, [instancesRaw, healthSnapshotsData]);
 
     const scheduledRuns = useMemo(() => {
@@ -430,13 +415,13 @@ const DashboardPage = () => {
                     <Skeleton width="6rem" height="2rem" rounded="full" />
                 </section>
                 <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {Array.from({ length: 6 }).map((_, i) => (
-                        <Skeleton key={i} height="6.5rem" rounded="lg" />
+                    {[1, 2, 3, 4, 5, 6].map(n => (
+                        <Skeleton key={n} height="6.5rem" rounded="lg" />
                     ))}
                 </section>
                 <section className="grid grid-cols-auto-fit-xs md:grid-cols-2 lg:grid-cols-4 gap-3">
-                    {Array.from({ length: 4 }).map((_, i) => (
-                        <Skeleton key={i} height="5rem" rounded="lg" />
+                    {[1, 2, 3, 4].map(n => (
+                        <Skeleton key={n} height="5rem" rounded="lg" />
                     ))}
                 </section>
             </div>
@@ -623,190 +608,20 @@ const DashboardPage = () => {
                                 <span>NEXT</span>
                                 <span className="text-right">ACTION</span>
                             </div>
-                            {visibleModules.map(mod => {
-                                const state = runStates[mod.name];
-                                const lastRun = mod.last_run || state?.last_run;
-                                // Live run-state wins over the persisted last-run status so an
-                                // in-progress job isn't hidden by a stale completed status.
-                                const lastStatus = state?.status || mod.last_run_status;
-                                const schedule = mod.schedule;
-                                const subRows = subRowsByModule[mod.name] || [];
-                                const expandable = subRows.length > 0;
-                                const isOpen = expandable && !!expandedRows[mod.name];
-                                const jobId = state?.job_id;
-                                const isRunning = lastStatus === 'running';
-                                const dotStatus = isRunning
-                                    ? 'running'
-                                    : lastStatus === 'error'
-                                      ? 'error'
-                                      : lastStatus === 'success'
-                                        ? 'success'
-                                        : 'idle';
-                                const auto = !!schedule;
-                                const upc = scheduledRuns.find(e => e.id === mod.name);
-                                const nextText = isRunning
-                                    ? 'running…'
-                                    : upc
-                                      ? formatTimeUntil(upc.next, new Date(tick))
-                                      : '—';
-                                const nextTone = isRunning
-                                    ? 'text-accent'
-                                    : nextText === '—'
-                                      ? 'text-fg-subtle'
-                                      : 'text-fg-muted';
-                                return (
-                                    <React.Fragment key={mod.name}>
-                                        <div
-                                            className={`grid grid-cols-[1.7fr_1.5fr_0.9fr_1.3fr_86px] gap-3 items-center px-5 py-3.5 border-b border-border-light transition-colors ${expandable ? 'cursor-pointer hover:bg-row-hover' : ''}`}
-                                            onClick={
-                                                expandable ? () => toggleRow(mod.name) : undefined
-                                            }
-                                        >
-                                            <div className="flex items-center gap-2 min-w-0">
-                                                <span
-                                                    className="w-3 flex items-center justify-center text-fg-subtle transition-transform"
-                                                    style={{
-                                                        visibility: expandable
-                                                            ? 'visible'
-                                                            : 'hidden',
-                                                        transform: isOpen
-                                                            ? 'rotate(90deg)'
-                                                            : 'rotate(0deg)',
-                                                    }}
-                                                    aria-hidden="true"
-                                                >
-                                                    <span className="material-symbols-outlined text-[16px]">
-                                                        chevron_right
-                                                    </span>
-                                                </span>
-                                                <StatusDot status={dotStatus} />
-                                                <Link
-                                                    to={`/logs?module=${encodeURIComponent(mod.name)}`}
-                                                    onClick={e => e.stopPropagation()}
-                                                    className="min-w-0 no-underline"
-                                                >
-                                                    <div className="font-semibold text-dense text-fg truncate hover:text-accent">
-                                                        {humanize(mod.name)}
-                                                    </div>
-                                                    <div
-                                                        className="font-mono text-micro tracking-[0.5px] mt-0.5"
-                                                        style={{
-                                                            color: auto
-                                                                ? 'var(--primary)'
-                                                                : 'var(--manual)',
-                                                        }}
-                                                    >
-                                                        {auto ? 'AUTO' : 'MANUAL'}
-                                                    </div>
-                                                </Link>
-                                            </div>
-                                            <div className="font-mono text-xs text-fg-muted truncate">
-                                                {schedule ? scheduleToHuman(schedule) : 'Manual'}
-                                            </div>
-                                            <div className="font-mono text-xs text-fg-subtle truncate">
-                                                {lastRun
-                                                    ? formatTimeAgo(lastRun, new Date(tick))
-                                                    : '—'}
-                                            </div>
-                                            <div
-                                                className={`font-mono text-xs truncate ${nextTone}`}
-                                            >
-                                                {nextText}
-                                            </div>
-                                            <div
-                                                className="flex justify-end"
-                                                onClick={e => e.stopPropagation()}
-                                            >
-                                                {isRunning && jobId ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            handleCancel(mod.name, jobId)
-                                                        }
-                                                        className="touch-expand h-[30px] px-3 rounded-[7px] bg-surface-inset border border-border text-accent text-xs font-semibold hover:bg-row-hover transition-colors"
-                                                        title="Cancel run"
-                                                    >
-                                                        Running
-                                                    </button>
-                                                ) : (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setRunNowTarget(mod.name)}
-                                                        className="touch-expand h-[30px] px-3 rounded-[7px] bg-surface-inset border border-border text-fg-muted text-xs font-semibold hover:bg-row-hover transition-colors"
-                                                    >
-                                                        Run
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-                                        {isOpen &&
-                                            subRows.map(sub => {
-                                                const en = sub.enabled !== false;
-                                                const isProfile = sub.kind === 'profile';
-                                                const dotTone = isProfile
-                                                    ? 'bg-source-gdrive'
-                                                    : 'bg-warning';
-                                                const pillTone = isProfile
-                                                    ? 'text-source-gdrive bg-source-gdrive/12'
-                                                    : 'text-warning bg-warning/12';
-                                                const nf = en
-                                                    ? scheduleToNextFire(
-                                                          sub.schedule,
-                                                          new Date(tick)
-                                                      ) ||
-                                                      (sub.next_run ? new Date(sub.next_run) : null)
-                                                    : null;
-                                                const subNext = !en
-                                                    ? 'paused'
-                                                    : nf
-                                                      ? formatTimeUntil(nf, new Date(tick))
-                                                      : '—';
-                                                const overrideKeys =
-                                                    sub.kind === 'block' && sub.overrides
-                                                        ? Object.keys(sub.overrides)
-                                                        : [];
-                                                return (
-                                                    <div
-                                                        key={`${mod.name}:${sub.kind}:${sub.label}`}
-                                                        className="grid grid-cols-[1.7fr_1.5fr_0.9fr_1.3fr_86px] gap-3 items-center px-5 py-2.5 bg-surface-inset border-b border-border-light"
-                                                        style={{
-                                                            boxShadow:
-                                                                'inset 3px 0 0 var(--primary)',
-                                                            opacity: en ? 1 : 0.5,
-                                                        }}
-                                                    >
-                                                        <div className="flex items-center gap-2 min-w-0 pl-7">
-                                                            <span
-                                                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotTone}`}
-                                                                aria-hidden="true"
-                                                            />
-                                                            <span className="text-dense font-medium text-fg-muted truncate">
-                                                                {sub.label}
-                                                            </span>
-                                                            <span
-                                                                className={`shrink-0 font-mono text-micro tracking-[0.4px] uppercase px-1.5 py-px rounded-[5px] ${pillTone}`}
-                                                            >
-                                                                {sub.kind}
-                                                            </span>
-                                                        </div>
-                                                        <div className="font-mono text-meta text-fg-data truncate">
-                                                            {scheduleToHuman(sub.schedule)}
-                                                        </div>
-                                                        <div className="font-mono text-meta text-fg-subtle truncate">
-                                                            {overrideKeys.join(', ')}
-                                                        </div>
-                                                        <div
-                                                            className={`font-mono text-meta truncate ${en ? 'text-fg-muted' : 'text-fg-subtle'}`}
-                                                        >
-                                                            {subNext}
-                                                        </div>
-                                                        <div className="flex justify-end" />
-                                                    </div>
-                                                );
-                                            })}
-                                    </React.Fragment>
-                                );
-                            })}
+                            {visibleModules.map(mod => (
+                                <ModuleRow
+                                    key={mod.name}
+                                    mod={mod}
+                                    state={runStates[mod.name]}
+                                    subRows={subRowsByModule[mod.name] || []}
+                                    upcoming={scheduledRuns.find(e => e.id === mod.name)}
+                                    now={new Date(tick)}
+                                    isOpen={!!expandedRows[mod.name]}
+                                    onToggle={() => toggleRow(mod.name)}
+                                    onRun={() => setRunNowTarget(mod.name)}
+                                    onCancel={jobId => handleCancel(mod.name, jobId)}
+                                />
+                            ))}
                         </div>
                     </div>
                 </section>

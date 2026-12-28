@@ -158,6 +158,24 @@ def test_unless_locked_still_writes_unlocked_and_new_rows(db):
     ]
 
 
+def test_unless_applied_leaves_an_applied_row_and_writes_any_other(db):
+    for target_id, status in ((18, "applied"), (19, "failed")):
+        db.media_asset_matches.upsert(
+            target_kind="media", target_id=target_id, image_type="logo", match_status=status
+        )
+    db.media_asset_matches.set_user_confirmed("media", 20, "logo", False)  # a row with no status
+    for target_id in (18, 19, 20, 21):
+        db.media_asset_matches.upsert(
+            target_kind="media",
+            target_id=target_id,
+            image_type="logo",
+            match_status="missing",
+            unless_applied=True,
+        )
+    rows = [db.media_asset_matches.get_one("media", i, "logo") for i in (18, 19, 20, 21)]
+    assert [r["match_status"] for r in rows] == ["applied", "missing", "missing", "missing"]
+
+
 def test_get_one_reads_through_the_callers_connection(db):
     conn = db.media_asset_matches.open_read_connection()
     conn.close()

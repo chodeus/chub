@@ -62,10 +62,12 @@ afterEach(() => vi.unstubAllGlobals());
 const finishSync = () => {
     drives = drives.map(drive => ({ ...drive, last_synced: new Date().toISOString() }));
 };
+/** Sent, and past the wait of useModuleEvents for the rest of its burst. */
 const send = status =>
     act(async () => {
         const event = { event: 'status_change', module: 'sync_gdrive', status };
         stream.onmessage({ data: JSON.stringify(event) });
+        await new Promise(resolve => setTimeout(resolve, 150));
     });
 
 const openStrip = () => render(<AssetStats />);
@@ -141,6 +143,25 @@ it('an open GDrive Sources page shows a sync once its run ends, and keeps its ta
 
     await waitFor(() => expect(screen.queryByText('Not recorded')).toBeNull());
     expect(screen.getAllByText('Synced')).toHaveLength(2);
+});
+
+it('an open GDrive Sources page reads once for the states of every module on connect', async () => {
+    await openPage();
+    await waitFor(() => expect(stream).not.toBeNull());
+    const reads = () => fetch.mock.calls.filter(([url]) => url.includes('/gdrive/search')).length;
+    const before = reads();
+
+    await act(async () => {
+        for (const [module, status] of [
+            ['nohl', 'success'],
+            ['sync_gdrive', 'error'],
+            ['labelarr', 'running'],
+        ])
+            stream.onmessage({ data: JSON.stringify({ event: 'status_change', module, status }) });
+        await new Promise(resolve => setTimeout(resolve, 150));
+    });
+
+    expect(reads()).toBe(before + 1);
 });
 
 it('GDrive Sources shows a sync that ends while an earlier read is still open', async () => {

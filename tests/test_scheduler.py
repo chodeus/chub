@@ -7,6 +7,7 @@ import pytest
 
 import backend.util.scheduler as scheduler
 from backend.util.config import InstanceDetail
+from tests.conftest import StubLogger
 
 # Re-exports kept as module-level names so the test bodies stay readable;
 # they all live on `scheduler` so monkeypatching `scheduler.datetime` is
@@ -616,6 +617,96 @@ def test_a_probe_error_records_only_its_kind(tmp_path, monkeypatch):
     with ChubDB(_Log()) as db:
         [row] = db.system_health.recent_snapshots()
     assert (row["status"], row["error"]) == ("error", "unexpected error")
+
+
+@pytest.fixture
+def health(tmp_path, monkeypatch):
+    """The scheduler's health check with one Radarr: ``status`` is its answer, ``pass_time`` ticks once a minute."""
+    from backend.util.database import ChubDB
+
+    radarr = {"Radarr": InstanceDetail(url="http://radarr:7878", api="k")}
+    cfg = SimpleNamespace(instances=SimpleNamespace(plex={}, radarr=radarr, sonarr={}, lidarr={}))
+    env = SimpleNamespace(status=503, minute=0, checked=[], instances=cfg.instances)
+    log = StubLogger()
+
+    def answer(*_a, **_k):
+        env.checked.append(env.minute)
+        if isinstance(env.status, Exception):
+            raise env.status
+        return SimpleNamespace(ok=env.status == 200, status_code=env.status)
+
+    def pass_time(minutes):
+        """The minutes at which it asked Radarr."""
+        env.checked.clear()
+        for _ in range(minutes):
+            env.minute += 1
+            env.scheduler._system_tick()
+        return list(env.checked)
+
+    monkeypatch.setattr("backend.util.config.load_config", lambda *_a, **_k: cfg)
+    monkeypatch.setattr("requests.get", answer)
+    monkeypatch.setattr("backend.util.ssrf_guard.is_safe_url", lambda _url: (True, None))
+    monkeypatch.setattr(scheduler, "time", SimpleNamespace(monotonic=lambda: env.minute * 60.0))
+    now_running = lambda target, **_k: SimpleNamespace(start=target)  # noqa: E731
+    monkeypatch.setattr(scheduler, "threading", SimpleNamespace(Thread=now_running))
+    real_init, db_path = ChubDB.__init__, str(tmp_path / "chub.db")
+    monkeypatch.setattr(ChubDB, "__init__", lambda self, logger, quiet=False: real_init(self, log, db_path=db_path))
+    env.scheduler, env.pass_time = ChubScheduler(cfg, logger=log, module_orchestrator=SimpleNamespace()), pass_time
+    env.db = lambda: ChubDB(log)
+    return env
+
+
+@pytest.mark.parametrize("status", [503, ValueError("reset")], ids=["unhealthy", "error"])
+def test_a_check_that_finds_an_instance_down_is_repeated_ever_later(health, status):
+    health.status = status
+
+    checked = health.pass_time(24 * 60)
+
+    waits = [later - earlier for earlier, later in zip(checked, checked[1:])]
+    assert (checked[0], waits) == (1, [5, 10, 20, 40, 80, 160, 320, 360, 360])
+
+
+def test_an_instance_back_up_shows_within_minutes_and_is_then_asked_every_six_hours(health):
+    health.pass_time(3)
+    health.status = 200
+    checked = health.pass_time(12 * 60)
+
+    assert checked == [6, 366]
+    with health.db() as db:
+        latest = db.system_health.recent_snapshots()[0]
+    assert latest["status"] == "healthy"
+
+
+def test_a_later_failure_starts_again_with_a_short_wait(health):
+    health.pass_time(40)
+    health.status = 200
+    [healthy_at] = health.pass_time(60)
+    health.status = 503
+    checked = health.pass_time(400)
+
+    assert checked == [healthy_at + minutes for minutes in (360, 365, 375, 395)]
+
+
+def test_a_check_that_fails_itself_is_repeated_soon(health, monkeypatch):
+    health.status = 200
+    monkeypatch.setattr(ChubScheduler, "_prune_old_health_snapshots", lambda _self: None)
+    real = ChubScheduler._write_health_snapshot
+    answers = [lambda _self: 1 / 0]
+    monkeypatch.setattr(ChubScheduler, "_write_health_snapshot", lambda self: (answers.pop() if answers else real)(self))
+
+    checked = health.pass_time(60)
+
+    assert checked == [6]
+
+
+def test_no_instances_are_nothing_to_ask_again_soon(health):
+    health.instances.radarr.clear()
+    ran = []
+    health.scheduler._prune_old_health_snapshots = lambda: ran.append(health.minute)
+
+    health.pass_time(400)
+
+    assert ran == [1, 361]
 
 
 def test_tick_skips_everything_when_config_is_unreadable(monkeypatch):

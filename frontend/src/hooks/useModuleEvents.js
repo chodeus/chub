@@ -2,8 +2,12 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 
 import { ensureStreamToken } from '../utils/api/streamAuth.js';
 
+// On connect the server sends every module's state in one go.
+const BURST_MS = 100;
+
 /**
  * Subscribes to /api/modules/events (SSE) and reconnects 5s after a connection error.
+ * onStatusChange gets the events of a burst as one list.
  * EventSource cannot send headers, so the short-lived stream token goes in the query.
  */
 export function useModuleEvents({ onStatusChange, enabled = true } = {}) {
@@ -17,6 +21,8 @@ export function useModuleEvents({ onStatusChange, enabled = true } = {}) {
     const reconnectTimeoutRef = useRef(null);
     const onStatusChangeRef = useRef(onStatusChange);
     const connectRef = useRef(null);
+    const burstRef = useRef([]);
+    const burstTimeoutRef = useRef(null);
     // Bumped on every teardown/disable: a connect() resuming after the token await
     // must not create an EventSource that cleanup has already run past.
     const generationRef = useRef(0);
@@ -25,6 +31,13 @@ export function useModuleEvents({ onStatusChange, enabled = true } = {}) {
     useEffect(() => {
         onStatusChangeRef.current = onStatusChange;
     }, [onStatusChange]);
+
+    const reportBurst = useCallback(() => {
+        const events = burstRef.current;
+        burstRef.current = [];
+        burstTimeoutRef.current = null;
+        onStatusChangeRef.current?.(events);
+    }, []);
 
     const connect = useCallback(async () => {
         const generation = generationRef.current;
@@ -66,9 +79,8 @@ export function useModuleEvents({ onStatusChange, enabled = true } = {}) {
                         ...prev,
                         [data.module]: data,
                     }));
-                    if (onStatusChangeRef.current) {
-                        onStatusChangeRef.current(data);
-                    }
+                    burstRef.current.push(data);
+                    burstTimeoutRef.current ??= setTimeout(reportBurst, BURST_MS);
                 }
             } catch {
                 // Ignore parse errors (keepalive comments, etc.)
@@ -85,7 +97,7 @@ export function useModuleEvents({ onStatusChange, enabled = true } = {}) {
                 if (enabled && connectRef.current) connectRef.current();
             }, 5000);
         };
-    }, [enabled]);
+    }, [enabled, reportBurst]);
 
     // Mirror connect into a ref so the reconnect timer can call it without
     // forward-referencing the binding.
@@ -109,6 +121,9 @@ export function useModuleEvents({ onStatusChange, enabled = true } = {}) {
                 clearTimeout(reconnectTimeoutRef.current);
                 reconnectTimeoutRef.current = null;
             }
+            clearTimeout(burstTimeoutRef.current);
+            burstTimeoutRef.current = null;
+            burstRef.current = [];
         };
 
         if (!enabled) {

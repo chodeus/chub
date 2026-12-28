@@ -93,6 +93,16 @@ def test_servers_that_all_list_the_new_copy_need_no_second_upload(plex):
     assert (result["message"], plex.slept, _queued(plex)) == (DONE, [], [])
 
 
+def test_servers_that_all_list_the_film_under_another_title_need_no_second_upload(plex):
+    here, there = _with_hd_film(plex), _other_server(plex)
+    _cache_lacks_the_film(plex)
+    here.title = there.title = "Dune: Part One"
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], here.uploads, there.uploads, _queued(plex)) == (DONE, 1, 1, [])
+
+
 def _other_lacks_the_film(plex):
     _other_server(plex)
     plex.other["Films"].clear()
@@ -101,6 +111,16 @@ def _other_lacks_the_film(plex):
             "UPDATE plex_media_cache SET title = 'Arrival', normalized_title = 'arrival', guids = '{}'"
             " WHERE instance_name = 'other'"
         )
+
+
+def test_a_show_with_the_films_name_is_not_the_film_the_slower_server_lacks(plex):
+    here = _with_hd_film(plex)
+    _other_lacks_the_film(plex)
+    plex.other["TV"] = [_show(9, "/data/other/tv/Dune (2021)", s1=["S01E01.mkv"])]
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], here.uploads, len(_queued(plex))) == (DONE, 1, 1)
 
 
 @pytest.mark.parametrize("payload", [{}, NEW_FILM], ids=["any-copy", "new-copy"])
@@ -170,10 +190,8 @@ def test_a_copy_one_server_lists_only_after_the_retry_reaches_it_too(plex):
     assert (result["success"], there.uploads, len(_queued(plex))) == (True, 1, 1)
 
 
-@pytest.mark.parametrize("year", [2021, 2022], ids=["same-year", "another-year-in-plex"])
-def test_a_film_both_servers_list_after_the_wait_reaches_the_slower_one_too(plex, year):
+def test_a_film_both_servers_list_after_the_wait_reaches_the_slower_one_too(plex):
     hd = _with_hd_film(plex)
-    hd.year = year
     _forget_hd(plex)
     _other_lacks_the_film(plex)
     plex.libraries["Movies"].clear()
@@ -190,22 +208,6 @@ def test_a_film_both_servers_list_after_the_wait_reaches_the_slower_one_too(plex
     assert (first["success"], second["success"], hd.uploads, there.uploads) == (True, True, 1, 1)
 
 
-def test_a_film_with_another_year_in_plex_reaches_the_slower_server_too(plex):
-    """The wait looks by title and year, so it finds the film nowhere; the upload goes by its TMDB id."""
-    hd = _with_hd_film(plex)
-    hd.year = 2022
-    _other_lacks_the_film(plex)
-    _cache_lacks_the_film(plex)
-
-    result = plex.webhook("hd")
-
-    assert (result["message"], len(plex.slept), hd.uploads, len(_queued(plex))) == (DONE, 3, 1, 1)
-    there = _film(8, "/data/other/movies/Dune (2021)/Dune.mkv", 1)
-    plex.other["Films"].append(there)
-    retried = _retry(plex)
-    assert (retried["success"], hd.uploads, there.uploads) == (True, 1, 1)
-
-
 def _busy_until_the_upload(plex, monkeypatch, *libraries):
     """Searches of ``libraries`` time out until CHUB starts to place the images."""
     plex.broken = lambda name, _guid: name in libraries
@@ -218,17 +220,38 @@ def _busy_until_the_upload(plex, monkeypatch, *libraries):
     monkeypatch.setattr(poster_jobs, "_adhoc_rename_and_post", answer_and_place)
 
 
+def test_a_film_plex_was_too_busy_to_show_reaches_the_slower_server_too(plex, monkeypatch):
+    hd = _with_hd_film(plex)
+    _other_lacks_the_film(plex)
+    _busy_until_the_upload(plex, monkeypatch, "Movies", "Movies 4K", "Films")
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], len(plex.slept), hd.uploads, len(_queued(plex))) == (DONE, 3, 1, 1)
+    there = _film(8, "/data/other/movies/Dune (2021)/Dune.mkv", 1)
+    plex.other["Films"].append(there)
+    retried = _retry(plex)
+    assert (retried["success"], hd.uploads, there.uploads) == (True, 1, 1)
+
+
 def test_a_retry_that_plex_was_too_busy_to_check_is_done_when_its_upload_lands(plex, monkeypatch):
     hd = _with_hd_film(plex)
     _forget_hd(plex)
+    _other_lacks_the_film(plex)
     plex.libraries["Movies"].clear()
     _cache_lacks_the_film(plex)
     plex.webhook("hd")
     plex.libraries["Movies"].append(hd)
-    _busy_until_the_upload(plex, monkeypatch, "Movies", "Movies 4K")
+    _busy_until_the_upload(plex, monkeypatch, "Movies", "Movies 4K", "Films")
 
     retried = _retry(plex)
+
     assert (retried["success"], hd.uploads) == (True, 1)
+    _finish(plex)
+    there = _film(8, "/data/other/movies/Dune (2021)/Dune.mkv", 1)
+    plex.other["Films"].append(there)
+    later = _retry(plex)
+    assert (later["success"], there.uploads) == (True, 1)
 
 
 def test_a_retry_for_a_server_that_was_down_still_looks_for_the_new_copy_there(plex):
