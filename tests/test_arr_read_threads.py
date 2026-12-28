@@ -56,7 +56,7 @@ def _sonarr_episode_files(peak, stub_logger):
 
 def _sonarr_episodes(peak, stub_logger):
     client = _client(SonarrClient, "v3", peak, stub_logger)
-    client._fetch_episodes_by_series(list(range(1, 21)))
+    client.get_episodes_by_series(list(range(1, 21)))
 
 
 def _lidarr_albums(peak, stub_logger):

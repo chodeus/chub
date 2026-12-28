@@ -414,6 +414,16 @@ const CORE_SETTINGS_SCHEMA = [
                     "After posters are processed, run Asset Renamerr in the same pass to apply logos, square art, backgrounds, and banners — reusing this run's Google Drive sync, source scan, and media/Plex data so nothing is fetched twice. Configure the asset types, sources, and apply method in the Asset Renamerr module.",
             },
             {
+                key: 'episode_cards',
+                label: 'Place episode cards',
+                type: 'check_box',
+                section: 'chain',
+                conditional: KOMETA_ONLY,
+                description: 'Give Kometa the episode title cards in your source folders.',
+                helpText:
+                    'Places the card of each episode that Sonarr has a file for, beside the show posters. A file of your own that is there already stays. Turning this off removes the placed cards. Plex keeps a card it already shows, unless Kometa puts an overlay on that episode. File names and details: Modules page of the CHUB wiki.',
+            },
+            {
                 key: 'clean_orphan_assets',
                 label: 'Clean orphan assets after rename',
                 type: 'check_box',

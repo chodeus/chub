@@ -198,6 +198,8 @@ class PosterRenamerrConfig(BaseModel):
     # media/Plex snapshot — so no second sync/scan/fetch is incurred. See
     # AssetRenamerrConfig and backend/modules/asset_renamerr.py.
     run_asset_renamerr: bool = False
+    # Kometa apply path only: place episode title cards beside the show's posters.
+    episode_cards: bool = False
     clean_orphan_assets: bool = False
     report_unmatched_assets: bool = False
     # Optional delay (milliseconds) inserted after each poster uploaded to Plex,
@@ -238,6 +240,11 @@ class PosterRenamerrConfig(BaseModel):
     # background.jpg for artists) into the Plex music library folders for
     # refresh-proof art. Writes image files only; never audio.
     music_lma_sidecars: bool = False
+
+    @property
+    def places_cards(self) -> bool:
+        """Whether a run places episode title cards."""
+        return self.episode_cards and self.apply_method == "kometa"
 
     @field_validator("action_type", mode="before")
     @classmethod

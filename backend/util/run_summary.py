@@ -118,6 +118,33 @@ def _cards_text(counts: Dict[str, Any]) -> Line:
     return _dry((", ".join(parts), failed), counts.get("dry_run"))
 
 
+def _kometa_cards_text(result: Tuple[Any, bool]) -> Line:
+    """``result`` is a CardPlacer that ran, and whether it was a dry run."""
+    placer, dry_run = result
+    if placer.error:
+        return f"skipped ({placer.error}), see the log", True
+    counts = placer.counts
+    if not any(counts.values()) and not placer.cancelled:
+        return "no card for an episode you have", False
+    parts = [f"{counts['placed']} placed", f"{counts['current']} already in place"]
+    if counts["cleared"]:
+        parts.append(f"{counts['cleared']} removed")
+    if counts["outside"]:
+        parts.append(f"{counts['outside']} left outside the asset folder")
+    if counts["foreign"]:
+        parts.append(f"{counts['foreign']} skipped, a file CHUB did not place is there")
+    if counts["off"]:
+        parts.append(plural(counts["off"], "show") + " skipped, Sonarr is off")
+    if counts["waiting"]:
+        parts.append(plural(counts["waiting"], "show") + " waiting for Sonarr")
+    if counts["failed"]:
+        parts.append(f"{counts['failed']} failed, see the log")
+    if placer.cancelled:
+        parts.append("cancelled before the end")
+    failed = bool(counts["waiting"] or counts["failed"])
+    return _dry((", ".join(parts), failed), dry_run)
+
+
 def _assets_text(output: Dict[str, List[dict]]) -> Line:
     """``output`` is match_and_apply_assets': one entry per apply tried, ``applied`` False when it failed."""
     if not output:
@@ -160,6 +187,11 @@ class RunSummary:
 
     def cards_skipped(self, error: Exception) -> None:
         self._add("Episode cards", _as_is, (f"skipped ({error}), see the log", True))
+
+    def cards_placed(self, placer: Any, wanted: bool, dry_run: bool) -> None:
+        """Only where a run places cards (``wanted``), or takes the placed ones out."""
+        if wanted or placer.error or any(placer.counts.values()):
+            self._add("Cards for Kometa", _kometa_cards_text, (placer, dry_run))
 
     def orphans(self, result: Dict[str, Any]) -> None:
         self._add("Orphan cleanup", _orphans_text, result)

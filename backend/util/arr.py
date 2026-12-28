@@ -1859,7 +1859,7 @@ class SonarrClient(BaseARRClient):
                     result[sid] = None
         return result
 
-    def _fetch_episodes_by_series(
+    def get_episodes_by_series(
         self, series_ids: List[int], max_workers: int = ARR_READ_THREADS
     ) -> Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]]:
         """Each series' episodes by season, in parallel; None for a failed series."""
@@ -1894,7 +1894,7 @@ class SonarrClient(BaseARRClient):
         # makes no further HTTP calls.
         episode_lookup = None
         if include_episode and items:
-            episode_map = self._fetch_episodes_by_series(
+            episode_map = self.get_episodes_by_series(
                 [s["id"] for s in items if s.get("id") is not None]
             )
             if None in episode_map.values():

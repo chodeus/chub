@@ -573,7 +573,8 @@ def _adhoc_rename_and_post(
     if result.get("success"):
         artwork, result["artwork"] = _apply_artwork(renamer.config, media_items, logger, job_id)
         servers = server_errors(result.get("upload_result"))
-        result["notes"] = list(dict.fromkeys([*servers, *artwork]))
+        cards = result.get("notes") or []
+        result["notes"] = list(dict.fromkeys([*servers, *cards, *artwork]))
     return result
 
 

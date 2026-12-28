@@ -1,0 +1,150 @@
+"""Webhooks for the episodes of one season: each card is placed, by at most one more job; only HTTP is faked."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
+
+import pytest
+import requests
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.api import webhooks
+from backend.util.poster_jobs import _process_webhook_job
+from tests.conftest import StubLogger
+from tests.test_card_placer import (  # noqa: F401
+    FOLDER,
+    SERIES,
+    _cards,
+    _episode,
+    rig,
+)
+from tests.test_episode_cards import _apply_through
+
+SHOW_IN_SONARR = {
+    "id": SERIES,
+    "title": "The Agency",
+    "year": 2024,
+    "tvdbId": 430769,
+    "path": f"/tv/{FOLDER}",
+    "status": "continuing",
+    "tags": [],
+    "qualityProfileId": 1,
+    "monitored": True,
+    "alternateTitles": [],
+    "statistics": {"episodeFileCount": 1},
+    "seasons": [{"seasonNumber": 1, "statistics": {"episodeFileCount": 1}}],
+}
+
+
+class Season:
+    """Sonarr imports the episodes of season 1 one by one, and tells CHUB of each."""
+
+    def __init__(self, library, monkeypatch):
+        self.rig = library
+        self.imported = []
+        episodes = library.sonarr.answer
+        pages = {
+            "series": [SHOW_IN_SONARR],
+            str(SERIES): SHOW_IN_SONARR,
+            "tag": [],
+            "qualityprofile": [{"id": 1, "name": "HD"}],
+        }
+
+        def answer(url):
+            page = urlparse(url).path.rsplit("/", 1)[-1]
+            if page not in pages:
+                return episodes(url)
+            response = requests.Response()
+            response.status_code = 200
+            response._content = json.dumps(pages[page]).encode()
+            return response
+
+        library.sonarr.answer = answer
+        library.cfg.general.webhook_secret = ""
+        for place in ("api.webhooks", "util.webhook_processor"):
+            monkeypatch.setattr(f"backend.{place}.load_config", lambda: library.cfg)
+        self.app = FastAPI()
+        self.app.state.logger = StubLogger()
+        self.app.include_router(webhooks.router)
+
+    def imports(self, number, event="Download"):
+        """The status CHUB's webhook answers with, once Sonarr has the episode."""
+        self.imported.append(_episode(1, number))
+        self.rig.sonarr.episodes[SERIES] = self.imported
+        episode = {"id": number, "seasonNumber": 1, "episodeNumber": number}
+        body = {"eventType": event, "series": SHOW_IN_SONARR, "episodes": [episode]}
+        url = "/api/webhooks/poster/add?instance=sonarr1"
+        with self.rig.db() as db:
+            self.app.state.db = db
+            return TestClient(self.app).post(url, json=body).json()["data"]["status"]
+
+    def work(self, later=timedelta()):
+        """Run the webhook jobs due ``later``; how many there were."""
+        now = (datetime.now(timezone.utc) + later).isoformat()
+        due = "status='pending' AND (scheduled_at IS NULL OR scheduled_at <= ?)"
+        jobs = self.rig.sql(f"SELECT id, payload FROM jobs WHERE {due}", now)
+        for job in jobs:
+            self.rig.sql("UPDATE jobs SET status='success' WHERE id=?", job["id"])
+            with self.rig.db() as db:
+                payload = json.loads(job["payload"])
+                result = _process_webhook_job(payload, StubLogger(), job["id"], db)
+            assert result["success"], result
+        return len(jobs)
+
+
+@pytest.fixture
+def season(rig, monkeypatch):  # noqa: F811
+    return Season(rig, monkeypatch)
+
+
+def test_every_episode_of_a_season_that_comes_in_gets_its_card(season):
+    drive = season.rig.root / "CL2K"
+    for name, card in _cards("S01E03", "S01E04").items():
+        (drive / name).write_bytes(card)
+    first, at_once = season.imports(1), season.work()
+    assert (first, at_once) == ("enqueued", 1)
+    assert season.rig.placed() == {f"{FOLDER}/S01E01.jpg": b"S01E01"}
+
+    rest = [season.imports(number) for number in (2, 3, 4)]
+
+    assert rest == ["enqueued", "debounced", "debounced"]
+    jobs = [season.work(timedelta(minutes=wait)) for wait in (0, 9, 10)]
+    assert jobs == [0, 0, 1]
+    assert season.rig.placed() == {
+        f"{FOLDER}/S01E0{n}.jpg": f"S01E0{n}".encode() for n in (1, 2, 3, 4)
+    }
+
+
+def test_a_webhook_whose_later_job_was_refused_can_come_again(season, monkeypatch):
+    season.imports(1)
+    refused = {"success": False, "message": "locked", "status": 503}
+    with monkeypatch.context() as patch:
+        worker = "backend.util.database.worker.DBWorker.enqueue_job"
+        patch.setattr(worker, lambda *a, **k: refused)
+        with pytest.raises((KeyError, TypeError)):  # an error answer has no status
+            season.imports(2)
+    again = season.imports(2)
+    assert again == "enqueued"
+
+
+@pytest.mark.parametrize("cards", ["off", "plex"])
+def test_a_run_that_places_no_cards_still_has_one_job_a_season(
+    season, monkeypatch, cards
+):
+    if cards == "off":
+        season.rig.options.episode_cards = False
+    else:
+        _apply_through(season.rig.root, monkeypatch, season.rig.cfg, "plex", "kometa")
+    told = [season.imports(1), season.imports(2)]
+    assert told == ["enqueued", "debounced"]
+
+
+def test_a_series_added_twice_has_one_job(season):
+    body = {"eventType": "SeriesAdd", "series": SHOW_IN_SONARR}
+    url = "/api/webhooks/poster/add?instance=sonarr1"
+    with season.rig.db() as db:
+        season.app.state.db = db
+        client = TestClient(season.app)
+        told = [client.post(url, json=body).json()["data"]["status"] for _ in "12"]
+    assert told == ["enqueued", "debounced"]

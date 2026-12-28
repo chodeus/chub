@@ -8,7 +8,8 @@ media event notifications, and external service integrations.
 import hashlib
 import hmac
 import json
-from typing import Any, Dict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -225,8 +226,8 @@ async def process_poster_webhook(
 
         # Deduplicate at API layer before enqueuing — persistent rolling
         # window so Sonarr/Radarr retries are coalesced even across restarts.
-        dedup_identity = _webhook_dedup_identity(data, client_info)
-        if _is_duplicate_webhook(data, db, logger, client_info):
+        duplicate, dedup_identity, due = _debounce(data, db, logger, client_info)
+        if duplicate:
             return ok(
                 "Duplicate webhook ignored",
                 {"duplicate": True, "status": "debounced"},
@@ -249,7 +250,9 @@ async def process_poster_webhook(
         }
 
         # Enqueue webhook processing job
-        result = db.worker.enqueue_job("jobs", job_data, job_type="webhook")
+        result = db.worker.enqueue_job(
+            "jobs", job_data, job_type="webhook", scheduled_at=due
+        )
 
         if not result.get("success"):
             # Roll back the dedup row recorded above so the arr's retry
@@ -334,6 +337,31 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
         json.dumps(hash_fields, sort_keys=True).encode()
     ).hexdigest()[:16]
     return item_type, item_name
+
+
+def _debounce(
+    data: Dict[str, Any], db: ChubDB, logger: Any, client_info: Dict[str, Any]
+) -> Tuple[bool, Optional[Tuple[str, str]], Optional[str]]:
+    """Whether to drop the webhook, else its job's dedup identity and due time (None: now)."""
+    identity = _webhook_dedup_identity(data, client_info)
+    if not _is_duplicate_webhook(data, db, logger, client_info):
+        return False, identity, None
+    later, due = _later_cards_job(data, identity, db)
+    return not due, later, due
+
+
+def _later_cards_job(
+    data: Dict[str, Any], identity: Tuple[str, str], db: ChubDB
+) -> Tuple[Tuple[str, str], Optional[str]]:
+    """Dedup identity and due time of the one job that places the cards of a season's debounced imports; no time when none is needed."""
+    later = identity[0], f"{identity[1]}+cards"
+    if not data.get("episodes") or not load_config().poster_renamerr.places_cards:
+        return later, None
+    if db.webhook_cache.is_duplicate(*later, _WEBHOOK_DEDUP_TTL_SECONDS):
+        return later, None
+    # Due when that row expires, so it covers every import debounced till then.
+    wait = timedelta(seconds=_WEBHOOK_DEDUP_TTL_SECONDS)
+    return later, (datetime.now(timezone.utc) + wait).isoformat()
 
 
 def _is_duplicate_webhook(

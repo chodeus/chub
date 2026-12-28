@@ -1,4 +1,4 @@
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Tuple
 
 from .db_base import DatabaseBase
 
@@ -24,6 +24,11 @@ class EpisodeCards(DatabaseBase):
                 placed_path=excluded.placed_path
         """
         self._write_in_chunks((sql, card) for card in cards)
+
+    def rekey(self, rows: Iterable[Tuple[str, int]]) -> None:
+        """Give each row, as (new key, id), its show's new identity key."""
+        sql = "UPDATE episode_cards SET identity_key=? WHERE id=?"
+        self._write_in_chunks((sql, row) for row in rows)
 
     def forget(self, ids: Iterable[int]) -> None:
         """Drop the rows with these ids."""
