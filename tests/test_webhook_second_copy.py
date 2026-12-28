@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+import requests
 from defusedxml import ElementTree
 from plexapi.exceptions import NotFound
 from plexapi.video import Episode, Movie, Season, Show
@@ -153,7 +154,7 @@ def plex(tmp_path, monkeypatch):
             return [{"seasonNumber": season, **f} for f in files if f]
 
         arr = SimpleNamespace(is_connected=lambda: True, get_movie=get, get_show=get, get_episode_data=episode_files,
-                              add_profile_names=lambda _items: None, session=None)
+                              add_profile_names=lambda _items: None, session=requests.Session())
         monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *_a: arr)
         kind = "series" if instance.startswith("tv-") else "movie"
         data = {"eventType": event, kind: {"id": 7}, **payload}

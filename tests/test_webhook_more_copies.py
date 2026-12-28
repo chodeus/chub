@@ -467,3 +467,46 @@ def test_a_copy_still_missing_after_that_scan_is_retried(plex):
     result = plex.webhook(**NEW_FILM)
 
     assert (hd.uploads, result["message"], len(_queued(plex))) == (1, OWED, 1)
+
+
+def test_a_season_of_two_sonarrs_is_there_with_any_episode_of_the_import(plex):
+    """The HD copy is imported during the wait; of the 4K season Plex lists the earlier episode first."""
+    _with_hd_show(plex)
+    _cache_lacks_the_film(plex)
+    plex.libraries["TV"].clear()
+    with plex.db() as db:
+        other = dict(db.media.get_by_title_year_instance("Dune", 2021, "tv-hd")[0])
+        db.media.clear()
+    uhd = _show(2, "/data/uhd/tv/Dune (2021)", s1=["uhd1.mkv"])
+    plex.earlier = [_episode("uhd1.mkv")]
+
+    def scan():
+        with plex.db() as db:
+            db.media.upsert({**other, "alternate_titles": "[]"}, "show", "sonarr", "tv-hd")
+        plex.libraries["TV 4K"].append(uhd)
+
+    plex.scans.append(scan)
+
+    result = plex.webhook("tv-uhd", **SEASON_1, episodeFile=_episode("uhd2.mkv"))
+
+    assert (result["message"], len(plex.slept), uhd._listed[0].uploads) == (DONE, 1, 1)
+
+
+def _server_added(plex):
+    _other_server(plex)
+    plex.other["Films"].append(_uhd_film())
+
+
+def _posters_to_kometa(plex):
+    plex.cfg.poster_renamerr.apply_method = "kometa"
+
+
+@pytest.mark.parametrize("change", [_server_added, _posters_to_kometa])
+def test_a_retry_looks_on_the_servers_that_get_images_now(plex, change):
+    _with_hd_film(plex)
+    owed = plex.webhook(**NEW_FILM)
+    change(plex)
+
+    retried = _retry(plex)
+
+    assert (owed["message"], retried["success"]) == (OWED, True)

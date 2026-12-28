@@ -1,7 +1,7 @@
 """The webhook and poster rename jobs of job_processor."""
 
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -164,6 +164,7 @@ def _process_webhook_job(
                     rows=stored_media,
                     known=known,
                     servers=servers,
+                    season_files=partial(_season_files, instance_info, media_id, webhook_season, arr_logger),
                 )
                 return {
                     "success": True,
@@ -171,10 +172,7 @@ def _process_webhook_job(
                     "stored_media": stored_media,
                     "plex_matches": plex_matches,
                     "find_file": find_file,
-                    "new_file": find_file(
-                        db_context,
-                        season_files=lambda: _season_files(client, media_id, webhook_season),
-                    ),
+                    "new_file": find_file(db_context),
                 }
 
             finally:
@@ -302,7 +300,7 @@ def _wait_for_import(
     if in_plex and not new_file:
         # Another instance may have imported the title during the wait: Plex can list that copy only.
         with _open_db(db, logger) as open_db:
-            new_file = found["find_file"](open_db, season_files=list)
+            new_file = found["find_file"](open_db)
         if new_file:
             in_plex = processor.wait_for_plex_availability(**search, new_file=new_file)
     return in_plex, new_file
@@ -390,21 +388,24 @@ def _look_for_import(search: Dict[str, Any], logger) -> Tuple[bool, List[str]]:
 
     processor = WebhookProcessor(logger)
     new_file = ImportedFile(**search["new_file"]) if search["new_file"] else None
-    search = {**search, "new_file": new_file}
+    # The settings can change before a retry.
+    search = {**search, "new_file": new_file, "servers": _image_servers(processor.config)}
     arrived = processor.wait_for_plex_availability(**search, is_added_event=True)
     return arrived or not new_file, processor.servers_behind(**search) if arrived else []
 
 
-def _season_files(client: Any, media_id: Any, season: Optional[int]) -> List[Dict[str, Any]]:
+def _season_files(instance: Dict[str, Any], media_id: Any, season: Optional[int], logger) -> List[Dict[str, Any]]:
     """Sonarr's records of the season's files; none when it cannot say, or for a film."""
-    from backend.util.arr import ARRPermanentError
+    from backend.util.arr import ARRPermanentError, create_arr_client
 
-    if season is None:
+    client = None if season is None else create_arr_client(instance["url"], instance["api"], logger)
+    if not client:
         return []
-    try:
-        files = client.get_episode_data(media_id)
-    except ARRPermanentError:  # logged; the import's own file is still looked for
-        files = None
+    with closing(client.session):
+        try:
+            files = client.get_episode_data(media_id)
+        except ARRPermanentError:  # logged; the import's own file is still looked for
+            files = None
     return [f for f in files or [] if f.get("seasonNumber") == season]
 
 
