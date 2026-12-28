@@ -23,7 +23,7 @@ import {
     formatTimeUntil,
     formatTimeAgo,
 } from '../utils/schedule.js';
-import ModuleRow from './dashboard/ModuleRow.jsx';
+import ModuleRow, { PINNED_ACTION } from './dashboard/ModuleRow.jsx';
 
 const UPCOMING_LIMIT = 5;
 
@@ -578,7 +578,8 @@ const DashboardPage = () => {
             </div>
 
             {/* Modules table + right rail (Up next / Storage) */}
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-5 items-start">
+            {/* 622px = the table's min width plus the card's border; the rail gives way first */}
+            <div className="grid grid-cols-1 xl:grid-cols-[minmax(622px,1fr)_minmax(0,360px)] gap-5 items-start">
                 <section
                     className="bg-surface border border-border rounded-xl overflow-hidden"
                     style={{ boxShadow: '0 2px 16px -8px rgba(0,0,0,.6)' }}
@@ -601,12 +602,12 @@ const DashboardPage = () => {
                     </div>
                     <div className="overflow-x-auto">
                         <div className="min-w-[620px]">
-                            <div className="grid grid-cols-[1.7fr_1.5fr_0.9fr_1.3fr_86px] gap-3 px-5 py-2 border-y border-border eyebrow">
+                            <div className="grid grid-cols-[1.7fr_1.5fr_0.9fr_1.3fr_86px] gap-3 px-5 py-2 border-y border-border bg-surface eyebrow">
                                 <span>MODULE</span>
                                 <span>SCHEDULE</span>
                                 <span>LAST</span>
                                 <span>NEXT</span>
-                                <span className="text-right">ACTION</span>
+                                <span className={`text-right ${PINNED_ACTION}`}>ACTION</span>
                             </div>
                             {visibleModules.map(mod => (
                                 <ModuleRow
