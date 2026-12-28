@@ -15,7 +15,7 @@ const api = {
     }),
     fetchStatistics: vi.fn(answer({ poster_cache_count: 1 })),
     fetchUnmatchedDetails: vi.fn(answer({ summary: { grand_total: {} } })),
-    fetchMatchedStats: answer({ matched_posters_stats: [] }),
+    fetchMatchedStats: vi.fn(answer({ matched_posters_stats: [] })),
     fetchGDriveStats: vi.fn(answer({ gdrive_stats: [] })),
     fetchLowResolutionPosters: vi.fn(width =>
         answer({ items: width === 1500 ? [{ id: 1, title: 'Dune', width: 1200 }] : [] })()
@@ -110,6 +110,29 @@ describe('PosterStatsPage', () => {
         );
         expect(await tileOf('Unmatched')).toHaveTextContent(
             'Unmatched1library items with no poster'
+        );
+    });
+
+    it('does not read 100% matched for a drive with one item left', async () => {
+        const drive = { media_total: 2465, collections_matched: 0, collections_total: 0 };
+        api.fetchMatchedStats.mockImplementationOnce(
+            answer({
+                matched_posters_stats: [
+                    {
+                        ...drive,
+                        owner: 'Solen',
+                        media_matched: 2464,
+                        overall_matched: 2464,
+                        overall_total: 2465,
+                        overall_pct: 100.0,
+                    },
+                ],
+            })
+        );
+        render(<PosterStatsPage />, { wrapper: UIStateProvider });
+
+        expect((await screen.findByText('Overall')).parentElement).toHaveTextContent(
+            'Overall99.9% matched'
         );
     });
 

@@ -593,7 +593,13 @@ const PosterStatsPage = () => {
                                     <div className="flex items-center justify-between text-xs text-fg-subtle pt-1 border-t border-border">
                                         <span>Overall</span>
                                         <span className="font-medium">
-                                            {stat.overall_pct?.toFixed(1) || 0}% matched
+                                            {percentComplete({
+                                                total: stat.overall_total,
+                                                percent_complete:
+                                                    (stat.overall_matched / stat.overall_total) *
+                                                    100,
+                                            })}
+                                            % matched
                                         </span>
                                     </div>
                                 </div>
