@@ -48,7 +48,7 @@ on:
       - '.dockerignore'
       - 'scripts/**'
       - '.release-please-manifest.json'
-      # Every required check reports from here: a PR that starts no run can't merge.
+      # Every required check but the OSV one reports from here: a PR that starts no run can't merge.
       - '.github/workflows/**'
       - '.github/actions/**'
       - 'renovate.json'
