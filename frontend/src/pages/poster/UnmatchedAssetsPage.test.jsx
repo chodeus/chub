@@ -206,7 +206,7 @@ describe('CL2K link', () => {
         });
     });
 
-    /** The classes that size and place a control, without its colours. */
+    /** A control's classes, without its text colour. */
     const shapeOf = el =>
         [...el.classList].filter(c => !/^(hover:)?text-(fg|source|accent)/.test(c));
 
