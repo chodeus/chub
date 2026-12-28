@@ -1,0 +1,117 @@
+"""A webhook's wait for Plex goes by the import's ids: Plex can have it under another title or year than the *arr."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests.test_webhook_second_copy import (
+    DONE,
+    HD,
+    HD_SIZE,
+    NEW_FILM,
+    OWED,
+    SEASON_1,
+    _cache_lacks_the_film,
+    _episode,
+    _media,
+    _Movie,
+    _show,
+    _uhd_film,
+    _with_hd_film,
+    _with_hd_show,
+    _xml,
+)
+from tests.test_webhook_second_copy import plex as plex  # noqa: PLC0414
+
+
+def _in_plex(plex, title, year, *ids):
+    """The new HD film as Plex lists it; CHUB's copy of the Plex library is older."""
+    inner = _media(f"/data/hd/movies/Dune (2021)/{HD}", HD_SIZE) + "".join(f'<Guid id="{i}"/>' for i in ids)
+    film = _Movie(None, _xml("Video", 1, title, "plex://movie/1", inner, type="movie", year=year))
+    _with_hd_film(plex)
+    _cache_lacks_the_film(plex)
+    plex.libraries["Movies"] = [film]
+    return film
+
+
+@pytest.mark.parametrize(
+    "title, year, ids",
+    [
+        ("Dune: Part One", 2021, ["tmdb://438631"]),
+        ("Dune", 2022, ["tmdb://438631"]),
+        ("Dune: Part One", 2024, ["tmdb://438631"]),
+        ("Dune", 2022, []),
+    ],
+    ids=["another-title", "another-year", "both", "another-year-and-no-id"],
+)
+def test_a_new_film_plex_lists_already_is_not_waited_for(plex, title, year, ids):
+    film = _in_plex(plex, title, year, *ids)
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], film.uploads, plex.slept) == (DONE, 1, [])
+
+
+def test_a_film_plex_matched_wrongly_is_not_waited_for(plex):
+    _in_plex(plex, "Dune", 2021, "tmdb://999")
+
+    plex.webhook("hd")
+
+    assert plex.slept == []
+
+
+@pytest.mark.parametrize(
+    "title, year, ids",
+    [("Dune", 2022, ["tmdb://999"]), ("Dune: Part Two", 2021, ["tmdb://693134"]), ("Dune", 2023, [])],
+    ids=["same-title-a-year-later", "sequel", "no-id-and-two-years-off"],
+)
+def test_another_film_of_that_title_does_not_end_the_wait(plex, title, year, ids):
+    _in_plex(plex, title, year, *ids)
+
+    plex.webhook("hd")
+
+    assert len(plex.slept) == 3
+
+
+def test_a_band_with_the_name_of_the_film_does_not_end_the_wait(plex):
+    film = _in_plex(plex, "Dune", 2021, "tmdb://438631")
+    plex.libraries["Movies"] = []
+    band = SimpleNamespace(title="Dune", ratingKey=5, guid="plex://artist/1")
+    plex.libraries["Music"] = [band]
+    plex.scans.append(lambda: plex.libraries["Movies"].append(film))
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], film.uploads, len(plex.slept)) == (DONE, 1, 1)
+
+
+def test_a_second_copy_under_another_title_is_not_waited_for(plex):
+    _in_plex(plex, "Dune: Part One", 2021, "tmdb://438631")
+    uhd = _uhd_film("Dune: Part One")
+    plex.libraries["Movies 4K"].append(uhd)
+
+    result = plex.webhook(**NEW_FILM)
+
+    assert (result["message"], uhd.uploads, plex.slept) == (DONE, 1, [])
+
+
+def test_a_season_of_a_show_under_another_title_is_not_waited_for(plex):
+    _with_hd_show(plex)
+    _cache_lacks_the_film(plex)
+    show = _show(1, "/data/hd/tv/Dune (2021)", s1=["hd1.mkv"])
+    show.title, show.year = "Dune: The Series", 2024
+    plex.libraries["TV"] = [show]
+
+    result = plex.webhook("tv-hd", **SEASON_1, episodeFile=_episode("hd1.mkv"))
+
+    assert (result["message"], show._listed[0].uploads, plex.slept) == (DONE, 1, [])
+
+
+def test_an_episode_file_of_that_name_in_another_show_does_not_end_the_wait(plex):
+    hd, other = _with_hd_show(plex), _show(5, "/data/hd/tv/Dune Prophecy", s1=["S01E01.mkv"])
+    other.title, other.guid, other.guids = "Dune: Prophecy", "plex://show/prophecy", []
+    plex.libraries["TV"] = [hd, other]
+
+    result = plex.webhook("tv-uhd", **SEASON_1, episodeFile=_episode("S01E01.mkv"))
+
+    assert (result["message"], len(plex.slept)) == (OWED, 3)

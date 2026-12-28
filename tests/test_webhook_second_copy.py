@@ -113,7 +113,7 @@ def plex(tmp_path, monkeypatch):
                 named = [i for i in self._shown[name] if title.lower() in i.title.lower()]
                 return [i for i in named if guid in (None, i.guid)]
 
-            kind = "show" if name.startswith("TV") else "movie"
+            kind = {"TV": "show", "TV 4K": "show", "Music": "artist"}.get(name, "movie")
             return SimpleNamespace(title=name, type=kind, search=search)
 
         def fetchItem(self, key):

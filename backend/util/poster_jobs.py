@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.imported_file import ImportedFile, imported_file
+from backend.util.plex_identity import row_ids
 from backend.util.public_error import failure_text
 from backend.util.upload_posters import server_errors, upload_enabled_instances
 
@@ -195,6 +196,7 @@ def _process_webhook_job(
             "year": media.get("year"),
             "season_number": webhook_season if instance_info["type"] == "sonarr" else None,
             "plex_matches": process_result["plex_matches"],
+            "ids": row_ids(media),
             "servers": servers or None,
         }
         in_plex, new_file = _wait_for_import(

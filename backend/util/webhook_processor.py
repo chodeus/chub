@@ -4,13 +4,16 @@ import ipaddress
 import socket
 import time
 from functools import partial
-from typing import Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
 from backend.util.config import load_config
+from backend.util.helper import YEAR_MATCH_TOLERANCE
 from backend.util.imported_file import ImportedFile
 from backend.util.instance_names import renamed_from
 from backend.util.normalization import stored_title_key
+from backend.util.plex import item_guids
+from backend.util.plex_identity import ids_agree
 
 # Short-lived DNS cache for resolving a configured instance hostname (e.g. a
 # Docker service name like "sonarr") to IP(s), so an inbound webhook's peer IP
@@ -32,6 +35,40 @@ def _same_title(theirs: str, ours: str) -> bool:
     """Compared as the uploader's index does, so the two agree on what Plex has."""
     key = stored_title_key(ours)
     return theirs.lower() == ours.lower() or bool(key and key == stored_title_key(theirs))
+
+
+class _Lookup(NamedTuple):
+    """A title to search Plex for, its year and Plex guid when known, and the *arr's ids of the import."""
+
+    title: str
+    year: Optional[int] = None
+    guid: Optional[str] = None
+    ids: Optional[Dict[str, Optional[str]]] = None
+
+    def _same_id(self, item: Any) -> Optional[bool]:
+        item._autoReload = False  # see plex_row
+        return ids_agree(self.ids or {}, item_guids(item))
+
+    def is_named(self, item: Any) -> bool:
+        """Whether a found item has this title or an id of the import: Plex also finds it by its original title."""
+        return _same_title(item.title, self.title) or bool(self._same_id(item))
+
+    def is_item(self, item: Any) -> bool:
+        """Whether a found item is the import: by its ids, else by title and year."""
+        same_id = self._same_id(item)
+        if same_id:
+            return True
+        # Plex can have matched this very film wrongly: with another id only the exact year counts.
+        slack = YEAR_MATCH_TOLERANCE if same_id is None else 0
+        year = getattr(item, "year", None)
+        same_year = None in (self.year, year) or abs(year - self.year) <= slack
+        return same_year and _same_title(item.title, self.title)
+
+
+def _lookups(title: str, year, ids, plex_matches) -> List[_Lookup]:
+    """The *arr's title, and Plex's own (title, year, guid) for the items the snapshot matched by guid."""
+    names = dict.fromkeys([(title, year, None), *map(tuple, plex_matches)])
+    return [_Lookup(*name, ids) for name in names]
 
 
 def _normalize_host(h):
@@ -501,46 +538,34 @@ class WebhookProcessor:
         return False
 
     @classmethod
-    def _season_present(
-        cls, plex, media_title: str, year, season_number: int, errors=None
-    ) -> bool:
-        """True when `media_title` exists as a show in Plex AND its season
-        `season_number` is present with at least one episode (i.e. Plex has
-        actually scanned the newly-grabbed season folder, not just the show)."""
+    def _season_present(cls, plex, lookup: _Lookup, season_number: int, errors=None) -> bool:
+        """True when Plex has the show and an episode of this season: the season's folder is scanned, not only the show's."""
         errors = [] if errors is None else errors
         for section in plex.library.sections():
             if getattr(section, "type", None) != "show":
                 continue
-            for show in cls._search(section, errors, title=media_title):
-                if not _same_title(show.title, media_title):
-                    continue
-                if year is not None and getattr(show, "year", None) not in (None, year):
-                    continue
+            for show in cls._search(section, errors, title=lookup.title):
                 try:
-                    if cls._season_episodes(show, season_number):
+                    if lookup.is_item(show) and cls._season_episodes(show, season_number):
                         return True
                 except Exception as e:
                     errors.append(e)
         return False
 
     @classmethod
-    def _item_present(cls, plex, media_title: str, year, errors=None) -> bool:
-        """True when a movie/show titled `media_title` (matching `year` when
-        given) already exists in ANY Plex library section. A direct title search,
-        so an item scanned long ago is found immediately — unlike a
-        `recentlyAdded` scan, which only sees the last N additions and so misses
-        an already-present item, forcing the old code to burn the full retry
-        budget on re-imports and existing shows."""
+    def _item_present(cls, plex, lookup: _Lookup, errors=None) -> bool:
+        """True when a film or show library has the item. By title, not by ``recentlyAdded``: a re-import can be old."""
         errors = [] if errors is None else errors
         for section in plex.library.sections():
-            for item in cls._search(section, errors, title=media_title):
+            # A band can have a film's name.
+            if getattr(section, "type", None) not in ("movie", "show"):
+                continue
+            for item in cls._search(section, errors, title=lookup.title):
                 try:
-                    if not _same_title(item.title, media_title):
-                        continue
+                    if lookup.is_item(item):
+                        return True
                 except Exception:
                     continue
-                if year is None or getattr(item, "year", None) in (None, year):
-                    return True
         return False
 
     @staticmethod
@@ -568,23 +593,23 @@ class WebhookProcessor:
         if has_file:
             return cls._file_present(plex, lookups, season_number, errors, has_file)
         return any(
-            cls._season_present(plex, title, title_year, season_number, errors)
+            cls._season_present(plex, lookup, season_number, errors)
             if season_number is not None
-            else cls._item_present(plex, title, title_year, errors)
-            for title, title_year in dict.fromkeys(lookup[:2] for lookup in lookups)
+            else cls._item_present(plex, lookup, errors)
+            for lookup in {lookup[:2]: lookup for lookup in lookups}.values()
         )
 
     @classmethod
     def _file_present(cls, plex, lookups, season_number, errors, has_file) -> bool:
         """True when a film, or an episode of the season, that a lookup finds by title or Plex guid passes ``has_file``."""
         kind = "movie" if season_number is None else "show"
-        guids = [guid for _title, _year, guid in lookups if guid]
+        guids = [lookup.guid for lookup in lookups if lookup.guid]
         for section in plex.library.sections():
             if getattr(section, "type", None) != kind:
                 continue
-            for title in dict.fromkeys(lookup[0] for lookup in lookups):
-                named = cls._search(section, errors, title=title)
-                items = [item for item in named if _same_title(item.title, title)]
+            for lookup in {lookup.title: lookup for lookup in lookups}.values():
+                found = cls._search(section, errors, title=lookup.title)
+                items = [item for item in found if lookup.is_named(item)]
                 if cls._any_has(items, season_number, errors, has_file):
                     return True
             for guid in dict.fromkeys(guids):
@@ -627,7 +652,7 @@ class WebhookProcessor:
         return targets
 
     def servers_behind(
-        self, media_title: str, year, season_number, plex_matches, servers=None, new_file=None
+        self, media_title: str, year, season_number, plex_matches, servers=None, new_file=None, ids=None
     ) -> List[str]:
         """Of two or more ``servers``, those not seen to have the item, its season, or ``new_file`` when given."""
         targets = self._plex_targets(servers)
@@ -635,7 +660,7 @@ class WebhookProcessor:
             return []
         from plexapi.server import PlexServer
 
-        lookups = [(media_title, year, None), *map(tuple, plex_matches)]
+        lookups = _lookups(media_title, year, ids, plex_matches)
         return [
             target[0]
             for target in targets
@@ -651,6 +676,7 @@ class WebhookProcessor:
         plex_matches: Iterable[Tuple[str, Optional[int], Optional[str]]] = (),
         new_file: Optional[ImportedFile] = None,
         servers: Optional[Iterable[str]] = None,
+        ids: Optional[Dict[str, Optional[str]]] = None,
     ) -> bool:
         """Whether Plex (one of ``servers``, else any) lists the item, its season, or ``new_file`` when given; an import waits for Plex's scan, an added event never."""
         log = self.logger.get_adapter("WEBHOOK")
@@ -662,8 +688,7 @@ class WebhookProcessor:
             if not targets:
                 return True  # Nothing checkable — don't block.
 
-            # Plex's own (title, year, guid) for the items the snapshot matched by guid.
-            lookups = list(dict.fromkeys([(media_title, year, None), *map(tuple, plex_matches)]))
+            lookups = _lookups(media_title, year, ids, plex_matches)
 
             outcomes = {}  # each instance's last check: None, or why it failed
 

@@ -9,6 +9,7 @@ from backend.util.database import ChubDB
 from backend.util.poster_jobs import _process_webhook_job
 from backend.util.webhook_processor import (
     WebhookProcessor,
+    _Lookup,
     _peer_is_trusted,
     resolve_client_host,
 )
@@ -817,23 +818,23 @@ def _plex_with(season_index, episodes, show_title="The Show", show_year=2020):
 
 def test_season_present_true_when_scanned():
     plex = _plex_with(2, [object()])
-    assert WebhookProcessor._season_present(plex, "The Show", 2020, 2) is True
+    assert WebhookProcessor._season_present(plex, _Lookup("The Show", 2020), 2) is True
 
 
 def test_season_present_false_when_other_season_only():
     plex = _plex_with(1, [object()])  # season 1 present, asked for 2
-    assert WebhookProcessor._season_present(plex, "The Show", 2020, 2) is False
+    assert WebhookProcessor._season_present(plex, _Lookup("The Show", 2020), 2) is False
 
 
 def test_season_present_false_when_season_has_no_episodes():
     plex = _plex_with(2, [])  # folder seen but not scanned yet
-    assert WebhookProcessor._season_present(plex, "The Show", 2020, 2) is False
+    assert WebhookProcessor._season_present(plex, _Lookup("The Show", 2020), 2) is False
 
 
 def test_season_present_false_when_show_absent():
     section = SimpleNamespace(type="show", search=lambda **k: [])
     plex = SimpleNamespace(library=SimpleNamespace(sections=lambda: [section]))
-    assert WebhookProcessor._season_present(plex, "Missing Show", None, 1) is False
+    assert WebhookProcessor._season_present(plex, _Lookup("Missing Show", None), 1) is False
 
 
 # --- application_url instance resolution ---
@@ -1174,10 +1175,10 @@ def test_a_failed_section_still_lets_another_section_find_the_item(monkeypatch):
 
 def test_item_present_direct_match():
     plex = _fake_plex_with_items([("The Movie", 2020)])
-    assert WebhookProcessor._item_present(plex, "The Movie", 2020) is True
-    assert WebhookProcessor._item_present(plex, "The Movie", None) is True
-    assert WebhookProcessor._item_present(plex, "Other", 2020) is False
-    assert WebhookProcessor._item_present(plex, "The Movie", 1999) is False
+    assert WebhookProcessor._item_present(plex, _Lookup("The Movie", 2020)) is True
+    assert WebhookProcessor._item_present(plex, _Lookup("The Movie", None)) is True
+    assert WebhookProcessor._item_present(plex, _Lookup("Other", 2020)) is False
+    assert WebhookProcessor._item_present(plex, _Lookup("The Movie", 1999)) is False
 
 
 def test_wait_finds_a_season_under_plex_title_when_sonarr_names_it_differently(
