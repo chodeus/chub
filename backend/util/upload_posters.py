@@ -599,7 +599,7 @@ class PosterUploader:
 
     @staticmethod
     def _unsent(errors: bool, season_number: Optional[int]) -> Dict[str, Any]:
-        """UploadResult fields of a poster no Plex item took, though the snapshot has its item."""
+        """UploadResult fields of a poster that none of the Plex items found for it took."""
         if errors:
             return _failed("Upload to Plex failed")
         if season_number is not None:
