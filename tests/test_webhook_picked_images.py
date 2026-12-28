@@ -355,7 +355,7 @@ def test_an_import_on_either_instance_sends_the_later_of_two_picks(plex, posters
 
     plex.webhook(instance)
 
-    assert (set(posters.values()), sent) == ({latest.encode()}, [(3, latest.encode())])
+    assert (posters[3], set(posters.values()), sent) == (latest.encode(), {latest.encode()}, [(3, latest.encode())])
 
 
 def _plex_refused_the_logo_of(plex, instance):
