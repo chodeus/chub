@@ -54,6 +54,17 @@ it('shows the schedule and the time to the next run, and asks to run it', () => 
     expect(onToggle).not.toHaveBeenCalled();
 });
 
+it.each([
+    ['Run', undefined],
+    ['Running', { status: 'running', job_id: 7 }],
+])('pins the %s button to the right edge, on the colour of its row', (name, state) => {
+    draw({ state });
+
+    const cell = screen.getByRole('button', { name }).parentElement;
+    expect(cell).toHaveClass('sticky', 'right-0', 'bg-inherit');
+    expect(cell.parentElement).toHaveClass('bg-surface');
+});
+
 it('shows a module without a schedule as manual, with no next run', () => {
     const { rows } = draw({ mod: { name: 'nohl' }, upcoming: undefined });
 

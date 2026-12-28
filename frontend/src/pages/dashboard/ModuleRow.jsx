@@ -10,6 +10,9 @@ import {
 
 const DOT_STATUSES = ['running', 'error', 'success'];
 
+/** Keeps the action column in view while a narrow table scrolls sideways; the row must have a background. */
+export const PINNED_ACTION = 'sticky right-0 -mr-5 pr-5 bg-inherit';
+
 const SUB_TONES = {
     profile: { dot: 'bg-source-gdrive', pill: 'text-source-gdrive bg-source-gdrive/12' },
     block: { dot: 'bg-warning', pill: 'text-warning bg-warning/12' },
@@ -100,7 +103,7 @@ const NextCell = ({ isRunning, upcoming, now }) => {
 };
 
 const ActionCell = ({ jobId, onRun, onCancel }) => (
-    <div className="flex justify-end" onClick={e => e.stopPropagation()}>
+    <div className={`flex justify-end ${PINNED_ACTION}`} onClick={e => e.stopPropagation()}>
         {jobId ? (
             <button
                 type="button"
@@ -133,7 +136,7 @@ const ModuleRow = ({ mod, state, subRows, upcoming, now, isOpen, onToggle, onRun
     return (
         <>
             <div
-                className={`grid grid-cols-[1.7fr_1.5fr_0.9fr_1.3fr_86px] gap-3 items-center px-5 py-3.5 border-b border-border-light transition-colors ${expandable ? 'cursor-pointer hover:bg-row-hover' : ''}`}
+                className={`grid grid-cols-[1.7fr_1.5fr_0.9fr_1.3fr_86px] gap-3 items-center px-5 py-3.5 border-b border-border-light bg-surface transition-colors ${expandable ? 'cursor-pointer hover:bg-row-hover' : ''}`}
                 onClick={expandable ? onToggle : undefined}
             >
                 <NameCell
