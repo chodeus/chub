@@ -1,4 +1,4 @@
-import { render as rtlRender, screen, within } from '@testing-library/react';
+import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { UIStateProvider } from '../../contexts/UIStateContext.jsx';
 
@@ -17,6 +17,8 @@ const mockPostersAPI = {
 };
 
 vi.mock('../../utils/api/posters.js', () => ({ postersAPI: mockPostersAPI }));
+const mockConfigAPI = { updateConfig: vi.fn() };
+vi.mock('../../utils/api/config.js', () => ({ configAPI: mockConfigAPI }));
 vi.mock('../../utils/api/system.js', () => ({ systemAPI: { resetPosterMatches: vi.fn() } }));
 vi.mock('../../hooks/useStreamToken.js', () => ({ useStreamToken: () => null }));
 let rowAction = null;
@@ -366,6 +368,220 @@ describe('Unmatched tab — music', () => {
 
         expect(rowOf('Jazz')).toHaveTextContent('Jazz by Queen');
         expect(within(rowOf('Jazz')).getByText('Album')).toBeInTheDocument();
+    });
+});
+
+/** The Agency as the backend's card_coverage() lists it: 2 of its 5 episodes have a card. */
+const A_CARDS_SHOW = {
+    title: 'The Agency',
+    year: '2024',
+    instance_name: 'sonarr1',
+    tmdb_id: 219971,
+    tvdb_id: 430769,
+    imdb_id: 'tt26656917',
+    asset_type: 'episode_cards',
+    placed: 2,
+    total: 5,
+    missing_cards: [
+        { season_number: 0, missing: 1, total: 3 },
+        { season_number: 2, missing: 2, total: 2 },
+    ],
+};
+
+describe('Unmatched tab — episode cards', () => {
+    const withCards = (shows = [A_CARDS_SHOW]) => {
+        const base = payload({ movies: [A_MOVIE], series: [A_SEASON] });
+        const count = { total: 5, unmatched: 3, percent_complete: 40 };
+        return {
+            ...base,
+            unmatched: { ...base.unmatched, episode_cards: shows },
+            summary: { ...base.summary, episode_cards: count },
+        };
+    };
+    const rowOf = title => screen.getByText(title, { selector: 'a' }).closest('tr');
+
+    it('lists a show with the episodes it has no card for, season by season', () => {
+        unmatchedPayload = withCards();
+        render(<UnmatchedAssetsPage />);
+
+        const row = within(rowOf('The Agency'));
+        expect(row.getByText('Episode cards')).toBeInTheDocument();
+        expect(row.getByText('3 of 5 cards')).toBeInTheDocument();
+        expect(row.getByText('No card for 1 of 3 in Specials, 2 of 2 in S02')).toBeInTheDocument();
+    });
+
+    it('offers no poster action on it: its poster is not what is missing', () => {
+        rowAction = () => ({ to: '/x', title: 'Make', ariaLabel: 'Make', icon: 'wallpaper' });
+        unmatchedPayload = withCards();
+        render(<UnmatchedAssetsPage />);
+
+        expect(within(rowOf('Andor')).getAllByRole('button')).not.toHaveLength(0);
+        expect(within(rowOf('Andor')).getByRole('link', { name: 'Make' })).toBeInTheDocument();
+        const row = within(rowOf('The Agency'));
+        expect(row.queryAllByRole('button')).toHaveLength(0);
+        expect(row.queryByRole('link', { name: 'Make' })).toBeNull();
+    });
+
+    it('filters the list from its own summary card', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = withCards();
+        render(<UnmatchedAssetsPage />);
+
+        await user.click(screen.getByTitle('Filter the list to episode cards'));
+
+        expect(rowOf('The Agency')).toBeInTheDocument();
+        expect(screen.queryByText('Andor')).toBeNull();
+    });
+
+    it('sorts by the number of cards missing', async () => {
+        unmatchedPayload = withCards([
+            { ...A_CARDS_SHOW, title: 'Severance', placed: 1, total: 10 },
+            A_CARDS_SHOW,
+        ]);
+        render(<UnmatchedAssetsPage />);
+        await userEvent.click(screen.getByTitle('Filter the list to episode cards'));
+
+        const order = () =>
+            [...rowOf('The Agency').closest('tbody').rows].map(
+                row => within(row).getAllByRole('link')[0].textContent
+            );
+        await userEvent.click(screen.getByRole('button', { name: 'Sort by Missing' }));
+        expect(order()).toEqual(['The Agency', 'Severance']);
+        await userEvent.click(screen.getByRole('button', { name: 'Sort by Missing' }));
+        expect(order()).toEqual(['Severance', 'The Agency']);
+    });
+
+    it('shows no card or tab for it when no show has one', () => {
+        unmatchedPayload = withCards([]);
+        unmatchedPayload.summary.episode_cards = { total: 0, unmatched: 0, percent_complete: 0 };
+        render(<UnmatchedAssetsPage />);
+
+        expect(screen.getByTitle('Filter the list to movies')).toBeInTheDocument();
+        expect(screen.queryByText('Episode cards')).toBeNull();
+    });
+});
+
+describe('Show and count', () => {
+    const ALL = ['movies', 'series', 'seasons'];
+    const chips = () => within(screen.getByRole('group', { name: 'Types to show and count' }));
+    const pressed = () =>
+        chips()
+            .queryAllByRole('button', { pressed: true })
+            .map(chip => chip.textContent);
+    /** The details answer with `hidden` types left out, as the backend sends it. */
+    const hiding = (...hidden) => {
+        const base = payload({ movies: [A_MOVIE], series: [A_SERIES] });
+        const shown = Object.entries(base.summary).filter(([key]) => !hidden.includes(key));
+        return {
+            ...base,
+            unmatched: { ...base.unmatched, ...(hidden.includes('movies') && { movies: [] }) },
+            summary: Object.fromEntries(shown),
+            types: ALL,
+            hidden_types: hidden,
+        };
+    };
+
+    beforeEach(() => {
+        detailsError = null;
+        refresh.mockClear();
+        mockConfigAPI.updateConfig.mockReset().mockResolvedValue({});
+    });
+
+    it('offers the types there are, the counted ones pressed', () => {
+        unmatchedPayload = hiding('seasons');
+        render(<UnmatchedAssetsPage />);
+
+        const offered = chips().getAllByRole('button');
+        expect(offered.map(chip => chip.textContent)).toEqual(['Movies', 'Series', 'Seasons']);
+        expect(pressed()).toEqual(['Movies', 'Series']);
+    });
+
+    it('saves a type switched off, on top of the ones already off, and reads the list again', async () => {
+        unmatchedPayload = hiding('seasons');
+        render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
+
+        expect(mockConfigAPI.updateConfig.mock.calls).toEqual([
+            [{ unmatched_assets: { hidden_types: ['seasons', 'movies'] } }],
+        ]);
+        expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves a type switched back on', async () => {
+        unmatchedPayload = hiding('seasons', 'movies');
+        render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(chips().getByRole('button', { name: 'Seasons' }));
+
+        expect(mockConfigAPI.updateConfig.mock.calls).toEqual([
+            [{ unmatched_assets: { hidden_types: ['movies'] } }],
+        ]);
+    });
+
+    it('takes no second click while the first is being saved', async () => {
+        let saved;
+        mockConfigAPI.updateConfig.mockReturnValue(new Promise(resolve => (saved = resolve)));
+        unmatchedPayload = hiding();
+        render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
+        expect(chips().getByRole('button', { name: 'Series' })).toBeDisabled();
+        saved({});
+
+        await waitFor(() => expect(chips().getByRole('button', { name: 'Series' })).toBeEnabled());
+        expect(mockConfigAPI.updateConfig).toHaveBeenCalledTimes(1);
+    });
+
+    it('says so when the choice could not be saved, and can be tried again', async () => {
+        mockConfigAPI.updateConfig.mockRejectedValue(new Error('500'));
+        unmatchedPayload = hiding();
+        render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
+
+        expect(toast.error).toHaveBeenLastCalledWith('Could not save which types to show');
+        expect(refresh).not.toHaveBeenCalled();
+        expect(chips().getByRole('button', { name: 'Movies' })).toBeEnabled();
+    });
+
+    it('shows no summary card for a hidden type', () => {
+        unmatchedPayload = hiding('movies');
+        render(<UnmatchedAssetsPage />);
+
+        expect(screen.getByTitle('Filter the list to series')).toBeInTheDocument();
+        expect(screen.queryByTitle('Filter the list to movies')).toBeNull();
+    });
+
+    it('does not say every item has a poster while a type is hidden', () => {
+        unmatchedPayload = hiding('movies');
+        unmatchedPayload.unmatched.series = [];
+        const { unmount } = render(<UnmatchedAssetsPage />);
+        expect(screen.getByText('Nothing unmatched in the types shown.')).toBeInTheDocument();
+        unmount();
+
+        unmatchedPayload = hiding();
+        unmatchedPayload.unmatched = { movies: [], series: [], collections: [] };
+        render(<UnmatchedAssetsPage />);
+        expect(screen.getByText(/every tracked item has a poster/)).toBeInTheDocument();
+    });
+
+    it('says why the list is empty when every type is switched off', () => {
+        unmatchedPayload = { ...hiding(...ALL), summary: {} };
+        render(<UnmatchedAssetsPage />);
+
+        expect(screen.getByText(/Every type is switched off/)).toBeInTheDocument();
+        expect(screen.queryByText(/run Poster Renamerr to match/)).toBeNull();
+        expect(pressed()).toEqual([]);
+    });
+
+    it('stays out of the additional artwork view, which it does not filter', async () => {
+        unmatchedPayload = hiding();
+        render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+
+        expect(screen.queryByRole('group', { name: 'Types to show and count' })).toBeNull();
     });
 });
 

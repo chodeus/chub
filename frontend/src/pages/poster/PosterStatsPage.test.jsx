@@ -108,9 +108,7 @@ describe('PosterStatsPage', () => {
         await waitFor(async () =>
             expect(await tileOf('Matched')).toHaveTextContent('Matched99.9%')
         );
-        expect(await tileOf('Unmatched')).toHaveTextContent(
-            'Unmatched1library items with no poster'
-        );
+        expect(await tileOf('Unmatched')).toHaveTextContent('Unmatched1listed on Unmatched Assets');
     });
 
     it('does not read 100% matched for a drive with one item left', async () => {

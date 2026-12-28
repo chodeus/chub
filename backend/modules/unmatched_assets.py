@@ -197,13 +197,12 @@ class UnmatchedAssets(ChubModule):
         return [key for key in TYPE_KEYS if key in present]
 
     def filter_by_type(self) -> None:
-        """Leave out the rows of each type the user hides."""
+        """List no row of a type the user hides; calculate_stats leaves it out of the counts."""
         self.unmatched_media = [
             a for a in self.unmatched_media if not self._hides(_type_key(a))
         ]
-        self.all_media = [a for a in self.all_media if not self._hides(_type_key(a))]
         if self._hides("collections"):
-            self.unmatched_collections, self.all_collections = [], []
+            self.unmatched_collections = []
 
     def card_coverage(self, db: ChubDB) -> List[Dict[str, Any]]:
         """Per listed show with a card, how many of its downloaded episodes have one."""
@@ -451,9 +450,11 @@ class UnmatchedAssets(ChubModule):
         types = self._present_types(cards)
         self.filter_by_type()
         unmatched, all_media_grouped, all_collections_grouped = self.group_assets()
-        all_media_grouped["episode_cards"] = [] if self._hides("episode_cards") else cards
+        all_media_grouped["episode_cards"] = cards
         unmatched["episode_cards"] = [
-            card for card in all_media_grouped["episode_cards"] if card["missing_cards"]
+            card
+            for card in cards
+            if card["missing_cards"] and not self._hides("episode_cards")
         ]
         summary = self.calculate_stats(
             unmatched, all_media_grouped, all_collections_grouped

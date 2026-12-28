@@ -637,7 +637,9 @@ const UnmatchedList = ({
                             </thead>
                             <tbody>
                                 {visible.map((item, idx) => {
-                                    const action = rowActionFor?.(item);
+                                    // It makes a poster, which a cards row does not lack.
+                                    const action =
+                                        item._type === 'cards' ? null : rowActionFor?.(item);
                                     const extIds = externalIdList(item);
                                     const targets = rowTargets(item);
                                     return (
@@ -647,7 +649,7 @@ const UnmatchedList = ({
                                             key={
                                                 targets.length
                                                     ? `${item._type}-${targets.map(t => t.id).join('.')}`
-                                                    : `${item._type}-${item.instance_name}-${item.title || idx}`
+                                                    : `${item._type}-${item.instance_name}-${item.title || idx}-${item.year}`
                                             }
                                             className="border-b border-border-light last:border-0 hover:bg-row-hover transition-colors"
                                         >
