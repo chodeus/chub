@@ -170,6 +170,7 @@ def _process_webhook_job(
                 return {
                     "success": True,
                     "media": media,
+                    "asset_type": asset_type,
                     "stored_media": stored_media,
                     "plex_matches": plex_matches,
                     "find_file": find_file,
@@ -197,6 +198,7 @@ def _process_webhook_job(
             "season_number": webhook_season if instance_info["type"] == "sonarr" else None,
             "plex_matches": process_result["plex_matches"],
             "ids": row_ids(media),
+            "kind": process_result["asset_type"],
             "servers": servers or None,
         }
         in_plex, new_file = _wait_for_import(

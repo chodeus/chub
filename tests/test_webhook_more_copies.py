@@ -113,6 +113,16 @@ def _other_lacks_the_film(plex):
         )
 
 
+def test_a_show_with_the_films_name_is_not_the_film_the_slower_server_lacks(plex):
+    here = _with_hd_film(plex)
+    _other_lacks_the_film(plex)
+    plex.other["TV"] = [_show(9, "/data/other/tv/Dune (2021)", s1=["S01E01.mkv"])]
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], here.uploads, len(_queued(plex))) == (DONE, 1, 1)
+
+
 @pytest.mark.parametrize("payload", [{}, NEW_FILM], ids=["any-copy", "new-copy"])
 def test_a_film_one_server_lacks_is_no_failure_and_reaches_it_later(plex, payload):
     _with_hd_film(plex)

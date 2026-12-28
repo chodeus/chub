@@ -73,16 +73,37 @@ def test_another_film_of_that_title_does_not_end_the_wait(plex, title, year, ids
     assert len(plex.slept) == 3
 
 
-def test_a_band_with_the_name_of_the_film_does_not_end_the_wait(plex):
+@pytest.mark.parametrize(
+    "library, title, year, guids",
+    [
+        ("Music", "Dune", None, []),
+        ("TV", "Dune", 2022, ["tvdb://999"]),
+        ("TV", "Dune: Prophecy", 2024, ["tmdb://438631"]),
+    ],
+    ids=["band", "show-a-year-later", "show-with-the-films-tmdb-number"],
+)
+def test_a_band_or_show_like_the_film_does_not_end_the_wait(plex, library, title, year, guids):
     film = _in_plex(plex, "Dune", 2021, "tmdb://438631")
     plex.libraries["Movies"] = []
-    band = SimpleNamespace(title="Dune", ratingKey=5, guid="plex://artist/1")
-    plex.libraries["Music"] = [band]
+    ids = [SimpleNamespace(id=guid) for guid in guids]
+    other = SimpleNamespace(title=title, year=year, ratingKey=5, guid="plex://other/1", guids=ids)
+    plex.libraries[library] = [other]
     plex.scans.append(lambda: plex.libraries["Movies"].append(film))
 
     result = plex.webhook("hd")
 
     assert (result["message"], film.uploads, len(plex.slept)) == (DONE, 1, 1)
+
+
+def test_a_film_like_the_show_does_not_end_the_wait_for_the_show(plex):
+    _with_hd_show(plex)
+    _cache_lacks_the_film(plex)
+    plex.libraries["TV"] = []
+    _in_plex(plex, "Dune", 2021)
+
+    plex.webhook("tv-hd")
+
+    assert len(plex.slept) == 3
 
 
 def test_a_second_copy_under_another_title_is_not_waited_for(plex):
