@@ -1,5 +1,13 @@
 /** Refresh, a run's status event and the job poll show the server's figures, through the real API client. */
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+    act,
+    fireEvent,
+    render,
+    renderHook,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { UIStateProvider } from '../contexts/UIStateContext.jsx';
 import { apiCore } from '../utils/api/core.js';
@@ -120,6 +128,34 @@ describe('Dashboard', () => {
         press(/Refresh$/);
 
         expect(await screen.findByText('1 running')).toBeInTheDocument();
+    });
+
+    it('opens, runs and cancels the module of the row that is pressed', async () => {
+        const modules = ['nohl', 'tagarr', 'labelarr'].map(name => ({ name }));
+        answers['/modules'] = { modules };
+        answers['/modules/run-states'] = { tagarr: { status: 'running', job_id: 5 } };
+        const block = { label: 'weekly', schedule: 'daily(11:00)' };
+        answers['/schedule'] = {
+            schedule: { labelarr: 'daily(09:00)' },
+            schedule_blocks: { nohl: [block], tagarr: [block] },
+        };
+        open(DashboardPage);
+
+        const nohl = (await screen.findByText('Nohl')).closest('.grid');
+        expect(nohl).toHaveTextContent(/MANUALManual——Run$/);
+        fireEvent.click(nohl);
+        expect(screen.getAllByText('weekly')).toHaveLength(1);
+        fireEvent.click(within(nohl).getByRole('button', { name: 'Run' }));
+        press(/Run now$/);
+        press('Running');
+
+        const sent = () => fetch.mock.calls.map(([url, init]) => `${init.method} ${url}`);
+        await waitFor(() =>
+            expect(sent().filter(call => /^(POST|DELETE) .*modules/.test(call))).toEqual([
+                'POST /api/modules/nohl/execute',
+                'DELETE /api/modules/tagarr/execution/5',
+            ])
+        );
     });
 });
 
