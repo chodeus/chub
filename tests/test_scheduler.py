@@ -673,7 +673,8 @@ def test_an_instance_back_up_shows_within_minutes_and_is_then_asked_every_six_ho
 
     assert checked == [6, 366]
     with health.db() as db:
-        assert db.system_health.recent_snapshots()[0]["status"] == "healthy"
+        latest = db.system_health.recent_snapshots()[0]
+    assert latest["status"] == "healthy"
 
 
 def test_a_later_failure_starts_again_with_a_short_wait(health):
