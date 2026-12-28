@@ -170,8 +170,10 @@ def test_a_copy_one_server_lists_only_after_the_retry_reaches_it_too(plex):
     assert (result["success"], there.uploads, len(_queued(plex))) == (True, 1, 1)
 
 
-def test_a_film_both_servers_list_after_the_wait_reaches_the_slower_one_too(plex):
+@pytest.mark.parametrize("year", [2021, 2022], ids=["same-year", "another-year-in-plex"])
+def test_a_film_both_servers_list_after_the_wait_reaches_the_slower_one_too(plex, year):
     hd = _with_hd_film(plex)
+    hd.year = year
     _forget_hd(plex)
     _other_lacks_the_film(plex)
     plex.libraries["Movies"].clear()
@@ -186,6 +188,22 @@ def test_a_film_both_servers_list_after_the_wait_reaches_the_slower_one_too(plex
     second = _retry(plex)
 
     assert (first["success"], second["success"], hd.uploads, there.uploads) == (True, True, 1, 1)
+
+
+def test_a_film_with_another_year_in_plex_reaches_the_slower_server_too(plex):
+    """The wait looks by title and year, so it finds the film nowhere; the upload goes by its TMDB id."""
+    hd = _with_hd_film(plex)
+    hd.year = 2022
+    _other_lacks_the_film(plex)
+    _cache_lacks_the_film(plex)
+
+    result = plex.webhook("hd")
+
+    assert (result["message"], len(plex.slept), hd.uploads, len(_queued(plex))) == (DONE, 3, 1, 1)
+    there = _film(8, "/data/other/movies/Dune (2021)/Dune.mkv", 1)
+    plex.other["Films"].append(there)
+    retried = _retry(plex)
+    assert (retried["success"], hd.uploads, there.uploads) == (True, 1, 1)
 
 
 def _busy_until_the_upload(plex, monkeypatch, *libraries):

@@ -201,7 +201,7 @@ def _process_webhook_job(
             processor, search, process_result, is_added_event, db, logger
         )
         # Before the upload: a server that lists the import during it may be past its turn.
-        look = in_plex and servers and not is_added_event
+        look = servers and not is_added_event
         behind = processor.servers_behind(**search, new_file=new_file) if look else []
 
         # An import names its season: rename only the show's row and that season's.
@@ -322,7 +322,7 @@ def _look_again_later(behind: List[str], media_items: list, log, logger, db: Opt
     """One more upload in 10 min for the servers that lack the import, no failure when they still do: they may never get it."""
     if not behind:
         return
-    log.info(f"{', '.join(behind)}: not in Plex there yet, uploading again in 10 min")
+    log.info(f"Import not seen on {', '.join(behind)}, uploading again in 10 min")
     queued = _queue_retry({"media_items": media_items}, 600, logger, db)
     if not queued.get("success"):
         log.warning(f"Could not queue that upload: {queued.get('message')}")
@@ -391,7 +391,7 @@ def _look_for_import(search: Dict[str, Any], logger) -> Tuple[bool, List[str]]:
     # The settings can change before a retry.
     search = {**search, "new_file": new_file, "servers": _image_servers(processor.config)}
     arrived = processor.wait_for_plex_availability(**search, is_added_event=True)
-    return arrived or not new_file, processor.servers_behind(**search) if arrived else []
+    return arrived or not new_file, processor.servers_behind(**search)
 
 
 def _season_files(instance: Dict[str, Any], media_id: Any, season: Optional[int], logger) -> List[Dict[str, Any]]:
