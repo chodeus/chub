@@ -29,16 +29,22 @@ jobs:
     name: Manifest changes
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: read
+      contents: read
     outputs:
       scan: ${{ steps.find.outputs.scan }}
     steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # HEAD is the pull request merged into its base, and HEAD^1 is that base.
+          fetch-depth: 2
+
       - name: Does this run need the scan?
         id: find
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          COUNT: ${{ github.event.pull_request.changed_files }}
+          EVENT: ${{ github.event_name }}
           MANIFESTS: |-
             requirements.txt
             requirements-cl2k.txt
@@ -49,27 +55,19 @@ jobs:
         run: |
           set -euo pipefail
           # Not a pull request (weekly, by hand, a push the paths let through): always scan.
-          if [ -z "$PR" ]; then
-            echo "scan=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          changed=1
+          if [ "$EVENT" = pull_request ]; then
+            mapfile -t manifests <<< "$MANIFESTS"
+            changed=0
+            git diff --quiet HEAD^1 HEAD -- "${manifests[@]}" || changed=$?
           fi
-          # GitHub lists at most 3000 files of a pull request: one that may have more is scanned.
-          if ! [ "${COUNT:-none}" -lt 3000 ] 2> /dev/null; then
-            echo "scan=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
-            --jq '.[] | .filename, (.previous_filename // empty)')
-          found=0
-          grep -xF -e "$MANIFESTS" <<< "$files" || found=$?
-          case "$found" in
-            0) echo "scan=true" >> "$GITHUB_OUTPUT" ;;
-            1)
-              echo "This pull request changes no dependency manifest."
-              echo "scan=false" >> "$GITHUB_OUTPUT"
-              ;;
-            *) exit "$found" ;;
+          case "$changed" in
+            0) scan=false ;;
+            1) scan=true ;;
+            *) exit "$changed" ;;
           esac
+          echo "Scan: $scan"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
 
   osv-scan:
     needs: changes
