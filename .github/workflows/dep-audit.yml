@@ -4,7 +4,7 @@ name: "Dependency Audit"
 # Findings go to the Security tab (SARIF) and fail the run.
 
 # No Dockerfile in paths: this scans lockfiles, not base images.
-# Actions has no YAML anchors, so keep the push paths and MANIFESTS (job changes) identical.
+# Keep the push paths and MANIFESTS (job changes) identical: one is a list, the other a string.
 on:
   workflow_dispatch:
   schedule:
