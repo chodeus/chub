@@ -112,7 +112,7 @@ const DashboardPage = () => {
         options: { showErrorToast: false },
     });
 
-    // The scheduler's latest health checks, newest first; one row per enabled instance with a URL.
+    // The scheduler's latest health checks, newest first; each check adds one row per enabled instance with a URL.
     const { data: healthSnapshotsData, refresh: refreshHealth } = useApiData({
         apiFunction: useCallback(() => systemAPI.getHealthSnapshots({ limit: 100 }), []),
         options: { showErrorToast: false },

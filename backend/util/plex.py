@@ -21,7 +21,13 @@ from backend.util.helper import (
     progress,
 )
 from backend.util.normalization import normalize_titles, stored_title_key
-from backend.util.plex_index import PlexMediaIndex, distinct_copies, media_kind, pick_collection
+from backend.util.plex_index import (
+    PlexMediaIndex,
+    _coerce_year,
+    distinct_copies,
+    media_kind,
+    pick_collection,
+)
 from backend.util.ssrf_guard import is_safe_url
 
 # plexapi defaults these to the MAC and hostname, which change per container —
@@ -188,10 +194,7 @@ def item_guids(item: Any) -> Dict[str, str]:
 
 def years_in_plex(year: Any) -> Tuple[int, ...]:
     """The years Plex can have for a film or show of ``year`` (see YEAR_MATCH_TOLERANCE); () when it is not known."""
-    try:
-        known = int(year or 0)
-    except (TypeError, ValueError):
-        known = 0
+    known = _coerce_year(year)
     if not known:
         return ()
     return tuple(range(known - YEAR_MATCH_TOLERANCE, known + YEAR_MATCH_TOLERANCE + 1))
