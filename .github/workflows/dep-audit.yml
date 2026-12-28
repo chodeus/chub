@@ -4,19 +4,13 @@ name: "Dependency Audit"
 # Findings go to the Security tab (SARIF) and fail the run.
 
 # No Dockerfile in paths: this scans lockfiles, not base images.
-# Actions has no YAML anchors, so keep both path lists identical.
+# Actions has no YAML anchors, so keep the push paths and MANIFESTS (job changes) identical.
 on:
   workflow_dispatch:
   schedule:
     - cron: "43 2 * * 1"
+  # No paths: "Dependency Audit (OSV)" is a required check, so every pull request must get it.
   pull_request:
-    paths:
-      - "requirements.txt"
-      - "requirements-cl2k.txt"
-      - "frontend/package-lock.json"
-      - "osv-scanner.toml"
-      - "frontend/osv-scanner.toml"
-      - ".github/workflows/dep-audit.yml"
   # main has required_pr=false, so a manifest can land without ever seeing a PR.
   push:
     branches: [main]
@@ -31,7 +25,49 @@ on:
 permissions: {}
 
 jobs:
+  changes:
+    name: Manifest changes
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      scan: ${{ steps.find.outputs.scan }}
+    steps:
+      - name: Does this run need the scan?
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MANIFESTS: |-
+            requirements.txt
+            requirements-cl2k.txt
+            frontend/package-lock.json
+            osv-scanner.toml
+            frontend/osv-scanner.toml
+            .github/workflows/dep-audit.yml
+        run: |
+          set -euo pipefail
+          # Not a pull request (weekly, by hand, a push the paths let through): always scan.
+          if [ -z "$PR" ]; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          found=0
+          grep -xF -e "$MANIFESTS" <<< "$files" || found=$?
+          case "$found" in
+            0) echo "scan=true" >> "$GITHUB_OUTPUT" ;;
+            1)
+              echo "This pull request changes no dependency manifest."
+              echo "scan=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *) exit "$found" ;;
+          esac
+
   osv-scan:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
     permissions:
       # Least-privilege for the reusable workflow: SARIF upload + checkout.
@@ -49,3 +85,30 @@ jobs:
         -L
         frontend/package-lock.json
       fail-on-vuln: true
+
+  gate:
+    name: Dependency Audit (OSV)
+    # always(): GitHub counts a job that was skipped because an earlier one failed as passed.
+    if: ${{ always() }}
+    needs: [changes, osv-scan]
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The scan passed, or no manifest changed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          WANTED: ${{ needs.changes.outputs.scan }}
+          SCAN: ${{ needs.osv-scan.result }}
+        run: |
+          case "${CHANGES}:${WANTED}:${SCAN}" in
+            success:true:success) echo "The OSV scan passed." ;;
+            success:false:skipped) echo "No dependency manifest changed, so the scan did not run." ;;
+            success:*)
+              echo "::error::The OSV scan did not pass (job osv-scan: ${SCAN}). Read that job."
+              exit 1
+              ;;
+            *)
+              echo "::error::Could not tell whether a manifest changed (job changes: ${CHANGES}), so nothing was scanned. Read that job."
+              exit 1
+              ;;
+          esac
