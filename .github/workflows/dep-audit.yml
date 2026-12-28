@@ -1,22 +1,16 @@
 name: "Dependency Audit"
 
-# OSV scan of the shipped dependency manifests, weekly and on any manifest change.
-# Findings go to the Security tab (SARIF) and fail the run.
+# OSV scan of the shipped dependency manifests, weekly and on any manifest change; lock guard on every pull request.
+# The scan's findings go to the Security tab (SARIF) and fail the run.
 
 # No Dockerfile in paths: this scans lockfiles, not base images.
-# Actions has no YAML anchors, so keep both path lists identical.
+# Keep the push paths and MANIFESTS (job changes) identical: one is a list, the other a string.
 on:
   workflow_dispatch:
   schedule:
     - cron: "43 2 * * 1"
+  # No paths: "Dependency Audit (PR)" is a required check, so every pull request must get it.
   pull_request:
-    paths:
-      - "requirements.txt"
-      - "requirements-cl2k.txt"
-      - "frontend/package-lock.json"
-      - "osv-scanner.toml"
-      - "frontend/osv-scanner.toml"
-      - ".github/workflows/dep-audit.yml"
   # main has required_pr=false, so a manifest can land without ever seeing a PR.
   push:
     branches: [main]
@@ -31,7 +25,53 @@ on:
 permissions: {}
 
 jobs:
+  changes:
+    name: Manifest changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      scan: ${{ steps.find.outputs.scan }}
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # HEAD is the pull request merged into its base, and HEAD^1 is that base.
+          fetch-depth: 2
+
+      - name: Does this run need the scan?
+        id: find
+        env:
+          EVENT: ${{ github.event_name }}
+          MANIFESTS: |-
+            requirements.txt
+            requirements-cl2k.txt
+            frontend/package-lock.json
+            osv-scanner.toml
+            frontend/osv-scanner.toml
+            .github/workflows/dep-audit.yml
+        run: |
+          set -euo pipefail
+          # Not a pull request (weekly, by hand, a push the paths let through): always scan.
+          changed=1
+          if [ "$EVENT" = pull_request ]; then
+            mapfile -t manifests <<< "$MANIFESTS"
+            changed=0
+            git diff --quiet HEAD^1 HEAD -- "${manifests[@]}" || changed=$?
+          fi
+          case "$changed" in
+            0) scan=false ;;
+            1) scan=true ;;
+            *) exit "$changed" ;;
+          esac
+          echo "Scan: $scan"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
+
   osv-scan:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
     permissions:
       # Least-privilege for the reusable workflow: SARIF upload + checkout.
@@ -49,3 +89,57 @@ jobs:
         -L
         frontend/package-lock.json
       fail-on-vuln: true
+
+  # Not a step of Frontend Tests: that check also reports from the branch push, where the guard passes.
+  lock-guard:
+    name: Lock guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The guard needs the pull request's commits.
+          fetch-depth: 0
+
+      - name: Lock guard
+        uses: chodeus/chodeus-ops/.github/actions/lock-guard@cda93fcf8fbeb3ec3e4afce368ee31c6e857cd2f # main
+
+  gate:
+    # Only a PR may report the required name: on any other event the lock guard judges nothing.
+    name: ${{ github.event_name == 'pull_request' && 'Dependency Audit (PR)' || 'Dependency Audit (not a PR)' }}
+    # always(): GitHub counts a job that was skipped because an earlier one failed as passed.
+    if: ${{ always() }}
+    needs: [changes, osv-scan, lock-guard]
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The lock guard passed, and the scan passed or was not needed
+        env:
+          GUARD: ${{ needs.lock-guard.result }}
+          CHANGES: ${{ needs.changes.result }}
+          WANTED: ${{ needs.changes.outputs.scan }}
+          SCAN: ${{ needs.osv-scan.result }}
+        run: |
+          failed=0
+          if [ "$GUARD" = success ]; then
+            echo "The lock guard passed."
+          else
+            echo "::error::The lock guard did not pass (job lock-guard: ${GUARD}). Read that job."
+            failed=1
+          fi
+          case "${CHANGES}:${WANTED}:${SCAN}" in
+            success:true:success) echo "The OSV scan passed." ;;
+            success:false:skipped) echo "No dependency manifest changed, so the scan did not run." ;;
+            success:*)
+              echo "::error::The OSV scan did not pass (job osv-scan: ${SCAN}). Read that job."
+              failed=1
+              ;;
+            *)
+              echo "::error::Could not tell whether a manifest changed (job changes: ${CHANGES}), so nothing was scanned. Read that job."
+              failed=1
+              ;;
+          esac
+          exit "$failed"
