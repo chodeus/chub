@@ -166,6 +166,8 @@ def get_unmatched_assets_details(
                 "needs_review": stats.get("needs_review", []),
                 "ignored": stats.get("ignored", []),
                 "locked": stats.get("locked", []),
+                "types": stats.get("types", []),
+                "hidden_types": stats.get("hidden_types", []),
             },
         )
 

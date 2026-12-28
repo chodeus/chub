@@ -18,8 +18,8 @@ export const configAPI = {
     /** Update configuration. */
     updateConfig: async configData => {
         const result = await apiCore.post('/config', configData);
-        // An instance's stats say whether a module reads it, which a save can change.
-        apiCore.clearCache(/\/instances\/.+\/stats/);
+        // Both are worked out from the settings: whether a module reads an instance, and what is unmatched.
+        apiCore.clearCache(/\/instances\/.+\/stats|\/posters\/unmatched/);
         return result;
     },
 

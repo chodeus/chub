@@ -4,6 +4,7 @@ import { useApiData } from '../../hooks/useApiData.js';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
 import { useToast } from '../../contexts/ToastContext.jsx';
 import { postersAPI } from '../../utils/api/posters.js';
+import { configAPI } from '../../utils/api/config.js';
 import { systemAPI } from '../../utils/api/system.js';
 import { modulesAPI } from '../../utils/api/modules.js';
 import { formatDateTime } from '../../utils/datetime.js';
@@ -25,14 +26,16 @@ import { PageHeader } from '../../components/ui/PageHeader';
 // extension registers it; null on main.
 const rowActionFor = extensionCapability('unmatchedAssets.rowAction');
 
-// `filter` is the list tab a card selects; seasons live under the series list.
+// `key` is the backend's type key; `filter` the list tab a card selects (seasons live
+// under the series list). An optional type has a card only when there are any.
 const SUMMARY_TYPES = [
     { key: 'movies', label: 'Movies', icon: '🎬', filter: 'movie' },
     { key: 'series', label: 'Series', icon: '📺', filter: 'series' },
     { key: 'seasons', label: 'Seasons', icon: '🗓️', filter: 'series' },
-    { key: 'artists', label: 'Artists', icon: '🎤', filter: 'artist', music: true },
-    { key: 'albums', label: 'Albums', icon: '💿', filter: 'album', music: true },
+    { key: 'artists', label: 'Artists', icon: '🎤', filter: 'artist', optional: true },
+    { key: 'albums', label: 'Albums', icon: '💿', filter: 'album', optional: true },
     { key: 'collections', label: 'Collections', icon: '🗂️', filter: 'collection' },
+    { key: 'episode_cards', label: 'Episode cards', icon: '🎞️', filter: 'cards', optional: true },
 ];
 
 // Additional (non-poster) artwork shown behind the "Additional artwork" toggle.
@@ -49,6 +52,7 @@ const TYPE_LABELS = {
     artist: 'Artist',
     album: 'Album',
     collection: 'Collection',
+    cards: 'Episode cards',
 };
 const TYPE_TABS = [
     { key: 'all', label: 'All' },
@@ -57,6 +61,7 @@ const TYPE_TABS = [
     { key: 'artist', label: 'Artists' },
     { key: 'album', label: 'Albums' },
     { key: 'collection', label: 'Collections' },
+    { key: 'cards', label: 'Episode cards' },
 ];
 
 const REEL_FILTERS = [
@@ -227,12 +232,13 @@ const UNMATCHED_SORT = {
     title: i => i.title,
     type: i => TYPE_LABELS[i._type] || i._type,
     year: i => i.year,
-    // Series sort by "how much is missing" (main poster weighted above seasons);
-    // movies/collections have no Missing value and sink to the bottom.
-    missing: i =>
-        i._type === 'series'
-            ? (i.missing_main_poster ? 1000 : 0) + (i.missing_seasons?.length || 0)
-            : null,
+    // Series and cards sort by "how much is missing" (main poster weighted above
+    // seasons); the other types have no Missing value and sink to the bottom.
+    missing: i => {
+        if (i._type === 'cards') return i.total - i.placed;
+        if (i._type !== 'series') return null;
+        return (i.missing_main_poster ? 1000 : 0) + (i.missing_seasons?.length || 0);
+    },
     instance: i => i.instance_name,
 };
 
@@ -287,6 +293,55 @@ const MissingPosterChips = ({ item }) => {
                 </span>
             ))}
         </span>
+    );
+};
+
+/** How many of a show's episodes lack a card. */
+const MissingCards = ({ item }) => (
+    <span className="inline-flex items-center px-2 py-[3px] rounded-[5px] font-mono text-micro font-semibold uppercase whitespace-nowrap bg-warning/15 text-warning">
+        {item.total - item.placed} of {item.total} cards
+    </span>
+);
+
+/** The seasons with episodes that lack a card, and how many in each. */
+const cardGaps = item =>
+    `No card for ${item.missing_cards
+        .map(s => `${s.missing} of ${s.total} in ${formatSeason(s.season_number)}`)
+        .join(', ')}`;
+
+/** Which types the poster report lists and counts; each click is saved. */
+const TypeFilter = ({ present, hidden, onSaved }) => {
+    const toast = useToast();
+    const [saving, setSaving] = useState(false);
+
+    const toggle = async key => {
+        const next = hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key];
+        setSaving(true);
+        try {
+            await configAPI.updateConfig({ unmatched_assets: { hidden_types: next } });
+            await onSaved();
+        } catch {
+            toast.error('Could not save which types to show');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-xs text-fg-subtle">Show and count</span>
+            <ChipGroup
+                size="sm"
+                ariaLabel="Types to show and count"
+                options={SUMMARY_TYPES.filter(t => present.includes(t.key)).map(t => ({
+                    value: t.key,
+                    label: t.label,
+                }))}
+                isSelected={key => !hidden.includes(key)}
+                onToggle={toggle}
+                disabled={saving}
+            />
+        </div>
     );
 };
 
@@ -388,7 +443,14 @@ const IgnoreTargetsModal = ({ item, targets, busy, onClose, onIgnore }) => {
 };
 
 /** Unified, filterable + searchable table of every unmatched item. */
-const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeChange }) => {
+const UnmatchedList = ({
+    items,
+    someHidden,
+    onRefresh,
+    onPick,
+    typeKey: typeKeyProp,
+    onTypeChange,
+}) => {
     const toast = useToast();
     // typeKey can be driven externally (the clickable summary cards) or locally
     // (the All/Movies/Series tabs). Controlled when onTypeChange is provided.
@@ -445,6 +507,7 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
             ...(items.artists || []).map(it => ({ ...it, _type: 'artist' })),
             ...(items.albums || []).map(it => ({ ...it, _type: 'album' })),
             ...(items.collections || []).map(it => ({ ...it, _type: 'collection' })),
+            ...(items.episode_cards || []).map(it => ({ ...it, _type: 'cards' })),
         ],
         [items]
     );
@@ -486,7 +549,9 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
     if (all.length === 0) {
         return (
             <p className="text-sm text-fg-muted">
-                Nothing unmatched — every tracked item has a poster.
+                {someHidden
+                    ? 'Nothing unmatched in the types shown.'
+                    : 'Nothing unmatched — every tracked item has a poster.'}
             </p>
         );
     }
@@ -582,7 +647,7 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                             key={
                                                 targets.length
                                                     ? `${item._type}-${targets.map(t => t.id).join('.')}`
-                                                    : `${item._type}-${item.title || idx}`
+                                                    : `${item._type}-${item.instance_name}-${item.title || idx}`
                                             }
                                             className="border-b border-border-light last:border-0 hover:bg-row-hover transition-colors"
                                         >
@@ -629,10 +694,18 @@ const UnmatchedList = ({ items, onRefresh, onPick, typeKey: typeKeyProp, onTypeC
                                                 </span>
                                             </td>
                                             <td className="px-4 py-2.5">
-                                                <MissingPosterChips item={item} />
+                                                {item._type === 'cards' ? (
+                                                    <MissingCards item={item} />
+                                                ) : (
+                                                    <MissingPosterChips item={item} />
+                                                )}
                                             </td>
                                             <td className="px-4 py-2.5 text-dense text-fg-muted max-w-xs">
-                                                <UnmatchedWhy item={item} />
+                                                {item._type === 'cards' ? (
+                                                    cardGaps(item)
+                                                ) : (
+                                                    <UnmatchedWhy item={item} />
+                                                )}
                                             </td>
                                             <td
                                                 className="px-4 py-2.5 font-mono text-xs text-accent whitespace-nowrap align-top"
@@ -2067,6 +2140,8 @@ const UnmatchedAssetsPage = () => {
     const reviewRows = useMemo(() => data?.data?.needs_review || [], [data]);
     const ignoredRows = useMemo(() => data?.data?.ignored || [], [data]);
     const lockedRows = useMemo(() => data?.data?.locked || [], [data]);
+    const presentTypes = data?.data?.types || [];
+    const hiddenTypes = data?.data?.hidden_types || [];
     const grandTotal = summary.grand_total || {};
 
     const [viewMode, setViewMode] = useState('unmatched');
@@ -2121,7 +2196,11 @@ const UnmatchedAssetsPage = () => {
 
     if (isLoading) return <Spinner size="large" text="Loading unmatched assets..." center />;
 
-    const summaryTypes = SUMMARY_TYPES.filter(t => !t.music || summary[t.key]?.total > 0);
+    const summaryTypes = SUMMARY_TYPES.filter(
+        t => summary[t.key] && (!t.optional || summary[t.key].total > 0)
+    );
+    const allHidden =
+        presentTypes.length > 0 && presentTypes.every(key => hiddenTypes.includes(key));
     const hasData = SUMMARY_TYPES.some(t => summary[t.key]?.total > 0);
 
     return (
@@ -2206,6 +2285,10 @@ const UnmatchedAssetsPage = () => {
                 onToggle={setViewMode}
             />
 
+            {assetClass === 'poster' && presentTypes.length > 0 && (
+                <TypeFilter present={presentTypes} hidden={hiddenTypes} onSaved={refresh} />
+            )}
+
             {assetClass === 'art' && (
                 <ArtworkView
                     data={artworkData}
@@ -2232,7 +2315,11 @@ const UnmatchedAssetsPage = () => {
             )}
             {assetClass === 'poster' &&
                 viewMode === 'unmatched' &&
-                (!hasData ? (
+                (allHidden ? (
+                    <p className="text-sm text-fg-muted">
+                        Every type is switched off. Switch one on above to list it.
+                    </p>
+                ) : !hasData ? (
                     <p className="text-sm text-fg-muted">
                         {detailsError
                             ? 'Could not load the unmatched list. Try again shortly.'
@@ -2293,6 +2380,7 @@ const UnmatchedAssetsPage = () => {
 
                         <UnmatchedList
                             items={items}
+                            someHidden={presentTypes.some(key => hiddenTypes.includes(key))}
                             onRefresh={refresh}
                             onPick={setPickerItem}
                             typeKey={posterTypeFilter}
