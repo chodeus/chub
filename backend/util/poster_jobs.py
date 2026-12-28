@@ -319,7 +319,7 @@ def _owed_to_plex(
 
 
 def _look_again_later(behind: List[str], media_items: list, log, logger, db: Optional[ChubDB]) -> None:
-    """One more upload in 10 min for the servers that lack the import, no failure when they still do: they may never get it."""
+    """One more upload in 10 min for the servers the import was not seen on, no failure when they still lack it: they may never get it."""
     if not behind:
         return
     log.info(f"Import not seen on {', '.join(behind)}, uploading again in 10 min")
@@ -383,7 +383,7 @@ def _image_servers(config) -> List[str]:
 
 
 def _look_for_import(search: Dict[str, Any], logger) -> Tuple[bool, List[str]]:
-    """One look for a webhook's import: False when no server lists the new copy it had to find, and the servers that lack the import one has."""
+    """One look for a webhook's import: False when no server lists the new copy it had to find, and the servers it was not seen on."""
     from backend.util.webhook_processor import WebhookProcessor
 
     processor = WebhookProcessor(logger)
