@@ -65,15 +65,21 @@ class _Shows:
         return bool(by_id), [show["id"] for show in hits]
 
     def _by_title(self, record: dict, shows: List[dict]) -> List[dict]:
-        """The one show of ``shows``: by exact year, then exact title."""
+        """The rows of the one show in ``shows``: by exact year, then exact title."""
+        fits: Dict[str, List[dict]] = {}
+        for show in shows:
+            fits.setdefault(MediaCache.media_identity(show), []).append(show)
         for key in ("year", "title"):
             name = str(record[key]).casefold()
-            same = [s for s in shows if str(s.get(key)).casefold() == name]
-            shows = same or shows
-        fits = {MediaCache.media_identity(show): show for show in shows}
+            # One row is enough: two Sonarrs can differ on a show's year.
+            fits = {
+                show: rows
+                for show, rows in fits.items()
+                if any(str(row.get(key)).casefold() == name for row in rows)
+            } or fits
         if len(fits) < 2:
-            return shows
-        names = sorted(f"{s['title']} ({s.get('year')})" for s in fits.values())
+            return [row for rows in fits.values() for row in rows]
+        names = sorted(f"{s['title']} ({s.get('year')})" for s, *_ in fits.values())
         self._logger.info(
             f"Episode cards named '{record['title']}' fit {len(fits)} shows"
             f" ({', '.join(names)}) and are not used:"

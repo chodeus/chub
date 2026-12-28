@@ -115,8 +115,10 @@ def before_episode(name: str) -> str:
 def card_episodes(name: str) -> Optional[Tuple[int, Tuple[int, ...]]]:
     """(season, episodes) a card's name gives, "S01E01-E03" being 1 to 3; else None."""
     tag = episode_card_regex.search(name)
-    # "S01E01_background" is that episode's background, not its card.
-    if tag is None or asset_type_regex.fullmatch(name, tag.end()):
+    # "S01E01_logo" is that episode's logo; "S01E01 - Logo" the card of one named so.
+    if tag is None or (
+        name.startswith("_", tag.end()) and asset_type_regex.fullmatch(name, tag.end())
+    ):
         return None
     episodes = [int(number) for number in re.findall(r"E(\d+)", tag.group().upper())]
     return int(tag.group(1)), tuple(range(min(episodes), max(episodes) + 1))

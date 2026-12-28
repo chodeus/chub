@@ -148,10 +148,10 @@ def _id_in_library(
 
 
 def _asset_title(fname: str) -> str:
-    """The title an asset file is named after, without a tag such as "_logo" or "_S01E01"."""
+    """A file's title without its "_logo" or "_S01E01" tag; a bare "S01E01" stays."""
     # The tag goes, so a flat "Title (Year)_logo.png" keys on the title, not "titlelogo"
     title = asset_type_regex.sub("", parse_asset_filename(fname)).strip(" -_")
-    return before_episode(title) or title  # a foldered "S01E01" names no title
+    return before_episode(title) or title
 
 
 def _name_key(stem: str) -> str:

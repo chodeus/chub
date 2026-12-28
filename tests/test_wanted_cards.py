@@ -81,6 +81,8 @@ def cards_of(db):
         ("The Agency - S01E22-S02E01", (1, (22,))),
         ("The Agency - S01E05 - 1961", (1, (5,))),
         ("The Agency - S01E01-Extra", (1, (1,))),
+        ("The Agency - S01E05 - Logo", (1, (5,))),
+        ("The Agency_S01E05_Logo", None),
         ("The Agency - S01E01E", None),
         ("The Agency - Season 1", None),
     ],
@@ -91,18 +93,16 @@ def test_a_card_name_gives_its_season_and_episodes(name, numbers):
 
 def test_a_double_episode_card_is_for_both_episodes(cards_of):
     card = f"/drive/cards/The Agency (2024) {IDS} - S01E01E02.jpg"
-    assert cards_of([("sonarr1", AGENCY)], [(0, card)]) == {
-        ("The Agency", 2024, "sonarr1"): {(1, 1): card, (1, 2): card}
-    }
+    cards = cards_of([("sonarr1", AGENCY)], [(0, card)])
+    assert cards == {("The Agency", 2024, "sonarr1"): {(1, 1): card, (1, 2): card}}
 
 
 def test_the_last_drive_wins_per_episode(cards_of):
     low = [f"/low/The Agency (2024) {IDS} - S01E0{n}.jpg" for n in (1, 2)]
     top = f"/top/The Agency (2024) {IDS} - S01E01.jpg"
     # The top drive's file comes first, so the order of the list decides nothing.
-    assert cards_of([("sonarr1", AGENCY)], [(1, top), (0, low[0]), (0, low[1])]) == {
-        ("The Agency", 2024, "sonarr1"): {(1, 1): top, (1, 2): low[1]}
-    }
+    cards = cards_of([("sonarr1", AGENCY)], [(1, top), (0, low[0]), (0, low[1])])
+    assert cards == {("The Agency", 2024, "sonarr1"): {(1, 1): top, (1, 2): low[1]}}
 
 
 @pytest.mark.parametrize(
@@ -136,9 +136,8 @@ def test_each_naming_scheme_finds_the_show(cards_of, card):
         "normalized_alternate_titles": '["centralintelligence"]',
         "folder": "/tv/Agency London (2024)",
     }
-    assert cards_of([("sonarr1", show)], [(0, card)]) == {
-        ("The Agency", 2024, "sonarr1"): {(1, 1): card}
-    }
+    cards = cards_of([("sonarr1", show)], [(0, card)])
+    assert cards == {("The Agency", 2024, "sonarr1"): {(1, 1): card}}
 
 
 @pytest.mark.parametrize(
@@ -163,13 +162,15 @@ def test_each_naming_scheme_finds_the_show(cards_of, card):
     ],
 )
 def test_a_card_of_something_else_is_left_out(cards_of, card):
-    assert cards_of([("sonarr1", AGENCY)], [(0, card)]) == {}
+    cards = cards_of([("sonarr1", AGENCY)], [(0, card)])
+    assert cards == {}
 
 
 def test_every_sonarr_with_the_show_gets_its_card(cards_of):
     card = "/drive/cards/The Agency (2024) - S01E01.jpg"
     shows = [("sonarr1", AGENCY), ("sonarr4k", AGENCY)]
-    assert cards_of(shows, [(0, card)]) == {
+    cards = cards_of(shows, [(0, card)])
+    assert cards == {
         ("The Agency", 2024, "sonarr1"): {(1, 1): card},
         ("The Agency", 2024, "sonarr4k"): {(1, 1): card},
     }
@@ -179,9 +180,24 @@ def test_a_sonarr_without_the_cards_id_gets_it_too(cards_of):
     bare = {**AGENCY, "tmdb_id": None, "imdb_id": None}
     card = "/drive/cards/The Agency (2024) {imdb-tt26656917} - S01E01.jpg"
     shows = [("sonarr1", AGENCY), ("sonarr4k", bare)]
-    assert cards_of(shows, [(0, card)]) == {
+    cards = cards_of(shows, [(0, card)])
+    assert cards == {
         ("The Agency", 2024, "sonarr1"): {(1, 1): card},
         ("The Agency", 2024, "sonarr4k"): {(1, 1): card},
+    }
+
+
+def test_a_sonarr_with_another_year_for_the_show_gets_it_too(cards_of):
+    card = "/drive/cards/The Traitors (2023) - S01E01.jpg"
+    shows = [
+        ("sonarr1", _traitors(2022, 1)),
+        ("sonarr1", _traitors(2024, 2)),
+        ("sonarr4k", _traitors(2023, 2)),
+    ]
+    cards = cards_of(shows, [(0, card)])
+    assert cards == {
+        ("The Traitors", 2024, "sonarr1"): {(1, 1): card},
+        ("The Traitors", 2023, "sonarr4k"): {(1, 1): card},
     }
 
 
@@ -189,9 +205,8 @@ def test_a_region_in_the_title_tells_two_shows_apart(cards_of):
     uk = {**_traitors(2022, 1), "title": "The Traitors"}
     us = {**_traitors(2024, 2), "title": "The Traitors (US)"}
     card = "/drive/cards/The Traitors (US) - S01E01.jpg"
-    assert cards_of([("sonarr1", uk), ("sonarr1", us)], [(0, card)]) == {
-        ("The Traitors (US)", 2024, "sonarr1"): {(1, 1): card}
-    }
+    cards = cards_of([("sonarr1", uk), ("sonarr1", us)], [(0, card)])
+    assert cards == {("The Traitors (US)", 2024, "sonarr1"): {(1, 1): card}}
 
 
 @pytest.mark.parametrize(
@@ -223,18 +238,16 @@ def test_the_closer_card_of_a_drive_wins(cards_of, winner, other, order):
 def test_a_neighbouring_year_of_the_same_title_does_not_share_a_card(cards_of):
     uk, us = _traitors(2022, 1), _traitors(2023, 2)
     card = "/drive/cards/The Traitors (2023) - S01E01.jpg"
-    assert cards_of([("sonarr1", uk), ("sonarr1", us)], [(0, card)]) == {
-        ("The Traitors", 2023, "sonarr1"): {(1, 1): card}
-    }
+    cards = cards_of([("sonarr1", uk), ("sonarr1", us)], [(0, card)])
+    assert cards == {("The Traitors", 2023, "sonarr1"): {(1, 1): card}}
 
 
 def test_an_id_tells_two_shows_of_one_title_apart(cards_of):
     known = {**_traitors(2022, 1), "imdb_id": "tt100"}
     card = "/drive/cards/The Traitors {imdb-tt100} - S01E01.jpg"
     shows = [("sonarr1", known), ("sonarr1", _traitors(2023, 2))]
-    assert cards_of(shows, [(0, card)]) == {
-        ("The Traitors", 2022, "sonarr1"): {(1, 1): card}
-    }
+    cards = cards_of(shows, [(0, card)])
+    assert cards == {("The Traitors", 2022, "sonarr1"): {(1, 1): card}}
 
 
 def test_a_card_that_fits_two_shows_goes_to_neither_and_says_so(cards_of):
@@ -242,7 +255,8 @@ def test_a_card_that_fits_two_shows_goes_to_neither_and_says_so(cards_of):
     files = [(0, f"/drive/cards/The Traitors - S01E0{n}.jpg") for n in (1, 2)]
     both = (_traitors(2022, 1), _traitors(2023, 2))
     shows = [(sonarr, show) for sonarr in ("sonarr1", "sonarr4k") for show in both]
-    assert cards_of(shows, files, logger) == {}
+    cards = cards_of(shows, files, logger)
+    assert cards == {}
     assert logger.messages["info"] == [
         "Episode cards named 'The Traitors' fit 2 shows (The Traitors (2022),"
         " The Traitors (2023)) and are not used:"
