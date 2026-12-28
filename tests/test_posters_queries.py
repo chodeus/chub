@@ -698,20 +698,21 @@ def test_rank_candidates_finds_a_title_among_thousands_that_start_alike(db):
 def test_rank_candidates_reads_the_posters_of_a_prefix_once(db, monkeypatch):
     """A film has dozens of alternate titles, and many start alike."""
     from backend.util.asset_candidates import rank_candidates
+    from backend.util.normalization import title_prefix
 
     calls = []
     read = db.poster.get_candidates_by_prefix
     monkeypatch.setattr(
         db.poster, "get_candidates_by_prefix", lambda title, **kw: calls.append(title) or read(title, **kw)
     )
-    _seed_poster(db, "Duna", file="/src/Duna (2021).jpg")
-    _seed_poster(db, "Blade", file="/src/Blade (2021).jpg")
+    _seed_poster(db, "Duna", file="/src/Duna (2021).jpg", asset_type="show")
+    _seed_poster(db, "Blade", file="/src/Blade (2021).jpg", asset_type="show")
     row = {"title": "Dune", "year": 2021, "alternate_titles": '["Duna", "Dune: Part One", "Blade"]'}
 
     ranked = rank_candidates(db, row, "show")
 
-    assert len(calls) == 2
-    assert ranked == []
+    assert sorted(title_prefix(title) for title in calls) == ["bla", "dun"]
+    assert sorted(c["title"] for c, matched, *_ in ranked if matched) == ["Blade", "Duna"]
 
 
 def test_rank_candidates_scopes_to_the_requested_image_type(db):

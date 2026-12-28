@@ -784,6 +784,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                     if locked and locked.get("user_confirmed")
                     else None
                 )
+                # A run never makes a pick the latest one; under Kometa, AssetMoves needs the time of the write.
+                picked_at = locked.get("matched_at") if apply_method == "plex" and not unlocked_at_start else None
                 placed = self._placed_file(locked)
                 if picked and os.path.exists(picked):
                     resolved: Optional[Tuple[str, Optional[str], Optional[str]]] = (
@@ -918,7 +920,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                         src_mtime,
                     )
                     if applied and not unlocked_at_start:
-                        held[art_key(media, image_type)] = media, file  # a pick row's upload landed
+                        held[art_key(media, image_type)] = media, locked  # a pick row's upload landed
                 else:
                     attempted += 1
                     # Copy, never move, a file another item placed (lent) or still
@@ -960,6 +962,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                         # Persist the outcome detail on BOTH paths so a failed
                         # apply can explain itself in the Needs-Review view.
                         detail=detail,
+                        matched_at=picked_at,
                         unless_locked=unlocked_at_start,
                     )
                     if applied:

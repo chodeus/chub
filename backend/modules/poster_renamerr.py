@@ -19,6 +19,7 @@ from backend.modules.poster_staging import (
     source_mtime,
     source_updated,
     staged_from_elsewhere,
+    warn_pick_gone,
     with_picks,
 )
 from backend.util.asset_candidates import with_film_files_of_shows
@@ -2191,10 +2192,7 @@ class PosterRenamerr(ChubModule):
                         updated_item = table.get_by_id(media_item.get("id")) or {}
                         pick = pick_over(updated_item, held)
                         if pick and not self._has_source(pick):
-                            log.warning(
-                                f"{pick.get('title')}: the file picked as its poster on"
-                                f" {pick.get('instance_name')} is gone; pick another poster"
-                            )
+                            warn_pick_gone(pick, "poster", pick.get("original_file"), log)
                             continue
                         if pick:
                             log.info(

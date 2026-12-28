@@ -159,14 +159,15 @@ def picked_items(db: ChubDB) -> Dict[str, dict]:
     return {plex_item(row): row for row in _oldest_first(picks)}
 
 
-def pick_over(row: dict, picked: Dict[str, dict]) -> Optional[dict]:
-    """The pick that uploads to the same Plex items as ``row``; None when there is none or ``row`` is a pick."""
-    return None if row.get("user_confirmed") else picked.get(plex_item(row))
-
-
 def _row_key(row: dict) -> Tuple[bool, int]:
     """Media and collection rows are numbered apart."""
     return row.get("asset_type") == "collection", row["id"]
+
+
+def pick_over(row: dict, picked: Dict[str, dict]) -> Optional[dict]:
+    """The latest pick for the Plex items ``row`` uploads to; None when there is none or it is ``row``'s own."""
+    pick = picked.get(plex_item(row))
+    return pick if pick and _row_key(pick) != _row_key(row) else None
 
 
 def with_picks(rows: List[dict], picked: Dict[str, dict]) -> List[dict]:
@@ -194,19 +195,26 @@ def _pick_in_plex(match: dict) -> bool:
     )
 
 
-# By art key, the media row a pick was made on and the picked file.
-ArtPicks = Dict[Tuple[str, str], Tuple[dict, Optional[str]]]
+# By art key, the media row the latest pick was made on and its match row.
+ArtPicks = Dict[Tuple[str, str], Tuple[dict, dict]]
 
 
 def picked_art(db: ChubDB, matches: Iterable[dict]) -> ArtPicks:
-    """Every art pick Plex already got."""
+    """The latest art pick Plex already got for each of its items."""
     picked = {}
     for match in _oldest_first(filter(_pick_in_plex, matches)):
         media = db.media.get_by_id(match["target_id"])
         if media:  # the pick can outlive its media row
-            key = art_key(media, match.get("image_type"))
-            picked[key] = media, match.get("matched_file")
+            picked[art_key(media, match.get("image_type"))] = media, match
     return picked
+
+
+def warn_pick_gone(row: dict, image_type: str, file: Optional[str], logger: Any) -> None:
+    """Say which picked file is gone: the run leaves what Plex shows as it is."""
+    logger.warning(
+        f"{row.get('title')}: the file picked as its {image_type} on"
+        f" {row.get('instance_name')} is gone ({file}); pick another one"
+    )
 
 
 def art_for_plex(
@@ -224,17 +232,15 @@ def art_for_plex(
         return work
     own = {_row_key(media) for media in ready}
     wanted = {art_key(media, image_type) for media in ready for image_type in image_types}
-    for key, (row, file) in picked.items():
+    for key, (row, match) in picked.items():
         if key not in wanted or _row_key(row) in own:
             continue
+        file = match.get("matched_file")
         if file and os.path.exists(file):
             work.append((row, [key[1]]))
         else:
             # Its row would fall back to other art, over the pick Plex still shows.
-            logger.warning(
-                f"{row.get('title')}: the file picked as its {key[1]} on"
-                f" {row.get('instance_name')} is gone; pick another one"
-            )
+            warn_pick_gone(row, key[1], file, logger)
     return work
 
 
@@ -244,7 +250,10 @@ def art_held_by_pick(
     match: Optional[dict],
     picked: ArtPicks,
 ) -> bool:
-    """True when this art is no pick and Plex has a pick of its type for the same items."""
-    if not picked or (match or {}).get("user_confirmed"):
+    """True when Plex has a pick of this type for the same items, made on another row and later than this art's own."""
+    found = picked.get(art_key(media, image_type))
+    if not found or _row_key(found[0]) == _row_key(media):
         return False
-    return art_key(media, image_type) in picked
+    if not (match and match.get("user_confirmed")):
+        return True
+    return (match.get("matched_at") or "") < (found[1].get("matched_at") or "")
