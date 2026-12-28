@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.util.config import InstanceDetail, PlexScope
+from backend.util.config import ChubConfig, InstanceDetail, PlexScope
 from backend.util.database import ChubDB
 from backend.util.notification_formatting import format_for_discord
 from backend.util.poster_jobs import _process_poster_rename_job, _process_webhook_job
@@ -141,11 +141,13 @@ def test_a_webhook_names_the_silent_server_in_its_own_job(two_servers, monkeypat
     """The *arr stubbed at its client; the film's row is the stored one."""
     film = {"title": "Dune", "year": 2021}
     processor = SimpleNamespace(
+        config=ChubConfig(),
         _validate_webhook=lambda *_a: {
             "success": True, "media_id": 1,
             "instance_info": {"type": "radarr", "name": "radarr1", "url": "u", "api": "k"},
         },
         wait_for_plex_availability=lambda *_a, **_k: True,
+        servers_behind=lambda **_k: [],
     )
     arr = SimpleNamespace(
         is_connected=lambda: True, get_movie=lambda _id: film,

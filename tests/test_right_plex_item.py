@@ -414,19 +414,19 @@ def test_a_logo_that_did_not_land_says_why(client, reason, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "items, reason",
+    "items, action, reason",
     [
-        ([_Refusing(7, "Dune", year=2021)], "Upload to Plex failed"),
-        ([], "No matching Plex entry found"),
+        ([_Refusing(7, "Dune", year=2021)], "failed", "Upload to Plex failed"),
+        ([], "absent", "No matching Plex entry found"),
     ],
     ids=["refused", "removed"],
 )
-def test_a_poster_that_did_not_land_says_why(items, reason, tmp_path):
+def test_a_poster_that_did_not_land_says_why(items, action, reason, tmp_path):
     client = _client(_Section("Lib", "movie", items))
 
     result, _records = _upload_poster(client, tmp_path, snapshot=[_KNOWN], **_DUNE)
 
-    assert (result.action, result.reason) == ("failed", reason)
+    assert (result.action, result.reason) == (action, reason)
 
 
 def test_a_season_plex_refused_is_not_reported_as_missing(tmp_path):

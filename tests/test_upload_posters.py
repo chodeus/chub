@@ -937,7 +937,7 @@ def test_a_show_without_the_season_never_falls_back_to_a_title_search(tmp_path):
     )
 
     assert [(r.action, r.reason) for r in results] == [
-        ("failed", "Season not found in Plex yet")
+        ("absent", "Season not found in Plex yet")
     ]
 
 

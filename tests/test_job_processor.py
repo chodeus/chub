@@ -543,6 +543,8 @@ def _refused_webhook(tmp_path, monkeypatch, enqueue, in_plex=True, event="Downlo
     )
 
     class _Processor:
+        config = ChubConfig()
+
         def __init__(self, logger):
             pass
 
@@ -723,6 +725,7 @@ def _plex_row(title, tvdb, season=None, year="2015"):
     from backend.util.normalization import normalize_titles
 
     return {
+        "instance_name": "plex1",
         "asset_type": "show",
         "library_name": "TV",
         "title": title,
@@ -749,6 +752,8 @@ def test_webhook_wait_also_looks_under_the_plex_title(monkeypatch):
     waits = []
 
     class _Processor:
+        config = ChubConfig()
+
         def __init__(self, logger):
             pass
 
@@ -767,7 +772,7 @@ def test_webhook_wait_also_looks_under_the_plex_title(monkeypatch):
     )
     monkeypatch.setattr("backend.util.webhook_processor.WebhookProcessor", _Processor)
     monkeypatch.setattr("backend.util.arr.create_arr_client", lambda *a: arr)
-    monkeypatch.setattr("backend.modules.poster_renamerr.PosterRenamerr", lambda **k: None)
+    monkeypatch.setattr("backend.modules.poster_renamerr.PosterRenamerr", lambda **k: NS(config=ChubConfig().poster_renamerr))
     monkeypatch.setattr(pj, "_process_media_record", lambda media, typ: [media])
     monkeypatch.setattr(pj, "_update_media_record", lambda *a: None)
     monkeypatch.setattr(pj, "_instance_force_reupload", lambda info: False)
@@ -791,7 +796,7 @@ def test_plex_matches_come_from_the_snapshot_by_guid():
     unreadable = pj._snapshot_copies(NS(plex=None), stored, "show", 1)
 
     assert matches == [("Daredevil", 2015, "plex://show/daredevil")]
-    assert (known, unreadable) == (["71"], ([], []))
+    assert (known, unreadable) == ({"plex1": ["71"]}, ([], {}))
 
 
 def test_item_scoped_upload_rechecks_the_posters_it_would_skip(monkeypatch):
@@ -823,7 +828,7 @@ def test_a_title_only_snapshot_match_adds_no_plex_title():
     db = NS(plex=NS(get_all=lambda: rows))
     stored = {"title": "Shogun", "year": 1980, "season_number": None, "asset_type": "show"}
 
-    assert pj._snapshot_copies(db, stored, "show", None) == ([], ["7"])
+    assert pj._snapshot_copies(db, stored, "show", None) == ([], {"plex1": ["7"]})
 
 
 _SECRET = "http://radarr:7878/api?apikey=hunter2"
@@ -989,6 +994,8 @@ def test_a_webhook_for_a_movie_the_arr_cannot_give_says_why(
     arr.logger, arr.session.close = log, lambda: None
 
     class _Processor:
+        config = ChubConfig()
+
         def __init__(self, logger):
             pass
 
