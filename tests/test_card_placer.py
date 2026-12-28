@@ -1,4 +1,4 @@
-"""Episode title cards in Kometa's asset folder, through real runs; only HTTP is faked."""
+"""Episode title cards in Kometa's asset folder, through real runs; Sonarr, the library sync and notifications are faked."""
 
 import json
 import os
@@ -62,7 +62,7 @@ class Rig:
         monkeypatch.setattr("backend.util.arr.time.sleep", lambda _s: None)
         self.sent = []
         manager = SimpleNamespace(send_notification=self.sent.append)
-        _module, _poster, self.cfg = _show_run(tmp_path, monkeypatch, drives)
+        self.cfg = _show_run(tmp_path, monkeypatch, drives)[2]
         for place in ("backend.modules.poster_renamerr", "backend.util.notification"):
             monkeypatch.setattr(f"{place}.NotificationManager", lambda *a, **k: manager)
         self.cfg.instances.sonarr["sonarr1"] = InstanceDetail(
@@ -414,17 +414,21 @@ def test_cards_follow_a_renamed_show_folder(rig, action, source):
     assert after == "0 placed, 2 already in place"
 
 
-def test_a_renamed_folder_that_already_holds_the_card_takes_it_over(rig):
+def test_the_users_copy_of_a_card_in_a_renamed_folder_stays_theirs(rig):
     rig.run()
     new = rig.assets / "The Agency (2024)"
     new.mkdir()
     shutil.copy(rig.assets / FOLDER / "S01E01.jpg", new)
     rig.sql("UPDATE media_cache SET folder=?", new.name)
 
-    rig.run()
+    line = rig.run()
 
-    assert rig.recorded() == [f"{new.name}/S01E01.jpg", f"{new.name}/S01E02.jpg"]
-    assert not (rig.assets / FOLDER / "S01E01.jpg").exists()
+    skipped = "1 skipped, a file CHUB did not place is there"
+    assert line == f"1 placed, 0 already in place, {skipped}"
+    assert rig.recorded() == [f"{FOLDER}/S01E01.jpg", f"{new.name}/S01E02.jpg"]
+    rig.options.episode_cards = False
+    rig.run()
+    assert {p for p in rig.placed() if "S0" in p} == {f"{new.name}/S01E01.jpg"}
 
 
 def test_a_gone_shows_cards_stay_until_the_option_goes_off(rig):
@@ -512,15 +516,16 @@ def test_an_older_card_under_a_former_key_goes_with_the_option(rig):
     assert (off, rig.placed()) == ("0 placed, 0 already in place, 3 removed", {})
 
 
-def test_a_card_already_there_is_recorded_not_written_again(rig):
+def test_a_card_whose_source_only_got_a_new_date_is_not_written_again(rig):
     rig.run()
-    rig.sql("DELETE FROM episode_cards")
     before = {p: p.stat().st_ino for p in rig.assets.rglob("S0*")}
+    os.utime(rig.root / "CL2K" / f"{SHOW} - S01E01.jpg", (1, 1))
 
     rig.run()
 
     assert {p: p.stat().st_ino for p in rig.assets.rglob("S0*")} == before
-    assert len(rig.recorded()) == 2
+    after = rig.run()
+    assert after == "0 placed, 2 already in place"
 
 
 def test_a_card_replaces_the_dead_link_of_a_renamed_source(rig):
@@ -535,21 +540,25 @@ def test_a_card_replaces_the_dead_link_of_a_renamed_source(rig):
 
 
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry run", "run"])
-@pytest.mark.parametrize("ext", ["jpg", "png"])
-def test_a_card_the_user_put_there_stays(rig, dry_run, ext):
+@pytest.mark.parametrize(
+    "ext, mine",
+    [("jpg", b"my own card"), ("png", b"my own card"), ("jpg", b"S01E01")],
+    ids=["same type", "other type", "same bytes as the drive's"],
+)
+def test_a_card_the_user_put_there_stays(rig, dry_run, ext, mine):
     own = rig.assets / FOLDER / f"S01E01.{ext}"
     own.parent.mkdir(parents=True)
-    own.write_bytes(b"my own card")
+    own.write_bytes(mine)
     rig.options.dry_run = dry_run
 
     line = rig.run()
 
-    assert own.read_bytes() == b"my own card"
+    assert own.read_bytes() == mine
     assert "1 placed" in line
     assert "1 skipped, a file CHUB did not place is there" in line
     rig.options.dry_run, rig.options.episode_cards = False, False
     rig.run()
-    assert rig.placed() == {f"{FOLDER}/S01E01.{ext}": b"my own card"}
+    assert rig.placed() == {f"{FOLDER}/S01E01.{ext}": mine}
 
 
 def test_a_placed_card_is_replaced_by_one_of_another_type_in_capitals(rig):

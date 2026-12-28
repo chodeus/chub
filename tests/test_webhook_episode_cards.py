@@ -1,4 +1,4 @@
-"""Webhooks for the episodes of one season: each card is placed, by at most one more job; only HTTP is faked."""
+"""Webhooks for one season's episodes, their due jobs run by the test; Sonarr, Plex, the full sync and notifications are faked."""
 
 import json
 from datetime import datetime, timedelta, timezone

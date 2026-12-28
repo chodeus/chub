@@ -209,7 +209,7 @@ class CardPlacer:
             if row and self._is_current(row, file, path):
                 self.counts["current"] += 1
                 continue
-            if self._is_foreign(path, file):
+            if self._is_foreign(path):
                 foreign += 1
                 continue
             kept = row and file == row["placed_path"]
@@ -267,13 +267,11 @@ class CardPlacer:
             and not stale_link(path, self._action)
         )
 
-    def _is_foreign(self, path: str, file: str) -> bool:
+    def _is_foreign(self, path: str) -> bool:
         """Whether a card no row records has ``path``'s name, in any type: the user's own."""
         stem = os.path.splitext(path)[0]
         return any(
-            os.path.isfile(other)
-            and not (other == path and _holds(path, file, self._action))
-            and not self.db.records_placed_path(other)
+            os.path.isfile(other) and not self.db.records_placed_path(other)
             for other in (stem + ext for ext in ASSET_IMAGE_EXTENSIONS)
         )
 
