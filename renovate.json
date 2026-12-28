@@ -59,6 +59,17 @@
       ],
       "prCreation": "immediate",
       "description": "Push CI is path-filtered and never runs on a Renovate branch for .github/workflows or .github/actions, so a check on the branch says nothing about these updates: open the PR at once."
+    },
+    {
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "automerge": false,
+      "description": "A base-image digest update has no release date when Renovate makes its branch, so its renovate/stability-days status would stay pending, and with prCreation not-pending that means no branch and no pull request, ever. timestamp-optional lets that status pass. The 3-day wait still holds: Renovate checks it earlier, at the lookup, against the time Docker Hub gives for the tag's last push. Merged by hand."
     }
   ]
 }
