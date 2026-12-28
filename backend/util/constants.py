@@ -56,9 +56,12 @@ asset_type_regex = re.compile(
 )
 
 # An episode title card: "S01E01" with no letter or digit beside it (" - S01E01",
-# "_S01E01_title", a foldered "S01E01"). Never a poster.
+# "_S01E01_title", a foldered "S01E01"), or "S01E01E02", "S01E01-E02", "S01E01-S01E02".
+# Never a poster.
 episode_card_regex = re.compile(
-    r"(?<![^\W_])S\d{1,4}\s{0,2}E\d{1,4}(?![^\W_])", re.IGNORECASE
+    r"(?<![^\W_])S(\d{1,4})\s{0,2}E\d{1,4}"
+    r"(?:[\s._-]{0,3}(?:S\1\s{0,2})?E\d{1,4})*(?![^\W_])",
+    re.IGNORECASE,
 )
 
 # A drive's per-kind folder names the kind of a file whose own name does not.
@@ -105,16 +108,32 @@ foldered_season_regex: Pattern = re.compile(
 )
 
 
+def before_episode(name: str) -> str:
+    """``name`` up to its episode tag; all of it when it has none."""
+    return episode_card_regex.split(name, maxsplit=1)[0].strip(" -_")
+
+
+def card_episodes(name: str) -> Optional[Tuple[int, Tuple[int, ...]]]:
+    """(season, episodes) a card's name gives, "S01E01-E03" being 1 to 3; else None."""
+    tag = episode_card_regex.search(name)
+    # "S01E01_background" is that episode's background, not its card.
+    if tag is None or asset_type_regex.fullmatch(name, tag.end()):
+        return None
+    episodes = [int(number) for number in re.findall(r"E(\d+)", tag.group().upper())]
+    return int(tag.group(1)), tuple(range(min(episodes), max(episodes) + 1))
+
+
 def parse_asset_type(filename: str, folder: str = "") -> Tuple[str, str]:
-    """(kind, name minus its type tag); untagged: card, its folder's kind or poster."""
+    """(kind, name minus its type tag); untagged: its folder's kind or poster."""
     foldered = FOLDERED_ASSET_STEMS.get(filename.strip().lower())
     if foldered is not None:
         # Empty base: a foldered Kometa stem, named by its folder; never key on it.
         return foldered, ""
+    # Before the asset tags: an episode's title can be "Background Check".
+    if episode_card_regex.search(filename):
+        return "card", before_episode(filename)
     match = asset_type_regex.search(filename)
     if not match:
-        if episode_card_regex.search(filename):
-            return "card", episode_card_regex.sub("", filename).strip(" -_")
         return KIND_FOLDERS.get(folder.strip().lower(), "poster"), filename
     image_type = match.group(1).lower()
     return (

@@ -1,0 +1,31 @@
+from typing import Any, Dict, Iterable, List
+
+from .db_base import DatabaseBase
+
+
+class EpisodeCards(DatabaseBase):
+    """The episode title cards CHUB put in place: one row per show and episode."""
+
+    def rows(self) -> List[Dict[str, Any]]:
+        """Every placed card."""
+        return self.execute_query("SELECT * FROM episode_cards", fetch_all=True) or []
+
+    def record(self, cards: Iterable[Dict[str, Any]]) -> None:
+        """Store each card, a dict keyed by the columns, over its episode's last."""
+        sql = """
+            INSERT INTO episode_cards
+                (identity_key, season_number, episode_number,
+                 source_file, source_mtime, placed_path)
+            VALUES (:identity_key, :season_number, :episode_number,
+                    :source_file, :source_mtime, :placed_path)
+            ON CONFLICT(identity_key, season_number, episode_number) DO UPDATE SET
+                source_file=excluded.source_file,
+                source_mtime=excluded.source_mtime,
+                placed_path=excluded.placed_path
+        """
+        self._write_in_chunks((sql, card) for card in cards)
+
+    def forget(self, ids: Iterable[int]) -> None:
+        """Drop the rows with these ids."""
+        sql = "DELETE FROM episode_cards WHERE id=?"
+        self._write_in_chunks((sql, (row_id,)) for row_id in ids)

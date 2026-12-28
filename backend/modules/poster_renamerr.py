@@ -27,6 +27,7 @@ from backend.util.base_module import ChubModule
 from backend.util.connector import Connector
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
+    before_episode,
     foldered_season_regex,
     illegal_chars_regex,
     parse_asset_type,
@@ -266,7 +267,9 @@ def build_asset_record(
         # search/match failure).
         normalized_title = normalize_titles(filename)
 
-    year = extract_year(fname) or extract_year(title) or extract_year(folder)
+    # A year after the episode tag is the episode title's.
+    year = extract_year(before_episode(fname))
+    year = year or extract_year(title) or extract_year(folder)
     tmdb_id, tvdb_id, imdb_id = extract_ids(fname)
     if not (tmdb_id or tvdb_id or imdb_id):
         tmdb_id, tvdb_id, imdb_id = extract_ids(folder)

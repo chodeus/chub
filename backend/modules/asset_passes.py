@@ -20,6 +20,7 @@ from backend.util.connector import (
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
     asset_type_regex,
+    before_episode,
     tmdb_id_regex,
     tvdb_id_regex,
 )
@@ -147,9 +148,10 @@ def _id_in_library(
 
 
 def _asset_title(fname: str) -> str:
-    """The title an asset file is named after, without an asset-type tag such as "_logo"."""
+    """The title an asset file is named after, without a tag such as "_logo" or "_S01E01"."""
     # The tag goes, so a flat "Title (Year)_logo.png" keys on the title, not "titlelogo"
-    return asset_type_regex.sub("", parse_asset_filename(fname)).strip(" -_")
+    title = asset_type_regex.sub("", parse_asset_filename(fname)).strip(" -_")
+    return before_episode(title) or title  # a foldered "S01E01" names no title
 
 
 def _name_key(stem: str) -> str:

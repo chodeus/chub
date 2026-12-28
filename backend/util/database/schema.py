@@ -604,6 +604,28 @@ class SchemaManager:
         )
         self._add_table(border_state)
 
+        # Episode title cards CHUB put in place, by show (media_cache.identity_key)
+        episode_cards = TableDefinition(
+            name="episode_cards",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("identity_key", "TEXT", nullable=False),
+                ColumnDefinition("season_number", "INTEGER", nullable=False),
+                ColumnDefinition("episode_number", "INTEGER", nullable=False),
+                ColumnDefinition("source_file", "TEXT", nullable=False),
+                ColumnDefinition("source_mtime", "REAL"),
+                ColumnDefinition("placed_path", "TEXT"),
+            ],
+            constraints=["UNIQUE(identity_key, season_number, episode_number)"],
+            indexes=[
+                (
+                    "CREATE INDEX IF NOT EXISTS episode_cards_placed_path_idx"
+                    " ON episode_cards (placed_path)"
+                ),
+            ],
+        )
+        self._add_table(episode_cards)
+
         # Run State
         run_state = TableDefinition(
             name="run_state",
