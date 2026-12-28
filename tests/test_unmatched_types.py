@@ -265,17 +265,34 @@ def test_a_hidden_type_is_in_no_other_tab_either(every_type, tab, state):
         assert stats["summary"][tab] == len(stats[tab])
 
 
-def test_the_log_tells_each_shows_cards_and_no_hidden_type(library):
-    library.cfg.unmatched_assets.hidden_types = ["series"]
+def _told(chub):
+    """The log of one Unmatched Assets run: the listed items, and the table after them."""
     logger = StubLogger()
-    with library.db() as db:
+    with chub.db() as db:
         UnmatchedAssets(logger=logger).print_stats(db)
-    told = "\n".join(map(str, logger.messages["info"]))
-    assert "The Agency (2024) — 2 of 5 episodes have a card" in told
-    assert "Unmatched Episode Cards" in told
-    table = told[told.index("Statistics") :]
-    assert "Episode Cards" in table and "Seasons" in table
-    assert "Series" not in table
+    return "\n".join(map(str, logger.messages["info"])).split("Statistics")
+
+
+def test_the_log_tells_what_each_item_lacks(every_type):
+    items, table = _told(every_type)
+    for line in (
+        "Keeper",
+        "The Agency (2024) — missing: main + S1, S2",
+        "The Agency (2024) — 2 of 5 episodes have a card",
+        "Queen",
+        "Jazz",
+        "Alien",
+    ):
+        assert line in items.splitlines()
+    assert "Unmatched Episode Cards" in items and "Episode Cards" in table
+
+
+def test_the_log_leaves_a_hidden_type_out(library):
+    library.cfg.unmatched_assets.hidden_types = ["series", "episode_cards"]
+    items, table = _told(library)
+    assert "The Agency (2024) — missing: S1, S2" in items.splitlines()
+    assert "have a card" not in items
+    assert "Seasons" in table and "Series" not in table and "Cards" not in table
 
 
 def test_the_page_saves_a_hidden_type_and_reads_it_back(library, monkeypatch, tmp_path):

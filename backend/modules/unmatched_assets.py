@@ -83,6 +83,22 @@ def _summary_table(summary: Dict[str, Any]) -> List[List[Any]]:
     ]
 
 
+def _log_line(asset_type: str, item: Dict[str, Any]) -> str:
+    """One unmatched item, and what it lacks, for the log."""
+    title = item.get("title", "Unknown")
+    if asset_type == "series":
+        parts = ["main"] if item.get("missing_main_poster") else []
+        seasons = sorted(item.get("missing_seasons", []))
+        parts += [", ".join(f"S{season}" for season in seasons)] if seasons else []
+        return f"{title} ({item.get('year', '')}) — missing: {' + '.join(parts)}"
+    if asset_type == "episode_cards":
+        counts = f"{item['placed']} of {item['total']} episodes have a card"
+        return f"{title} ({item['year']}) — {counts}"
+    artist = f"{item['parent_title']} - " if item.get("parent_title") else ""
+    year = f" ({item['year']})" if item.get("year") else ""
+    return f"{artist}{title}{year}"
+
+
 class UnmatchedAssets(ChubModule):
     # The Lidarrs whose music counts, of those in allowed_instances.
     music_instances: Sequence[str] = ()
@@ -861,33 +877,7 @@ class UnmatchedAssets(ChubModule):
                     create_table([[f"Unmatched {asset_type.replace('_', ' ').title()}"]])
                 )
                 for item in data_set:
-                    if asset_type == "series":
-                        title = item.get("title", "Unknown")
-                        year = item.get("year", "")
-                        missing_seasons = item.get("missing_seasons", [])
-                        missing_main = item.get("missing_main_poster", False)
-                        parts = []
-                        if missing_main:
-                            parts.append("main")
-                        if missing_seasons:
-                            seasons_str = ", ".join(
-                                f"S{s}" for s in sorted(missing_seasons)
-                            )
-                            parts.append(seasons_str)
-                        if parts:
-                            self.logger.info(
-                                f"{title} ({year}) — missing: {' + '.join(parts)}"
-                            )
-                    elif asset_type == "episode_cards":
-                        self.logger.info(
-                            f"{item['title']} ({item['year']}) — "
-                            f"{item['placed']} of {item['total']} episodes have a card"
-                        )
-                    else:
-                        artist = item.get("parent_title")
-                        name = f"{artist} - " if artist else ""
-                        year = f" ({item.get('year')})" if item.get("year") else ""
-                        self.logger.info(f"{name}{item.get('title')}{year}")
+                    self.logger.info(_log_line(asset_type, item))
 
             self.logger.info(create_table([["Statistics"]]))
             self.logger.info(create_table(_summary_table(summary)))
