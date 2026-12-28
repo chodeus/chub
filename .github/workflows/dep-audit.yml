@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "43 2 * * 1"
-  # No paths: "Dependency Audit (OSV)" is a required check, so every pull request must get it.
+  # No paths: "Dependency Audit (PR)" is a required check, so every pull request must get it.
   pull_request:
   # main has required_pr=false, so a manifest can land without ever seeing a PR.
   push:
@@ -90,29 +90,56 @@ jobs:
         frontend/package-lock.json
       fail-on-vuln: true
 
+  # Not a step of Frontend Tests: that check also reports from the branch push, where the guard passes.
+  lock-guard:
+    name: Lock guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The guard needs the pull request's commits.
+          fetch-depth: 0
+
+      - name: Lock guard
+        uses: chodeus/chodeus-ops/.github/actions/lock-guard@cda93fcf8fbeb3ec3e4afce368ee31c6e857cd2f # main
+
   gate:
-    name: Dependency Audit (OSV)
+    # Only a PR may report the required name: on any other event the lock guard judges nothing.
+    name: ${{ github.event_name == 'pull_request' && 'Dependency Audit (PR)' || 'Dependency Audit (not a PR)' }}
     # always(): GitHub counts a job that was skipped because an earlier one failed as passed.
     if: ${{ always() }}
-    needs: [changes, osv-scan]
+    needs: [changes, osv-scan, lock-guard]
     permissions: {}
     runs-on: ubuntu-latest
     steps:
-      - name: The scan passed, or no manifest changed
+      - name: The lock guard passed, and the scan passed or was not needed
         env:
+          GUARD: ${{ needs.lock-guard.result }}
           CHANGES: ${{ needs.changes.result }}
           WANTED: ${{ needs.changes.outputs.scan }}
           SCAN: ${{ needs.osv-scan.result }}
         run: |
+          failed=0
+          if [ "$GUARD" = success ]; then
+            echo "The lock guard passed."
+          else
+            echo "::error::The lock guard did not pass (job lock-guard: ${GUARD}). Read that job."
+            failed=1
+          fi
           case "${CHANGES}:${WANTED}:${SCAN}" in
             success:true:success) echo "The OSV scan passed." ;;
             success:false:skipped) echo "No dependency manifest changed, so the scan did not run." ;;
             success:*)
               echo "::error::The OSV scan did not pass (job osv-scan: ${SCAN}). Read that job."
-              exit 1
+              failed=1
               ;;
             *)
               echo "::error::Could not tell whether a manifest changed (job changes: ${CHANGES}), so nothing was scanned. Read that job."
-              exit 1
+              failed=1
               ;;
           esac
+          exit "$failed"
