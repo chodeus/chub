@@ -2,6 +2,53 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.62.0](https://github.com/chodeus/chub/compare/v2.61.0...v2.62.0) (2026-12-28)
+
+
+### Features
+
+* **image:** :latest follows releases, :main and :full follow every merge ([#935](https://github.com/chodeus/chub/issues/935)) ([498ba1e](https://github.com/chodeus/chub/commit/498ba1e88749247390040dd3b0a63741c58d25a2))
+
+
+### Bug Fixes
+
+* **config:** keep the login on when config.yml cannot be read ([436cfee](https://github.com/chodeus/chub/commit/436cfee339a5d97e7bcd5978947e3f8023141516))
+* **dashboard:** check instances again within minutes when one did not answer ([aefe3d8](https://github.com/chodeus/chub/commit/aefe3d84de61331de9251e0004101829a9d604a0))
+* **deps:** update croniter to 8.0.1 ([#936](https://github.com/chodeus/chub/issues/936)) ([d505462](https://github.com/chodeus/chub/commit/d505462653426ad807f5f60e1799c414a5bfc90b))
+* **deps:** update dovi_tool to 2.3.5 and let Renovate track both Dolby Vision tools ([#945](https://github.com/chodeus/chub/issues/945)) ([464464b](https://github.com/chodeus/chub/commit/464464b5510c270287579e643551944094084e67))
+* **gdrive:** retry a stalled download after one minute ([9cb5e4b](https://github.com/chodeus/chub/commit/9cb5e4b16d9113a11e53ada73636424ae95d833e))
+* **jobs:** clear old cancelled jobs too ([9cb5e4b](https://github.com/chodeus/chub/commit/9cb5e4b16d9113a11e53ada73636424ae95d833e))
+* **posters:** give a new copy the poster and artwork picked on the other copy ([aefe3d8](https://github.com/chodeus/chub/commit/aefe3d84de61331de9251e0004101829a9d604a0))
+* **posters:** give a title its logo, background and square art from a webhook ([9cb5e4b](https://github.com/chodeus/chub/commit/9cb5e4b16d9113a11e53ada73636424ae95d833e))
+* **posters:** keep Asset Renamerr's artwork on the list through webhooks, poster runs and drive syncs ([71bf07a](https://github.com/chodeus/chub/commit/71bf07a89f464304b172450155410f06afc61855))
+* **posters:** list every poster of a title in the picker, also when thousands start with the same letters ([aefe3d8](https://github.com/chodeus/chub/commit/aefe3d84de61331de9251e0004101829a9d604a0))
+* **posters:** match a film's poster that lies beside season posters of a show with the same title and year ([aefe3d8](https://github.com/chodeus/chub/commit/aefe3d84de61331de9251e0004101829a9d604a0))
+* **posters:** match the movie collections of a Plex library in another language by their English name ([71bf07a](https://github.com/chodeus/chub/commit/71bf07a89f464304b172450155410f06afc61855))
+* **posters:** name a Plex server that did not answer in notifications, jobs and Match replies ([9cb5e4b](https://github.com/chodeus/chub/commit/9cb5e4b16d9113a11e53ada73636424ae95d833e))
+* **posters:** show when a Google Drive source was really synced ([#949](https://github.com/chodeus/chub/issues/949)) ([c6a493d](https://github.com/chodeus/chub/commit/c6a493d8e0eb8864c964c281dda06d2266a4ff55))
+* **posters:** stop announcing artwork that was already in place ([9cb5e4b](https://github.com/chodeus/chub/commit/9cb5e4b16d9113a11e53ada73636424ae95d833e))
+* **ui:** let the first poster collection be created, and split the Assets page ([#948](https://github.com/chodeus/chub/issues/948)) ([82e7706](https://github.com/chodeus/chub/commit/82e7706db013774d3411df05d824dd8c6686a928))
+* **ui:** list the latest scan's bundles after a rescan in Poster Cleanarr ([71bf07a](https://github.com/chodeus/chub/commit/71bf07a89f464304b172450155410f06afc61855))
+* **ui:** read a page once when the event stream connects ([aefe3d8](https://github.com/chodeus/chub/commit/aefe3d84de61331de9251e0004101829a9d604a0))
+* **ui:** save a backup under a name Restore accepts ([9cb5e4b](https://github.com/chodeus/chub/commit/9cb5e4b16d9113a11e53ada73636424ae95d833e))
+* **ui:** show a run's start and end, finished jobs and refreshed figures from the server, not from the cache ([71bf07a](https://github.com/chodeus/chub/commit/71bf07a89f464304b172450155410f06afc61855))
+* **webhooks:** find an import in Plex by its id, so a film with another title or year there is not waited for ([aefe3d8](https://github.com/chodeus/chub/commit/aefe3d84de61331de9251e0004101829a9d604a0))
+* **webhooks:** give a second copy of a film or season its poster once Plex lists the new file ([6269044](https://github.com/chodeus/chub/commit/6269044508e74ac227244500c7b8405b306db812))
+* **webhooks:** with two Plex servers, a title only one of them has is no failure, and each gets the poster once it lists the import ([b63c935](https://github.com/chodeus/chub/commit/b63c935fffd7ba0a78154302e9f9aa34f8d6861a))
+
+
+### Refactoring
+
+* **connector:** move instance parsing and connections to instance_connections.py ([#940](https://github.com/chodeus/chub/issues/940)) ([c12c86f](https://github.com/chodeus/chub/commit/c12c86f2c05c1f48e248348e1a49e1a73d1e546f))
+* **connector:** move the Plex matching to plex_mapping.py ([#941](https://github.com/chodeus/chub/issues/941)) ([64b992d](https://github.com/chodeus/chub/commit/64b992da0a75659187df1a742b062055176e20f2))
+* **jobs:** move the poster rename job to poster_jobs.py ([#938](https://github.com/chodeus/chub/issues/938)) ([aebb4a0](https://github.com/chodeus/chub/commit/aebb4a079e5d919f01821a839bd31bdc002d7fd8))
+* **jobs:** move the webhook job to poster_jobs.py ([#939](https://github.com/chodeus/chub/issues/939)) ([1374859](https://github.com/chodeus/chub/commit/13748594fdcc12a02670b2e7769892f53f80478f))
+* **nestarr:** move the file checks to nestarr_files.py ([#942](https://github.com/chodeus/chub/issues/942)) ([72e192d](https://github.com/chodeus/chub/commit/72e192d2cbc1de505a0412e74192206f1a4a12d8))
+* **posters:** convert old upload records once and drop the code that read them ([436cfee](https://github.com/chodeus/chub/commit/436cfee339a5d97e7bcd5978947e3f8023141516))
+* **ui:** move the Assets dialogs and the job detail out of their pages ([#947](https://github.com/chodeus/chub/issues/947)) ([3e3be60](https://github.com/chodeus/chub/commit/3e3be60b4c1e05683b61f77c2e993d32fcba5794))
+* **ui:** move the instance dialogs and busy state out of the page ([#944](https://github.com/chodeus/chub/issues/944)) ([bbffe7f](https://github.com/chodeus/chub/commit/bbffe7f67e6edbbeb9d68ad4f7479177e24ea8f1))
+* **ui:** split the instance card and the search result card ([#943](https://github.com/chodeus/chub/issues/943)) ([22bff78](https://github.com/chodeus/chub/commit/22bff786d2103f5c1f7380a14b33599dca7de02b))
+
 ## [2.61.0](https://github.com/chodeus/chub/compare/v2.60.0...v2.61.0) (2026-12-26)
 
 
