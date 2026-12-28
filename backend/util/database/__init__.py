@@ -10,6 +10,7 @@ from backend.util.logger import Logger
 from .border_state import BorderState
 from .collection_cache import CollectionCache
 from .db_base import DatabaseBase, escape_like
+from .episode_cards import EpisodeCards
 from .gdrive_preset_notice import GdrivePresetNotice
 from .holiday import HolidayStatus
 from .maintenance import DbMaintenance
@@ -303,6 +304,11 @@ class ChubDB:
         return self._get_interface("upgradinatorr_inflight", UpgradinatorrInflight)
 
     @property
+    def episode_cards(self) -> EpisodeCards:
+        """The episode title cards CHUB put in place."""
+        return self._get_interface("episode_cards", EpisodeCards)
+
+    @property
     def nohl_profiles(self) -> NohlProfiles:
         """The quality profiles Nohl leaves out, as each instance last had them."""
         return self._get_interface("nohl_profiles", NohlProfiles)
@@ -484,7 +490,7 @@ class ChubDB:
         )
 
     def records_placed_path(self, path: str, own: Optional[Tuple[str, int, str]] = None) -> bool:
-        """True when a poster row, or a live item's asset row other than ``own`` (kind, id, image type), records ``path``; True on a database error."""
+        """True when a poster or card row, or a live item's asset row other than ``own`` (kind, id, image type), records ``path``; True on a database error."""
         try:
             self._ensure_initialized()
             assets = (
@@ -497,6 +503,7 @@ class ChubDB:
                 (self.media, "SELECT 1 FROM media_cache WHERE renamed_file=? LIMIT 1", (path,)),
                 (self.collection, "SELECT 1 FROM collections_cache WHERE renamed_file=? LIMIT 1", (path,)),
                 (self.media_asset_matches, assets + " LIMIT 1", (path, *(own or ()))),
+                (self.episode_cards, "SELECT 1 FROM episode_cards WHERE placed_path=? LIMIT 1", (path,)),
             )
             return any(table.execute_query(sql, args, fetch_one=True) for table, sql, args in checks)
         except sqlite3.Error as e:

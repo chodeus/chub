@@ -675,6 +675,30 @@ def test_scan_id_miss_falls_back_to_title(tmp_path):
     assert orphans == []  # stale id but matching title -> kept
 
 
+def test_scan_keys_a_flat_episode_card_on_its_show(tmp_path):
+    """Kometa's flat cards of a show in the library stay; a gone show's are flagged."""
+    cards = ("The Agency_S01E01", "The Agency_S01E01E02", "The Agency_S01E03_Hawk")
+    for name in (*cards, "Gone Show_S01E01"):
+        _write(tmp_path, f"{name}.png")
+
+    orphans = _make()._scan_orphan_assets(
+        [str(tmp_path)], library_titles={normalize_titles("The Agency")}
+    )
+
+    flagged = [os.path.basename(o["path"]) for o in orphans]
+    assert flagged == ["Gone Show_S01E01.png"]
+
+
+def test_scan_flags_a_gone_shows_card_in_a_season_folder(tmp_path):
+    season = tmp_path / "Gone Show (2020)" / "Season 01"
+    season.mkdir(parents=True)
+    card = _write(season, "S01E01.png")
+
+    orphans = _make()._scan_orphan_assets([str(tmp_path)], library_titles={"theagency"})
+
+    assert [o["path"] for o in orphans] == [str(card)]
+
+
 def test_scan_flags_only_when_id_and_title_both_miss(tmp_path):
     """The single removal path: neither the id tag nor the title matches."""
     m = _make()

@@ -365,11 +365,14 @@ def extract_mbid(text: str) -> Optional[str]:
     return match.group(1).lower() if match else None
 
 
+def loose_title(title: str) -> str:
+    """``title`` without punctuation and case."""
+    return re.sub(r"\W+", "", title).lower()
+
+
 def compare_strings(string1: str, string2: str) -> bool:
     """Compare strings ignoring punctuation and case (useful for title matching)."""
-    normalized1 = re.sub(r"\W+", "", string1).lower()
-    normalized2 = re.sub(r"\W+", "", string2).lower()
-    return normalized1 == normalized2
+    return loose_title(string1) == loose_title(string2)
 
 
 # Allowed absolute difference (in years) when matching by title+year. Plex,
