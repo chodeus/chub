@@ -67,9 +67,9 @@
       "matchUpdateTypes": [
         "digest"
       ],
-      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "prCreation": "immediate",
       "automerge": false,
-      "description": "A base-image digest update has no release date when Renovate makes its branch, so its renovate/stability-days status would stay pending, and with prCreation not-pending that means no branch and no pull request, ever. timestamp-optional lets that status pass. The 3-day wait still holds: Renovate checks it earlier, at the lookup, against the time Docker Hub gives for the tag's last push. Merged by hand."
+      "description": "A base-image digest update has no release date when Renovate makes its branch, so its renovate/stability-days status stays pending for ever, and with prCreation not-pending that meant no branch and no pull request at all. Open the pull request at once. It is merged by hand: Renovate would wait for that status. A tag's 3-day wait is checked earlier, at the lookup, so it is over when the pull request opens."
     }
   ]
 }
