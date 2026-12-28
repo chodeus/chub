@@ -1,7 +1,7 @@
 name: "Dependency Audit"
 
-# OSV scan of the shipped dependency manifests, weekly and on any manifest change.
-# Findings go to the Security tab (SARIF) and fail the run.
+# OSV scan of the shipped dependency manifests, weekly and on any manifest change; lock guard on every pull request.
+# The scan's findings go to the Security tab (SARIF) and fail the run.
 
 # No Dockerfile in paths: this scans lockfiles, not base images.
 # Keep the push paths and MANIFESTS (job changes) identical: one is a list, the other a string.
