@@ -252,7 +252,7 @@ class PosterRenamerrConfig(BaseModel):
     # user's own files) and MUSIC_SOURCES, which go straight to Plex.
     artist_sources: List[str] = Field(default_factory=lambda: ["local"])
     album_sources: List[str] = Field(default_factory=lambda: ["local"])
-    # What an online picture replaces: "missing" (no picture, or Last.fm's) or "all".
+    # What an online picture replaces: "missing" (no picture, or an artist's from Last.fm) or "all".
     music_online_replaces: Literal["missing", "all"] = "missing"
 
     @field_validator("artist_sources", "album_sources", mode="before")

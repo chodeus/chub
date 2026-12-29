@@ -1,9 +1,11 @@
 """Puts online pictures on the artists and albums in Plex that a source ranks above the user's own files, or that have none."""
 
+import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from backend.modules.poster_staging import Drives, out_of_reach
 from backend.modules.run_pass import PlexPass
 from backend.util.config import MUSIC_SOURCES, PosterRenamerrConfig
 from backend.util.database import ChubDB
@@ -59,6 +61,7 @@ class MusicUploader(PlexPass):
         logger: Any,
         is_cancelled: Callable[[], bool],
         config: Optional[PosterRenamerrConfig] = None,
+        drives: Drives = (),
     ) -> None:
         counts = {
             "placed": 0,
@@ -75,6 +78,7 @@ class MusicUploader(PlexPass):
         self.claimed: Set[int] = set()
         # Those of them whose file is not used: Plex shows the picture that goes before it.
         self.outranked: Set[int] = set()
+        self._drives = drives  # the dirs scanned for the user's own files
         self._items: Dict[Key, _Item] = {}
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
@@ -87,7 +91,10 @@ class MusicUploader(PlexPass):
         asked = [key for key, item in self._items.items() if item.sources]
         if not asked:
             return
-        asked.sort(key=lambda key: key[0] == "album")  # artists first: time can run out
+        # Those that got no answer last time come last: a few in a row end a source's
+        # turn. Then artists first: time can run out.
+        missed = self.db.music_images.missed()
+        asked.sort(key=lambda key: (missed.get(key[1], ""), key[0] == "album"))
         servers = self._get_enabled_instances()
         if not servers:
             raise PosterUploadError("no Plex server is on for poster uploads")
@@ -123,8 +130,6 @@ class MusicUploader(PlexPass):
             if key[1] in shown:
                 self._hold(self._items[key])
 
-    # ----- what to ask ----------------------------------------------------
-
     def _sources(self, kind: str) -> List[str]:
         """The order set for ``kind``, without the sources that need a key and have none."""
         order = getattr(self.config, f"{kind}_sources")
@@ -145,7 +150,7 @@ class MusicUploader(PlexPass):
                 items[row["asset_type"], mbid or f"row {row['id']}"].rows.append(row)
         for key, item in items.items():
             order = orders[key[0]]
-            files = [row for row in item.rows if row.get("matched")]
+            files = [row for row in item.rows if self._has_file(row)]
             if any(row.get("user_confirmed") for row in files):
                 order = [LOCAL]
             elif LOCAL not in order:
@@ -157,14 +162,21 @@ class MusicUploader(PlexPass):
             if any(row.get("has_content") in (None, 1) for row in item.rows):
                 self._items[key] = item
 
+    def _has_file(self, row: dict) -> bool:
+        """Whether a row has a file of the user's: matched now, or before and since moved to where it is staged, or out of reach."""
+        if row.get("matched"):
+            return True
+        staged = row.get("renamed_file")
+        if staged and os.path.isfile(staged):
+            return True
+        return out_of_reach(row.get("original_file"), self._drives)
+
     def _hold(self, item: _Item) -> None:
         self.claimed.update(row["id"] for row in item.rows)
 
     def _claim(self, item: _Item) -> None:
         self._hold(item)
         self.outranked.update(row["id"] for row in item.rows)
-
-    # ----- what Plex has --------------------------------------------------
 
     def _read_copies(self, client: PlexClient) -> Dict[Key, List[dict]]:
         """This server's artists and albums, by the item each one is."""
@@ -265,8 +277,6 @@ class MusicUploader(PlexPass):
             }
         )
 
-    # ----- one item -------------------------------------------------------
-
     def _settle(self, client: PlexClient, key: Key) -> None:
         """Bring each of an item's copies on this server in line with its sources."""
         if self._copies is None:
@@ -303,10 +313,13 @@ class MusicUploader(PlexPass):
             if not left:
                 return
             open_to = left
+            asked = self._art.may_ask(source)
             data = self._picture(source, item.rows[0])
             if data is None:
                 if not self._art.has_key(source):
                     continue  # refused just now: as a source without its key
+                if asked:
+                    self.db.music_images.put(source, key[1], None)
                 self._wait(key, f"{SOURCE_NAMES[source]} did not answer", source)
                 return
             if data:

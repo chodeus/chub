@@ -16,10 +16,8 @@ const DASHBOARD_MODULE_OPTIONS = SETTINGS_MODULES.filter(
     m => !API_KEYS.includes(m.key) && !CONFIG_ONLY_MODULE_KEYS.has(m.key)
 ).map(m => ({ value: m.key, label: m.name }));
 
-// These are config-only modules with no card in the Modules hub (moduleOrder
-// omits them), which left the keys unreachable after the settings redesign.
-// Surface those sections here on the General page. Reuse the canonical field
-// defs from SETTINGS_SCHEMA so the labels/descriptions never drift from it.
+// No card in the Modules hub (moduleOrder omits them), so the keys are set here;
+// the field definitions stay in SETTINGS_SCHEMA.
 const API_KEY_SECTIONS = API_KEYS.map(key => SETTINGS_SCHEMA.find(m => m.key === key)).filter(
     Boolean
 );

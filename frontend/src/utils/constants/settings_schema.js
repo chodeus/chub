@@ -402,12 +402,14 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'plex_scope',
                 section: 'targets',
                 add_posters_option: true,
+                add_posters_hint:
+                    'Used when Apply Method is set to Plex. Online artist and album pictures need it whatever the Apply Method.',
                 match_collections_option: true,
                 description: 'Plex instances/libraries to upload to and match collections from.',
                 helpText:
                     'Plex instances to upload posters to and/or match collections from. ' +
                     'Pick libraries to scope collection matching (empty = all enabled libraries). ' +
-                    'Enable "Upload posters" per instance for the Plex apply method.',
+                    'Enable "Upload posters" per instance for the Plex apply method and for online artist and album pictures.',
             },
             // ─── Chained actions (Pipeline) ────────────────────────────
             {
@@ -578,7 +580,10 @@ const CORE_SETTINGS_SCHEMA = [
                     api_lookup: 'instances',
                 },
                 options: [
-                    { value: 'missing', label: 'Only a missing picture, or one from Last.fm' },
+                    {
+                        value: 'missing',
+                        label: 'Only a missing picture, or an artist picture from Last.fm',
+                    },
                     { value: 'all', label: 'Every picture, once' },
                 ],
                 description: 'Which pictures in Plex an online one may replace.',

@@ -972,6 +972,7 @@ const PlexScopeSelector = React.memo(
         value,
         onChange,
         showAddPosters,
+        addPostersHint = "Only used when this module's Apply Method is set to Plex.",
         showMatchCollections,
         disabled,
         scopeId = '',
@@ -1076,7 +1077,7 @@ const PlexScopeSelector = React.memo(
                                     {showAddPosters && (
                                         <ToggleRow
                                             label="Upload posters to this Plex instance"
-                                            hint="Only used when this module's Apply Method is set to Plex."
+                                            hint={addPostersHint}
                                             checked={entry.add_posters}
                                             disabled={disabled}
                                             onChange={v =>
@@ -1354,6 +1355,7 @@ export const InstancesField = React.memo(
                             value={value}
                             onChange={onChange}
                             showAddPosters={field.add_posters_option === true}
+                            addPostersHint={field.add_posters_hint}
                             showMatchCollections={field.match_collections_option === true}
                             disabled={disabled}
                             scopeId={scopeId}

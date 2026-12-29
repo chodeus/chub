@@ -1577,7 +1577,9 @@ class PosterRenamerr(ChubModule):
 
     def _place_music_art(self, db: ChubDB) -> MusicUploader:
         """Online pictures for the artists and albums."""
-        music = MusicUploader(db, self.logger, self.is_cancelled, self.config)
+        music = MusicUploader(
+            db, self.logger, self.is_cancelled, self.config, self._scan_plan()
+        )
         try:
             music.place(with_picks(self._rows_in_scope(db), self._held_items(db)))
         except Exception as exc:  # as in the side passes: the run goes on

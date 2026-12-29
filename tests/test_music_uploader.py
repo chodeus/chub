@@ -35,7 +35,7 @@ def _tag(tag, inner="", /, **attrs):
 
 
 def _key(data):
-    return f"upload://posters/{sha1(data).hexdigest()}"
+    return f"upload://posters/{sha1(data, usedforsecurity=False).hexdigest()}"
 
 
 class MusicPlex:
@@ -367,10 +367,12 @@ def test_a_locked_picture_is_someones_choice(lib):
 def test_a_second_run_leaves_it_all_as_it_is(lib):
     lib.fanart(artist=b"fan artist", album=b"fan album")
     lib.run()
-    assert lib.run() == "0 uploaded, 2 already in Plex"
+    line = lib.run()
+    assert line == "0 uploaded, 2 already in Plex"
     assert lib.plex.count("GET", "/posters") == 2  # what the uploads became
 
-    assert lib.run() == "0 uploaded, 2 already in Plex"
+    line = lib.run()
+    assert line == "0 uploaded, 2 already in Plex"
     assert lib.plex.count("GET", "/posters") == 0
     assert lib.plex.count("POST", "/posters") == 0
 
@@ -395,7 +397,8 @@ def test_a_better_source_takes_over_and_a_worse_one_does_not(lib):
     lib.audiodb(b"adb artist")
     lib.run()
     lib.options.artist_sources = ["fanart"]  # which has none
-    assert lib.run() == "0 uploaded, 1 already in Plex, 1 with no picture online"
+    line = lib.run()
+    assert line == "0 uploaded, 1 already in Plex, 1 with no picture online"
     assert lib.plex.shown()["11"] == _key(b"adb artist")
 
     lib.options.artist_sources = ["fanart", "audiodb"]
@@ -404,9 +407,6 @@ def test_a_better_source_takes_over_and_a_worse_one_does_not(lib):
         db.music_images.execute_query("DELETE FROM music_images_cache")
     lib.run()
     assert lib.plex.shown()["11"] == _key(b"fan artist")
-
-
-# ----- beside the user's own files ------------------------------------------
 
 
 @pytest.mark.parametrize("apply_method", ["plex", "kometa"])
@@ -497,6 +497,47 @@ def test_a_file_goes_back_over_an_online_picture_when_the_order_changes(lib):
     assert lib.plex.shown()["11"] == _key(b"fan artist")
 
 
+def test_a_file_moved_away_still_goes_before_online_pictures(lib):
+    lib.options.apply_method, lib.options.action_type = "kometa", "move"
+    lib.options.artist_sources = ["local", "fanart"]
+    lib.options.music_online_replaces = "all"
+    lib.fanart(artist=b"fan artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.file("Someone Else.jpg", b"another file")
+    lib.run()
+    assert not (lib.drive / ARTIST_FILE).exists()
+    lib.run()
+    assert lib.plex.shown()["11"] == AGENT
+    [staged] = (lib.root / "assets").rglob("*.jpg")
+    assert staged.read_bytes() == b"my file"
+
+
+@pytest.mark.parametrize("mount_point", [False, True])
+def test_a_folder_out_of_reach_hands_no_picture_over(lib, mount_point):
+    lib.options.artist_sources = ["local", "fanart"]
+    lib.options.music_online_replaces = "all"
+    lib.fanart(artist=b"fan artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    lib.drive.rename(lib.root / "offline")
+    if mount_point:
+        lib.drive.mkdir()
+    lib.run()
+    assert lib.plex.shown()["11"] == _key(b"my file")
+
+
+def test_a_deleted_file_makes_way_for_an_online_picture(lib):
+    lib.options.artist_sources = ["local", "fanart"]
+    lib.options.music_online_replaces = "all"
+    lib.fanart(artist=b"fan artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.file(ALBUM_FILE, b"my album")
+    lib.run()
+    (lib.drive / ARTIST_FILE).unlink()
+    lib.run()
+    assert lib.plex.shown()["11"] == _key(b"fan artist")
+
+
 @pytest.mark.parametrize("alone", [False, True])
 def test_the_border_pass_leaves_a_file_an_online_picture_replaced(
     lib, monkeypatch, alone
@@ -555,9 +596,6 @@ def test_a_staged_file_that_is_the_only_copy_stays_on_record(lib, own, staged):
         assert [row["renamed_file"] for row in db.media.get_all()] == [staged] * 2
 
 
-# ----- what does not answer -------------------------------------------------
-
-
 @pytest.mark.parametrize("apply_method", ["plex", "kometa"])
 def test_a_source_that_is_down_keeps_the_file_back_for_one_run(lib, apply_method):
     lib.options.apply_method = apply_method
@@ -575,6 +613,26 @@ def test_a_source_that_is_down_keeps_the_file_back_for_one_run(lib, apply_method
     lib.fanart(artist=b"fan artist")
     lib.run()
     assert lib.plex.shown()["11"] == _key(b"fan artist")
+
+
+@pytest.mark.parametrize("dead", ["answers", "pictures"])
+def test_albums_a_source_never_answers_for_do_not_keep_it_from_the_rest(lib, dead):
+    lib.options.artist_sources, lib.options.album_sources = ["local"], ["coverart"]
+    for n in range(4):
+        mbid = f"0000000{n}-4da6-387b-8658-8678046e4cef"
+        art = f"https://coverartarchive.org/{n}.jpg"
+        images = [{"front": True, "thumbnails": {"large": art}}]
+        lib.add_row(f"Album {n}", mbid, "Nirvana", "1991-01-01")
+        lib.plex.add(f"3{n}", f"Album {n}", "Nirvana", year=1991, provider=None)
+        lib.pages[COVERART + mbid] = (200, json.dumps({"images": images}).encode(), {})
+        lib.pages[art] = (200, b"cover", {"Content-Type": "image/jpeg"})
+        if n < 3:
+            lib.pages[COVERART + mbid if dead == "answers" else art] = (503, b"", {})
+
+    lib.run()
+    assert lib.plex.shown()["33"] is None
+    lib.run()
+    assert lib.plex.shown()["33"] == _key(b"cover")
 
 
 @pytest.mark.parametrize("source,status", [("fanart", 401), ("audiodb", 404)])
@@ -705,7 +763,8 @@ def test_lookups_end_with_their_time_and_go_on_next_run(lib):
     assert lib.plex.shown() == {"11": _key(b"fan artist"), "21": None}
 
     lib.plex.answer = slow
-    assert lib.run() == "1 uploaded, 1 already in Plex"
+    line = lib.run()
+    assert line == "1 uploaded, 1 already in Plex"
     assert lib.plex.shown()["21"] == _key(b"fan album")
 
 
@@ -714,7 +773,8 @@ def test_a_failed_upload_is_tried_again(lib):
     lib.file(ARTIST_FILE, b"my file")
     lib.plex.broken["POST", "/library/metadata/11/posters"] = 500
 
-    assert "1 failed, see the log" in lib.run()
+    line = lib.run()
+    assert "1 failed, see the log" in line
     assert lib.plex.shown()["11"] == AGENT and "11" not in lib.states()
     told = "1 online music picture failed, see the warnings above"
     assert told in lib.logger.messages["error"]
@@ -794,9 +854,6 @@ def test_one_server_down_does_not_stop_the_other(lib, second):
     assert second.shown() == {"11": _key(b"fan artist")}
 
 
-# ----- which item is meant --------------------------------------------------
-
-
 def test_albums_of_one_name_are_told_apart_by_their_year(lib):
     single = "aaaaaaaa-0000-0000-0000-000000000001"
     lib.add_row("Nevermind", single, "Nirvana", "1990-01-01")
@@ -856,19 +913,18 @@ def test_a_library_left_out_of_chub_is_left_alone(lib):
     assert lib.plex.count("POST", "/posters") == 0
 
 
-# ----- settings and the runs around it --------------------------------------
-
-
 def test_without_an_online_source_nothing_is_asked(lib):
     lib.options.artist_sources = lib.options.album_sources = ["local"]
     lib.fanart(artist=b"fan artist", album=b"fan album")
-    assert lib.run() is None
+    line = lib.run()
+    assert line is None
     assert lib.online == [] and lib.plex.count("POST", "/posters") == 0
 
 
 def test_without_lidarr_in_the_run_there_is_no_music_to_place(lib):
     lib.options.instances = []
-    assert lib.run() is None
+    line = lib.run()
+    assert line is None
 
 
 def test_a_source_without_its_key_is_named_and_passed_over(lib):
@@ -894,6 +950,7 @@ def test_without_any_key_plex_is_not_asked(lib):
 def test_a_dry_run_uploads_and_records_nothing(lib):
     lib.options.dry_run = True
     lib.file(ARTIST_FILE, b"my file")
+    lib.file("Someone Else.jpg", b"another file")
     lib.fanart(artist=b"fan artist", album=b"fan album")
     line = lib.run()
     assert line == "[DRY RUN] 2 uploaded, 0 already in Plex"

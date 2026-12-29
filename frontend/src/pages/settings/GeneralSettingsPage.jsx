@@ -109,9 +109,8 @@ export const GeneralSettingsPage = () => {
         };
         const initialData = {
             user_interface: configData.data.user_interface || { theme: 'auto' },
-            // The API_KEYS sections surface on this page. Load them so the
-            // fields show current state (the redacted placeholder when a key is
-            // set) and the save round-trips the section intact.
+            // Loaded so the fields show a set key's placeholder and the save
+            // sends each section back intact.
             ...Object.fromEntries(API_KEYS.map(key => [key, configData.data[key] || {}])),
             general: {
                 ...generalData,
