@@ -68,8 +68,8 @@ class Season:
         self.app.state.logger = StubLogger()
         self.app.include_router(webhooks.router)
 
-    def imports(self, number, event="Download"):
-        """The status CHUB's webhook answers with, once Sonarr has the episode."""
+    def post(self, number, event="Download"):
+        """What CHUB's webhook answers, once Sonarr has the episode."""
         self.imported.append(_episode(1, number))
         self.rig.sonarr.episodes[SERIES] = self.imported
         episode = {"id": number, "seasonNumber": 1, "episodeNumber": number}
@@ -77,7 +77,11 @@ class Season:
         url = "/api/webhooks/poster/add?instance=sonarr1"
         with self.rig.db() as db:
             self.app.state.db = db
-            return TestClient(self.app).post(url, json=body).json()["data"]["status"]
+            return TestClient(self.app).post(url, json=body)
+
+    def imports(self, number, event="Download"):
+        """The status in that answer."""
+        return self.post(number, event).json()["data"]["status"]
 
     def work(self, later=timedelta()):
         """Run the webhook jobs due ``later``; how many there were."""
@@ -122,10 +126,10 @@ def test_a_webhook_whose_later_job_was_refused_can_come_again(season, monkeypatc
     with monkeypatch.context() as patch:
         worker = "backend.util.database.worker.DBWorker.enqueue_job"
         patch.setattr(worker, lambda *a, **k: refused)
-        with pytest.raises((KeyError, TypeError)):  # an error answer has no status
-            season.imports(2)
+        refusal = season.post(2)
     again = season.imports(2)
-    assert again == "enqueued"
+    assert (refusal.status_code, again) == (503, "enqueued")
+    assert refusal.json()["error_code"] == "WEBHOOK_ENQUEUE_ERROR"
 
 
 @pytest.mark.parametrize("cards", ["off", "plex"])
