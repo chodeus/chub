@@ -10,6 +10,11 @@ class EpisodeCards(DatabaseBase):
         """Every placed card."""
         return self.execute_query("SELECT * FROM episode_cards", fetch_all=True) or []
 
+    def holds(self, path: str) -> bool:
+        """Whether a card is recorded at ``path``; a database error is raised, not answered."""
+        sql = "SELECT 1 FROM episode_cards WHERE placed_path=? LIMIT 1"
+        return bool(self.execute_query(sql, (path,), fetch_one=True))
+
     def record(self, cards: Iterable[Dict[str, Any]]) -> None:
         """Store each card, a dict keyed by the columns, over its episode's last."""
         sql = """

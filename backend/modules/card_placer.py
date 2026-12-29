@@ -1,6 +1,8 @@
 """Puts each show's episode title cards in Kometa's asset folder, and takes them out."""
 
 import os
+import sqlite3
+from collections import Counter
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.episode_cards import Episode, wanted_cards
@@ -202,20 +204,18 @@ class CardPlacer:
     ) -> None:
         """Place the ``wanted`` cards, then clear those of ``rows`` not among them."""
         new = []
-        foreign = 0
+        tried: Counter = Counter()
         for episode, file in sorted(wanted.items()):
             row = rows.get(episode)
             path = self._path(show, episode, file)
             if row and self._is_current(row, file, path):
                 self.counts["current"] += 1
                 continue
-            if self._is_foreign(path):
-                foreign += 1
-                continue
             kept = row and file == row["placed_path"]
             # A kept card's old copy goes, so the new one cannot link to it.
-            if not self._place(file, path, "copy" if kept else self._action):
-                self.counts["failed"] += 1
+            outcome = self._place(file, path, "copy" if kept else self._action)
+            tried[outcome] += 1
+            if outcome != "placed":
                 continue
             new.append(
                 {
@@ -227,25 +227,35 @@ class CardPlacer:
                     "placed_path": path,
                 }
             )
-        self._report(show, len(new), foreign)
+        self._report(show, tried)
         if not self.config.dry_run:
-            self.db.episode_cards.record(new)
+            self._record(new)
             for card in new:  # recorded elsewhere now, so the old copy is nobody's
                 self._drop_old(rows.get(_key(card)), card["placed_path"])
         for episode, row in rows.items():
             if episode not in wanted:
                 self._clear(row)
 
-    def _report(self, show: dict, count: int, foreign: int) -> None:
-        self.counts["placed"] += count
-        self.counts["foreign"] += foreign
-        if foreign:
+    def _record(self, new: List[dict]) -> None:
+        """Record the ``new`` cards; one that cannot be recorded goes, or it would pass for the user's."""
+        try:
+            self.db.episode_cards.record(new)
+        except sqlite3.Error:
+            root, recorded = self.config.destination_dir, self.db.records_placed_path
+            for card in new:
+                remove_placed(card["placed_path"], root, self.logger, recorded)
+            raise
+
+    def _report(self, show: dict, tried: Counter) -> None:
+        for outcome, count in tried.items():
+            self.counts[outcome] += count
+        if tried["foreign"]:
             self.logger.info(
-                f"{plural(foreign, 'episode card')} of {show['title']} not placed:"
+                f"{plural(tried['foreign'], 'episode card')} of {show['title']} not placed:"
                 " a file CHUB did not place is there"
             )
-        if count:
-            message = f"{plural(count, 'episode card')} placed"
+        if tried["placed"]:
+            message = f"{plural(tried['placed'], 'episode card')} placed"
             shown = {key: show[key] for key in ("title", "year", "folder")}
             self.output.append({**shown, "asset_type": "show", "messages": [message]})
 
@@ -271,25 +281,32 @@ class CardPlacer:
         """Whether a card no row records has ``path``'s name, in any type: the user's own."""
         stem = os.path.splitext(path)[0]
         return any(
-            os.path.isfile(other) and not self.db.records_placed_path(other)
+            os.path.isfile(other) and not self.db.episode_cards.holds(other)
             for other in (stem + ext for ext in ASSET_IMAGE_EXTENSIONS)
         )
 
-    def _place(self, file: str, path: str, action: str) -> bool:
+    def _place(self, file: str, path: str, action: str) -> str:
+        """Put ``file`` at ``path``: "placed", "foreign" when the user's own is there, or "failed"."""
+        try:
+            if self._is_foreign(path):
+                return "foreign"
+        except sqlite3.Error as e:  # whose file is there is not known
+            self.logger.warning(f"Episode card not placed at {path}: {e}")
+            return "failed"
         if not inside(path, self.config.destination_dir):
             self.logger.warning(
                 f"Episode card not placed: {path} leads out of the asset folder"
             )
-            return False
+            return "failed"
         if self.config.dry_run or _holds(path, file, action):
-            return True
+            return "placed"
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             self._put(file, path, action)
         except OSError as e:
             self.logger.warning(f"Episode card not placed at {path}: {e}")
-            return False
-        return True
+            return "failed"
+        return "placed"
 
     def _drop_old(self, row: Optional[dict], path: str) -> None:
         remove_superseded(

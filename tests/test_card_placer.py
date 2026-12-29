@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import sqlite3
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -12,6 +13,7 @@ import requests
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import GDriveListEntry, InstanceDetail, PlexScope
 from backend.util.database import ChubDB
+from backend.util.database.episode_cards import EpisodeCards
 from backend.util.poster_jobs import _adhoc_rename_and_post
 from backend.util.run_summary import RunSummary
 from tests.conftest import StubLogger
@@ -559,6 +561,56 @@ def test_a_card_the_user_put_there_stays(rig, dry_run, ext, mine):
     rig.options.dry_run, rig.options.episode_cards = False, False
     rig.run()
     assert rig.placed() == {f"{FOLDER}/S01E01.{ext}": mine}
+
+
+def _fails_once(monkeypatch, method):
+    """``EpisodeCards.<method>`` meets a locked database the first time it is called."""
+    real, calls = getattr(EpisodeCards, method), []
+
+    def called(self, *args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, *args)
+
+    monkeypatch.setattr(EpisodeCards, method, called)
+
+
+def test_a_card_there_stays_when_its_record_cannot_be_read(rig, monkeypatch):
+    own = rig.assets / FOLDER / "S01E01.jpg"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"my own card")
+    _fails_once(monkeypatch, "holds")
+
+    line = rig.run()
+
+    assert rig.placed() == {**BOTH, f"{FOLDER}/S01E01.jpg": b"my own card"}
+    assert rig.recorded() == [f"{FOLDER}/S01E02.jpg"]
+    assert line == "❌ 1 placed, 0 already in place, 1 failed, see the log"
+
+
+@pytest.mark.parametrize("before", ["no card", "an older card"])
+def test_cards_that_cannot_be_recorded_are_placed_by_the_next_run(
+    rig, monkeypatch, before
+):
+    if before == "an older card":
+        rig.run()
+        for number in (1, 2):
+            source = rig.root / "CL2K" / f"{SHOW} - S01E0{number}.jpg"
+            source.write_bytes(b"redrawn")
+            os.utime(source, (1, 1))
+    _fails_once(monkeypatch, "record")
+
+    line = rig.run()
+    after = rig.placed()
+    again = rig.run()
+
+    assert line == "❌ skipped (database is locked), see the log"
+    if before == "no card":
+        assert (after, rig.placed()) == ({}, BOTH)
+    else:
+        assert rig.placed() == dict.fromkeys(BOTH, b"redrawn")
+    assert again == "2 placed, 0 already in place"
 
 
 def test_a_placed_card_is_replaced_by_one_of_another_type_in_capitals(rig):
