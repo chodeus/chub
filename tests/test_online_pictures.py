@@ -465,6 +465,7 @@ def test_only_a_picture_the_source_lists_is_taken(
     refused = picker.call("POST", "Nirvana", "apply-online", **asked)
     assert refused.status_code == status and said in refused.json()["message"]
     assert not picker.tabs()["locked"]
+    assert lib.online == [FANART + NIRVANA]  # once: somebody waits for it
 
 
 @pytest.mark.parametrize("own", [{"asset_type": "movie"}, {"musicbrainz_id": None}])
