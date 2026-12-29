@@ -559,14 +559,6 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         )
         self._write_in_chunks((sql, (row_id,)) for row_id in ids)
 
-    def unstage_outranked(self, ids: Iterable[int]) -> None:
-        """Un-stage rows whose file gave way to another picture; one staged from a file now gone stays, the only copy left."""
-        sql = (
-            "UPDATE media_cache SET renamed_file=NULL WHERE id=? AND matched=1"
-            " AND COALESCE(staged_source, original_file)=original_file"
-        )
-        self._write_in_chunks((sql, (row_id,)) for row_id in ids)
-
     def approve_match(self, id: int) -> None:
         """Promote one reviewed media row to a full-confidence, user-locked match."""
         # Locking here rather than in a second statement — see set_ignored.

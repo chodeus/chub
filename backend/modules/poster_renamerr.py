@@ -16,6 +16,7 @@ from backend.modules.card_placer import CardPlacer
 from backend.modules.card_uploader import CardUploader
 from backend.modules.episode_cards import CardPass
 from backend.modules.music_uploader import LOCAL, MusicUploader
+from backend.modules.outranked_files import withdraw
 from backend.modules.poster_staging import (
     kept_gone,
     note_source_mtime,
@@ -1587,7 +1588,9 @@ class PosterRenamerr(ChubModule):
             music.error = exc
         self._online = music.claimed
         if not self.config.dry_run:
-            db.media.unstage_outranked(music.outranked)
+            withdraw(
+                music.outranked, db, self.config, self.logger, self._carries_moves()
+            )
         if music.counts["failed"]:
             failed = plural(music.counts["failed"], "online music picture")
             self.logger.error(f"{failed} failed, see the warnings above")

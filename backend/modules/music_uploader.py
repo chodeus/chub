@@ -76,8 +76,8 @@ class MusicUploader(PlexPass):
         super().__init__(is_cancelled, counts, db, logger, config=config)
         # Media rows whose file stays out of this run: an online picture goes before it, or may.
         self.claimed: Set[int] = set()
-        # Those of them whose file is not used: Plex shows the picture that goes before it.
-        self._outranked: Dict[int, Optional[str]] = {}
+        # Those of them whose file is not used, and is staged: Plex shows the picture that goes before it.
+        self.outranked: Set[int] = set()
         self._drives = drives  # the dirs scanned for the user's own files
         self._items: Dict[Key, _Item] = {}
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
@@ -92,16 +92,18 @@ class MusicUploader(PlexPass):
         asked = [key for key, item in self._items.items() if item.sources]
         if not asked:
             return
-        # Those that got no answer last time come last: a few in a row end a source's
-        # turn. Then artists first: time can run out.
-        missed = self.db.music_images.missed()
-        asked.sort(key=lambda key: (self._last_miss(key, missed), key[0] == "album"))
         servers = self._get_enabled_instances()
         if not servers:
             raise PosterUploadError("no Plex server is on for poster uploads")
-        records = self.db.music_art.rows()
         left = set(asked)  # all of them when this breaks half way
         try:
+            # Those that got no answer last time come last: a few in a row end a source's
+            # turn. Then artists first: time can run out.
+            missed = self.db.music_images.missed()
+            asked.sort(
+                key=lambda key: (self._last_miss(key, missed), key[0] == "album")
+            )
+            records = self.db.music_art.rows()
             left = {k for name in servers for k in self._visit(name, asked, records)}
         finally:
             for key in left - self._file_goes:
@@ -169,16 +171,7 @@ class MusicUploader(PlexPass):
 
     def _claim(self, item: _Item) -> None:
         self._hold(item)
-        self._outranked.update(
-            (row["id"], row.get("original_file")) for row in item.rows
-        )
-
-    @property
-    def outranked(self) -> List[int]:
-        """Those rows of ``claimed`` whose file is not used and still there: Plex shows the picture that goes before it."""
-        return [
-            i for i, file in self._outranked.items() if file and os.path.isfile(file)
-        ]
+        self.outranked.update(row["id"] for row in item.rows if row.get("renamed_file"))
 
     def _read_copies(self, client: PlexClient) -> Dict[Key, List[dict]]:
         """This server's artists and albums, by the item each one is."""
@@ -328,7 +321,7 @@ class MusicUploader(PlexPass):
             if data:
                 self._hold(item)
                 for copy, _ in open_to:
-                    self.counts[self._upload(client, key, copy, source, data)] += 1
+                    self._upload(client, key, copy, source, data)
                 return
         if item.file_next:
             self._file_goes.add(key)
@@ -363,19 +356,28 @@ class MusicUploader(PlexPass):
 
     def _upload(
         self, client: PlexClient, key: Key, copy: dict, source: str, data: bytes
-    ) -> str:
-        """Upload a picture to one copy: "placed" or "failed", "kept" when its own changed meanwhile."""
+    ) -> None:
+        """Upload a picture to one copy and count it: "placed" or "failed", "kept" when its own changed meanwhile."""
         if self.config.dry_run:
-            return "placed"
+            self.counts["placed"] += 1
+            return
         item, library = self._items[key], copy["library_name"]
         found = self._ask(self._find, client, copy["plex_id"])
         if found and found.thumb != copy["thumb"]:
-            return "kept"  # somebody may have picked it: the next run looks
+            self.counts["kept"] += 1  # somebody may have picked it: the next run looks
+            return
         if not found or not self._ask(self._send, found, data):
             why = self._cause or "Plex no longer has it"
             self.logger.warning(f"No picture for {item.name} in '{library}': {why}")
-            return "failed"
-        # On record before the next step can fail; Plex's name for the picture shows at the next run.
+            self.counts["failed"] += 1
+            return
+        # It is in Plex: counted before a step below can fail.
+        self.counts["placed"] += 1
+        self._note(
+            item.rows[0], f"{SOURCE_NAMES[source]} picture uploaded to {library}"
+        )
+        self._claim(item)
+        # Plex's name for the picture shows at the next run.
         self._store(
             copy,
             key[1],
@@ -386,13 +388,8 @@ class MusicUploader(PlexPass):
                 "upload_key": upload_key(data),
             },
         )
-        self._claim(item)
         self.db.media.forget_uploads([row["id"] for row in item.rows])
         if key[0] == "artist":
             self._lock_artist_art(client, copy)
         self._ask(self._drop_overlay, found)
         self._throttle()
-        self._note(
-            item.rows[0], f"{SOURCE_NAMES[source]} picture uploaded to {library}"
-        )
-        return "placed"

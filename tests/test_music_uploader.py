@@ -1,6 +1,7 @@
 """Online pictures of artists and albums in Plex, through real runs and plexapi; Plex and the sources answer at requests' transport."""
 
 import json
+import sqlite3
 from hashlib import sha1
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -11,10 +12,13 @@ import requests
 
 from backend.modules import music_uploader
 from backend.modules.border_replacerr import BorderReplacerr
+from backend.modules.outranked_files import withdraw
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util import music_art
 from backend.util.config import InstanceDetail, PlexScope, PosterRenamerrConfig
 from backend.util.database import ChubDB
+from backend.util.database.music_art import MusicArtRecords
+from backend.util.database.music_images_cache import MusicImagesCache
 from backend.util.run_summary import _music_text
 from tests.conftest import StubLogger, rename_instance
 from tests.test_episode_cards import _show_run, _solid_jpeg
@@ -571,36 +575,110 @@ def test_the_border_pass_leaves_a_file_an_online_picture_replaced(
     lib.options.artist_sources = ["fanart", "local"]
     lib.run()
     recolour("#00ff00")
-    assert placed.read_bytes() == red
+    assert not placed.exists()
     assert not [m for m in lib.logger.messages["warning"] if "missing file" in m]
 
     lib.options.artist_sources = ["local"]  # then the file is used again
     lib.run()
-    assert placed.read_bytes() != red
+    assert placed.read_bytes() not in (red, b"")
 
 
 @pytest.mark.parametrize(
-    "own,staged",
+    "came_from,action,stays",
     [
-        ({"staged_source": "/drive/nirvana.jpg"}, None),
-        ({"staged_source": None}, None),
-        ({"staged_source": "/drive/gone.jpg"}, "/assets/nirvana.jpg"),
-        ({"matched": 0}, "/assets/nirvana.jpg"),  # moved: its source is gone
+        ("drive/kept.jpg", "copy", False),
+        (None, "copy", False),  # staged by an old version
+        (None, "move", True),
+        ("drive/gone.jpg", "copy", True),
+        ("drive/gone.jpg", "move", False),  # it goes back there
+        ("offline/gone.jpg", "move", True),
+        ("assets/nirvana.jpg", "copy", True),  # the asset folder is a source too
     ],
 )
-def test_a_staged_file_that_is_the_only_copy_stays_on_record(lib, own, staged):
+def test_only_a_file_with_another_copy_leaves_the_asset_folder(
+    lib, came_from, action, stays
+):
+    files = {name: lib.root / name for name in ("drive/kept.jpg", "assets/nirvana.jpg")}
+    for name, file in files.items():
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(name.encode())
+    kept, staged = files.values()
+    lib.options.apply_method, lib.options.action_type = "kometa", action
+    lib.options.destination_dir = str(staged.parent)
+    source = came_from and str(lib.root / came_from)
     row = {
-        "matched": 1,
-        "original_file": "/drive/nirvana.jpg",
-        "renamed_file": "/assets/nirvana.jpg",
-        **own,
+        "original_file": source or str(kept),
+        "staged_source": source,
+        "renamed_file": str(staged),
     }
+    logger = StubLogger()
     with lib.db() as db:
         for column, value in row.items():
             db.media.execute_query(f"UPDATE media_cache SET {column}=?", (value,))
         ids = [row["id"] for row in db.media.get_all()]
-        db.media.unstage_outranked(ids)
-        assert [row["renamed_file"] for row in db.media.get_all()] == [staged] * 2
+        withdraw(ids, db, lib.options, logger, action == "move")
+        on_record = {row["renamed_file"] for row in db.media.get_all()}
+
+    assert (staged.exists(), on_record) == (stays, {str(staged) if stays else None})
+    assert (str(staged) in str(logger.messages["warning"])) == stays
+    went_back = came_from == "drive/gone.jpg" and not stays
+    assert (lib.root / "drive/gone.jpg").exists() == went_back
+
+
+@pytest.mark.parametrize("action", ["copy", "hardlink", "symlink", "move"])
+def test_a_file_leaves_the_asset_folder_for_an_online_picture(lib, action):
+    lib.options.apply_method, lib.options.action_type = "kometa", action
+    lib.options.artist_sources = ["local"]
+    lib.fanart(artist=b"fan artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.file("Someone Else.jpg", b"another file")
+    lib.add_row("Nirvana", NIRVANA, lidarr="lidarr2")  # at the same path
+    lib.cfg.instances.lidarr["lidarr2"] = lib.cfg.instances.lidarr["lidarr1"]
+    lib.options.instances = ["lidarr1", "lidarr2"]
+    lib.run()
+    [placed] = (lib.root / "assets").rglob("*.jpg")
+
+    for _ in range(2):
+        lib.options.artist_sources = ["fanart", "local"]
+        lib.run()
+        assert lib.plex.shown()["11"] == _key(b"fan artist")
+        assert not placed.parent.exists()
+        assert (lib.drive / ARTIST_FILE).read_bytes() == b"my file"
+
+        lib.options.artist_sources = ["local"]  # then the file is used again
+        lib.run()
+        assert placed.read_bytes() == b"my file"
+
+
+def test_with_plex_as_the_method_the_asset_folder_is_left_alone(lib):
+    lib.options.apply_method = "kometa"
+    lib.options.artist_sources = ["local"]
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    lib.options.apply_method = "plex"
+    with lib.db() as db:
+        ids = [row["id"] for row in db.media.get_all()]
+        withdraw(ids, db, lib.options, StubLogger(), False)
+        assert {row["renamed_file"] for row in db.media.get_all()} == {None}
+    [placed] = (lib.root / "assets").rglob("*.jpg")
+    assert placed.read_bytes() == b"my file"
+
+
+def test_a_file_that_cannot_be_taken_out_is_tried_again(lib):
+    lib.options.apply_method = "kometa"
+    lib.options.artist_sources = ["local"]
+    lib.fanart(artist=b"fan artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    [placed] = (lib.root / "assets").rglob("*.jpg")
+    lib.options.artist_sources = ["fanart", "local"]
+    placed.parent.chmod(0o555)
+    lib.run()
+    placed.parent.chmod(0o755)
+    assert placed.exists()
+    assert "Could not remove placed asset" in str(lib.logger.messages["warning"])
+    lib.run()
+    assert not placed.exists()
 
 
 def test_a_file_deleted_during_the_run_keeps_its_staged_copy_on_record(lib):
@@ -736,17 +814,46 @@ def test_a_pass_that_breaks_puts_no_file_over_an_online_picture(
     assert placed.read_bytes() == b"my album"
 
 
-def test_a_pass_that_breaks_half_way_says_what_it_did(lib):
+@pytest.mark.parametrize(
+    "step",
+    [
+        "INSERT ON music_art WHEN NEW.plex_id='21'",
+        "UPDATE OF file_hash ON media_cache WHEN NEW.asset_type='album'",
+    ],
+)
+def test_a_pass_that_breaks_half_way_says_what_it_did(lib, step):
     lib.fanart(artist=b"fan artist", album=b"fan album")
     with lib.db() as db:
         db.music_art.execute_query(
-            "CREATE TRIGGER full BEFORE INSERT ON music_art WHEN NEW.plex_id='21'"
+            f"CREATE TRIGGER full BEFORE {step}"
             " BEGIN SELECT RAISE(ABORT, 'disk full'); END"
         )
     line = lib.run()
+    assert lib.plex.shown()["21"] == _key(b"fan album")
     assert line == (
-        "❌ 1 uploaded, 0 already in Plex, stopped by an error (disk full), see the log"
+        "❌ 2 uploaded, 0 already in Plex, stopped by an error (disk full), see the log"
     )
+    assert "fanart.tv picture uploaded to Music" in str(lib.sent[0]["album"])
+
+
+@pytest.mark.parametrize(
+    "read", [(MusicArtRecords, "rows"), (MusicImagesCache, "missed")]
+)
+def test_a_first_look_at_the_database_that_fails_keeps_the_files_back(
+    lib, monkeypatch, read
+):
+    lib.options.apply_method = "kometa"
+    lib.file(ARTIST_FILE, b"my file")
+    lib.fanart(artist=b"fan artist")
+
+    def locked(_self):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(*read, locked)
+        line = lib.run()
+    assert line == "❌ skipped (database is locked), see the log"
+    assert not list((lib.root / "assets").rglob("*.jpg"))
 
 
 @pytest.mark.parametrize("part", ["", "/posters"])
