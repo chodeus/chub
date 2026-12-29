@@ -19,8 +19,6 @@ from tests.test_card_placer import (  # noqa: F401
     FOLDER,
     SERIES,
     SHOW,
-    _cards,
-    _episode,
     rig,
 )
 
