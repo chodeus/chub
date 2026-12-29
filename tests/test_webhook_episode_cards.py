@@ -69,6 +69,7 @@ class Season:
         library.cfg.general.webhook_secret = ""
         for place in ("api.webhooks", "util.webhook_processor"):
             monkeypatch.setattr(f"backend.{place}.load_config", lambda: library.cfg)
+        monkeypatch.setattr(webhooks.webhook_limiter, "_buckets", {})
         self.app = FastAPI()
         self.app.state.logger = StubLogger()
         self.app.include_router(webhooks.router)
@@ -198,14 +199,16 @@ def test_only_an_episode_sonarr_has_a_file_for_is_looked_for(
     library.plex.add("203", "Three", AGENCY, 1, 3)
     season.imported.append({**_episode(1, 9), "hasFile": has_file})
     season.imports(3)
-    assert [season.work(), season.work(timedelta(minutes=10))] == [1, later]
+    jobs = [season.work(), season.work(timedelta(minutes=10))]
+    assert jobs == [1, later]
 
 
 def test_a_series_added_to_sonarr_queues_no_later_look(plex_season):
     season, _ = plex_season
     season.imported += [_episode(1, 3), _episode(1, 9)]
     season.imports(9, event="SeriesAdd")
-    assert [season.work(), season.work(timedelta(minutes=30))] == [1, 0]
+    jobs = [season.work(), season.work(timedelta(minutes=30))]
+    assert jobs == [1, 0]
 
 
 def test_a_dry_run_queues_no_later_look(plex_season):

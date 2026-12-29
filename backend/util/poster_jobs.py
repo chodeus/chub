@@ -697,7 +697,7 @@ def _handle_post_rename_actions(
             log.info(f"[JOB:{job_id}] Border replacer completed")
 
         # "plex" must upload here, not in a queued job: apply_staging() deletes the staged files on exit.
-        # `landed` gates the notification below: a failed upload must not send one.
+        # `landed` gates the posters' part of the notification below: not in Plex, not told.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
             log.info(f"[JOB:{job_id}] apply_method=kometa - no Plex upload")

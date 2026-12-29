@@ -371,6 +371,8 @@ def test_plex_with_only_uploads_is_left_to_the_user(tmp_path, monkeypatch):
 
     assert show.selected() == _key(b"card")
     assert "1 show to check in Plex" in _cards_line(m)
+    [warning] = [w for w in m.logger.messages["warning"] if "episode card" in w]
+    assert warning.endswith("The Agency (an upload still shown)")
 
 
 @pytest.mark.parametrize(

@@ -281,14 +281,16 @@ class CardUploader(CardPass, PosterUploader):
             self._cause = self._cause or str(e)
             return "failed"
         key = upload_key(data)
+        sent = row is not None and row["upload_key"] == key
         # No mtime: a card whose Overlay label is still on.
-        done = row and row["upload_key"] == key and row["source_mtime"] is not None
+        done = sent and row["source_mtime"] is not None
         outcome = "current" if done else "placed"
         if self.config.dry_run:
             return outcome
         card = {**now, "source_file": file, "source_mtime": mtime, "upload_key": key}
         if outcome == "placed":
-            if not self._ask(self._send, item, data):
+            # Sent once only: a picture chosen in Plex since then stays.
+            if not sent and not self._ask(self._send, item, data):
                 return "failed"
             # On record before the next step can fail: Plex shows it now.
             self.db.card_uploads.record({**card, "source_mtime": None})
@@ -328,7 +330,8 @@ class CardUploader(CardPass, PosterUploader):
             return
         if shown != "own":
             self.counts["cleared" if shown == "reset" else "kept"] += 1
-        self._forget([row])
+        if shown != "only":  # that one comes off once Plex has its own
+            self._forget([row])
 
     def _clear_show(
         self, client: PlexClient, show_id: str, shows: Dict[str, List[dict]]
@@ -356,6 +359,8 @@ class CardUploader(CardPass, PosterUploader):
                 self._take_off(client, item, row)
             elif item is False:
                 self._forget([row])
+            else:
+                self.counts["failed"] += 1
         if self.counts["failed"] > failed:
             self.logger.warning(f"Episode cards not taken off in Plex: {self._cause}")
 

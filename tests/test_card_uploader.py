@@ -445,7 +445,8 @@ def test_a_moved_episode_plex_cannot_show_now_is_seen_to_later(lib):
     del lib.plex.items["203"]
     lib.plex.broken = {}
     third = lib.run()
-    assert (first, kept) == ("0 uploaded, 1 already in Plex", UPLOADED)
+    assert first == "❌ 0 uploaded, 1 already in Plex, 1 failed, see the log"
+    assert kept == UPLOADED
     assert second == "❌ 0 uploaded, 1 already in Plex, 2 failed, see the log"
     [told] = [m for m in logger.messages["warning"] if "not taken off in Plex" in m]
     assert "(500)" in told
@@ -503,6 +504,19 @@ def test_a_card_whose_overlay_label_stays_is_done_again(lib):
     assert lib.plex.items["201"].labels == []
 
 
+def test_a_picture_chosen_while_the_overlay_label_stays_is_not_covered(lib):
+    lib.plex.items["201"].labels = ["Overlay"]
+    lib.plex.broken["PUT", "/library/sections/1/all"] = 500
+    lib.run()
+    lib.plex.broken.clear()
+    mine = _key(b"mine")
+    lib.plex.items["201"].pictures.append(mine)
+    lib.plex.items["201"].shown = mine
+    lib.run()
+    assert lib.plex.items["201"].shown == mine
+    assert lib.plex.items["201"].labels == []
+
+
 def test_a_card_whose_overlay_label_stays_comes_out_with_the_option_off(lib):
     lib.plex.items["201"].labels = ["Overlay"]
     lib.plex.broken["PUT", "/library/sections/1/all"] = 500
@@ -548,6 +562,19 @@ def test_turning_the_option_off_gives_each_episode_its_own_picture(lib, method):
     own = lib.plex.items["201"]
     assert (own.shown, own.locked) == ("metadata://posters/own", False)
     assert (lib.plex.items["202"].shown, lib.recorded()) == (mine, {})
+
+
+def test_a_card_comes_off_once_plex_has_a_picture_of_its_own(lib):
+    lib.plex.items["202"].pictures = []
+    lib.run()
+    lib.options.episode_cards = False
+    without, kept = lib.run(), lib.recorded()
+    lib.plex.items["202"].pictures.append("metadata://posters/own")
+    with_one = lib.run()
+    left = "0 uploaded, 0 already in Plex, 1 taken off, 1 left as they are in Plex"
+    assert (without, kept) == (left, {"202": UPLOADED["202"]})
+    assert with_one == "0 uploaded, 0 already in Plex, 1 taken off"
+    assert (lib.plex.cards(), lib.recorded()) == ({}, {})
 
 
 def test_a_picture_the_user_chose_since_is_not_covered_again(lib):
@@ -618,6 +645,21 @@ def test_an_episode_gone_from_plex_is_forgotten_as_the_option_goes_off(lib):
     line = lib.run()
     assert line == "0 uploaded, 0 already in Plex, 1 taken off"
     assert lib.recorded() == {}
+
+
+def test_a_card_plex_cannot_be_asked_about_counts_as_failed(lib):
+    lib.run()
+    lib.plex.items["202"].show = ANDOR  # moved: no longer among its show's episodes
+    lib.plex.broken["GET", "/library/metadata/202"] = 500
+    lib.options.episode_cards = False
+    logger = StubLogger()
+    line = lib.run(logger)
+    assert line == (
+        "❌ 0 uploaded, 0 already in Plex, 1 taken off, 1 failed, see the log"
+    )
+    assert lib.recorded() == {"202": UPLOADED["202"]}
+    [told] = [m for m in logger.messages["warning"] if "not taken off" in m]
+    assert "(500)" in told
 
 
 @pytest.mark.parametrize("cards", [True, False])
@@ -975,7 +1017,8 @@ def test_an_import_plex_has_not_scanned_is_owed_its_card(lib, cards, imported, o
     (lib.drive / f"{SHOW}.jpg").unlink()  # its poster alone would be owed too
     lib.options.episode_cards = cards
     result = lib.rig.webhook()
-    assert _has_images(result, lib.options, {imported}) is owed
+    has_images = _has_images(result, lib.options, {imported})
+    assert has_images is owed
 
 
 def test_a_webhook_says_when_the_cards_had_to_wait_for_plex(lib):

@@ -1045,7 +1045,7 @@ class PlexClient:
         plex_id: Any = None,
         dry_run: bool = False,
     ) -> Optional[List[str]]:
-        """Per copy "reset", "upload", "none" or "own" (reset_copy); None on error."""
+        """Per copy what reset_copy says; None on error."""
         try:
             targets = self._locate_targets(
                 library_name,
@@ -1067,7 +1067,7 @@ class PlexClient:
         ours: Callable[[str, Callable[[], Optional[bytes]]], bool],
         dry_run: bool,
     ) -> str:
-        """Select Plex's own poster (unlocked) when ``ours`` owns the one shown."""
+        """Select Plex's own poster (unlocked) when ``ours`` owns the one shown: "reset", else why not."""
         posters = target.posters()
         selected = next((p for p in posters if p.selected), None)
         if selected is None:
@@ -1075,11 +1075,13 @@ class PlexClient:
         shown = str(selected.ratingKey)
         if not shown.startswith("upload://"):
             return "own"
+        if not ours(shown, lambda: self._poster_bytes(selected)):
+            return "upload"
         own = next(
             (p for p in posters if not str(p.ratingKey).startswith("upload://")), None
         )
-        if own is None or not ours(shown, lambda: self._poster_bytes(selected)):
-            return "upload"
+        if own is None:
+            return "only"  # ours, and Plex has none of its own yet
         if not dry_run:
             target.setPoster(own)
             target.unlockPoster()
