@@ -49,6 +49,14 @@ def test_only_a_record_still_in_the_state_it_was_read_in_is_dropped(db):
     assert _rows(db) == [SHOWN, {**other, "instance_name": "plex2"}]
 
 
+def test_only_the_source_of_an_artists_picture_is_forgotten(db):
+    other = {**SHOWN, "plex_id": "12", "musicbrainz_id": "other"}
+    db.music_art.record([{**SHOWN, "instance_name": "plex2"}, other])
+    db.music_art.forget_source("ABC")
+    unknown = {**SHOWN, "source": None}
+    assert _rows(db) == [unknown, {**unknown, "instance_name": "plex2"}, other]
+
+
 def test_records_follow_a_renamed_plex_and_go_with_a_removed_one(db):
     rename_instance(db, "plex1", "home", "plex")
     assert _rows(db) == [{**SHOWN, "instance_name": "home"}]

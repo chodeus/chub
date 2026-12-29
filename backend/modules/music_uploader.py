@@ -371,8 +371,12 @@ class MusicUploader(PlexPass):
             if state is None:
                 self._wait(key, f"Plex did not answer ({self._cause})")
                 return
-            if state in _REPLACED or (state == _KEPT and any_goes):
-                source = self._record_of(copy, key[1]).get("source")
+            source = self._record_of(copy, key[1]).get("source")
+            if state == _CHOSEN:  # it goes only for a picture picked in CHUB since
+                goes = bool(item.picked) and source != item.picked
+            else:
+                goes = state in _REPLACED or any_goes
+            if goes:
                 open_to.append((copy, source if state == _PLACED else None))
                 continue
             self.counts["kept"] += 1
@@ -398,7 +402,7 @@ class MusicUploader(PlexPass):
             asked = self._art.may_ask(source)
             data = self._picture(source, item)
             if data is None:
-                if not self._art.has_key(source):
+                if not item.picked and not self._art.has_key(source):
                     continue  # refused just now: as a source without its key
                 if asked:
                     mbid = self._art.asked_id(source, item.rows[0])
@@ -427,7 +431,7 @@ class MusicUploader(PlexPass):
         if self.config.dry_run:
             return b"not downloaded"
         for url in urls[:_TRIES]:
-            data = self._art.download(source, url)
+            data = self._art.download(source, url, keyless=bool(item.picked))
             if data or data is None:
                 return data
         return b""

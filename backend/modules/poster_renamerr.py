@@ -1507,12 +1507,12 @@ class PosterRenamerr(ChubModule):
         return matched_assets
 
     def _without_online(self, rows: List[dict]) -> List[dict]:
-        """``rows`` but for the artists and albums an online picture goes before."""
+        """``rows`` but for the artists and albums an online picture goes before, one picked since the pass included."""
         return [
             row
             for row in rows
             if row.get("asset_type") not in MUSIC_SOURCES
-            or row["id"] not in self._online
+            or not (row["picked_url"] or row["id"] in self._online)
         ]
 
     def _note_uploaded_items(

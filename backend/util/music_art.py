@@ -207,9 +207,9 @@ class MusicArt:
             time.sleep(_GAP[source] - since)
         self._asked[source] = time.monotonic()
 
-    def download(self, source: str, url: str) -> Optional[bytes]:
-        """The picture at ``url``, held in memory only; b"" when its host has none, None when it could not be asked."""
-        if not self.may_ask(source):
+    def download(self, source: str, url: str, keyless: bool = False) -> Optional[bytes]:
+        """The picture at ``url``, held in memory only; b"" when its host has none, None when it could not be asked; ``keyless`` asks without a key too."""
+        if self.time_is_up or not (keyless or self.may_ask(source)):
             return None
         for _hop in range(5):
             if not _is_image_host(url):

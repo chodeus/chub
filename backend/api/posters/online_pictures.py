@@ -132,8 +132,8 @@ def apply_online_picture(
         return error(f"{name} has no such picture", code="NOT_FOUND", status_code=404)
 
     db.media.pick_online(media_id, source, url)
-    # Else a picture somebody chose in Plex before this pick would stay.
-    db.music_art.forget(row["musicbrainz_id"])
+    # Else a picture chosen in Plex since the last pick of this one would stay.
+    db.music_art.forget_source(row["musicbrainz_id"])
     renamer = PosterRenamerr(logger=logger)
     applied = False
     if row["instance_name"] in renamer.config.instances:
@@ -141,8 +141,8 @@ def apply_online_picture(
         dry_run = renamer.config.dry_run
         applied = bool(music.counts["placed"]) and not dry_run
         message = _outcome(music, dry_run, name)
-        if applied and renamer.config.apply_method == "kometa" and row["renamed_file"]:
-            message += f". Delete {row['renamed_file']}, or Kometa can put it back"
+        if renamer.config.apply_method == "kometa" and row["renamed_file"]:
+            message += f". Move {row['renamed_file']} out of the asset folder, or Kometa can show it again"
     else:
         message = _unplaced_message(row, "media", "", False, True)
     return ok(message, {"id": media_id, "applied": applied})
