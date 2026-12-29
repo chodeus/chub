@@ -1,5 +1,6 @@
 """Hand-picking an online picture for an artist or album: what the sources have, and applying one."""
 
+import os
 from typing import Any, Optional
 
 from fastapi import Depends, Query
@@ -141,7 +142,8 @@ def apply_online_picture(
         dry_run = renamer.config.dry_run
         applied = bool(music.counts["placed"]) and not dry_run
         message = _outcome(music, dry_run, name)
-        if renamer.config.apply_method == "kometa" and row["renamed_file"]:
+        kometa = renamer.config.apply_method == "kometa" and not dry_run
+        if kometa and os.path.lexists(row["renamed_file"] or ""):
             message += f". Move {row['renamed_file']} out of the asset folder, or Kometa can show it again"
     else:
         message = _unplaced_message(row, "media", "", False, True)

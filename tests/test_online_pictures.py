@@ -141,12 +141,7 @@ def test_a_pick_goes_over_the_users_file_and_stays(lib, picker, apply_method):  
     lib.run()
 
     said = picker.pick("Nirvana", "artist")
-    if apply_method == "kometa":
-        [placed] = (lib.root / "assets").rglob("*.jpg")
-        assert said == f"{ON_PLEX}. {_move_out(placed)}"
-        placed.unlink()
-    else:
-        assert said == ON_PLEX
+    assert said == ON_PLEX
     for _ in range(2):
         assert lib.plex.shown()["11"] == _key(b"fan artist")
         tabs = picker.tabs()
@@ -520,15 +515,30 @@ def test_a_run_without_the_key_says_a_picked_picture_waits(lib, picker):  # noqa
     assert waits in lib.logger.messages["warning"]
 
 
-@pytest.mark.parametrize("off", ["dry run", "plex down"])
-def test_the_file_kometa_can_show_again_is_named_before_the_upload(lib, picker, off):  # noqa: F811
+@pytest.mark.parametrize("plex_up", [True, False])
+def test_the_only_copy_left_that_kometa_can_show_again_is_named(lib, picker, plex_up):  # noqa: F811
     lib.options.apply_method = "kometa"
     lib.file(ARTIST_FILE, b"my file")
     lib.run()
     [placed] = (lib.root / "assets").rglob("*.jpg")
-    lib.options.dry_run, lib.plex.up = off == "dry run", off != "plex down"
+    (lib.drive / ARTIST_FILE).unlink()
+    lib.plex.up = plex_up
     said = picker.pick("Nirvana", "artist")
     assert said.endswith(f". {_move_out(placed)}")
+    assert placed.read_bytes() == b"my file"
+
+
+def test_a_dry_run_leaves_the_file_for_the_next_run_to_take_out(lib, picker):  # noqa: F811
+    lib.options.apply_method = "kometa"
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    [placed] = (lib.root / "assets").rglob("*.jpg")
+    lib.options.dry_run = True
+    said = picker.pick("Nirvana", "artist")
+    assert said.endswith("Dry Run is on in Poster Renamerr") and placed.exists()
+    lib.options.dry_run = False
+    lib.run()
+    assert not placed.exists()
 
 
 def test_a_dry_run_saves_the_pick_and_uploads_nothing(lib, picker):  # noqa: F811
