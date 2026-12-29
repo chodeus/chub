@@ -27,6 +27,6 @@ def test_episodes_by_series_still_group_by_season_and_mark_a_failed_series_none(
     episodes = [{"seasonNumber": 1, "id": 10}, {"seasonNumber": 2, "id": 20}]
     client = _client({"1": episodes, "2": None}, stub_logger)
 
-    result = client._fetch_episodes_by_series([1, 2])
+    result = client.get_episodes_by_series([1, 2])
 
     assert result == {1: {1: [episodes[0]], 2: [episodes[1]]}, 2: None}

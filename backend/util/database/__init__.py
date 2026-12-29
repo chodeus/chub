@@ -503,9 +503,10 @@ class ChubDB:
                 (self.media, "SELECT 1 FROM media_cache WHERE renamed_file=? LIMIT 1", (path,)),
                 (self.collection, "SELECT 1 FROM collections_cache WHERE renamed_file=? LIMIT 1", (path,)),
                 (self.media_asset_matches, assets + " LIMIT 1", (path, *(own or ()))),
-                (self.episode_cards, "SELECT 1 FROM episode_cards WHERE placed_path=? LIMIT 1", (path,)),
             )
-            return any(table.execute_query(sql, args, fetch_one=True) for table, sql, args in checks)
+            return self.episode_cards.holds(path) or any(
+                table.execute_query(sql, args, fetch_one=True) for table, sql, args in checks
+            )
         except sqlite3.Error as e:
             self.logger.get_adapter("DATABASE").warning(f"Keeping {path}: could not check whether a row records it: {e}")
             return True

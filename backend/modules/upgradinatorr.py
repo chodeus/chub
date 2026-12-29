@@ -1523,8 +1523,8 @@ class Upgradinatorr(ChubModule):
         # Prefetch every series' episodes in parallel (one call per series)
         # instead of one blocking call per season inside normalization.
         episode_map: Dict[int, Optional[Dict[int, List[Dict[str, Any]]]]] = {}
-        if hasattr(app, "_fetch_episodes_by_series"):
-            episode_map = app._fetch_episodes_by_series(list(series_map.keys()))
+        if hasattr(app, "get_episodes_by_series"):
+            episode_map = app.get_episodes_by_series(list(series_map.keys()))
         if None in episode_map.values():
             return None
 

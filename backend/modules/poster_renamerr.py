@@ -11,6 +11,7 @@ from functools import partial
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.card_leftovers import CardLeftovers
+from backend.modules.card_placer import CardPlacer
 from backend.modules.poster_staging import (
     kept_gone,
     note_source_mtime,
@@ -31,6 +32,7 @@ from backend.util.constants import (
     foldered_season_regex,
     illegal_chars_regex,
     parse_asset_type,
+    plural,
     season_number_regex,
 )
 from backend.util.database import ChubDB
@@ -446,22 +448,24 @@ class PosterRenamerr(ChubModule):
             )
             self._run_summary.gdrive_not_run(f"skipped: {e}", failed=True)
 
+    def _put_file(self, file: str, new_file_path: str, action_type: str) -> None:
+        """Put ``file`` at ``new_file_path``; raises the OSError that stopped it."""
+        if action_type == "copy":
+            copy_into_place(file, new_file_path)
+        elif action_type == "move":
+            kept = move_into_place(file, new_file_path)
+            if kept is not None:
+                note_kept_source(self.logger, kept, self._kept_sources)
+        elif action_type == "hardlink":
+            link_into_place(file, new_file_path)
+        elif action_type == "symlink":
+            symlink_into_place(file, new_file_path)
+        # Logged here, so every caller's trace has one shape.
+        self.logger.debug(f"[{action_type.upper()}] {new_file_path} ← {file}")
+
     def process_file(self, file: str, new_file_path: str, action_type: str):
         try:
-            if action_type == "copy":
-                copy_into_place(file, new_file_path)
-            elif action_type == "move":
-                kept = move_into_place(file, new_file_path)
-                if kept is not None:
-                    note_kept_source(self.logger, kept, self._kept_sources)
-            elif action_type == "hardlink":
-                link_into_place(file, new_file_path)
-            elif action_type == "symlink":
-                symlink_into_place(file, new_file_path)
-            # Per-file action trace — visible when log_level: debug.
-            # Single source of truth so every call site (rename_file,
-            # future orphan cleanup, etc.) logs the same shape.
-            self.logger.debug(f"[{action_type.upper()}] {new_file_path} ← {file}")
+            self._put_file(file, new_file_path, action_type)
             return True
         except OSError as e:
             self.logger.error(f"{action_type.capitalize()} failed: {e}")
@@ -1544,6 +1548,35 @@ class PosterRenamerr(ChubModule):
             return
         self._run_summary.cards(cards)
 
+    # The scanned drives' episode cards; None in a run that places none.
+    _cards: Optional[List[dict]] = None
+
+    def _place_episode_cards(
+        self, db: ChubDB, only: Optional[Set[int]] = None
+    ) -> CardPlacer:
+        """Kometa apply: every show's cards, or ``only`` these rows'; a fault skips only this."""
+        placer = CardPlacer(
+            self.config,
+            self.full_config.instances.sonarr,
+            db,
+            self.logger,
+            self._put_file,
+            self.is_cancelled,
+        )
+        try:
+            if self._cards is not None:
+                placer.run(self._rows_in_scope(db), self._cards, only)
+            elif self.config.apply_method == "kometa" and not self.config.episode_cards:
+                placer.clear_all()
+        except Exception as exc:
+            self.logger.warning(f"Episode cards for Kometa skipped: {exc}")
+            placer.error = exc
+        # One ERROR for them all: each can be a failure notification.
+        if placer.counts["failed"]:
+            failed = plural(placer.counts["failed"], "episode card")
+            self.logger.error(f"{failed} failed, see the warnings above")
+        return placer
+
     def _run_match_quality_pass(self, db: ChubDB) -> None:
         """Automatic refinement after matching: fuzzy near-miss flagging
         (local, always) plus TMDB id verification + AKA hydration (only when a
@@ -1821,8 +1854,9 @@ class PosterRenamerr(ChubModule):
         include_assets: bool = False,
         search_only: int = 0,
         music: bool = False,
+        cards: Optional[List[dict]] = None,
     ):
-        """Parse source_dir's images: no cards, and assets only with include_assets."""
+        """Parse source_dir's images: assets only with include_assets, cards into ``cards``."""
         style_map = self._build_gdrive_style_map()
         asset_records = []
         for root, dirs, files in os.walk(source_dir):
@@ -1841,6 +1875,8 @@ class PosterRenamerr(ChubModule):
                 )
                 kind = record.get("image_type")
                 # Episode cards are neither posters nor assets: keep them out.
+                if kind == "card" and cards is not None:
+                    cards.append(record)
                 if kind == "card" or (not include_assets and kind != "poster"):
                     continue
                 asset_records.append(record)
@@ -1879,6 +1915,7 @@ class PosterRenamerr(ChubModule):
         # music classifier appended after the regular dirs so their bottom-wins
         # priority is highest. They feed the same poster_cache.
         scan_plan = self._scan_plan(source_dirs)
+        self._cards = [] if self.config.places_cards else None
 
         per_dir_assets = []
         total_all = 0
@@ -1890,6 +1927,7 @@ class PosterRenamerr(ChubModule):
                 priority=idx,
                 include_assets=getattr(self.config, "run_asset_renamerr", False),
                 music=is_music,
+                cards=self._cards,
             )
             per_dir_assets.append((source_dir, assets))
             total_all += len(assets)
@@ -2213,6 +2251,14 @@ class PosterRenamerr(ChubModule):
                             output.setdefault(asset_type, []).append(rename_result)
                             manifest[kind].append(updated_item["id"])
 
+                renamed = sum(len(items) for items in output.values())
+                notes = []
+                if self._cards is not None:
+                    ids = {row["id"] for row in media_items if row.get("id")}
+                    placer = self._place_episode_cards(db, only=ids)
+                    output["show"] += placer.output
+                    notes = placer.notes()
+
                 log.info(
                     f"Processed {len(media_items)} media items, {matched_count} matched"
                 )
@@ -2223,11 +2269,12 @@ class PosterRenamerr(ChubModule):
                     "success": True,
                     "output": output,
                     "manifest": manifest,
+                    "notes": notes,
                     "message": f"Successfully processed {matched_count}/{len(media_items)} items",
                     "stats": {
                         "total_items": len(media_items),
                         "matched_items": matched_count,
-                        "renamed_items": sum(len(items) for items in output.values()),
+                        "renamed_items": renamed,
                     },
                 }
 
@@ -2368,6 +2415,11 @@ class PosterRenamerr(ChubModule):
                 self._run_summary.renames(self._rename_counts(output), self._rename_failures)
                 with self._phase("episode cards"):
                     self._settle_episode_cards(db)
+                    placer = self._place_episode_cards(db)
+                    output["show"] += placer.output
+                    self._run_summary.cards_placed(
+                        placer, self._cards is not None, self.config.dry_run
+                    )
 
                 if self.config.report_unmatched_assets:
                     from backend.modules.unmatched_assets import UnmatchedAssets
