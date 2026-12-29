@@ -691,9 +691,10 @@ def test_a_shared_file_goes_back_to_the_row_that_has_no_other_copy(lib, kept_by)
         ids = _staged(lib, db, **shared)
         withdraw(ids, db, lib.options, StubLogger(), [(str(lib.drive), False)])
     assert not placed.exists()
-    assert homes.pop(kept_by).read_bytes() == b"another copy"
-    [home] = homes.values()
-    assert home.read_bytes() == b"my file"
+    left = {title: home.read_bytes() for title, home in homes.items()}
+    expected = dict.fromkeys(homes, b"my file")
+    expected[kept_by] = b"another copy"
+    assert left == expected
 
 
 @pytest.mark.parametrize("action", ["copy", "hardlink", "symlink", "move"])
