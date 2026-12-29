@@ -130,7 +130,7 @@ class Plex:
             ]
             return _tag("MediaContainer", "".join(photos), size=len(photos))
         if (method, part) == ("POST", ["posters"]):
-            key = f"upload://posters/{sha1(data).hexdigest()}"
+            key = f"upload://posters/{sha1(data, usedforsecurity=False).hexdigest()}"
             item.pictures = [*dict.fromkeys([*item.pictures, key])]
             item.shown, item.locked = key, True
             return ""
@@ -301,7 +301,7 @@ def lib(rig, monkeypatch):  # noqa: F811
 
 
 def _key(data):
-    return f"upload://posters/{sha1(data).hexdigest()}"
+    return f"upload://posters/{sha1(data, usedforsecurity=False).hexdigest()}"
 
 
 UPLOADED = {"201": _key(b"S01E01"), "202": _key(b"S01E02")}
