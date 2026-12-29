@@ -292,10 +292,49 @@ def test_an_added_artist_is_stored_with_the_albums_on_disk(lidarr):
     assert lidarr.lib.plex.shown()["21"] == _key(b"fan album")
 
 
+@pytest.mark.parametrize("sources", [["fanart"], ["local"]])
+@pytest.mark.parametrize(
+    "theirs,ours",
+    [
+        ("Don’t Stop", "Don't Stop"),
+        ("Anti‐Hero", "Anti-Hero"),
+        ("Nevermind… (Live)", "Nevermind... [Live]"),
+    ],
+)
+def test_an_album_new_to_plex_is_found_whatever_its_punctuation(
+    lidarr, sources, theirs, ours
+):
+    """``theirs`` is the title in Plex, whose search takes each sign for itself."""
+    lidarr.lib.plex.items["21"].title = theirs
+    lidarr.lidarr.albums[0]["title"] = ours
+    lidarr.lib.options.album_sources = sources
+    lidarr.lib.fanart(album=b"a cover")
+    lidarr.lib.file(f"Nirvana - {ours} {{mbid-{NEVERMIND}}}.jpg", b"a cover")
+    with lidarr.lib.db() as db:  # the last scan's, from before the import
+        db.plex.upsert(
+            {
+                "instance_name": "plex1",
+                "plex_id": "12",
+                "plex_guid": "plex://artist/12",
+                "library_name": "Music",
+                "asset_type": "artist",
+                "title": "Somebody Else",
+                "normalized_title": "somebodyelse",
+                "year": None,
+                "season_number": None,
+                "labels": [],
+                "guids": {},
+            }
+        )
+    lidarr.handle()
+    assert lidarr.waited == 0 and lidarr.lib.plex.shown()["21"] == _key(b"a cover")
+
+
 def test_an_added_artist_is_not_waited_for(lidarr):
     """Plex has nothing to scan yet, so no later look either."""
     lidarr.lib.plex.items.clear()
-    lidarr.lib.plex.add("12", "Somebody Else")
+    lidarr.lib.plex.add("12", "Somebody Else", mbid=SOMEBODY)
+    lidarr.lib.add_row("Somebody Else", SOMEBODY)
     lidarr.lib.fanart(artist=b"fan artist")
     lidarr.handle(album=None, event="ArtistAdd")
     assert (lidarr.waited, lidarr.work(minutes=60)) == (0, [])

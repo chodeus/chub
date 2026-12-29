@@ -473,6 +473,11 @@ const AutoSetupBoard = () => {
                                                     )}
                                                 </div>
                                             )}
+                                            {inst.note && (
+                                                <div className="mt-1 text-meta text-warning max-w-[46ch]">
+                                                    {inst.note}
+                                                </div>
+                                            )}
                                         </td>
                                         <td className="px-5 py-3 text-right whitespace-nowrap">
                                             {inst.status !== 'skipped' && (

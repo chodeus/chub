@@ -325,6 +325,7 @@ def test_deprovision_noop_when_absent():
 def _fake_config():
     return SimpleNamespace(
         general=SimpleNamespace(public_url=""),
+        poster_renamerr=SimpleNamespace(instances=["Lidarr"]),
         instances=SimpleNamespace(
             radarr={
                 "Radarr": SimpleNamespace(url="http://r:7878", api="a", enabled=True),
@@ -356,6 +357,19 @@ def test_provision_all_sets_up_each_app_and_skips_disabled(monkeypatch):
         "Lidarr": "connected",
         "Off": "skipped",
     }
+
+
+def test_a_lidarr_whose_webhooks_are_ignored_says_so(monkeypatch):
+    client = StubClient(notifications=[])
+    monkeypatch.setattr(wp, "create_arr_client", lambda *_args: client)
+    config = _fake_config()
+    config.poster_renamerr.instances = ["Radarr"]
+    for dry_run in (True, False):
+        rows = provision_all(config, "http://chub:8060", None, dry_run=dry_run)
+        assert [row["name"] for row in rows if row["note"]] == ["Lidarr"]
+    config.poster_renamerr.instances = ["Lidarr"]
+    rows = provision_all(config, "http://chub:8060", None)
+    assert not [row for row in rows if row["note"]]
 
 
 def test_lidarrs_import_trigger_is_on_release_import():

@@ -200,6 +200,12 @@ def years_in_plex(year: Any) -> Tuple[int, ...]:
     return tuple(range(known - YEAR_MATCH_TOLERANCE, known + YEAR_MATCH_TOLERANCE + 1))
 
 
+def title_words(title: str) -> str:
+    """The longest part of ``title`` without punctuation: Plex's search tells ’ from ', and finds words from the title's start or a space."""
+    parts = re.findall(r"(?:^|(?<=\s))\w[\w\s]*", title)
+    return max((part.strip() for part in parts), key=len, default="") or title
+
+
 def plex_row(
     item: Any, section: Any, asset_type: str, instance_name: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -737,7 +743,9 @@ class PlexClient:
     ) -> List[Dict[str, Any]]:
         """What Plex finds for ``title``, ``guid`` or ``years`` now, as index rows."""
         section = self.plex.library.section(library_name)
-        by = {"guid": guid, "title": title, "year": list(years)}
+        # Films and shows are found by their year instead, see find_live.
+        words = title_words(title) if title and libtype in ("artist", "album") else title
+        by = {"guid": guid, "title": words, "year": list(years)}
         found = section.search(libtype=libtype, **{k: v for k, v in by.items() if v})
         rows = [plex_row(item, section, libtype) for item in found]
         # A search leaves out a show's or artist's folder, which tells namesakes apart.

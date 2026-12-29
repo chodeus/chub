@@ -243,7 +243,9 @@ def _process_webhook_job(
             has_images = _has_images(rename_result, renamer.config, imported)
             on_disk = partial(_season_episodes, instance_info, media_id, webhook_season, log)
             late = _behind_on_cards(rename_result, webhook_season, imported, on_disk)
-            late.update(rename_result.pop("music_unlisted", []))
+            unlisted = rename_result.pop("music_unlisted", [])
+            if not is_added_event:  # else Plex has no files to scan yet
+                late.update(unlisted)
             copy_missing = bool(new_file and not in_plex and has_images)
             owed = _owed_to_plex(up, copy_missing)
             if owed:

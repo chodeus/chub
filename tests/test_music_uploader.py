@@ -102,7 +102,13 @@ class MusicPlex:
             if method == "PUT":
                 return self._edit(asked)
             albums = asked["type"] == ["9"]
-            found = [i for i in self.items.values() if bool(i.artist) == albums]
+            # From a title's start or a space, each sign for itself: ’ is not '.
+            words = f" {asked.get('title', [''])[0]}".lower()
+            found = [
+                i
+                for i in self.items.values()
+                if bool(i.artist) == albums and words in f" {i.title}".lower()
+            ]
             return self._list(found, request.headers)
         if path.startswith("/library/sections/5/"):
             return _tag("MediaContainer", size=0, totalSize=0)

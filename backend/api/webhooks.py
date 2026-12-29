@@ -428,7 +428,7 @@ def _is_test_event(data: Dict[str, Any]) -> bool:
     summary="Get webhook wiring details",
     description=(
         "Return the path + optional shared secret the UI needs to build "
-        "ready-to-paste poster-webhook URLs for Sonarr/Radarr/Tautulli. "
+        "ready-to-paste poster-webhook URLs for Sonarr/Radarr/Lidarr/Tautulli. "
         "Returns the raw secret only when one is configured; this is the "
         "same value already required to call the poster/add endpoint, so "
         "exposing it inside the UI does not widen the threat model."
@@ -509,7 +509,7 @@ def _normalize_only(value):
     "/provision/status",
     summary="Poster-webhook provisioning status",
     description=(
-        "Dry-run reconcile: for each Radarr/Sonarr instance, report whether "
+        "Dry-run reconcile: for each Radarr/Sonarr/Lidarr instance, report whether "
         "CHUB's poster webhook is set up, drifted, missing, or the instance is "
         "unreachable/skipped. Returns booleans/drift-field names only — never the "
         "secret-bearing URL."
@@ -559,7 +559,7 @@ async def get_provision_status(
 
 @router.post(
     "/provision",
-    summary="Provision the poster webhook into Radarr/Sonarr",
+    summary="Provision the poster webhook into Radarr/Sonarr/Lidarr",
     description=(
         "Create or update CHUB's poster webhook (Connect entry) in the selected "
         "instances via each arr's own API, with ?instance= (and the secret, if "
@@ -630,7 +630,7 @@ async def provision_webhooks(
 
 @router.post(
     "/provision/remove",
-    summary="Remove CHUB's poster webhook from Radarr/Sonarr",
+    summary="Remove CHUB's poster webhook from Radarr/Sonarr/Lidarr",
     description=(
         "Delete the CHUB-owned poster webhook (Connect entry) from the selected "
         "instances. Only CHUB's own fixed-name entry is removed; user-made "

@@ -13,7 +13,7 @@ from backend.util.imported_file import ImportedFile
 from backend.util.instance_names import renamed_from
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.normalization import stored_title_key
-from backend.util.plex import item_guids, plex_row, years_in_plex
+from backend.util.plex import item_guids, plex_row, title_words, years_in_plex
 from backend.util.plex_identity import ids_agree
 from backend.util.plex_index import PlexMediaIndex
 
@@ -601,7 +601,9 @@ class WebhookProcessor:
             plex_row(item, section, lookup.kind)
             for section in plex.library.sections()
             if getattr(section, "type", None) == "artist"
-            for item in cls._search(section, errors, title=lookup.title, libtype=lookup.kind)
+            for item in cls._search(
+                section, errors, title=title_words(lookup.title), libtype=lookup.kind
+            )
         ]
         return bool(PlexMediaIndex(found).resolve_row(row)[0])
 

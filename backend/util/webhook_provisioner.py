@@ -38,6 +38,7 @@ from urllib.parse import quote, urlparse
 
 from backend.util.arr import create_arr_client
 from backend.util.helper import as_list
+from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.public_error import failure_text
 
 # The fixed Connect name CHUB owns in each arr. Matching/creating by this exact
@@ -253,6 +254,11 @@ def _failed_on(
     return result
 
 
+_LIDARR_IGNORED = (
+    "Not selected under Instances in Poster Renamerr, so CHUB ignores its webhooks"
+)
+
+
 def _base_result(instance_type: str, name: str) -> Dict[str, Any]:
     return {
         "name": name,
@@ -261,6 +267,7 @@ def _base_result(instance_type: str, name: str) -> Dict[str, Any]:
         "drift_fields": [],
         "action": None,
         "error": None,
+        "note": None,
         "foreign_webhook": None,
     }
 
@@ -503,7 +510,12 @@ def provision_all(
             logger=logger,
         )
 
-    return _run_over_instances(eligible, _op, logger, writes=not dry_run) + skipped
+    rows = _run_over_instances(eligible, _op, logger, writes=not dry_run)
+    heard = poster_matched_lidarr(config)
+    for row in rows:
+        if row["type"] == "lidarr" and row["name"] not in heard:
+            row["note"] = _LIDARR_IGNORED
+    return rows + skipped
 
 
 def deprovision_all(
