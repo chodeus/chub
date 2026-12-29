@@ -202,8 +202,6 @@ class UnmatchedAssets(ChubModule):
             return False
         tags = asset.get("tags", [])
         if isinstance(tags, str):
-            import json
-
             try:
                 tags = json.loads(tags)
             except Exception:
