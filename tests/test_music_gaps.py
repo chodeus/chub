@@ -8,9 +8,11 @@ from backend.util.config import InstanceDetail, PlexScope
 from tests.conftest import StubLogger
 from tests.test_music_uploader import (  # noqa: F401
     ARTIST_FILE,
+    FANART,
     NEVERMIND,
     NIRVANA,
     MusicPlex,
+    _key,
     lib,
 )
 
@@ -39,7 +41,8 @@ def report(lib):  # noqa: F811
 def test_what_a_run_found_and_placed_is_what_counts(lib, report):  # noqa: F811
     lib.fanart(artist=b"fan artist")
     lib.options.artist_sources = ["audiodb"]
-    assert report() == ({}, (0, 0), (0, 0))  # no run has looked yet
+    no_run_yet = {"Nirvana": None, "Nevermind": None}
+    assert report() == (no_run_yet, (1, 1), (1, 1))
 
     lib.run()
     assert report() == ({"Nirvana": LASTFM, "Nevermind": NONE}, (1, 1), (1, 1))
@@ -82,14 +85,13 @@ def test_a_file_the_user_picked_counts_without_files_among_the_sources(
     report,
 ):
     lib.file(ARTIST_FILE, b"my file")
-    lib.options.artist_sources = ["local"]
-    lib.run()
     lib.options.artist_sources = ["fanart"]
+    lib.run()
+    assert report()[0]["Nirvana"] == LASTFM
     with lib.db() as db:
         db.media.execute_query(
             "UPDATE media_cache SET user_confirmed=1 WHERE matched=1"
         )
-    lib.run()
     assert report()[1] == (1, 0)
 
 
@@ -166,8 +168,10 @@ def test_sources_without_their_key_leave_the_users_files_to_count(
     sources,
     by_file,
 ):
-    lib.cfg.fanart.client_key, lib.cfg.audiodb.client_key = "", " "
     lib.options.album_sources = sources
+    lib.run()
+    assert report()[0]["Nevermind"] == NONE
+    lib.cfg.fanart.client_key, lib.cfg.audiodb.client_key = "", " "
     lib.run()
     assert report()[0]["Nevermind"] == (NO_FILE if by_file else NONE)
 
@@ -201,6 +205,55 @@ def test_what_plex_no_longer_lists_is_forgotten_but_for_chubs_own(lib, report): 
     lib.run()
     assert set(lib.states()) == {"11", "12", "22"}
     assert report() == ({}, (1, 0), (1, 0))
+
+
+def test_what_no_run_has_seen_in_plex_counts_by_the_users_files(lib, report):  # noqa: F811
+    lib.file(ARTIST_FILE, b"my file")
+    lib.options.dry_run = True
+    lib.run()
+    assert report() == ({"Nevermind": NO_FILE}, (1, 0), (1, 1))
+
+
+def test_a_cover_uploaded_again_after_it_was_taken_off_stays_on_record(lib, report):  # noqa: F811
+    lib.fanart(album=b"fan album")
+    lib.run()
+    lib.plex.items["21"].shown = None
+    lib.run()
+    assert lib.states()["21"] == ("placed", "fanart")
+    assert "Nevermind" not in report()[0]
+
+
+@pytest.mark.parametrize(
+    "back,replaced", [(_key(b"adb artist"), True), ("upload://posters/mine", False)]
+)
+def test_a_picture_gone_for_one_run_is_still_known_as_chubs(lib, back, replaced):  # noqa: F811
+    lib.options.artist_sources, lib.options.album_sources = ["audiodb"], ["local"]
+    lib.options.music_online_replaces = "missing" if replaced else "all"
+    lib.audiodb(b"adb artist")
+    lib.run()
+    artist = lib.plex.items["11"]
+    artist.shown, lib.options.artist_sources = None, ["fanart"]
+    lib.pages[FANART + NIRVANA] = (500, b"", {})
+    lib.run()
+    assert lib.states()["11"][0] == "none"
+
+    lib.plex.show(artist, back)
+    lib.fanart(artist=b"fan artist")
+    lib.run()
+    assert artist.shown == (_key(b"fan artist") if replaced else back)
+
+
+def test_a_cover_gone_for_one_run_is_still_known_as_chubs(lib):  # noqa: F811
+    lib.fanart(album=b"fan album")
+    lib.run()
+    album = lib.plex.items["21"]
+    album.shown, lib.options.album_sources = None, ["coverart"]
+    lib.run()
+    assert lib.states()["21"][0] == "none"
+
+    lib.plex.show(album, _key(b"fan album"))
+    lib.run()
+    assert lib.states()["21"] == ("placed", "fanart")
 
 
 def test_a_dry_run_records_nothing(lib):  # noqa: F811

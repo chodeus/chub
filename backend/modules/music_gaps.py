@@ -25,10 +25,8 @@ def _servers(config: ChubConfig) -> Set[str]:
     return set(upload_enabled_instances(scope, config.instances.plex))
 
 
-def online_kinds(config: ChubConfig) -> Set[str]:
-    """The kinds, "artist" and "album", that get online pictures: with a source that can be asked, and a server for them."""
-    if not _servers(config):
-        return set()
+def _online_kinds(config: ChubConfig) -> Set[str]:
+    """The kinds, "artist" and "album", with an online source that can be asked."""
     return {
         kind
         for kind in MUSIC_SOURCES
@@ -42,13 +40,13 @@ def music_gaps(
     media: Iterable[Dict[str, Any]],
     records: List[Dict[str, Any]],
 ) -> Dict[int, str]:
-    """What each artist and album of an online kind lacks, "" for nothing, by row id; one that no run has seen in Plex is left out."""
+    """What each artist and album of an online kind lacks, "" for nothing, by row id; not in it: one that no run has seen in Plex."""
     servers, posters = _servers(config), config.poster_renamerr
     shown: Dict[str, Set[str]] = defaultdict(set)
     for record in records:
         if record["instance_name"] in servers:
             shown[record["musicbrainz_id"]].add(record["state"])
-    kinds = online_kinds(config)
+    kinds = _online_kinds(config)
     gaps = {}
     for row in media:
         kind = row["asset_type"]

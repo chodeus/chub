@@ -258,7 +258,7 @@ class MusicUploader(PlexPass):
             return self._saw(copy, mbid, SHOWS_NONE)
         if was.get("thumb") == copy["thumb"]:
             return was["state"]
-        ours = was.get("state") in (_PLACED, _CHOSEN)
+        ours = bool(was.get("upload_key"))  # also once Plex showed no picture
         if copy["asset_type"] == "album" and not ours:
             return self._saw(copy, mbid, _KEPT)
         # Read again: another import's job can have placed it since this pass began.
@@ -266,7 +266,7 @@ class MusicUploader(PlexPass):
             self._server, copy["plex_id"]
         )
         was = self._record_of(copy, mbid)
-        ours = was.get("state") in (_PLACED, _CHOSEN)
+        ours = bool(was.get("upload_key"))
         item = self._ask(self._find, client, copy["plex_id"])
         if not item:
             return None if item is None else _KEPT  # gone since it was listed
@@ -308,13 +308,15 @@ class MusicUploader(PlexPass):
         }
 
     def _store(self, copy: dict, mbid: str, shown: dict) -> None:
+        self._seen.pop(copy["plex_id"], None)
         if not self.config.dry_run:
             self.db.music_art.record([self._record(copy, mbid, shown)])
 
     def _saw(self, copy: dict, mbid: str, state: str) -> str:
         """Note a state the listing alone tells, without the ``thumb``: nobody looked at the picture."""
-        if self._record_of(copy, mbid).get("state") != state:
-            shown = {"state": state, "thumb": None}
+        was = self._record_of(copy, mbid)
+        if was.get("state") != state:
+            shown = {**was, "state": state, "thumb": None}
             self._seen[copy["plex_id"]] = self._record(copy, mbid, shown)
         return state
 

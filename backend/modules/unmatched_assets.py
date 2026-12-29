@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 
 from backend.modules.card_placer import cards_there
 from backend.modules.episode_cards import Episode
-from backend.modules.music_gaps import music_gaps, online_kinds
+from backend.modules.music_gaps import music_gaps
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
@@ -146,19 +146,15 @@ class UnmatchedAssets(ChubModule):
         self.all_collections = db.collection.get_all()
 
     def _judge_online_music(self, db: ChubDB) -> None:
-        """Count music that has an online source by what Plex shows, not by the user's files."""
-        kinds = online_kinds(self.full_config)
-        if not kinds:
-            return
+        """Count music that has an online source by what a run saw in Plex, not by the user's files."""
         gaps = music_gaps(self.full_config, self.all_media, db.music_art.rows())
-        seen = [row for row in self.all_media if row["id"] in gaps]
-        lacking = [
-            {**row, "match_reason": gaps[row["id"]]} for row in seen if gaps[row["id"]]
+        self.unmatched_media = [
+            row for row in self.unmatched_media if row["id"] not in gaps
+        ] + [
+            {**row, "match_reason": gaps[row["id"]]}
+            for row in self.all_media
+            if gaps.get(row["id"])
         ]
-        self.all_media, self.unmatched_media = (
-            [row for row in rows if row["asset_type"] not in kinds] + more
-            for rows, more in ((self.all_media, seen), (self.unmatched_media, lacking))
-        )
 
     def compute_instance_filters(self) -> None:
         for name in getattr(self.config, "instances", []):
