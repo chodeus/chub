@@ -92,7 +92,7 @@ class MusicUploader(PlexPass):
     def notes(self) -> List[str]:
         """What a webhook's job says of pictures it could not place."""
         if self.error:
-            return ["online music art skipped, see the log"]
+            return ["online music art stopped, see the log"]
         waiting, failed = self.counts["waiting"], self.counts["failed"]
         return [
             *(["online music art waits for the next run"] if waiting else []),

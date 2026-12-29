@@ -733,7 +733,7 @@ def _handle_post_rename_actions(
         # `landed` gates the posters' part of the notification below: not in Plex, not told.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
-            log.info(f"[JOB:{job_id}] apply_method=kometa - no Plex upload")
+            log.info(f"[JOB:{job_id}] apply_method=kometa - no poster files go to Plex")
             landed = True
         elif _check_plex_upload_enabled(renamer.config) and manifest:
             from backend.util.upload_posters import PosterUploader

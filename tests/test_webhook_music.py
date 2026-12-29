@@ -445,7 +445,7 @@ def test_a_lidarr_that_cannot_be_read_fails_the_job(lidarr, page):
     [
         ("source", "online music art waits for the next run"),
         ("upload", "1 online music picture failed"),
-        ("server", "online music art skipped, see the log"),
+        ("server", "online music art stopped, see the log"),
     ],
 )
 def test_an_imports_job_says_what_did_not_work(lidarr, broken, said):
