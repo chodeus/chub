@@ -1,9 +1,9 @@
 """Episode title cards: which card file each episode of a show gets."""
 
 import os
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from backend.util.constants import card_episodes
+from backend.util.constants import card_episodes, plural
 from backend.util.database.media_cache import MediaCache
 from backend.util.helper import (
     is_id_match_reason,
@@ -18,6 +18,41 @@ _IDS = ("tvdb_id", "tmdb_id", "imdb_id")
 _IDENTITY = ("title", "normalized_title", "year", *_IDS)
 
 Episode = Tuple[int, int]  # season, episode
+
+
+class CardPass:
+    """What a run's pass over the cards did: its counts, and the shows that got some."""
+
+    goes_to = ""  # who shows the cards
+    waits_for = ""  # who a show waits for when it does not answer
+
+    def __init__(
+        self, is_cancelled: Callable[[], bool], counts: Dict[str, int]
+    ) -> None:
+        self._is_cancelled = is_cancelled
+        self.counts = counts
+        self.error: Optional[Exception] = None  # what stopped the pass
+        self.cancelled = False
+        self.output: List[dict] = []  # shows that got cards, as rename_file reports one
+        self.wanted = 0  # cards Plex is owed once it has their episodes
+
+    def _stops(self) -> bool:
+        self.cancelled = self.cancelled or self._is_cancelled()
+        return self.cancelled
+
+    def _note(self, show: dict, message: str) -> None:
+        shown = {key: show[key] for key in ("title", "year", "folder")}
+        self.output.append({**shown, "asset_type": "show", "messages": [message]})
+
+    def notes(self) -> List[str]:
+        """What a webhook's job says of cards it could not place."""
+        if self.error:
+            return ["episode cards skipped, see the log"]
+        waiting, failed = self.counts["waiting"], self.counts["failed"]
+        return [
+            *([f"episode cards wait for {self.waits_for}"] if waiting else []),
+            *([f"{plural(failed, 'episode card')} failed"] if failed else []),
+        ]
 
 
 def _id_keys(row: dict) -> List[Tuple[str, str]]:
@@ -86,6 +121,17 @@ class _Shows:
             " a TVDB id in their names tells which show they are for"
         )
         return []
+
+
+def show_rows(media: Iterable[dict]) -> List[dict]:
+    """The shows' own rows among ``media``, of those with a folder."""
+    return [
+        row
+        for row in media
+        if row["asset_type"] == "show"
+        and row["season_number"] is None
+        and row["folder"]
+    ]
 
 
 def wanted_cards(

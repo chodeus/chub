@@ -8,6 +8,7 @@ from backend.util.paths import get_db_path
 from backend.util.logger import Logger
 
 from .border_state import BorderState
+from .card_uploads import CardUploads
 from .collection_cache import CollectionCache
 from .db_base import DatabaseBase, escape_like
 from .episode_cards import EpisodeCards
@@ -302,6 +303,11 @@ class ChubDB:
     def upgradinatorr_inflight(self) -> UpgradinatorrInflight:
         """The search each Upgradinatorr instance's last run stopped waiting on."""
         return self._get_interface("upgradinatorr_inflight", UpgradinatorrInflight)
+
+    @property
+    def card_uploads(self) -> CardUploads:
+        """The episode title cards CHUB uploaded to Plex."""
+        return self._get_interface("card_uploads", CardUploads)
 
     @property
     def episode_cards(self) -> EpisodeCards:

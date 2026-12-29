@@ -11,6 +11,7 @@ from backend.util.database import ChubDB
 from backend.util.file_ops import inside, remove_placed
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
+from backend.util.plex_metadata import upload_key
 
 # A Plex server read this run: name, client, snapshot index or None, show libraries.
 Server = Tuple[str, PlexClient, Optional[PlexMediaIndex], List[str]]
@@ -52,7 +53,7 @@ def card_proof(row: dict, card: Optional[str]) -> Proof:
     data = _read(card)
     if data is None:
         return lambda shown, fetch: False
-    key = "upload://posters/" + hashlib.sha1(data, usedforsecurity=False).hexdigest()
+    key = upload_key(data)
     # file_hash: the (bordered) file CHUB last uploaded; source_file_hash: its source.
     was_card = row.get("source_file_hash") == hashlib.sha256(data).hexdigest()
     uploaded = row.get("file_hash") if was_card else None

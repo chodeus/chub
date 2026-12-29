@@ -8,6 +8,7 @@ from backend.modules.card_placer import cards_there
 from backend.modules.episode_cards import Episode
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
+from backend.util.database.media_cache import MediaCache
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.logger import Logger
 from backend.util.normalization import title_listed
@@ -232,10 +233,11 @@ class UnmatchedAssets(ChubModule):
     def card_coverage(self, db: ChubDB) -> List[Dict[str, Any]]:
         """Per show CHUB placed a card for, how many of its downloaded episodes have one."""
         config = self.full_config.poster_renamerr
-        if not config.places_cards:
+        if not config.episode_cards:
             return []
+        plex = config.apply_method == "plex"
         placed: Dict[str, Set[Episode]] = defaultdict(set)
-        for row in db.episode_cards.rows():
+        for row in (db.card_uploads if plex else db.episode_cards).rows():
             placed[row["identity_key"]].add((row["season_number"], row["episode_number"]))
         files: Dict[tuple, Dict[int, int]] = defaultdict(dict)
         for row in self.all_media:
@@ -247,15 +249,16 @@ class UnmatchedAssets(ChubModule):
         for row in self.all_media:
             seasons = files.get((row["instance_name"], row["arr_id"]), {})
             total = sum(seasons.values())
+            key = MediaCache.media_identity(row) if plex else row["identity_key"]
             if (
-                row["identity_key"] not in placed  # a season's row never is
+                key not in placed  # a season's row never is
                 or row["instance_name"] not in config.instances
                 or not total
             ):
                 continue
-            cards = placed[row["identity_key"]]
+            cards = placed[key]
             gaps = _card_gaps(cards, seasons)
-            if gaps:  # a downloaded episode's own card from the user fills it too
+            if gaps and not plex:  # a downloaded episode's own card from the user fills it too
                 known = json.loads(row["downloaded_episodes"] or "[]")
                 downloaded = {tuple(episode) for episode in known}
                 gaps = _card_gaps(cards | own(row["folder"]) & downloaded, seasons)

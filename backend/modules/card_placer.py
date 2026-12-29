@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from functools import cache
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
-from backend.modules.episode_cards import Episode, wanted_cards
+from backend.modules.episode_cards import CardPass, Episode, show_rows, wanted_cards
 from backend.util.arr import SonarrClient, create_arr_client
 from backend.util.constants import ASSET_IMAGE_EXTENSIONS, plural
 from backend.util.database import ChubDB
@@ -71,8 +71,10 @@ def _holds(path: str, file: str, action: str) -> bool:
         return False
 
 
-class CardPlacer:
+class CardPlacer(CardPass):
     """One run's pass over the cards of a set of shows."""
+
+    goes_to, waits_for = "Kometa", "Sonarr"
 
     def __init__(
         self,
@@ -86,11 +88,10 @@ class CardPlacer:
         self.config, self.db, self.logger = config, db, logger
         self._sonarrs = sonarrs
         self._put = put
-        self._is_cancelled = is_cancelled
         # A drive's card is never moved away: one file can be the card of two episodes.
         action = config.action_type
         self._action = "copy" if action == "move" else action
-        self.counts: Dict[str, int] = {
+        counts = {
             "placed": 0,
             "current": 0,
             "cleared": 0,
@@ -100,21 +101,13 @@ class CardPlacer:
             "waiting": 0,  # shows left as they are: Sonarr did not answer
             "failed": 0,
         }
-        self.error: Optional[Exception] = None  # what stopped the pass
-        self.cancelled = False
-        self.output: List[dict] = []  # shows that got cards, as rename_file reports one
+        super().__init__(is_cancelled, counts)
 
-    def run(
+    def place(
         self, media: Iterable[dict], records: List[dict], only: Optional[Set[int]]
     ) -> None:
         """Bring the shows in ``media``, or ``only`` these ids, in line with ``records``."""
-        shows = [
-            row
-            for row in media
-            if row["asset_type"] == "show"
-            and row["season_number"] is None
-            and row["folder"]
-        ]
+        shows = show_rows(media)
         # Matched to every show: ``only`` some would hide that two share a title.
         cards = wanted_cards(records, shows, self.logger)
         scanned = {record["file"] for record in records}
@@ -169,20 +162,6 @@ class CardPlacer:
             if self._stops():
                 break
             self._clear(row)
-
-    def _stops(self) -> bool:
-        self.cancelled = self.cancelled or self._is_cancelled()
-        return self.cancelled
-
-    def notes(self) -> List[str]:
-        """What a webhook's job says of cards it could not place."""
-        if self.error:
-            return ["episode cards skipped, see the log"]
-        waiting, failed = self.counts["waiting"], self.counts["failed"]
-        return [
-            *(["episode cards wait for Sonarr"] if waiting else []),
-            *([f"{plural(failed, 'episode card')} failed"] if failed else []),
-        ]
 
     def _owned(self, shows: List[dict]) -> Iterator[Tuple[dict, Set[Episode]]]:
         """Each show its Sonarr can tell of, with the episodes it has a file for."""
@@ -282,9 +261,7 @@ class CardPlacer:
                 " a file CHUB did not place is there"
             )
         if tried["placed"]:
-            message = f"{plural(tried['placed'], 'episode card')} placed"
-            shown = {key: show[key] for key in ("title", "year", "folder")}
-            self.output.append({**shown, "asset_type": "show", "messages": [message]})
+            self._note(show, f"{plural(tried['placed'], 'episode card')} placed")
 
     def _path(self, show: dict, episode: Episode, file: str) -> str:
         """Where Kometa reads the card of ``episode``."""

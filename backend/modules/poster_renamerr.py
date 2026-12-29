@@ -8,10 +8,12 @@ import tempfile
 import threading
 from datetime import datetime
 from functools import partial
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 from backend.modules.card_leftovers import CardLeftovers
 from backend.modules.card_placer import CardPlacer
+from backend.modules.card_uploader import CardUploader
+from backend.modules.episode_cards import CardPass
 from backend.modules.poster_staging import (
     kept_gone,
     note_source_mtime,
@@ -1553,29 +1555,39 @@ class PosterRenamerr(ChubModule):
 
     def _place_episode_cards(
         self, db: ChubDB, only: Optional[Set[int]] = None
-    ) -> CardPlacer:
-        """Kometa apply: every show's cards, or ``only`` these rows'; a fault skips only this."""
-        placer = CardPlacer(
-            self.config,
-            self.full_config.instances.sonarr,
-            db,
-            self.logger,
-            self._put_file,
-            self.is_cancelled,
-        )
-        try:
-            if self._cards is not None:
-                placer.run(self._rows_in_scope(db), self._cards, only)
-            elif self.config.apply_method == "kometa" and not self.config.episode_cards:
-                placer.clear_all()
-        except Exception as exc:
-            self.logger.warning(f"Episode cards for Kometa skipped: {exc}")
-            placer.error = exc
-        # One ERROR for them all: each can be a failure notification.
-        if placer.counts["failed"]:
-            failed = plural(placer.counts["failed"], "episode card")
-            self.logger.error(f"{failed} failed, see the warnings above")
-        return placer
+    ) -> List[CardPass]:
+        """Every show's cards, or ``only`` these rows'; with the option off, those CHUB put anywhere come out."""
+        plex, off = self.config.apply_method == "plex", not self.config.episode_cards
+        passes: List[Union[CardUploader, CardPlacer]] = []
+        if plex or off:
+            passes.append(
+                CardUploader(db, self.logger, self.is_cancelled, webhook=only is not None)
+            )
+        if not plex:  # on the Plex path the destination is a temp folder
+            passes.append(
+                CardPlacer(
+                    self.config,
+                    self.full_config.instances.sonarr,
+                    db,
+                    self.logger,
+                    self._put_file,
+                    self.is_cancelled,
+                )
+            )
+        for cards in passes:  # a fault skips only that pass
+            try:
+                if off:
+                    cards.clear_all()
+                else:
+                    cards.place(self._rows_in_scope(db), self._cards or [], only)
+            except Exception as exc:
+                self.logger.warning(f"Episode cards for {cards.goes_to} skipped: {exc}")
+                cards.error = exc
+            # One ERROR for them all: each can be a failure notification.
+            if cards.counts["failed"]:
+                failed = plural(cards.counts["failed"], "episode card")
+                self.logger.error(f"{failed} failed, see the warnings above")
+        return passes
 
     def _run_match_quality_pass(self, db: ChubDB) -> None:
         """Automatic refinement after matching: fuzzy near-miss flagging
@@ -1712,9 +1724,10 @@ class PosterRenamerr(ChubModule):
         return out
 
     @staticmethod
-    def _plex_notification(upload_result: Optional[dict]) -> dict:
-        """The uploaded posters, or one line on why there are none, and each server that failed as a whole."""
+    def _plex_notification(upload_result: Optional[dict], cards: List[dict]) -> dict:
+        """The uploaded posters and episode ``cards``, or one line on why there are none, and each server that failed as a whole."""
         output = PosterRenamerr._build_plex_notify_output(upload_result)
+        output["show"] += cards
         errors = server_errors(upload_result)
         if not any(output.values()):
             result = upload_result or {}
@@ -1915,7 +1928,7 @@ class PosterRenamerr(ChubModule):
         # music classifier appended after the regular dirs so their bottom-wins
         # priority is highest. They feed the same poster_cache.
         scan_plan = self._scan_plan(source_dirs)
-        self._cards = [] if self.config.places_cards else None
+        self._cards = [] if self.config.episode_cards else None
 
         per_dir_assets = []
         total_all = 0
@@ -2252,12 +2265,10 @@ class PosterRenamerr(ChubModule):
                             manifest[kind].append(updated_item["id"])
 
                 renamed = sum(len(items) for items in output.values())
-                notes = []
-                if self._cards is not None:
+                passes: List[CardPass] = []
+                if self.config.episode_cards:
                     ids = {row["id"] for row in media_items if row.get("id")}
-                    placer = self._place_episode_cards(db, only=ids)
-                    output["show"] += placer.output
-                    notes = placer.notes()
+                    passes = self._place_episode_cards(db, only=ids)
 
                 log.info(
                     f"Processed {len(media_items)} media items, {matched_count} matched"
@@ -2269,7 +2280,9 @@ class PosterRenamerr(ChubModule):
                     "success": True,
                     "output": output,
                     "manifest": manifest,
-                    "notes": notes,
+                    "cards": [show for cards in passes for show in cards.output],
+                    "cards_wanted": sum(cards.wanted for cards in passes),
+                    "notes": [note for cards in passes for note in cards.notes()],
                     "message": f"Successfully processed {matched_count}/{len(media_items)} items",
                     "stats": {
                         "total_items": len(media_items),
@@ -2415,11 +2428,13 @@ class PosterRenamerr(ChubModule):
                 self._run_summary.renames(self._rename_counts(output), self._rename_failures)
                 with self._phase("episode cards"):
                     self._settle_episode_cards(db)
-                    placer = self._place_episode_cards(db)
-                    output["show"] += placer.output
-                    self._run_summary.cards_placed(
-                        placer, self._cards is not None, self.config.dry_run
-                    )
+                    passes = self._place_episode_cards(db)
+                    carded = [show for cards in passes for show in cards.output]
+                    output["show"] += carded
+                    for cards in passes:
+                        self._run_summary.cards_placed(
+                            cards, self.config.episode_cards, self.config.dry_run
+                        )
 
                 if self.config.report_unmatched_assets:
                     from backend.modules.unmatched_assets import UnmatchedAssets
@@ -2513,7 +2528,7 @@ class PosterRenamerr(ChubModule):
                     self.handle_output(output)
                 notify_output: Dict[str, Any] = output
                 if apply_method == "plex":
-                    notify_output = self._plex_notification(upload_result)
+                    notify_output = self._plex_notification(upload_result, carded)
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )

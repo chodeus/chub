@@ -358,6 +358,7 @@ def _queue_retry(
 def _has_images(rename_result: Dict[str, Any], config) -> bool:
     """Whether a copy Plex lacks is owed a poster or artwork; a dry run owes nothing."""
     staged = any((rename_result.get("manifest") or {}).values())
+    staged = staged or bool(rename_result.get("cards_wanted"))
     posters = staged and _posters_in_plex(config) and not config.dry_run
     if _no_server(rename_result.get("upload_result")):
         posters = False
@@ -694,9 +695,12 @@ def _handle_post_rename_actions(
             "error_code": "POST_RENAME_FAILED",
         }
 
-    # The one notification, after the last step; a failed upload sends none.
-    if landed and any(output.values()):
+    # The one notification, after the last step; a failed upload sends none, but of the cards placed.
+    output = output if landed else {}
+    cards = rename_result.get("cards") or []
+    if cards or any(output.values()):
         shown = {**output, "server_errors": server_errors(upload_result)}
+        shown["show"] = [*(output.get("show") or []), *cards]
         _notify(renamer.full_config, logger, "poster_renamerr", shown, log, job_id)
     return upload_result
 
