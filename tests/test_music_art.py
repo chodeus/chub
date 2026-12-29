@@ -113,7 +113,8 @@ def test_fanart_gives_an_artist_and_their_albums_in_one_request(web, new):
 
 def test_an_artist_without_albums_on_fanart(web, new):
     web.pages[FANART] = _page({"name": "Nirvana", "albums": []})
-    assert [new().pictures("fanart", row) for row in (ARTIST, ALBUM)] == [[], []]
+    found = [new().pictures("fanart", row) for row in (ARTIST, ALBUM)]
+    assert found == [[], []]
 
 
 @pytest.mark.parametrize(
@@ -143,7 +144,8 @@ def test_an_artist_without_albums_on_fanart(web, new):
 )
 def test_theaudiodb(web, new, row, page, body, urls):
     web.pages[f"{AUDIODB}/{page}"] = _page(body)
-    assert new().pictures("audiodb", row) == urls
+    found = new().pictures("audiodb", row)
+    assert found == urls
 
 
 def test_the_cover_art_archive_gives_the_front_at_1200_pixels(web, new):
@@ -157,17 +159,16 @@ def test_the_cover_art_archive_gives_the_front_at_1200_pixels(web, new):
     ]
     web.pages[COVERART] = _page({"images": images})
     secure = FRONT.replace("http:", "https:")
-    assert new().pictures("coverart", ALBUM) == [
-        f"{secure}-1200.jpg",
-        f"{secure}2-500.jpg",
-    ]
+    found = new().pictures("coverart", ALBUM)
+    assert found == [f"{secure}-1200.jpg", f"{secure}2-500.jpg"]
 
 
 def test_an_album_the_cover_art_archive_lacks_is_an_answer(web, new):
     logger = StubLogger()
     art = new(logger)
     rows = [{**ALBUM, "musicbrainz_id": f"none-{i}"} for i in range(4)]
-    assert [art.pictures("coverart", row) for row in rows] == [[]] * 4
+    found = [art.pictures("coverart", row) for row in rows]
+    assert found == [[]] * 4
     assert logger.messages["warning"] == []
 
 
@@ -176,15 +177,16 @@ def test_an_answer_is_kept_for_later_runs(web, new, db, source):
     web.pages[FANART] = _page({"name": "Nirvana"})
     web.pages[f"{AUDIODB}/album-mb.php?i={NEVERMIND}"] = _page({"album": None})
     days = {"fanart": 2}.get(source, 14)
-    asked = []
+    found, asked = [], []
     for age in (0, days - 1, days):
         db.music_images.execute_query(
             "UPDATE music_images_cache SET cached_at = datetime('now', ?)",
             (f"-{age} days",),
         )
-        assert new().pictures(source, ALBUM) == []
+        found.append(new().pictures(source, ALBUM))
         asked.append(len(web.asked))
-    assert new().pictures(source, ALBUM) == []
+    found.append(new().pictures(source, ALBUM))
+    assert found == [[]] * 4
     assert (asked, len(web.asked)) == ([1, 1, 2], 2)
 
 
@@ -227,7 +229,8 @@ def test_a_source_that_does_not_answer_is_left_alone_and_nothing_is_kept(
 )
 def test_an_answer_of_another_shape_is_no_answer(web, new, source, url, body):
     web.pages[url] = _page(body)
-    assert new().pictures(source, ALBUM) is None
+    found = new().pictures(source, ALBUM)
+    assert found is None
 
 
 def test_an_answer_in_between_keeps_a_source_in_the_run(web, new):
@@ -249,13 +252,15 @@ def test_a_second_try_is_enough(web, new, monkeypatch):
         "sleep",
         lambda _s: web.pages.update({COVERART: _page({"images": []})}),
     )
-    assert new().pictures("coverart", ALBUM) == []
+    found = new().pictures("coverart", ALBUM)
+    assert found == []
 
 
 def test_a_wrong_audiodb_key_is_said_at_once_not_taken_for_no_picture(web, new):
     logger = StubLogger()
     art = new(logger)
-    assert [art.pictures("audiodb", row) for row in (ARTIST, ALBUM)] == [None, None]
+    found = [art.pictures("audiodb", row) for row in (ARTIST, ALBUM)]
+    assert found == [None, None]
     assert len(web.asked) == 1 and not art.has_key("audiodb")
     assert logger.messages["warning"] == [
         "TheAudioDB does not accept the key in Settings, this run goes on without it"
@@ -269,15 +274,17 @@ def test_a_source_without_its_key_is_not_asked(web, new):
         False,
         True,
     ]
-    assert [art.pictures(s, ARTIST) for s in MUSIC_SOURCES["artist"]] == [None, None]
+    found = [art.pictures(s, ARTIST) for s in MUSIC_SOURCES["artist"]]
+    assert found == [None, None]
     assert web.asked == []
 
 
 def test_a_row_without_an_id_has_no_pictures(web, new):
     art = new()
     rows = [{**ARTIST, "musicbrainz_id": None}, {**ALBUM, "parent_musicbrainz_id": ""}]
-    assert [art.pictures("fanart", row) for row in rows] == [[], []]
-    assert art.pictures("coverart", ARTIST) == []
+    found = [art.pictures("fanart", row) for row in rows]
+    found.append(art.pictures("coverart", ARTIST))
+    assert found == [[], [], []]
     assert web.asked == []
 
 
@@ -297,7 +304,8 @@ def test_a_picture_is_downloaded_through_its_hosts_redirects(web, new):
     )
     web.pages[first] = _page(b"", 307, Location=second)
     web.pages[second] = _page(b"picture", **{"Content-Type": "image/jpeg"})
-    assert new().download("coverart", first) == b"picture"
+    picture = new().download("coverart", first)
+    assert picture == b"picture"
 
 
 @pytest.mark.parametrize(
@@ -316,14 +324,16 @@ def test_a_picture_is_downloaded_through_its_hosts_redirects(web, new):
 def test_no_picture_comes_from_elsewhere_or_from_an_error_page(web, new, page):
     url = "https://coverartarchive.org/x-1200.jpg"
     web.pages[url] = page
-    assert new().download("coverart", url) == b""
+    picture = new().download("coverart", url)
+    assert picture == b""
     assert {asked for asked, _ in web.asked} == {url}
 
 
 def test_a_picture_whose_host_is_down_is_not_said_to_be_missing(web, new):
     url = "https://coverartarchive.org/x-1200.jpg"
     web.pages[url] = requests.ConnectionError()
-    assert new().download("coverart", url) is None
+    picture = new().download("coverart", url)
+    assert picture is None
 
 
 def test_a_source_whose_pictures_do_not_come_is_left_alone(web, new):
@@ -331,14 +341,14 @@ def test_a_source_whose_pictures_do_not_come_is_left_alone(web, new):
     web.pages[COVERART] = _page({"images": []})
     web.pages[first] = _page(b"", 307, Location=second)
     web.pages[second] = requests.ConnectionError()
-    art = new(logger := StubLogger())
+    art, found = new(logger := StubLogger()), []
     for _ in range(3):
         art.pictures("coverart", ALBUM)  # it answers, only its pictures do not come
-        assert art.download("coverart", first) is None
+        found.append(art.download("coverart", first))
     asked = len(web.asked)
 
-    assert art.download("coverart", first) is None
-    assert art.pictures("coverart", SECOND) is None
+    found += [art.download("coverart", first), art.pictures("coverart", SECOND)]
+    assert found == [None] * 5
     assert len(web.asked) == asked
     [told] = logger.messages["warning"]
     assert told.startswith("Cover Art Archive does not answer")
@@ -353,7 +363,8 @@ def test_a_picture_in_between_keeps_a_source_in_the_run(web, new):
     for url in (down, down, up, down, down):
         art.download("fanart", url)
 
-    assert art.download("fanart", up) == b"jpg"
+    picture = art.download("fanart", up)
+    assert picture == b"jpg"
 
 
 def test_theaudiodbs_key_stays_out_of_the_log():

@@ -67,7 +67,7 @@ class PlexPass(RunPass, PosterUploader):
             self,
             db,
             logger,
-            # A webhook's item is searched live: no walk of the whole library.
+            # A webhook's item is searched live, so it walks the library only when none is stored.
             refresh_plex=not webhook or not db.plex.count(),
             verify_skips=webhook,
             config=config,

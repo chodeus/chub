@@ -120,8 +120,6 @@ class MusicArt:
             f"{SOURCE_NAMES[source]} {why}, this run goes on without it"
         )
 
-    # ----- the sources ----------------------------------------------------
-
     def _read_fanart(self, mbid: str, _kind: str) -> Optional[Pictures]:
         raw = self._fanart.music(mbid)
         if raw is None:
@@ -168,8 +166,6 @@ class MusicArt:
         sizes = [image["thumbnails"] for image in body["images"] if image.get("front")]
         urls = [size.get("1200") or size.get("large") for size in sizes]
         return {mbid: [url.replace("http://", "https://", 1) for url in urls if url]}
-
-    # ----- http -----------------------------------------------------------
 
     def _get(self, source: str, url: str, **kwargs: Any) -> Optional[requests.Response]:
         """The answer to a GET, tried three times; None when there was none to use."""
