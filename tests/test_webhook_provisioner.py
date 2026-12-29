@@ -319,7 +319,7 @@ def test_deprovision_noop_when_absent():
     assert not any(c[0] == "delete" for c in client.calls)
 
 
-# --- provision_all (fleet: skip lidarr/disabled, per-instance isolation) ---
+# --- provision_all (fleet: skip disabled, per-instance isolation) ---
 
 
 def _fake_config():
@@ -340,20 +340,38 @@ def _fake_config():
     )
 
 
-def test_provision_all_skips_lidarr_and_disabled(monkeypatch):
+def test_provision_all_sets_up_each_app_and_skips_disabled(monkeypatch):
     clients = {
         "http://r:7878": StubClient(notifications=[]),
         "http://s:8989": StubClient(notifications=[]),
+        "http://l:8686": StubClient(notifications=[]),
     }
     monkeypatch.setattr(
         wp, "create_arr_client", lambda url, api, logger: clients.get(url)
     )
     results = provision_all(_fake_config(), "http://chub:8060", None)
-    by_name = {r["name"]: r for r in results}
-    assert by_name["Radarr"]["status"] == "connected"
-    assert by_name["Sonarr"]["status"] == "connected"
-    assert by_name["Lidarr"]["status"] == "skipped"
-    assert by_name["Off"]["status"] == "skipped"
+    assert {r["name"]: r["status"] for r in results} == {
+        "Radarr": "connected",
+        "Sonarr": "connected",
+        "Lidarr": "connected",
+        "Off": "skipped",
+    }
+
+
+def test_lidarrs_import_trigger_is_on_release_import():
+    client = StubClient(notifications=[])
+    provision_instance(client, "lidarr", "Lidarr", "http://chub:8060", None)
+    [(_, body, _)] = client.calls
+    triggers = {key: on for key, on in body.items() if key.startswith("on") and on}
+    assert triggers == {"onReleaseImport": True}
+    assert body["onArtistAdd"] is False
+
+    client._notifications = [{"id": 7, **body}]
+    again = provision_instance(client, "lidarr", "Lidarr", "http://chub:8060", None)
+    assert again["action"] == "noop"
+    client._notifications[0]["onReleaseImport"] = False
+    provision_instance(client, "lidarr", "Lidarr", "http://chub:8060", None)
+    assert client.calls[-1][0] == "update"
 
 
 # --- base-URL auto-detection + resolution ---

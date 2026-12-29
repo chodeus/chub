@@ -265,6 +265,10 @@ class PosterRenamerrConfig(BaseModel):
         known = [s for s in value if s == "local" or s in online]
         return list(dict.fromkeys(known)) or ["local"]
 
+    def asks_online(self) -> bool:
+        """Whether an artist or album picture may come from an online source."""
+        return {*self.artist_sources, *self.album_sources} != {"local"}
+
     @field_validator("action_type", mode="before")
     @classmethod
     def _validate_action_type(cls, value: Any) -> Any:

@@ -29,7 +29,11 @@ from backend.api.utils import (
 from backend.util.config import ConfigError, load_config
 from backend.util.database import ChubDB
 from backend.util.rate_limiter import webhook_limiter
-from backend.util.webhook_processor import WebhookProcessor, resolve_client_host
+from backend.util.webhook_processor import (
+    WebhookProcessor,
+    media_block_of,
+    resolve_client_host,
+)
 from backend.util.webhook_provisioner import (
     CHUB_NOTIFICATION_NAME,
     deprovision_all,
@@ -70,20 +74,22 @@ def verify_webhook_secret(request: Request) -> None:
 # on restart. Backed by the `webhook_cache` table via `db.webhook_cache`.
 _WEBHOOK_DEDUP_TTL_SECONDS = 600
 
-# Accepted webhook eventType values, per the authoritative Sonarr/Radarr
-# WebhookEventType enums. Both apps emit "Download" for a file import — the UI
+# Accepted webhook eventType values, per the authoritative Sonarr/Radarr/Lidarr
+# WebhookEventType enums. Each app emits "Download" for a file import — the UI
 # triggers On File Import, On File Upgrade AND On Import Complete all send it
 # (OnDownload/OnImportComplete, isUpgrade distinguishes import vs upgrade). The
-# pre-download library add is "SeriesAdd" (Sonarr) / "MovieAdded" (Radarr).
+# pre-download library add is "SeriesAdd" (Sonarr) / "MovieAdded" (Radarr) /
+# "ArtistAdd" (Lidarr).
 # There is NO "EpisodeFileImported"/"MovieFileImported" event — those never
 # existed in either enum. `Grab` (no file on disk yet) and lifecycle events
 # (Rename, *Delete, Health*, ApplicationUpdate, ManualInteractionRequired) are
 # 200-acknowledged but skipped.
 _ACCEPTED_EVENT_TYPES = frozenset(
     {
-        "Download",  # Sonarr + Radarr — a file was imported (import/upgrade/import-complete)
+        "Download",  # all three — a file was imported (import/upgrade/import-complete)
         "SeriesAdd",  # Sonarr — series added to library (pre-download)
         "MovieAdded",  # Radarr — movie added to library (pre-download)
+        "ArtistAdd",  # Lidarr — artist added to library (pre-download)
     }
 )
 
@@ -141,7 +147,7 @@ async def process_poster_webhook(
     """
     Process webhook events for automated poster management.
 
-    Handles webhook events from external services (like Radarr/Sonarr)
+    Handles webhook events from external services (like Radarr/Sonarr/Lidarr)
     for automated poster renaming and upload processing. Creates
     background jobs for the ADHOC poster processing workflow.
 
@@ -308,11 +314,12 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
       for the same season collapse to a single job — but a DIFFERENT season
       imported in the same window keeps its own identity, so its season poster
       isn't wrongly debounced away.
+    - **album**: Lidarr fires one webhook per album.
     """
-    media_block = data.get("series") or data.get("movie") or {}
-    item_type = "series" if "series" in data else "movie" if "movie" in data else ""
+    item_type = media_block_of(data)
     if not item_type:
         return None
+    media_block = data[item_type] or {}
 
     ci = client_info or {}
     instance = (
@@ -333,6 +340,9 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
         "tvdb_id": str(media_block.get("tvdbId", "")),
         "imdb_id": str(media_block.get("imdbId", "")),
     }
+    if item_type == "artist":
+        album = data.get("album") or {}
+        hash_fields["music"] = [str(media_block.get("id")), str(album.get("id"))]
     item_name = hashlib.sha256(
         json.dumps(hash_fields, sort_keys=True).encode()
     ).hexdigest()[:16]

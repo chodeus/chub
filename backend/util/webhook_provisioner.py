@@ -1,8 +1,8 @@
-"""Auto-provision CHUB's inbound poster webhook into Radarr/Sonarr.
+"""Auto-provision CHUB's inbound poster webhook into Radarr/Sonarr/Lidarr.
 
 Instead of the user hand-adding a Webhook connection in every *arr (Settings →
 Connect → + → Webhook) and remembering to append ``?instance=``, CHUB writes the
-connection for them via each arr's own ``/api/v3/notification`` API — the same
+connection for them via each arr's own ``/notification`` API — the same
 endpoints the arr UI drives (see :class:`backend.util.arr.BaseARRClient`).
 
 Design notes:
@@ -18,11 +18,10 @@ Design notes:
   shared secret goes in ``?secret=`` (which CHUB already accepts) and the routing
   hint in ``?instance=<config name>`` — the two things the arr's payload can't be
   trusted to always carry.
-- **Import-only triggers by default.** Only ``onDownload`` (On File Import) is
-  enabled; that's the one phase that actually uploads to Plex. ``onUpgrade`` is an
-  opt-in. The pre-download "added" triggers stay OFF (they can't upload — the item
-  isn't in Plex yet).
-- **Lidarr is skipped** — the poster endpoint can't process artist/album payloads.
+- **Import-only triggers by default.** Only ``onDownload`` (On File Import; Lidarr's
+  is ``onReleaseImport``) is enabled; that's the one phase that actually uploads to
+  Plex. ``onUpgrade`` is an opt-in. The pre-download "added" triggers stay OFF (they
+  can't upload — the item isn't in Plex yet).
 
 Callers (backend/api/webhooks.py) resolve the arr-reachable base URL and pass it
 in; this module never guesses it.
@@ -137,9 +136,12 @@ def _field_value(notif: Dict[str, Any], name: str) -> Any:
     return None
 
 
-def _added_trigger_key(instance_type: str) -> str:
-    """The pre-download 'added' trigger flag differs by app."""
-    return "onMovieAdded" if instance_type == "radarr" else "onSeriesAdd"
+# Each app's flags for a file import and for the pre-download add.
+_TRIGGERS = {
+    "radarr": ("onDownload", "onMovieAdded"),
+    "sonarr": ("onDownload", "onSeriesAdd"),
+    "lidarr": ("onReleaseImport", "onArtistAdd"),
+}
 
 
 def desired_webhook_body(
@@ -152,7 +154,7 @@ def desired_webhook_body(
 
     Prefers the arr's own Webhook schema template (version-safe field names),
     falling back to the stable url/method fields. Triggers default to import-only
-    (``onDownload``); ``onUpgrade`` is opt-in; every 'added'/grab/health trigger is
+    (``_TRIGGERS``); ``onUpgrade`` is opt-in; every 'added'/grab/health trigger is
     forced OFF so provisioning is deterministic regardless of the template default.
     """
     template = _webhook_template(schema)
@@ -181,13 +183,14 @@ def desired_webhook_body(
     body["name"] = CHUB_NOTIFICATION_NAME
     body.setdefault("tags", [])
     # Import-only default. Everything else OFF (added events never upload to Plex).
+    imported, added = _TRIGGERS[instance_type]
     body["onGrab"] = False
-    body["onDownload"] = True
+    body[imported] = True
     body["onUpgrade"] = bool(include_upgrade)
     body["onRename"] = False
     body["onHealthIssue"] = False
     body["onApplicationUpdate"] = False
-    body[_added_trigger_key(instance_type)] = False
+    body[added] = False
     return body
 
 
@@ -208,7 +211,8 @@ def diff_notification(
     )
     if cur_method is not None and str(cur_method) != str(des_method):
         drift.append("method")
-    for key in ("onDownload", "onUpgrade", _added_trigger_key(instance_type)):
+    imported, added = _TRIGGERS[instance_type]
+    for key in (imported, "onUpgrade", added):
         if bool(current.get(key)) != bool(desired.get(key)):
             drift.append(key)
     return drift
@@ -397,16 +401,16 @@ def deprovision_instance(
 def _eligible_instances(
     config: Any, only: Optional[List[str]]
 ) -> Tuple[List[Tuple[str, str, str, str]], List[Dict[str, Any]]]:
-    """Split configured instances into (eligible radarr/sonarr, skipped rows).
+    """Split configured instances into (eligible, skipped rows).
 
-    ``only`` restricts to a set of instance names (case-insensitive). Lidarr and
-    disabled/incomplete instances are returned as 'skipped' rows with a reason."""
+    ``only`` restricts to a set of instance names (case-insensitive). Disabled and
+    incomplete instances are returned as 'skipped' rows with a reason."""
     only_norm = {o.strip().lower() for o in only} if only else None
     eligible: List[Tuple[str, str, str, str]] = []
     skipped: List[Dict[str, Any]] = []
 
     instances = getattr(config, "instances", None)
-    for bucket in ("radarr", "sonarr"):
+    for bucket in _TRIGGERS:
         for name, info in (getattr(instances, bucket, {}) or {}).items():
             if only_norm is not None and name.strip().lower() not in only_norm:
                 continue
@@ -421,14 +425,6 @@ def _eligible_instances(
                 skipped.append(row)
                 continue
             eligible.append((bucket, name, info.url, info.api))
-
-    for name, info in (getattr(instances, "lidarr", {}) or {}).items():
-        if only_norm is not None and name.strip().lower() not in only_norm:
-            continue
-        row = _base_result("lidarr", name)
-        row["status"] = "skipped"
-        row["error"] = "Lidarr isn't supported by the poster webhook endpoint."
-        skipped.append(row)
 
     return eligible, skipped
 

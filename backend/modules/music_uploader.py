@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from backend.modules.poster_staging import Drives, out_of_reach
 from backend.modules.run_pass import PlexPass
 from backend.util.config import MUSIC_SOURCES, PosterRenamerrConfig
+from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.music_art import SOURCE_NAMES, MusicArt
 from backend.util.plex import PlexClient
@@ -79,17 +80,34 @@ class MusicUploader(PlexPass):
         # Those of them whose staged file is not used any more.
         self.outranked: Set[int] = set()
         self._drives = drives  # the dirs scanned for the user's own files
+        # Servers with music that do not list an item asked for: an import can be new to them.
+        self.unlisted: Set[str] = set()
         self._items: Dict[Key, _Item] = {}
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
         self._later: Set[Key] = set()
         self._file_goes: Set[Key] = set()  # nothing online goes before their file
 
-    def place(self, media: Iterable[dict]) -> None:
-        """Give the artists and albums in ``media`` their online pictures."""
+    def notes(self) -> List[str]:
+        """What a webhook's job says of pictures it could not place."""
+        if self.error:
+            return ["online music art skipped, see the log"]
+        waiting, failed = self.counts["waiting"], self.counts["failed"]
+        return [
+            *(["online music art waits for the next run"] if waiting else []),
+            *([f"{plural(failed, 'online music picture')} failed"] if failed else []),
+        ]
+
+    def place(self, media: Iterable[dict], only: Optional[Set[int]] = None) -> None:
+        """Give the artists and albums in ``media``, or of them ``only`` those with these row ids, their online pictures."""
         self._art = MusicArt(self.full_config, self.db, self.logger)
         self._read_items(media)
-        asked = [key for key, item in self._items.items() if item.sources]
+        asked = [
+            key
+            for key, item in self._items.items()
+            if item.sources
+            and (only is None or any(row["id"] in only for row in item.rows))
+        ]
         if not asked:
             return
         servers = self._get_enabled_instances()
@@ -277,6 +295,8 @@ class MusicUploader(PlexPass):
         if self._copies is None:
             self._copies = self._read_copies(client)
         item, copies = self._items[key], self._copies.get(key, [])
+        if self._copies and not copies and not self.config.dry_run:
+            self.unlisted.add(self._server)
         self._cause = ""
         any_goes = self._replaces_any(item)
         open_to = []

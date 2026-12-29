@@ -160,11 +160,11 @@ describe('InstancesPage webhook re-upload toggle', () => {
     beforeEach(() => vi.clearAllMocks());
     afterEach(() => vi.unstubAllGlobals());
 
-    // The poster webhook takes Radarr and Sonarr only.
+    // Plex sends CHUB no webhook.
     it.each([
         ['+ Add Radarr', 1],
         ['+ Add Sonarr', 1],
-        ['+ Add Lidarr', 0],
+        ['+ Add Lidarr', 1],
         ['+ Add Plex', 0],
     ])('%s offers %i of it', async (button, count) => {
         stubServer({ tokenWorks: true });

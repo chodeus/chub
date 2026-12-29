@@ -113,7 +113,7 @@ export const GENERAL_SETTINGS_SCHEMA = [
                 type: 'text',
                 placeholder: 'e.g. http://192.168.1.10:8000',
                 description:
-                    'The address your Radarr/Sonarr containers use to reach CHUB. Webhook auto-setup (Settings → Webhooks) writes it into each *arr. Behind a reverse proxy this is usually a LAN IP or Docker service name, not the public hostname. Empty = detect it from an existing CHUB webhook, else use the browser address.',
+                    'The address your Radarr/Sonarr/Lidarr containers use to reach CHUB. Webhook auto-setup (Settings → Webhooks) writes it into each *arr. Behind a reverse proxy this is usually a LAN IP or Docker service name, not the public hostname. Empty = detect it from an existing CHUB webhook, else use the browser address.',
             },
             {
                 key: 'dashboard_modules',

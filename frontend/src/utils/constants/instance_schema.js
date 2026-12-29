@@ -27,9 +27,8 @@ export const INSTANCE_SCHEMA = [
         key: 'webhook_force_reupload',
         label: 'Force re-upload on webhook',
         type: 'toggle',
-        // The *arrs whose webhooks CHUB takes: Plex sends it none, and the poster
-        // webhook leaves Lidarr out.
-        serviceTypes: ['radarr', 'sonarr'],
+        // The *arrs, whose webhooks CHUB takes: Plex sends it none.
+        serviceTypes: ['radarr', 'sonarr', 'lidarr'],
         description:
             "When ON, webhooks from this instance bypass CHUB's file-hash skip and re-push the poster to Plex even if it hasn't changed on disk. Useful after a Plex wipe or while actively re-curating a library.",
     },

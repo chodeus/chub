@@ -26,10 +26,68 @@ from backend.util.instance_connections import (
 from backend.util.instance_names import name_taken, shadowed
 from backend.util.lidarr_cache_scope import uncached_lidarr
 from backend.util.logger import Logger
+from backend.util.normalization import normalize_titles
 from backend.util.plex_index import warn_title_only
 from backend.util.plex_mapping import PlexMapping
 from backend.util.public_error import failure_text, public_reason
 from backend.util.tmdb import TMDBClient, add_english_titles
+
+
+def artist_rows(artist: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The media rows of a Lidarr artist read with its albums: its own, then one per album."""
+    # Main artist entry - preserve all metadata fields
+    artist_row = dict(artist)
+    artist_row["season_number"] = None
+    artist_row["parent_musicbrainz_id"] = None
+    artist_row["parent_title"] = None
+    rows = [artist_row]
+
+    artist_title = artist.get("title")
+    artist_mbid = artist.get("musicbrainz_id")
+
+    # Album entries - inherit metadata from parent artist.
+    # Coercing a malformed seasons to [] deletes this artist's
+    # cached albums as stale. seasons=None is normal, though.
+    seasons = artist.get("seasons")
+    if seasons is not None and not isinstance(seasons, list):
+        raise ValueError(
+            f"Artist {artist.get('title')!r} returned a "
+            f"{type(seasons).__name__} for 'seasons'; refusing to "
+            "sync album rows from malformed data."
+        )
+    for season in as_list(seasons):
+        album_title = season.get("album_title") or ""
+        album_row = dict(artist)  # Copy parent artist metadata
+        album_row["asset_type"] = "album"
+        album_row["season_number"] = None
+        album_row["title"] = album_title
+        album_row["normalized_title"] = normalize_titles(album_title)
+        # Album-level identity + parent linkage
+        album_row["musicbrainz_id"] = season.get("foreign_album_id")
+        album_row["parent_musicbrainz_id"] = artist_mbid
+        album_row["parent_title"] = artist_title
+        album_row["arr_id"] = season.get("album_id")
+        album_row["monitored"] = season.get("monitored")
+        # Override the inherited artist-level has_content with this
+        # album's own track-file presence (set in arr normalize), so
+        # each album row reflects whether *that* album is on disk.
+        album_row["has_content"] = season.get("has_content")
+        # Per-album release date drives missing-vs-upcoming in stats.
+        album_row["release_date"] = season.get("release_date")
+        # Parent artist's monitored flag — Library Statistics excludes
+        # albums under an unmonitored artist from "missing" (album_row's
+        # own `monitored` is the album's flag, set below).
+        album_row["artist_monitored"] = artist.get("monitored")
+        # Album titles don't share the artist's alternate titles.
+        album_row["alternate_titles"] = None
+        album_row["normalized_alternate_titles"] = None
+        # Preserve genres and cast_data from parent artist for each album
+        if "genres" in artist:
+            album_row["genres"] = artist["genres"]
+        if "cast_data" in artist:
+            album_row["cast_data"] = artist["cast_data"]
+        rows.append(album_row)
+    return rows
 
 
 @dataclass
@@ -317,67 +375,10 @@ class Connector(PlexMapping):
                         season_row["cast_data"] = show["cast_data"]
                     fresh_media.append(season_row)
         elif asset_type == "artist":
-            from backend.util.normalization import normalize_titles
-
-            # Create entries for the main artist and each album. Albums become
-            # first-class asset_type="album" rows keyed by their own MusicBrainz
-            # ID (foreign_album_id) and scoped to the parent artist, so custom
-            # album covers can be matched/applied independently. (This replaces
-            # the older dormant "artist"+positional-season_number album rows,
-            # which dropped the album identity and could never be matched.)
+            # Albums become first-class asset_type="album" rows keyed by their own
+            # MusicBrainz ID, so custom album covers can be matched independently.
             for artist in raw_media:
-                # Main artist entry - preserve all metadata fields
-                artist_row = dict(artist)
-                artist_row["season_number"] = None
-                artist_row["parent_musicbrainz_id"] = None
-                artist_row["parent_title"] = None
-                fresh_media.append(artist_row)
-
-                artist_title = artist.get("title")
-                artist_mbid = artist.get("musicbrainz_id")
-
-                # Album entries - inherit metadata from parent artist.
-                # Coercing a malformed seasons to [] deletes this artist's
-                # cached albums as stale. seasons=None is normal, though.
-                seasons = artist.get("seasons")
-                if seasons is not None and not isinstance(seasons, list):
-                    raise ValueError(
-                        f"Artist {artist.get('title')!r} returned a "
-                        f"{type(seasons).__name__} for 'seasons'; refusing to "
-                        "sync album rows from malformed data."
-                    )
-                for season in as_list(seasons):
-                    album_title = season.get("album_title") or ""
-                    album_row = dict(artist)  # Copy parent artist metadata
-                    album_row["asset_type"] = "album"
-                    album_row["season_number"] = None
-                    album_row["title"] = album_title
-                    album_row["normalized_title"] = normalize_titles(album_title)
-                    # Album-level identity + parent linkage
-                    album_row["musicbrainz_id"] = season.get("foreign_album_id")
-                    album_row["parent_musicbrainz_id"] = artist_mbid
-                    album_row["parent_title"] = artist_title
-                    album_row["arr_id"] = season.get("album_id")
-                    album_row["monitored"] = season.get("monitored")
-                    # Override the inherited artist-level has_content with this
-                    # album's own track-file presence (set in arr normalize), so
-                    # each album row reflects whether *that* album is on disk.
-                    album_row["has_content"] = season.get("has_content")
-                    # Per-album release date drives missing-vs-upcoming in stats.
-                    album_row["release_date"] = season.get("release_date")
-                    # Parent artist's monitored flag — Library Statistics excludes
-                    # albums under an unmonitored artist from "missing" (album_row's
-                    # own `monitored` is the album's flag, set below).
-                    album_row["artist_monitored"] = artist.get("monitored")
-                    # Album titles don't share the artist's alternate titles.
-                    album_row["alternate_titles"] = None
-                    album_row["normalized_alternate_titles"] = None
-                    # Preserve genres and cast_data from parent artist for each album
-                    if "genres" in artist:
-                        album_row["genres"] = artist["genres"]
-                    if "cast_data" in artist:
-                        album_row["cast_data"] = artist["cast_data"]
-                    fresh_media.append(album_row)
+                fresh_media.extend(artist_rows(artist))
         else:
             # For movies, data is already properly formatted
             fresh_media = raw_media
