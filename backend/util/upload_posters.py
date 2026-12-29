@@ -680,19 +680,8 @@ class PosterUploader:
         )
         if not ok:
             return ok
-        # Plex's music agent reverts an artist's image to album art on refresh:
-        # lock thumb/art when opted in (artists only; albums keep theirs).
-        if asset_type == "artist" and getattr(
-            self.config, "music_lock_artist_art", False
-        ):
-            plex_client.lock_field(
-                library_name=entry["library_name"],
-                item_title=entry["title"],
-                fields=["thumb", "art"],
-                year=entry.get("year"),
-                dry_run=dry_run,
-                plex_id=entry.get("plex_id"),
-            )
+        if asset_type == "artist":
+            self._lock_artist_art(plex_client, entry, dry_run)
         # Optional LMA disk sidecars (image-only, refresh-proof).
         if asset_type in ("artist", "album") and getattr(
             self.config, "music_lma_sidecars", False
@@ -707,6 +696,20 @@ class PosterUploader:
         if not dry_run:
             self._throttle()
         return True
+
+    def _lock_artist_art(
+        self, plex_client: PlexClient, entry: Dict, dry_run: bool = False
+    ) -> None:
+        """Lock an artist's thumb and art when opted in: Plex's music agent reverts them to album art on refresh."""
+        if getattr(self.config, "music_lock_artist_art", False):
+            plex_client.lock_field(
+                library_name=entry["library_name"],
+                item_title=entry["title"],
+                fields=["thumb", "art"],
+                year=entry.get("year"),
+                dry_run=dry_run,
+                plex_id=entry.get("plex_id"),
+            )
 
     @staticmethod
     def _source_file_hash(asset: Dict) -> Optional[str]:

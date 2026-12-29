@@ -26,6 +26,7 @@ from backend.modules.poster_staging import (
     warn_pick_gone,
     with_picks,
 )
+from backend.modules.run_pass import add_placed
 from backend.util.asset_candidates import with_film_files_of_shows
 from backend.util.base_module import ChubModule
 from backend.util.connector import Connector
@@ -1730,10 +1731,10 @@ class PosterRenamerr(ChubModule):
         return out
 
     @staticmethod
-    def _plex_notification(upload_result: Optional[dict], cards: List[dict]) -> dict:
-        """The uploaded posters and episode ``cards``, or one line on why there are none, and each server that failed as a whole."""
+    def _plex_notification(upload_result: Optional[dict], placed: List[dict]) -> dict:
+        """The uploaded posters and what the side passes ``placed``, or one line on why there are none, and each server that failed as a whole."""
         output = PosterRenamerr._build_plex_notify_output(upload_result)
-        output["show"] += cards
+        add_placed(output, placed)
         errors = server_errors(upload_result)
         if not any(output.values()):
             result = upload_result or {}
@@ -2286,7 +2287,7 @@ class PosterRenamerr(ChubModule):
                     "success": True,
                     "output": output,
                     "manifest": manifest,
-                    "cards": [show for cards in passes for show in cards.output],
+                    "placed": [show for cards in passes for show in cards.output],
                     "cards_wanted": sorted(set().union(*(c.wanted for c in passes))),
                     "cards_unlisted": sorted(
                         {card for cards in passes for card in cards.unlisted}
@@ -2438,8 +2439,8 @@ class PosterRenamerr(ChubModule):
                 with self._phase("episode cards"):
                     self._settle_episode_cards(db)
                     passes = self._place_episode_cards(db)
-                    carded = [show for cards in passes for show in cards.output]
-                    output["show"] += carded
+                    placed = [show for cards in passes for show in cards.output]
+                    add_placed(output, placed)
                     for cards in passes:
                         self._run_summary.cards_placed(
                             cards, self.config.episode_cards, self.config.dry_run
@@ -2537,7 +2538,7 @@ class PosterRenamerr(ChubModule):
                     self.handle_output(output)
                 notify_output: Dict[str, Any] = output
                 if apply_method == "plex":
-                    notify_output = self._plex_notification(upload_result, carded)
+                    notify_output = self._plex_notification(upload_result, placed)
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )

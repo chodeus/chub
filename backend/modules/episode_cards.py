@@ -1,8 +1,9 @@
 """Episode title cards: which card file each episode of a show gets."""
 
 import os
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Set, Tuple
 
+from backend.modules.run_pass import RunPass
 from backend.util.constants import card_episodes, plural
 from backend.util.database.media_cache import MediaCache
 from backend.util.helper import (
@@ -20,31 +21,17 @@ _IDENTITY = ("title", "normalized_title", "year", *_IDS)
 Episode = Tuple[int, int]  # season, episode
 
 
-class CardPass:
-    """What a run's pass over the cards did: its counts, and the shows that got some."""
+class CardPass(RunPass):
+    """What a run's pass over the cards did, and the episodes still owed one."""
 
     goes_to = ""  # who shows the cards
     waits_for = ""  # who a show waits for when it does not answer
 
-    def __init__(
-        self, is_cancelled: Callable[[], bool], counts: Dict[str, int]
-    ) -> None:
-        self._is_cancelled = is_cancelled
-        self.counts = counts
-        self.error: Optional[Exception] = None  # what stopped the pass
-        self.cancelled = False
-        self.output: List[dict] = []  # shows that got cards, as rename_file reports one
+    def __init__(self, *given: Any, **options: Any) -> None:
+        super().__init__(*given, **options)
         self.wanted: Set[Episode] = set()  # the episodes Plex is owed a card for
         # (server, season, episode) of each card a copy of its show has no episode for.
         self.unlisted: Set[Tuple[str, int, int]] = set()
-
-    def _stops(self) -> bool:
-        self.cancelled = self.cancelled or self._is_cancelled()
-        return self.cancelled
-
-    def _note(self, show: dict, message: str) -> None:
-        shown = {key: show[key] for key in ("title", "year", "folder")}
-        self.output.append({**shown, "asset_type": "show", "messages": [message]})
 
     def notes(self) -> List[str]:
         """What a webhook's job says of cards it could not place."""
