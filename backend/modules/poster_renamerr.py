@@ -2266,7 +2266,7 @@ class PosterRenamerr(ChubModule):
 
                 renamed = sum(len(items) for items in output.values())
                 passes: List[CardPass] = []
-                if self.config.episode_cards:
+                if self._cards is not None:
                     ids = {row["id"] for row in media_items if row.get("id")}
                     passes = self._place_episode_cards(db, only=ids)
 

@@ -276,7 +276,7 @@ def test_turning_the_option_off_removes_only_the_placed_cards(rig):
 def test_no_card_goes_while_the_option_is_on_but_no_drive_was_scanned(rig):
     rig.run()
     with rig.db() as db:
-        placer = PosterRenamerr(logger=StubLogger())._place_episode_cards(db)
+        [placer] = PosterRenamerr(logger=StubLogger())._place_episode_cards(db)
     assert (placer.error, rig.placed()) == (None, BOTH)
 
 
@@ -300,7 +300,8 @@ def test_a_cancelled_run_leaves_the_cards_it_did_not_reach(rig, option):
     module.is_cancelled = lambda: True
     summary = RunSummary()
     with rig.db() as db:
-        summary.cards_placed(module._place_episode_cards(db), option, False)
+        for cards in module._place_episode_cards(db):
+            summary.cards_placed(cards, option, False)
     summary.log(module.logger, None, None, True, False)
     assert rig.placed() == BOTH
     told = [m for m in module.logger.messages["info"] if "Cards for Kometa" in m]

@@ -132,16 +132,15 @@ def test_a_webhook_whose_later_job_was_refused_can_come_again(season, monkeypatc
     assert refusal.json()["error_code"] == "WEBHOOK_ENQUEUE_ERROR"
 
 
-@pytest.mark.parametrize("cards", ["off", "plex"])
-def test_a_run_that_places_no_cards_still_has_one_job_a_season(
-    season, monkeypatch, cards
+@pytest.mark.parametrize("method", ["kometa", "plex"])
+@pytest.mark.parametrize("cards, second", [(True, "enqueued"), (False, "debounced")])
+def test_a_season_has_a_later_job_only_for_its_cards(
+    season, monkeypatch, method, cards, second
 ):
-    if cards == "off":
-        season.rig.options.episode_cards = False
-    else:
-        _apply_through(season.rig.root, monkeypatch, season.rig.cfg, "plex", "kometa")
+    season.rig.options.episode_cards = cards
+    _apply_through(season.rig.root, monkeypatch, season.rig.cfg, method, "kometa")
     told = [season.imports(1), season.imports(2)]
-    assert told == ["enqueued", "debounced"]
+    assert told == ["enqueued", second]
 
 
 def test_a_series_added_twice_has_one_job(season):

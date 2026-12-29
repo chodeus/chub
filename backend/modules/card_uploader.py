@@ -40,7 +40,7 @@ class CardUploader(CardPass, PosterUploader):
             "placed": 0,
             "current": 0,
             "cleared": 0,
-            "kept": 0,  # not cleared: Plex shows another upload than the card
+            "kept": 0,  # not cleared: Plex shows another picture, or has none of its own
             "absent": 0,  # shows with cards that no server has
             "off": 0,  # shows whose cards stay: their server is disabled
             "waiting": 0,  # shows left as they are: Plex did not answer
@@ -142,6 +142,8 @@ class CardUploader(CardPass, PosterUploader):
                 f"Episode cards of {plural(len(left), 'show')} wait for the next run,"
                 f" Plex server '{name}': {e}"
             )
+        finally:
+            self._cleanup_connections()
 
     def _ask(self, call: Callable[..., Any], *args: Any) -> Any:
         """``call``'s answer, None when it failed; several unanswered in a row end this server's turn."""

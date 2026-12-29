@@ -143,7 +143,7 @@ def _plex_parts(counts: Dict[str, int]) -> List[str]:
     if counts["cleared"]:
         parts.append(f"{counts['cleared']} taken off")
     if counts["kept"]:
-        parts.append(f"{counts['kept']} left, Plex shows another upload")
+        parts.append(f"{counts['kept']} left as they are in Plex")
     if counts["absent"]:
         parts.append(plural(counts["absent"], "show") + " not in a Plex library CHUB uses")
     if counts["off"]:
