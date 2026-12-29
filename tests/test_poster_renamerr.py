@@ -12,7 +12,7 @@ import pytest
 
 from backend.modules.asset_passes import AssetPasses
 from backend.modules.poster_renamerr import PosterRenamerr
-from backend.util.config import InstanceDetail
+from backend.util.config import InstanceDetail, PosterRenamerrConfig
 from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
 from backend.util.upload_posters import file_sha256
@@ -2136,6 +2136,7 @@ def test_adhoc_match_runs_under_rebuild_lock(monkeypatch):
     m = object.__new__(PosterRenamerr)
     m.logger = _StubLogger()
     m.full_config = None
+    m.config = PosterRenamerrConfig()
     m.ensure_destination_dir = lambda: None
     m._scan_source_dirs = lambda: []
     m.merge_assets = lambda **kw: None

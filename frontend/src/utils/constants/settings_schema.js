@@ -75,7 +75,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: false,
                 placeholder: 'fanart.tv personal API key',
                 description:
-                    'Your personal fanart.tv API key. Required to use fanart.tv as an Asset Renamerr source for logos + backgrounds — a personal key authenticates on its own, so it is all CHUB needs. It also cuts the delay for newly-added artwork from 7 days to 2 (immediate for VIP accounts). Get one free at fanart.tv/get-an-api-key (Personal API Keys).',
+                    'Your personal fanart.tv API key. Required to use fanart.tv for logos + backgrounds in Asset Renamerr and music art in Poster Renamerr — a personal key authenticates on its own, so it is all CHUB needs. It also cuts the delay for newly-added artwork from 7 days to 2 (immediate for VIP accounts). Get one free at fanart.tv/get-an-api-key (Personal API Keys).',
             },
             {
                 key: 'cache_expiration',
@@ -83,7 +83,22 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'number',
                 required: false,
                 description:
-                    'How long to cache resolved fanart.tv logo/background URLs before re-querying. fanart.tv asks that apps make no more requests than necessary, so this cache keeps repeat runs from re-hitting their servers. Default 2 — matching the personal key’s own 2-day delay for newly-added art, so a shorter window cannot surface anything newer anyway.',
+                    'How long to cache answers from fanart.tv before re-querying. fanart.tv asks that apps make no more requests than necessary, so this cache keeps repeat runs from re-hitting their servers. Default 2 — matching the personal key’s own 2-day delay for newly-added art, so a shorter window cannot surface anything newer anyway.',
+            },
+        ],
+    },
+    {
+        key: 'audiodb',
+        label: 'TheAudioDB',
+        fields: [
+            {
+                key: 'client_key',
+                label: 'API Key',
+                type: 'password',
+                required: false,
+                placeholder: 'TheAudioDB API key',
+                description:
+                    'Your TheAudioDB API key, from theaudiodb.com. Needed only when Poster Renamerr has TheAudioDB among its artist or album picture sources. CHUB asks it for at most 30 items a minute, the limit of a free key.',
             },
         ],
     },
@@ -507,6 +522,68 @@ const CORE_SETTINGS_SCHEMA = [
                 description: 'Folders holding your custom artist / album art.',
                 helpText:
                     'Folders holding your custom ARTIST/ALBUM art. Files here are recognized as music by folder layout (<Artist>/artist.jpg or poster.jpg, <Artist>/<Album>/cover.jpg) or a flat "Artist.jpg" / "Artist - Album.jpg" name; an {mbid-<id>} tag overrides identity (and works in the regular Source Directories too). Kept separate so a flat "Title.jpg" is never mistaken for a movie poster. With File Action "move" (and Border Replacerr not run after rename), CHUB deletes each file from here once it is placed; one it cannot delete is still placed, stays here, and is logged as a warning.',
+            },
+            {
+                key: 'artist_sources',
+                label: 'Artist Pictures From (priority order)',
+                type: 'multiselect',
+                section: 'music',
+                conditional: {
+                    field: 'instances',
+                    condition: 'instance_type_selected',
+                    value: 'lidarr',
+                    api_lookup: 'instances',
+                },
+                placeholder: 'Add source…',
+                options: [
+                    { value: 'local', label: 'My own files' },
+                    { value: 'fanart', label: 'fanart.tv' },
+                    { value: 'audiodb', label: 'TheAudioDB' },
+                ],
+                description: 'Where artist pictures come from; the first that has one is used.',
+                helpText:
+                    'fanart.tv and TheAudioDB are looked up by MusicBrainz ID and need their key under Settings → General. Their pictures go straight to Plex, whatever the Apply Method, so a Plex server needs "Upload posters" on under Plex Libraries. A source ahead of "My own files" goes before a file you have, unless you picked that file by hand; leave "My own files" out to use online pictures only. A run stops its lookups after 30 minutes and goes on the next time. With Kometa as Apply Method, delete a file that was already in the asset folder, or Kometa can put it back.',
+            },
+            {
+                key: 'album_sources',
+                label: 'Album Covers From (priority order)',
+                type: 'multiselect',
+                section: 'music',
+                conditional: {
+                    field: 'instances',
+                    condition: 'instance_type_selected',
+                    value: 'lidarr',
+                    api_lookup: 'instances',
+                },
+                placeholder: 'Add source…',
+                options: [
+                    { value: 'local', label: 'My own files' },
+                    { value: 'fanart', label: 'fanart.tv' },
+                    { value: 'coverart', label: 'Cover Art Archive' },
+                    { value: 'audiodb', label: 'TheAudioDB' },
+                ],
+                description: 'Where album covers come from; the first that has one is used.',
+                helpText:
+                    'Works as Artist Pictures From. The Cover Art Archive needs no key. An album that shares its artist, name and year with another in Lidarr is left alone, because Plex does not say which of the two it is.',
+            },
+            {
+                key: 'music_online_replaces',
+                label: 'Online Pictures Replace',
+                type: 'dropdown',
+                section: 'music',
+                conditional: {
+                    field: 'instances',
+                    condition: 'instance_type_selected',
+                    value: 'lidarr',
+                    api_lookup: 'instances',
+                },
+                options: [
+                    { value: 'missing', label: 'Only a missing picture, or one from Last.fm' },
+                    { value: 'all', label: 'Every picture, once' },
+                ],
+                description: 'Which pictures in Plex an online one may replace.',
+                helpText:
+                    'With "Every picture, once", each artist and album gets an online picture where a source has one, also over a picture you picked in Plex before. A picture you pick in Plex after that stays. Items with a file of your own follow the order of the sources above instead.',
             },
             {
                 key: 'music_lock_artist_art',
@@ -2287,7 +2364,13 @@ const CORE_SETTINGS_MODULES = [
         name: 'fanart.tv',
         key: 'fanart',
         description:
-            'Source logos and backgrounds for Asset Renamerr from fanart.tv, ranked by community likes. Requires your personal fanart.tv API key.',
+            'Logos and backgrounds for Asset Renamerr and artist and album pictures for Poster Renamerr, ranked by community likes. Requires your personal fanart.tv API key.',
+    },
+    {
+        name: 'TheAudioDB',
+        key: 'audiodb',
+        description:
+            'Artist pictures and album covers for Poster Renamerr. Requires your own API key.',
     },
     {
         name: 'Sync Gdrive',

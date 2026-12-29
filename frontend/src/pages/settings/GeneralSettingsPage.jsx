@@ -7,7 +7,10 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { GENERAL_SETTINGS_SCHEMA } from '../../utils/constants/general_settings_schema.js';
+import {
+    API_KEYS,
+    GENERAL_SETTINGS_SCHEMA,
+} from '../../utils/constants/general_settings_schema.js';
 import { FieldRegistry } from '../../components/fields/FieldRegistry.jsx';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { ToolBar } from '../../components/ToolBar';
@@ -106,12 +109,10 @@ export const GeneralSettingsPage = () => {
         };
         const initialData = {
             user_interface: configData.data.user_interface || { theme: 'auto' },
-            // tmdb + fanart surface their API keys on this page (see
-            // general_settings_schema). Load them so the fields show current
-            // state (the redacted placeholder when a key is set) and the save
-            // round-trips the section intact.
-            tmdb: configData.data.tmdb || {},
-            fanart: configData.data.fanart || {},
+            // The API_KEYS sections surface on this page. Load them so the
+            // fields show current state (the redacted placeholder when a key is
+            // set) and the save round-trips the section intact.
+            ...Object.fromEntries(API_KEYS.map(key => [key, configData.data[key] || {}])),
             general: {
                 ...generalData,
                 duplicate_exclude_groups: normalizeDuplicateExcludeGroups(

@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 from backend.util.base_module import ChubModule
 from backend.util.border_rules import PlexRules, load_plex_rules
-from backend.util.config import BorderReplacerrConfig, BorderRule
+from backend.util.config import MUSIC_SOURCES, BorderReplacerrConfig, BorderRule
 from backend.util.database import ChubDB
 from backend.util.file_ops import already_in_place, copy_into_place
 from backend.util.helper import create_table, print_settings, progress
@@ -280,6 +280,11 @@ def _hold(row: dict) -> Tuple[bool, str, bool]:
     picked = bool(row.get("user_confirmed"))
     stamp = (row.get("matched_at") or "") if picked else ""
     return picked, stamp, os.path.exists(row.get("original_file") or "")
+
+
+def _gave_way(row: dict) -> bool:
+    """Whether an online picture in Plex goes before this artist's or album's file, which has no staged copy then."""
+    return row.get("asset_type") in MUSIC_SOURCES and not row.get("renamed_file")
 
 
 def _one_per_path(rows: List[dict]) -> List[dict]:
@@ -776,7 +781,8 @@ class BorderReplacerr(ChubModule):
         # edge cases (e.g. a row mid-write); a missing key skips the row rather
         # than crashing the whole library pass.
         rows = [*db.media.get_all(), *db.collection.get_all()]
-        for row in _one_per_path([r for r in rows if r.get("matched") == 1]):
+        matched = [r for r in rows if r.get("matched") == 1 and not _gave_way(r)]
+        for row in _one_per_path(matched):
             (excluded if self._asset_excluded(row) else assets).append(row)
         return assets, excluded
 

@@ -15,6 +15,7 @@ from backend.modules.card_leftovers import CardLeftovers
 from backend.modules.card_placer import CardPlacer
 from backend.modules.card_uploader import CardUploader
 from backend.modules.episode_cards import CardPass
+from backend.modules.music_uploader import LOCAL, MusicUploader
 from backend.modules.poster_staging import (
     kept_gone,
     note_source_mtime,
@@ -29,6 +30,7 @@ from backend.modules.poster_staging import (
 from backend.modules.run_pass import add_placed
 from backend.util.asset_candidates import with_film_files_of_shows
 from backend.util.base_module import ChubModule
+from backend.util.config import MUSIC_SOURCES
 from backend.util.connector import Connector
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
@@ -1363,6 +1365,9 @@ class PosterRenamerr(ChubModule):
                 rename_history=history_json,
                 id=item.get("id"),
             )
+            if asset_type in MUSIC_SOURCES and not self.config.dry_run:
+                # The file goes over the online picture: what Plex shows then is not a pick of the user's.
+                db.music_art.forget(item.get("musicbrainz_id") or "")
 
     def rename_file(self, item: dict, db: ChubDB) -> Optional[dict]:
         asset_type = item.get("asset_type")
@@ -1477,7 +1482,8 @@ class PosterRenamerr(ChubModule):
 
         held = self._held_items(db)
         held_back = 0
-        for row in self._to_stage(with_picks(self._rows_in_scope(db), held), db):
+        rows = with_picks(self._rows_in_scope(db), held)
+        for row in self._to_stage(self._without_online(rows), db):
             if pick_over(row, held):
                 held_back += 1
                 continue
@@ -1498,6 +1504,14 @@ class PosterRenamerr(ChubModule):
                 " Plex item has a picked poster"
             )
         return matched_assets
+
+    def _without_online(self, rows: List[dict]) -> List[dict]:
+        """``rows`` but for the artists and albums an online picture goes before."""
+        return [
+            row
+            for row in rows
+            if row.get("asset_type") not in MUSIC_SOURCES or row["id"] not in self._online
+        ]
 
     def _note_uploaded_items(
         self, db: ChubDB, row: dict, lib_indexes: List[PlexMediaIndex]
@@ -1552,6 +1566,30 @@ class PosterRenamerr(ChubModule):
             self._run_summary.cards_skipped(exc)
             return
         self._run_summary.cards(cards)
+
+    # The media rows an online picture goes before, whose files stay out of this run.
+    _online: Set[int] = frozenset()
+
+    def _asks_online(self) -> bool:
+        """Whether a run has a Lidarr and an online source for its music."""
+        sources = {*self.config.artist_sources, *self.config.album_sources}
+        return self._music_in_scope() and sources != {LOCAL}
+
+    def _place_music_art(self, db: ChubDB) -> MusicUploader:
+        """Online pictures for the artists and albums."""
+        music = MusicUploader(db, self.logger, self.is_cancelled, self.config)
+        try:
+            music.place(with_picks(self._rows_in_scope(db), self._held_items(db)))
+        except Exception as exc:  # as in the side passes: the run goes on
+            self.logger.warning(f"Online music art skipped: {exc}")
+            music.error = exc
+        self._online = music.claimed
+        if not self.config.dry_run:
+            db.media.unstage_outranked(music.outranked)
+        if music.counts["failed"]:
+            failed = plural(music.counts["failed"], "online music picture")
+            self.logger.error(f"{failed} failed, see the warnings above")
+        return music
 
     # The scanned drives' episode cards; None in a run that places none.
     _cards: Optional[List[dict]] = None
@@ -2353,6 +2391,7 @@ class PosterRenamerr(ChubModule):
                     "match",
                     "match-quality",
                     "tmdb collections",
+                    *(["online music art"] if self._asks_online() else []),
                     "rename",
                     "episode cards",
                 ]
@@ -2410,6 +2449,12 @@ class PosterRenamerr(ChubModule):
                     self._run_match_quality_pass(db)
                 with self._phase("tmdb collections"):
                     self._link_tmdb_collections(db)
+                placed: List[dict] = []
+                if self._asks_online():
+                    with self._phase("online music art"):
+                        music = self._place_music_art(db)
+                    self._run_summary.music_art(music, self.config.dry_run)
+                    placed += music.output
                 # Post-rename tail allocation. rename always runs (small slice);
                 # the heavy tail phases (border, asset) split the remainder so the
                 # bar keeps advancing through them instead of pinning early. No
@@ -2439,7 +2484,7 @@ class PosterRenamerr(ChubModule):
                 with self._phase("episode cards"):
                     self._settle_episode_cards(db)
                     passes = self._place_episode_cards(db)
-                    placed = [show for cards in passes for show in cards.output]
+                    placed += [show for cards in passes for show in cards.output]
                     add_placed(output, placed)
                     for cards in passes:
                         self._run_summary.cards_placed(

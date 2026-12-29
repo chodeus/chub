@@ -551,6 +551,22 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
             "UPDATE media_cache SET uploaded_items=? WHERE id=?", (items, id)
         )
 
+    def forget_uploads(self, ids: Iterable[int]) -> None:
+        """Forget that these rows' posters are in Plex: another picture went over them."""
+        sql = (
+            "UPDATE media_cache SET uploaded_items=NULL, source_file_hash=NULL,"
+            " file_hash=NULL, file_mtime=NULL WHERE id=?"
+        )
+        self._write_in_chunks((sql, (row_id,)) for row_id in ids)
+
+    def unstage_outranked(self, ids: Iterable[int]) -> None:
+        """Un-stage rows whose file gave way to another picture; one staged from a file now gone stays, the only copy left."""
+        sql = (
+            "UPDATE media_cache SET renamed_file=NULL WHERE id=? AND matched=1"
+            " AND COALESCE(staged_source, original_file)=original_file"
+        )
+        self._write_in_chunks((sql, (row_id,)) for row_id in ids)
+
     def approve_match(self, id: int) -> None:
         """Promote one reviewed media row to a full-confidence, user-locked match."""
         # Locking here rather than in a second statement — see set_ignored.

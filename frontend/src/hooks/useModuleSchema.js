@@ -11,6 +11,7 @@ import { withExtensionConfigModuleKeys } from '../extensions/index.js';
 const CORE_CONFIG_MODULE_KEYS = [
     'tmdb',
     'fanart',
+    'audiodb',
     'sync_gdrive',
     'poster_renamerr',
     'asset_renamerr',

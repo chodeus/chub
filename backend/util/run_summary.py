@@ -137,6 +137,27 @@ def _placed_cards_text(result: Tuple[Any, bool]) -> Line:
     return _dry((", ".join(parts), failed), dry_run)
 
 
+def _music_text(result: Tuple[Any, bool]) -> Line:
+    """``result`` is a MusicUploader that ran, and whether it was a dry run."""
+    music, dry_run = result
+    if music.error:
+        return f"skipped ({music.error}), see the log", True
+    counts = music.counts
+    said = {
+        "kept": "left as they are in Plex",
+        "none": "with no picture online",
+        "unclear": "skipped, another has the same name",
+        "later": "left for the next run, the time for lookups is up",
+        "waiting": "waiting for an answer, see the log",
+        "failed": "failed, see the log",
+    }
+    parts = [f"{counts['placed']} uploaded", f"{counts['current']} already in Plex"]
+    parts += [f"{counts[kind]} {text}" for kind, text in said.items() if counts[kind]]
+    if music.cancelled:
+        parts.append("cancelled before the end")
+    return _dry((", ".join(parts), bool(counts["waiting"] or counts["failed"])), dry_run)
+
+
 def _plex_parts(counts: Dict[str, int]) -> List[str]:
     """What a CardUploader's ``counts`` say, but for what went wrong."""
     parts = [f"{counts['placed']} uploaded", f"{counts['current']} already in Plex"]
@@ -212,6 +233,9 @@ class RunSummary:
         """Only where a run places cards (``wanted``), or takes the placed ones out."""
         if wanted or cards.error or any(cards.counts.values()):
             self._add(f"Cards for {cards.goes_to}", _placed_cards_text, (cards, dry_run))
+
+    def music_art(self, music: Any, dry_run: bool) -> None:
+        self._add("Online music art", _music_text, (music, dry_run))
 
     def orphans(self, result: Dict[str, Any]) -> None:
         self._add("Orphan cleanup", _orphans_text, result)

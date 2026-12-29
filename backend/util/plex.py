@@ -575,11 +575,18 @@ class PlexClient:
 
         return items, unread
 
-    def fetch_all_plex_media_with_paging(self, logger, section):
+    def music_rows(self, section: Any, kind: str) -> List[Dict[str, Any]]:
+        """The "artist" or "album" items of a music section as PlexMediaIndex rows, each with the ``thumb`` it shows, if any."""
+        items = self.fetch_all_plex_media_with_paging(self.logger, section, kind, 1000)
+        return [{**plex_row(item, section, kind), "thumb": item.thumb} for item in items]
+
+    def fetch_all_plex_media_with_paging(
+        self, logger, section, libtype: Optional[str] = None, page: Optional[int] = None
+    ):
         all_entries = []
-        key = f"/library/sections/{section.key}/all?includeGuids=1&type={plexutils.searchType(section.type)}"
+        key = f"/library/sections/{section.key}/all?includeGuids=1&type={plexutils.searchType(libtype or section.type)}"
         container_start = 0
-        container_size = plexapi.X_PLEX_CONTAINER_SIZE
+        container_size = page or plexapi.X_PLEX_CONTAINER_SIZE
         spinner = itertools.cycle(["-", "\\", "|", "/"])  # A simple rotating spinner
         # The \r spinner only makes sense on a TTY. In a container (stdout is a
         # pipe) it never redraws — it just accumulates and glues onto the next
