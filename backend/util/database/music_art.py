@@ -10,6 +10,11 @@ class MusicArtRecords(DatabaseBase):
         """Every record."""
         return self.execute_query("SELECT * FROM music_art", fetch_all=True) or []
 
+    def of(self, instance_name: str, plex_id: str) -> Dict[str, Any]:
+        """The record of one server's item, {} without one."""
+        sql = "SELECT * FROM music_art WHERE instance_name=? AND plex_id=?"
+        return self.execute_query(sql, (instance_name, plex_id), fetch_one=True) or {}
+
     def record(self, shown: Dict[str, Any]) -> None:
         """Store ``shown``, a dict keyed by the columns, over its item's last."""
         sql = """

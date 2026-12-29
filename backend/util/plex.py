@@ -200,10 +200,19 @@ def years_in_plex(year: Any) -> Tuple[int, ...]:
     return tuple(range(known - YEAR_MATCH_TOLERANCE, known + YEAR_MATCH_TOLERANCE + 1))
 
 
-def title_words(title: str) -> str:
-    """The longest part of ``title`` without punctuation: Plex's search tells ’ from ', and finds words from the title's start or a space."""
-    parts = re.findall(r"(?:^|(?<=\s))\w[\w\s]*", title)
-    return max((part.strip() for part in parts), key=len, default="") or title
+def _plain_words(name: str) -> str:
+    """The longest part of ``name`` without punctuation: Plex's search tells ’ from ', and finds words from a name's start or a space."""
+    parts = re.findall(r"(?:^|(?<=\s))\w[\w\s]*", name)
+    return max((part.strip() for part in parts), key=len, default="")
+
+
+def music_search(title: str, artist: Optional[str] = None) -> Dict[str, str]:
+    """What finds an artist or album in Plex; an album with no plain words, as “Heroes”, by its ``artist``."""
+    for field, name in (("title", title), ("artist.title", artist)):
+        words = _plain_words(name or "")
+        if words:
+            return {field: words}
+    return {"title": title}
 
 
 def plex_row(
@@ -722,7 +731,8 @@ class PlexClient:
         libtype = "show" if kind == "season" else kind
         if not hasattr(self, "_live_rows"):
             self._live_rows: Dict[tuple, List[Dict[str, Any]]] = {}
-        key = (library_name, libtype, title, guid, years)
+        artist = row.get("parent_title")
+        key = (library_name, libtype, title, guid, years, artist)
         if key not in self._live_rows:
             self._live_rows[key] = self._search_rows(*key)
         # The search finds every title that holds these words: the index picks.
@@ -740,12 +750,14 @@ class PlexClient:
         title: Optional[str],
         guid: Optional[str],
         years: Tuple[int, ...],
+        artist: Optional[str],
     ) -> List[Dict[str, Any]]:
         """What Plex finds for ``title``, ``guid`` or ``years`` now, as index rows."""
         section = self.plex.library.section(library_name)
+        by: Dict[str, Any] = {"guid": guid, "title": title, "year": list(years)}
         # Films and shows are found by their year instead, see find_live.
-        words = title_words(title) if title and libtype in ("artist", "album") else title
-        by = {"guid": guid, "title": words, "year": list(years)}
+        if title and libtype in ("artist", "album"):
+            by = music_search(title, artist)
         found = section.search(libtype=libtype, **{k: v for k, v in by.items() if v})
         rows = [plex_row(item, section, libtype) for item in found]
         # A search leaves out a show's or artist's folder, which tells namesakes apart.

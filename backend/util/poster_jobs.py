@@ -243,9 +243,7 @@ def _process_webhook_job(
             has_images = _has_images(rename_result, renamer.config, imported)
             on_disk = partial(_season_episodes, instance_info, media_id, webhook_season, log)
             late = _behind_on_cards(rename_result, webhook_season, imported, on_disk)
-            unlisted = rename_result.pop("music_unlisted", [])
-            if not is_added_event:  # else Plex has no files to scan yet
-                late.update(unlisted)
+            late |= _unlisted_music(rename_result, is_added_event)
             copy_missing = bool(new_file and not in_plex and has_images)
             owed = _owed_to_plex(up, copy_missing)
             if owed:
@@ -344,6 +342,12 @@ def _behind_on_cards(
     unlisted = [card for card in rename_result.pop("cards_unlisted", []) if card[1] == season]
     have = imported | on_disk() if unlisted else imported
     return {server for server, *episode in unlisted if tuple(episode) in have}
+
+
+def _unlisted_music(rename_result: Dict[str, Any], is_added_event: bool) -> Set[str]:
+    """Each server that does not list the import's music yet; an added event has no files for Plex to scan."""
+    unlisted = set(rename_result.pop("music_unlisted", ()))
+    return set() if is_added_event else unlisted
 
 
 def _season_episodes(instance: Dict[str, Any], media_id: Any, season: int, logger) -> Set[Episode]:
@@ -608,6 +612,8 @@ def _process_poster_rename_job(
             "error_code": "NEW_COPY_NOT_IN_PLEX",
         }
     if result.get("success"):
+        if search:  # else this is that later look
+            behind = sorted({*behind, *result.get("music_unlisted", ())})
         _look_again_later(behind, media_items, logger.get_adapter("POST_RENAME"), logger, db)
     if result.get("notes"):
         result["message"] = _with_notes(result["message"], result)

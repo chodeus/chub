@@ -1,6 +1,7 @@
 """Webhooks from Lidarr, posted to CHUB and their due jobs run by the test; Lidarr, Plex and the online sources answer at requests' transport."""
 
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
@@ -11,12 +12,12 @@ from fastapi.testclient import TestClient
 
 from backend.api import webhooks
 from backend.modules import poster_renamerr
+from backend.modules.music_uploader import MusicUploader
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import InstanceDetail
 from backend.util.poster_jobs import _process_poster_rename_job, _process_webhook_job
 from tests.conftest import StubLogger
 from tests.test_music_uploader import (  # noqa: F401
-    AGENT,
     ALBUM_FILE,
     ARTIST_FILE,
     FANART,
@@ -149,7 +150,8 @@ class Imports:
 
     def handle(self, *args, **kwargs):
         """The result of the one job a webhook makes."""
-        assert self.post(*args, **kwargs) == "enqueued"
+        status = self.post(*args, **kwargs)
+        assert status == "enqueued"
         [result] = self.work()
         return result
 
@@ -176,7 +178,8 @@ def test_an_import_gets_its_online_pictures(lidarr, apply_method):
     assert lidarr.stored() == {("artist", "Nirvana"), ("album", "Nevermind")}
     [sent] = lidarr.lib.sent
     assert [a["title"] for a in sent["album"]] == ["Nevermind"]
-    assert (lidarr.waited, lidarr.work(minutes=60)) == (0, [])
+    waited, later = lidarr.waited, lidarr.work(minutes=60)
+    assert (waited, later) == (0, [])
 
 
 @pytest.mark.parametrize("apply_method", ["plex", "kometa"])
@@ -186,7 +189,8 @@ def test_an_import_gets_the_users_own_files(lidarr, apply_method):
     options.artist_sources = options.album_sources = ["local"]
     lidarr.lib.file(ARTIST_FILE, b"my artist")
     lidarr.lib.file(ALBUM_FILE, b"my album")
-    assert lidarr.handle()["success"]
+    result = lidarr.handle()
+    assert result["success"]
     if apply_method == "plex":
         mine = {"11": _key(b"my artist"), "21": _key(b"my album")}
         assert lidarr.lib.plex.shown() == mine
@@ -231,7 +235,8 @@ def test_an_import_waits_for_its_album_as_plex_lists_it(lidarr, monkeypatch):
 
     monkeypatch.setattr(lidarr, "pause", pause)
     lidarr.handle()
-    assert (lidarr.waited, lidarr.work(minutes=60)) == (2, [])
+    waited, later = lidarr.waited, lidarr.work(minutes=60)
+    assert (waited, later) == (2, [])
     assert lidarr.lib.plex.shown()["21"] == _key(b"fan album")
     assert lidarr.lib.plex.shown()["29"] is None
 
@@ -252,7 +257,8 @@ def test_an_import_waits_for_the_server_its_pictures_go_to(lidarr, monkeypatch):
         lidarr, "pause", lambda: library.plex.items.setdefault("21", new)
     )
     lidarr.handle()
-    assert lidarr.work(minutes=60) == []
+    later = lidarr.work(minutes=60)
+    assert later == []
     assert library.plex.shown()["21"] == _key(b"fan album")
 
 
@@ -274,7 +280,63 @@ def test_an_album_plex_never_lists_is_looked_for_once_more(lidarr):
     lidarr.lib.fanart(album=b"fan album")
     del lidarr.lib.plex.items["21"]
     lidarr.handle()
-    assert [len(lidarr.work(minutes=wait)) for wait in (10, 60)] == [1, 0]
+    jobs = [len(lidarr.work(minutes=wait)) for wait in (10, 60)]
+    assert jobs == [1, 0]
+
+
+@pytest.mark.parametrize("used,looks", [(None, 1), (["Films"], 0)])
+def test_the_first_music_of_a_server_is_looked_for_again_too(lidarr, used, looks):
+    """``used`` are the libraries CHUB may use, None for all."""
+    lidarr.lib.options.apply_method = "kometa"
+    lidarr.lib.cfg.instances.plex["plex1"].enabled_libraries = used
+    lidarr.lib.fanart(album=b"fan album")
+    lidarr.lib.plex.items.clear()
+    lidarr.handle()
+    jobs = lidarr.work(minutes=60)
+    assert len(jobs) == looks
+
+
+@pytest.mark.parametrize("posters", ["plex", "kometa"])
+def test_the_retry_of_an_upload_looks_for_a_late_album_as_well(lidarr, posters):
+    """``posters`` is where the retry's settings put them: online pictures go to Plex either way."""
+    library = lidarr.lib
+    library.options.album_sources = ["fanart"]
+    library.fanart(album=b"fan album")
+    library.file(ARTIST_FILE, b"my artist")
+    new = library.plex.items.pop("21")
+    library.plex.broken["POST", "/library/metadata/11/posters"] = 500
+    lidarr.handle()
+
+    library.plex.broken.clear()
+    library.options.apply_method = posters
+    first = lidarr.work(minutes=10)
+    library.plex.items["21"] = new
+    second = lidarr.work(minutes=60)
+    assert (len(first), len(second)) == (1, 1)
+    assert library.plex.shown()["21"] == _key(b"fan album")
+
+
+def test_two_imports_of_an_artist_at_once_leave_its_picture_chubs(lidarr, monkeypatch):
+    lidarr.lib.fanart(artist=b"fan artist")
+    lidarr.lidarr.albums[1]["statistics"] = ON_DISK
+    lidarr.lib.plex.add("22", "Bleach", "Nirvana", year=1989)
+    listing, others = MusicUploader._read_copies, []
+
+    def list_after_the_other(self, client):
+        if not others:
+            others.append(lidarr.post(album=32))
+            job = threading.Thread(
+                target=lambda: others.extend(lidarr.work()), daemon=True
+            )
+            job.start()
+            job.join(20)
+            assert not job.is_alive(), "the two jobs wait for each other"
+        return listing(self, client)
+
+    monkeypatch.setattr(MusicUploader, "_read_copies", list_after_the_other)
+    lidarr.handle()
+    assert (others[0], others[1]["success"]) == ("enqueued", True)
+    assert lidarr.lib.states()["11"] == ("placed", "fanart")
 
 
 def test_a_dry_run_looks_once(lidarr):
@@ -282,12 +344,14 @@ def test_a_dry_run_looks_once(lidarr):
     lidarr.lib.fanart(album=b"fan album")
     del lidarr.lib.plex.items["21"]
     lidarr.handle()
-    assert lidarr.work(minutes=60) == []
+    later = lidarr.work(minutes=60)
+    assert later == []
 
 
 def test_an_added_artist_is_stored_with_the_albums_on_disk(lidarr):
     lidarr.lib.fanart(artist=b"fan artist", album=b"fan album")
-    assert lidarr.handle(album=None, event="ArtistAdd")["success"]
+    result = lidarr.handle(album=None, event="ArtistAdd")
+    assert result["success"]
     assert lidarr.stored() == {("artist", "Nirvana"), ("album", "Nevermind")}
     assert lidarr.lib.plex.shown()["21"] == _key(b"fan album")
 
@@ -299,6 +363,7 @@ def test_an_added_artist_is_stored_with_the_albums_on_disk(lidarr):
         ("Don’t Stop", "Don't Stop"),
         ("Anti‐Hero", "Anti-Hero"),
         ("Nevermind… (Live)", "Nevermind... [Live]"),
+        ('"Nevermind"', "“Nevermind”"),
     ],
 )
 def test_an_album_new_to_plex_is_found_whatever_its_punctuation(
@@ -337,7 +402,8 @@ def test_an_added_artist_is_not_waited_for(lidarr):
     lidarr.lib.add_row("Somebody Else", SOMEBODY)
     lidarr.lib.fanart(artist=b"fan artist")
     lidarr.handle(album=None, event="ArtistAdd")
-    assert (lidarr.waited, lidarr.work(minutes=60)) == (0, [])
+    waited, later = lidarr.waited, lidarr.work(minutes=60)
+    assert (waited, later) == (0, [])
 
 
 def test_an_album_that_shares_its_artists_name_is_the_import(lidarr):
@@ -369,7 +435,8 @@ def test_a_lidarr_poster_renamerr_leaves_out_is_ignored(lidarr):
 @pytest.mark.parametrize("page", ["artist/7", "album", "tag"])
 def test_a_lidarr_that_cannot_be_read_fails_the_job(lidarr, page):
     lidarr.lidarr.broken.add(page)
-    assert not lidarr.handle()["success"]
+    result = lidarr.handle()
+    assert not result["success"]
     assert lidarr.stored() == set()
 
 

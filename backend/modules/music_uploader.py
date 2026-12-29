@@ -84,6 +84,7 @@ class MusicUploader(PlexPass):
         self.unlisted: Set[str] = set()
         self._items: Dict[Key, _Item] = {}
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
+        self._has_music = False  # this server has a music library that CHUB may use
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
         self._later: Set[Key] = set()
         self._file_goes: Set[Key] = set()  # nothing online goes before their file
@@ -139,7 +140,7 @@ class MusicUploader(PlexPass):
 
     def _visit(self, name: str, asked: List[Key], records: List[dict]) -> List[Key]:
         """One server's turn; returns the items it did not get to."""
-        self._copies = None
+        self._copies, self._has_music = None, False
         self._records = {r["plex_id"]: r for r in records if r["instance_name"] == name}
         return self._on_server(name, asked, self._settle)
 
@@ -200,6 +201,7 @@ class MusicUploader(PlexPass):
         for section in sections or ():
             if section.type != "artist" or not self._opted_in(section.title):
                 continue
+            self._has_music = True
             for kind in sorted(kinds):
                 rows = self._ask(client.music_rows, section, kind)
                 if rows is None:
@@ -243,9 +245,15 @@ class MusicUploader(PlexPass):
             return _NONE
         if was.get("thumb") == copy["thumb"]:
             return was["state"]
-        ours = was.get("state") in (_PLACED, _CHOSEN)
-        if not ours and (any_goes or copy["asset_type"] == "album"):
+        looked_up = copy["asset_type"] == "artist" and not any_goes
+        if was.get("state") not in (_PLACED, _CHOSEN) and not looked_up:
             return _KEPT
+        # Read again: another import's job can have placed it since this pass began.
+        self._records[copy["plex_id"]] = self.db.music_art.of(
+            self._server, copy["plex_id"]
+        )
+        was = self._record_of(copy, mbid)
+        ours = was.get("state") in (_PLACED, _CHOSEN)
         item = self._ask(self._find, client, copy["plex_id"])
         if not item:
             return None if item is None else _KEPT  # gone since it was listed
@@ -295,7 +303,7 @@ class MusicUploader(PlexPass):
         if self._copies is None:
             self._copies = self._read_copies(client)
         item, copies = self._items[key], self._copies.get(key, [])
-        if self._copies and not copies and not self.config.dry_run:
+        if self._has_music and not copies and not self.config.dry_run:
             self.unlisted.add(self._server)
         self._cause = ""
         any_goes = self._replaces_any(item)

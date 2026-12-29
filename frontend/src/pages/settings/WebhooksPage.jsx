@@ -231,6 +231,31 @@ const STATUS_META = {
 
 const TYPE_LABEL = { radarr: 'Radarr', sonarr: 'Sonarr', lidarr: 'Lidarr' };
 
+/** Below an instance's status: its error or what is stale, a webhook that is not CHUB's, a note. */
+const WiringRemarks = ({ inst }) => {
+    const stale = inst.drift_fields?.length ? `Stale: ${inst.drift_fields.join(', ')}` : '';
+    const problem = inst.error || stale;
+    return (
+        <>
+            {(problem || inst.foreign_webhook) && (
+                <div className="mt-1 text-meta text-fg-subtle max-w-[46ch]">
+                    {problem}
+                    {inst.foreign_webhook && (
+                        <span className="text-warning">
+                            {' '}
+                            (another webhook “{inst.foreign_webhook}” also targets CHUB — left
+                            untouched)
+                        </span>
+                    )}
+                </div>
+            )}
+            {inst.note && (
+                <div className="mt-1 text-meta text-warning max-w-[46ch]">{inst.note}</div>
+            )}
+        </>
+    );
+};
+
 /** Auto-provision the poster webhook into each *arr via its own API —
  *  no manual "Settings → Connect → Webhook" per instance. Stateless: the arr's
  *  own notification list is the source of truth (dry-run status = read + diff). */
@@ -456,28 +481,7 @@ const AutoSetupBoard = () => {
                                             >
                                                 {meta.label}
                                             </span>
-                                            {(inst.error ||
-                                                (inst.drift_fields || []).length > 0 ||
-                                                inst.foreign_webhook) && (
-                                                <div className="mt-1 text-meta text-fg-subtle max-w-[46ch]">
-                                                    {inst.error ||
-                                                        (inst.drift_fields?.length
-                                                            ? `Stale: ${inst.drift_fields.join(', ')}`
-                                                            : '')}
-                                                    {inst.foreign_webhook && (
-                                                        <span className="text-warning">
-                                                            {' '}
-                                                            (another webhook “{inst.foreign_webhook}
-                                                            ” also targets CHUB — left untouched)
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
-                                            {inst.note && (
-                                                <div className="mt-1 text-meta text-warning max-w-[46ch]">
-                                                    {inst.note}
-                                                </div>
-                                            )}
+                                            <WiringRemarks inst={inst} />
                                         </td>
                                         <td className="px-5 py-3 text-right whitespace-nowrap">
                                             {inst.status !== 'skipped' && (

@@ -101,13 +101,23 @@ class MusicPlex:
         if path == "/library/sections/5/all":
             if method == "PUT":
                 return self._edit(asked)
+            if "includeMeta" in asked:  # what a search by artist asks first
+                name = _tag("Field", key="artist.title", type="string")
+                kind = _tag("Type", name, type="artist")
+                text = _tag("FieldType", _tag("Operator", key="="), type="string")
+                return _tag("MediaContainer", _tag("Meta", kind + text))
             albums = asked["type"] == ["9"]
-            # From a title's start or a space, each sign for itself: ’ is not '.
-            words = f" {asked.get('title', [''])[0]}".lower()
+            # From a name's start or a space, each sign for itself: ’ is not '.
+            title, artist = (
+                f" {asked.get(field, [''])[0]}".lower()
+                for field in ("title", "artist.title")
+            )
             found = [
                 i
                 for i in self.items.values()
-                if bool(i.artist) == albums and words in f" {i.title}".lower()
+                if bool(i.artist) == albums
+                and title in f" {i.title}".lower()
+                and artist in f" {i.artist}".lower()
             ]
             return self._list(found, request.headers)
         if path.startswith("/library/sections/5/"):

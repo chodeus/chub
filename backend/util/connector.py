@@ -45,9 +45,8 @@ def artist_rows(artist: Dict[str, Any]) -> List[Dict[str, Any]]:
     artist_title = artist.get("title")
     artist_mbid = artist.get("musicbrainz_id")
 
-    # Album entries - inherit metadata from parent artist.
-    # Coercing a malformed seasons to [] deletes this artist's
-    # cached albums as stale. seasons=None is normal, though.
+    # Never coerce a malformed seasons to []: that deletes the artist's cached
+    # albums as stale. None is normal, though.
     seasons = artist.get("seasons")
     if seasons is not None and not isinstance(seasons, list):
         raise ValueError(
@@ -68,15 +67,11 @@ def artist_rows(artist: Dict[str, Any]) -> List[Dict[str, Any]]:
         album_row["parent_title"] = artist_title
         album_row["arr_id"] = season.get("album_id")
         album_row["monitored"] = season.get("monitored")
-        # Override the inherited artist-level has_content with this
-        # album's own track-file presence (set in arr normalize), so
-        # each album row reflects whether *that* album is on disk.
+        # The album's own files, not the artist's.
         album_row["has_content"] = season.get("has_content")
         # Per-album release date drives missing-vs-upcoming in stats.
         album_row["release_date"] = season.get("release_date")
-        # Parent artist's monitored flag — Library Statistics excludes
-        # albums under an unmonitored artist from "missing" (album_row's
-        # own `monitored` is the album's flag, set below).
+        # Library Statistics leaves albums of an unmonitored artist out of "missing".
         album_row["artist_monitored"] = artist.get("monitored")
         # Album titles don't share the artist's alternate titles.
         album_row["alternate_titles"] = None

@@ -144,19 +144,7 @@ async def process_poster_webhook(
     db: ChubDB = Depends(get_database),
     _secret: None = Depends(verify_webhook_secret),
 ) -> JSONResponse:
-    """
-    Process webhook events for automated poster management.
-
-    Handles webhook events from external services (like Radarr/Sonarr/Lidarr)
-    for automated poster renaming and upload processing. Creates
-    background jobs for the ADHOC poster processing workflow.
-
-    The webhook payload is analyzed to extract media information
-    and trigger appropriate poster processing operations.
-
-    Returns:
-        Job ID for tracking webhook processing status
-    """
+    """Queue the poster job a webhook asks for."""
     try:
         logger.debug("Serving POST /api/webhooks/poster/add")
 
@@ -300,22 +288,7 @@ async def process_poster_webhook(
 
 
 def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = None):
-    """Build the ``(item_type, item_name)`` dedup identity for a webhook, or
-    ``None`` when the payload has no media block.
-
-    The identity hashes media identity + phase + firing instance + season:
-
-    - **phase** (added vs import): a pre-download MovieAdded/SeriesAdd stays
-      distinct from the later import for the same media, so it can't debounce it.
-    - **instance**: two *arr instances (e.g. Radarr-HD and Radarr-4K) that both
-      import the same movie route to different libraries, so they must NOT
-      collapse into one job.
-    - **season**: Sonarr fires one webhook PER EPISODE, so per-episode webhooks
-      for the same season collapse to a single job — but a DIFFERENT season
-      imported in the same window keeps its own identity, so its season poster
-      isn't wrongly debounced away.
-    - **album**: Lidarr fires one webhook per album.
-    """
+    """The ``(item_type, item_name)`` that marks a webhook's repeats, None without a media block."""
     item_type = media_block_of(data)
     if not item_type:
         return None
@@ -331,8 +304,10 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
     season = WebhookProcessor._extract_season_number(data)
     phase = "import" if data.get("eventType", "") in _IMPORT_EVENTS else "added"
     hash_fields = {
-        "phase": phase,
+        "phase": phase,  # an item's add must not swallow its import
+        # Two instances with one film serve different libraries: two jobs.
         "instance": str(instance).strip().lower(),
+        # Sonarr sends one webhook per episode: a job per season.
         "season": "" if season is None else str(season),
         "title": media_block.get("title", ""),
         "year": str(media_block.get("year", "")),
@@ -340,7 +315,7 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
         "tvdb_id": str(media_block.get("tvdbId", "")),
         "imdb_id": str(media_block.get("imdbId", "")),
     }
-    if item_type == "artist":
+    if item_type == "artist":  # Lidarr sends one webhook per album
         album = data.get("album") or {}
         hash_fields["music"] = [str(media_block.get("id")), str(album.get("id"))]
     item_name = hashlib.sha256(
