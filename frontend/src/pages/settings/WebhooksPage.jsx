@@ -231,6 +231,13 @@ const STATUS_META = {
 
 const TYPE_LABEL = { radarr: 'Radarr', sonarr: 'Sonarr', lidarr: 'Lidarr' };
 
+/** Where the base URL in the box comes from. */
+const baseUrlOrigin = status => {
+    if (status?.public_url_configured) return 'From your saved public_url.';
+    if (status?.detected_base_url) return 'Auto-detected from an existing webhook in your *arrs.';
+    return 'Auto-filled from your browser address.';
+};
+
 /** Below an instance's status: its error or what is stale, a webhook that is not CHUB's, a note. */
 const WiringRemarks = ({ inst }) => {
     const stale = inst.drift_fields?.length ? `Stale: ${inst.drift_fields.join(', ')}` : '';
@@ -414,14 +421,9 @@ const AutoSetupBoard = () => {
                     className="h-9 px-3 rounded-lg bg-surface-inset border border-border font-mono text-dense text-fg focus:border-accent outline-none"
                 />
                 <span className="text-meta text-fg-subtle">
-                    {status?.public_url_configured
-                        ? 'From your saved public_url. '
-                        : status?.detected_base_url
-                          ? 'Auto-detected from an existing webhook in your *arrs. '
-                          : 'Auto-filled from your browser address. '}
-                    It must be reachable <em>from your *arr containers</em> — behind a reverse proxy
-                    that&apos;s usually a LAN IP or docker service name, not the public hostname.
-                    Edit it here, then{' '}
+                    {baseUrlOrigin(status)} It must be reachable <em>from your *arr containers</em>{' '}
+                    — behind a reverse proxy that&apos;s usually a LAN IP or docker service name,
+                    not the public hostname. Edit it here, then{' '}
                     <Link className="text-accent hover:underline" to="/settings/general">
                         save it on General
                     </Link>{' '}
