@@ -420,7 +420,7 @@ const CORE_SETTINGS_SCHEMA = [
                 section: 'chain',
                 description: 'Use the episode title cards in your source folders.',
                 helpText:
-                    "Puts a card on each episode you have, where the posters go. Kometa: beside the show posters; a file of your own that is there already stays. Plex: uploaded to each episode, over the picture it has. Turning this off takes CHUB's cards out again, except where Plex shows another uploaded picture, such as a card with a Kometa overlay. File names and details: Modules page of the CHUB wiki.",
+                    "Puts a card on each episode you have, where the posters go. Kometa: beside the show posters; a file of your own that is there already stays. Plex: uploaded to each episode, over the picture it has. Turning this off takes CHUB's cards out again. Kometa: only the files, Plex keeps a card it already shows, unless Kometa puts an overlay on that episode. Plex: an episode that shows another uploaded picture, such as a card with a Kometa overlay, keeps it. File names and details: Modules page of the CHUB wiki.",
             },
             {
                 key: 'clean_orphan_assets',

@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 import requests
 
 from backend.modules.episode_cards import CardPass, Episode, show_rows, wanted_cards
+from backend.util.config import PosterRenamerrConfig
 from backend.util.constants import plural
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
@@ -42,6 +43,7 @@ class CardUploader(CardPass, PosterUploader):
         logger: Any,
         is_cancelled: Callable[[], bool],
         webhook: bool = False,
+        config: Optional[PosterRenamerrConfig] = None,
     ) -> None:
         counts = {
             "placed": 0,
@@ -61,6 +63,7 @@ class CardUploader(CardPass, PosterUploader):
             # A webhook's show is searched live: no walk of the whole library.
             refresh_plex=not webhook or not db.plex.count(),
             verify_skips=webhook,
+            config=config,
         )
         self._scanned: Set[str] = set()
         self._walked: Set[str] = (
@@ -130,7 +133,7 @@ class CardUploader(CardPass, PosterUploader):
             named = only is None or any(show["id"] in only for show in group)
             if named and (wanted or key in uploaded):
                 busy[key] = group, wanted
-                self.wanted += len(wanted)
+                self.wanted |= set(wanted)
         return busy
 
     def _on_server(
@@ -215,7 +218,9 @@ class CardUploader(CardPass, PosterUploader):
                 self._walked.add(show_id)  # Plex removed that copy
 
     def _miss(self, wanted: Iterable[Episode], episodes: Iterable[Any] = ()) -> None:
-        """Note the ``wanted`` cards with no episode among ``episodes``."""
+        """Note the ``wanted`` cards with no episode among ``episodes``; a dry run owes none."""
+        if self.config.dry_run:
+            return
         left = set(wanted) - {_numbers(item) for item in episodes}
         self.unlisted |= {(self._server, *episode) for episode in left}
 
@@ -276,21 +281,31 @@ class CardUploader(CardPass, PosterUploader):
             self._cause = self._cause or str(e)
             return "failed"
         key = upload_key(data)
-        outcome = "current" if row and row["upload_key"] == key else "placed"
+        # No mtime: a card whose Overlay label is still on.
+        done = row and row["upload_key"] == key and row["source_mtime"] is not None
+        outcome = "current" if done else "placed"
         if self.config.dry_run:
             return outcome
+        card = {**now, "source_file": file, "source_mtime": mtime, "upload_key": key}
         if outcome == "placed":
             if not self._ask(self._send, item, data):
                 return "failed"
+            # On record before the next step can fail: Plex shows it now.
+            self.db.card_uploads.record({**card, "source_mtime": None})
+            if not self._ask(self._drop_overlay, item):
+                return "failed"
             self._throttle()
-        card = {"source_file": file, "source_mtime": mtime, "upload_key": key}
-        self.db.card_uploads.record({**now, **card})
+        self.db.card_uploads.record(card)
         return outcome
 
     @staticmethod
     def _send(item: Any, data: bytes) -> bool:
         item.uploadPoster(filepath=io.BytesIO(data))
-        # Kometa then puts its overlay on the card; when this fails, both are done again.
+        return True
+
+    @staticmethod
+    def _drop_overlay(item: Any) -> bool:
+        """Kometa then puts its overlay on the card."""
         if any(label.tag == "Overlay" for label in item.labels):
             item.removeLabel("Overlay")
         return True

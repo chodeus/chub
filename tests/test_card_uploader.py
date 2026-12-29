@@ -500,9 +500,36 @@ def test_a_card_whose_overlay_label_stays_is_done_again(lib):
     second = lib.run()
 
     assert first == "❌ 1 uploaded, 0 already in Plex, 1 failed, see the log"
-    assert recorded == {"202": UPLOADED["202"]}
+    assert recorded == UPLOADED
     assert second == "1 uploaded, 1 already in Plex"
     assert lib.plex.items["201"].labels == []
+
+
+def test_a_card_whose_overlay_label_stays_comes_out_with_the_option_off(lib):
+    lib.plex.items["201"].labels = ["Overlay"]
+    lib.plex.broken["PUT", "/library/sections/1/all"] = 500
+    lib.run()
+    lib.plex.broken.clear()
+    lib.options.episode_cards = False
+    line = lib.run()
+    assert (line, lib.plex.cards()) == (
+        "0 uploaded, 0 already in Plex, 2 taken off",
+        {},
+    )
+
+
+def test_a_dry_run_from_a_schedule_block_changes_nothing_in_plex(lib):
+    module = PosterRenamerr(logger=StubLogger())
+    # As the job processor does: on the module's own settings, not the saved ones.
+    module.config = module.config.model_copy(update={"dry_run": True})
+    module.run()
+    said = [m for m in module.logger.messages["info"] if ": " in str(m)]
+    [cards] = [m for m in said if m.startswith("Cards for Plex")]
+    [posters] = [m for m in said if m.startswith("Plex upload")]
+    assert cards.endswith(": [DRY RUN] 2 uploaded, 0 already in Plex")
+    assert posters.endswith(": 1 uploaded, 0 failed")
+    assert [path for method, path in lib.plex.asked if method != "GET"] == []
+    assert lib.recorded() == {}
 
 
 @pytest.mark.parametrize("method", ["plex", "kometa"])
@@ -940,12 +967,15 @@ def test_a_webhook_that_only_placed_cards_still_tells(lib):
     assert lib.told() == ["2 episode cards uploaded to TV"]
 
 
-@pytest.mark.parametrize("cards", [True, False])
-def test_an_import_plex_has_not_scanned_is_owed_its_card(lib, cards):
+@pytest.mark.parametrize(
+    "cards, imported, owed",
+    [(True, (1, 1), True), (True, (5, 3), False), (False, (1, 1), False)],
+)
+def test_an_import_plex_has_not_scanned_is_owed_its_card(lib, cards, imported, owed):
     (lib.drive / f"{SHOW}.jpg").unlink()  # its poster alone would be owed too
     lib.options.episode_cards = cards
     result = lib.rig.webhook()
-    assert _has_images(result, lib.options) is cards
+    assert _has_images(result, lib.options, {imported}) is owed
 
 
 def test_a_webhook_says_when_the_cards_had_to_wait_for_plex(lib):

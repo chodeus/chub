@@ -34,7 +34,7 @@ class CardPass:
         self.error: Optional[Exception] = None  # what stopped the pass
         self.cancelled = False
         self.output: List[dict] = []  # shows that got cards, as rename_file reports one
-        self.wanted = 0  # cards Plex is owed once it has their episodes
+        self.wanted: Set[Episode] = set()  # the episodes Plex is owed a card for
         # (server, season, episode) of each card a copy of its show has no episode for.
         self.unlisted: Set[Tuple[str, int, int]] = set()
 

@@ -1563,7 +1563,9 @@ class PosterRenamerr(ChubModule):
         passes: List[Union[CardUploader, CardPlacer]] = []
         if plex or off:
             passes.append(
-                CardUploader(db, self.logger, self.is_cancelled, webhook=only is not None)
+                CardUploader(
+                    db, self.logger, self.is_cancelled, only is not None, self.config
+                )
             )
         if off or not plex:
             passes.append(
@@ -2285,7 +2287,7 @@ class PosterRenamerr(ChubModule):
                     "output": output,
                     "manifest": manifest,
                     "cards": [show for cards in passes for show in cards.output],
-                    "cards_wanted": sum(cards.wanted for cards in passes),
+                    "cards_wanted": sorted(set().union(*(c.wanted for c in passes))),
                     "cards_unlisted": sorted(
                         {card for cards in passes for card in cards.unlisted}
                     ),
@@ -2518,7 +2520,7 @@ class PosterRenamerr(ChubModule):
                 if apply_method == "plex":
                     with self._phase("plex upload"):
                         upload_result = PosterUploader(
-                            db=db, logger=self.logger, manifest=manifest
+                            db, self.logger, manifest, config=self.config
                         ).run()
                     self._run_summary.upload(upload_result)
 

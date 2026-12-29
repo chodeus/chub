@@ -78,7 +78,9 @@ class Season:
         self.imported.append(_episode(1, number))
         self.rig.sonarr.episodes[SERIES] = self.imported
         episode = {"id": number, "seasonNumber": 1, "episodeNumber": number}
-        body = {"eventType": event, "series": SHOW_IN_SONARR, "episodes": [episode]}
+        body = {"eventType": event, "series": SHOW_IN_SONARR}
+        if event != "SeriesAdd":
+            body["episodes"] = [episode]
         url = "/api/webhooks/poster/add?instance=sonarr1"
         with self.rig.db() as db:
             self.app.state.db = db
@@ -157,9 +159,14 @@ def plex_season(lib, monkeypatch):  # noqa: F811
     return Season(lib.rig, monkeypatch), lib
 
 
-def test_a_new_episode_plex_lists_minutes_later_gets_its_card(plex_season):
+@pytest.mark.parametrize("sonarr_lists", [True, False])
+def test_a_new_episode_plex_lists_minutes_later_gets_its_card(
+    plex_season, sonarr_lists
+):
     season, library = plex_season
     season.imports(3)
+    if not sonarr_lists:
+        season.rig.sonarr.episodes[SERIES] = None
     at_once, before = season.work(), library.plex.cards()
     library.plex.add("203", "Three", AGENCY, 1, 3)
     later = [season.work(timedelta(minutes=wait)) for wait in (9, 10, 30)]
@@ -167,6 +174,46 @@ def test_a_new_episode_plex_lists_minutes_later_gets_its_card(plex_season):
     told = "Import not seen on plex1, uploading again in 10 min"
     assert told in season.logger.messages["info"]
     assert library.plex.cards() == {**UPLOADED, "203": _key(b"three")}
+
+
+def test_the_later_job_waits_for_every_import_it_stands_for(plex_season):
+    season, library = plex_season
+    library.card(f"{SHOW} - S01E04.jpg", b"four")
+    library.plex.add("203", "Three", AGENCY, 1, 3)
+    season.imports(3)
+    season.work()
+    told = [season.imports(number) for number in (1, 2, 4)]
+    at_its_time = season.work(timedelta(minutes=10))
+    library.plex.add("204", "Four", AGENCY, 1, 4)
+    season.work(timedelta(minutes=20))
+    assert (told, at_its_time) == (["enqueued", "debounced", "debounced"], 1)
+    assert library.plex.cards()["204"] == _key(b"four")
+
+
+@pytest.mark.parametrize("has_file, later", [(True, 1), (False, 0)])
+def test_only_an_episode_sonarr_has_a_file_for_is_looked_for(
+    plex_season, has_file, later
+):
+    season, library = plex_season
+    library.plex.add("203", "Three", AGENCY, 1, 3)
+    season.imported.append({**_episode(1, 9), "hasFile": has_file})
+    season.imports(3)
+    assert [season.work(), season.work(timedelta(minutes=10))] == [1, later]
+
+
+def test_a_series_added_to_sonarr_queues_no_later_look(plex_season):
+    season, _ = plex_season
+    season.imported += [_episode(1, 3), _episode(1, 9)]
+    season.imports(9, event="SeriesAdd")
+    assert [season.work(), season.work(timedelta(minutes=30))] == [1, 0]
+
+
+def test_a_dry_run_queues_no_later_look(plex_season):
+    season, library = plex_season
+    library.options.dry_run = True
+    season.imports(3)
+    jobs = [season.work(), season.work(timedelta(minutes=30))]
+    assert jobs == [1, 0]
 
 
 def test_a_show_new_to_plex_gets_its_cards_once_it_is_there(lib, monkeypatch):  # noqa: F811
