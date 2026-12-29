@@ -1,4 +1,4 @@
-name: Stale issues & PRs
+name: Stale issues
 
 on:
   schedule:
@@ -13,4 +13,4 @@ permissions:
 
 jobs:
   stale:
-    uses: chodeus/chodeus-ops/.github/workflows/stale-issues.yml@c36f1a3c7e8108f86b3be0e19c5e0d08502f681f # main
+    uses: chodeus/chodeus-ops/.github/workflows/stale-issues.yml@2d6b12ee51cf9f7e0dc45f551e127fae4eb60662 # main
