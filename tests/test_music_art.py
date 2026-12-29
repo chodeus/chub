@@ -211,12 +211,23 @@ def test_a_source_that_does_not_answer_is_left_alone_and_nothing_is_kept(
     assert (found, len(web.asked)) == ([None] * 6, asked)
     [told] = [m for m in logger.messages["warning"] if "goes on without it" in m]
     assert told.startswith(music_art.SOURCE_NAMES[source])
-    assert (
-        db.music_images.execute_query(
-            "SELECT * FROM music_images_cache", fetch_all=True
-        )
-        == []
+    kept = db.music_images.execute_query(
+        "SELECT * FROM music_images_cache", fetch_all=True
     )
+    assert kept == []
+
+
+@pytest.mark.parametrize(
+    "source,url,body",
+    [
+        ("fanart", FANART, {"albums": {NEVERMIND: ["a cover"]}}),
+        ("audiodb", f"{AUDIODB}/album-mb.php?i={NEVERMIND}", {"album": ["Nevermind"]}),
+        ("coverart", COVERART, {"images": [{"front": True}]}),
+    ],
+)
+def test_an_answer_of_another_shape_is_no_answer(web, new, source, url, body):
+    web.pages[url] = _page(body)
+    assert new().pictures(source, ALBUM) is None
 
 
 def test_an_answer_in_between_keeps_a_source_in_the_run(web, new):
@@ -245,7 +256,7 @@ def test_a_wrong_audiodb_key_is_said_at_once_not_taken_for_no_picture(web, new):
     logger = StubLogger()
     art = new(logger)
     assert [art.pictures("audiodb", row) for row in (ARTIST, ALBUM)] == [None, None]
-    assert len(web.asked) == 1
+    assert len(web.asked) == 1 and not art.has_key("audiodb")
     assert logger.messages["warning"] == [
         "TheAudioDB does not accept the key in Settings, this run goes on without it"
     ]

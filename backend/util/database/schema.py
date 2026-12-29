@@ -1031,7 +1031,7 @@ class SchemaManager:
         )
         self._add_table(fanart_images_cache)
 
-        # Music pictures by source and MusicBrainz id; MusicImagesCache.get expires them.
+        # Music pictures by source and MusicBrainz id; MusicImagesCache.kept expires them.
         music_images_cache = TableDefinition(
             name="music_images_cache",
             columns=[

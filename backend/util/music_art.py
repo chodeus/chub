@@ -45,6 +45,7 @@ class MusicArt:
         self._asked: Dict[str, float] = {}
         self._unanswered: Counter = Counter()
         self.off: Set[str] = set()  # sources given up in this run
+        self._refused: Set[str] = set()  # of those, the ones that do not take their key
         self._until = time.monotonic() + _BUDGET
         self._readers = {
             "fanart": self._read_fanart,
@@ -61,10 +62,12 @@ class MusicArt:
         return source not in self.off and self.has_key(source) and not self.time_is_up
 
     def has_key(self, source: str) -> bool:
-        """Whether ``source`` can be asked; the Cover Art Archive needs no key."""
+        """Whether ``source`` has a key it takes; the Cover Art Archive needs none."""
         if source == "fanart":
             return self._fanart.enabled
-        return source != "audiodb" or bool(self._audiodb_key)
+        return source not in self._refused and (
+            source != "audiodb" or bool(self._audiodb_key)
+        )
 
     def pictures(self, source: str, row: Dict[str, Any]) -> Optional[List[str]]:
         """``source``'s pictures of an artist or album row, best first; None when it could not be asked."""
@@ -90,7 +93,13 @@ class MusicArt:
     def _ask(self, source: str, mbid: str, kind: str) -> Optional[Pictures]:
         if not self._may_ask(source):
             return None
-        found = self._readers[source](mbid, kind)
+        try:
+            found = self._readers[source](mbid, kind)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            self.logger.debug(
+                f"{SOURCE_NAMES[source]}: an answer CHUB can't read: {e!r}"
+            )
+            found = None
         if found is not None:
             self._unanswered[source, "answers"] = 0
             self._kept(source)[mbid] = found
@@ -135,6 +144,7 @@ class MusicArt:
         if resp is None:
             return None
         if resp.status_code in (401, 403, 404):  # an unknown artist is a 200
+            self._refused.add("audiodb")
             self._leave("audiodb", "does not accept the key in Settings")
             return None
         body = _json(resp)
