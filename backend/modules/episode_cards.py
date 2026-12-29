@@ -36,7 +36,7 @@ class CardPass(RunPass):
     def notes(self) -> List[str]:
         """What a webhook's job says of cards it could not place."""
         if self.error:
-            return ["episode cards skipped, see the log"]
+            return ["episode cards stopped, see the log"]
         waiting, failed = self.counts["waiting"], self.counts["failed"]
         return [
             *([f"episode cards wait for {self.waits_for}"] if waiting else []),

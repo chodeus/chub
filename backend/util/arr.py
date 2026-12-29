@@ -1080,10 +1080,7 @@ class BaseARRClient:
             item["quality_profile_name"] = names.get(item.get("quality_profile"))
 
     # ---- notification ("Connect") provisioning --------------------------
-    # Create/update/remove CHUB's own inbound-webhook Connect entry inside
-    # Radarr/Sonarr via the arr's /api/v3/notification API — the same endpoints
-    # the arr UI uses. Consumed by backend/util/webhook_provisioner.py. All reuse
-    # the shared make_*_request retry/auth path; a failed or unreachable call
+    # Used by backend/util/webhook_provisioner.py. A failed or unreachable call
     # returns None (or False for delete) so callers surface it without raising.
 
     def get_notifications(self) -> Optional[List[Dict[str, Any]]]:
@@ -1955,8 +1952,11 @@ class LidarrClient(BaseARRClient):
         return self._get_list(endpoint)
 
     def get_artist(self, media_id: int) -> Any:
-        """Get a single artist by ID."""
-        return self._get_one("artist", media_id, "lidarr")
+        """One artist with its albums, normalized; None on a failed read; a refused one raises."""
+        artist = self.make_get_request(f"{self.api_base}/artist/{media_id}")
+        tags = self.get_all_tags() if artist else None
+        found = None if tags is None else self._normalize_all([artist], tags, True)
+        return found[0] if found else None
 
     def get_albums(self, artist_id: int) -> Optional[List[Dict[str, Any]]]:
         """Get all albums for an artist."""

@@ -20,6 +20,13 @@ Episode = Tuple[Any, Any]  # season, episode, as Sonarr gives them
 _ARTWORK_TITLES: Set[Tuple[Any, Any]] = set()
 _ARTWORK_TURN = threading.Condition()
 
+# The asset type of each *arr's item, and the client's call that reads one.
+_ARR_ITEMS = {
+    "radarr": ("movie", "get_movie"),
+    "sonarr": ("show", "get_show"),
+    "lidarr": ("artist", "get_artist"),
+}
+
 
 def _upload_retry_seconds(in_plex: bool, is_added_event: bool) -> int:
     """Delay of a webhook's upload retry: 10 min when an import's Plex wait ran out."""
@@ -33,10 +40,9 @@ def _arr_media(
     from backend.util.arr import ARRPermanentError
 
     name = instance["name"]
-    asset_type = "movie" if instance["type"] == "radarr" else "show"
-    fetch = client.get_movie if asset_type == "movie" else client.get_show
+    asset_type, read = _ARR_ITEMS[instance["type"]]
     try:
-        media = fetch(media_id)
+        media = getattr(client, read)(media_id)
     except ARRPermanentError:  # a 404: gone for good, and no failure to notify
         return (
             None,
@@ -93,14 +99,15 @@ def _process_webhook_job(
         instance_info = validation_result["instance_info"]
         media_id = validation_result["media_id"]
         webhook_season = validation_result.get("season_number")
-        # Pre-download adds (SeriesAdd/MovieAdded) have no new file for Plex to
-        # scan, so the availability wait shouldn't burn the full retry budget.
+        # Pre-download adds (SeriesAdd/MovieAdded/ArtistAdd) have no new file for Plex
+        # to scan, so the availability wait shouldn't burn the full retry budget.
         is_added_event = webhook_data.get("eventType", "") in (
             "SeriesAdd",
             "MovieAdded",
+            "ArtistAdd",
         )
 
-        servers = _image_servers(processor.config)
+        servers = _image_servers(processor.config, instance_info["type"] == "lidarr")
 
         # Helper function to process the media item
         def _process_media_item(db_context):
@@ -138,17 +145,10 @@ def _process_webhook_job(
                     f"[JOB:{job_id}] Fetched {media['title']} from {instance_info['name']}"
                 )
 
-                # Process the single media item for database storage
-                processed_media = _process_media_record(media, asset_type)
-
                 # Update only this specific media item in the database
-                _update_media_record(
-                    db_context, instance_info, asset_type, processed_media, log
-                )
-
-                # Get stored media records for poster processing
-                stored_media = db_context.media.get_by_title_year_instance(
-                    media["title"], media.get("year"), instance_info["name"]
+                album_id = (webhook_data.get("album") or {}).get("id")
+                stored_media, media, asset_type = _store_item(
+                    db_context, instance_info, media, asset_type, album_id, log
                 )
 
                 if not stored_media:
@@ -201,6 +201,7 @@ def _process_webhook_job(
             "plex_matches": process_result["plex_matches"],
             "ids": row_ids(media),
             "kind": process_result["asset_type"],
+            "artist": media.get("parent_title"),
             "servers": servers or None,
         }
         in_plex, new_file = _wait_for_import(
@@ -242,6 +243,7 @@ def _process_webhook_job(
             has_images = _has_images(rename_result, renamer.config, imported)
             on_disk = partial(_season_episodes, instance_info, media_id, webhook_season, log)
             late = _behind_on_cards(rename_result, webhook_season, imported, on_disk)
+            late |= _unlisted_music(rename_result, is_added_event)
             copy_missing = bool(new_file and not in_plex and has_images)
             owed = _owed_to_plex(up, copy_missing)
             if owed:
@@ -342,6 +344,12 @@ def _behind_on_cards(
     return {server for server, *episode in unlisted if tuple(episode) in have}
 
 
+def _unlisted_music(rename_result: Dict[str, Any], is_added_event: bool) -> Set[str]:
+    """Each server that does not list the import's music yet; an added event has no files for Plex to scan."""
+    unlisted = set(rename_result.pop("music_unlisted", ()))
+    return set() if is_added_event else unlisted
+
+
 def _season_episodes(instance: Dict[str, Any], media_id: Any, season: int, logger) -> Set[Episode]:
     """The season's episodes Sonarr has a file for; none when it cannot say."""
     from backend.util.arr import ARRPermanentError, create_arr_client
@@ -409,14 +417,16 @@ def _posters_in_plex(posters) -> bool:
     return posters.apply_method == "plex" and _check_plex_upload_enabled(posters)
 
 
-def _image_servers(config) -> List[str]:
+def _image_servers(config, is_music: bool = False) -> List[str]:
     """The Plex servers a webhook puts posters or artwork on; none when all goes to Kometa's folders."""
     posters, artwork = config.poster_renamerr, config.asset_renamerr
     placing = [posters, artwork] if posters.run_asset_renamerr else [posters]
+    to_plex = [module for module in placing if module.apply_method == "plex"]
+    if is_music and posters.asks_online():
+        to_plex.append(posters)  # online pictures go to Plex whatever the method
     found = {
         name
-        for module in placing
-        if module.apply_method == "plex"
+        for module in to_plex
         for name in upload_enabled_instances(module.plex_scope, config.instances.plex)
     }
     return sorted(found)
@@ -479,6 +489,26 @@ def _snapshot_copies(
     return list(copies), known
 
 
+def _store_item(
+    db: ChubDB, instance: dict, media: dict, asset_type: str, album_id: Any, logger
+) -> Tuple[List[dict], dict, str]:
+    """Store one *arr item; its rows as stored, then the item Plex must list, for music that of the import, and its asset type."""
+    from backend.util.music_import import music_rows, stored_music
+
+    if asset_type != "artist":
+        rows = _process_media_record(media, asset_type)
+        _update_media_record(db, instance, asset_type, rows, logger)
+        stored = db.media.get_by_title_year_instance(
+            media["title"], media.get("year"), instance["name"]
+        )
+        return stored, media, asset_type
+    rows = music_rows(media, album_id)
+    _update_media_record(db, instance, asset_type, rows, logger)
+    stored = stored_music(db, rows, instance["name"])
+    first = stored[0] if stored else media
+    return stored, first, first.get("asset_type") or asset_type
+
+
 def _process_media_record(media: dict, asset_type: str) -> list:
     """The database rows of one *arr item: a show's own row plus one per season, else the item alone."""
     processed_items = []
@@ -519,13 +549,14 @@ def _update_media_record(
     for item in processed_media:
         try:
             # Use upsert to add or update the individual record
-            db.media.upsert(item, asset_type, instance_type, instance_name)
+            kind = item.get("asset_type") or asset_type  # an album comes with its artist
+            db.media.upsert(item, kind, instance_type, instance_name)
 
             # Log the action
             season = item.get("season_number")
             season_str = f" Season: {season}," if season is not None else ""
             logger.info(
-                f"[ADD] Title: {item.get('title')} ({item.get('year')}) ({asset_type}),{season_str} from {instance_name}"
+                f"[ADD] Title: {item.get('title')} ({item.get('year')}) ({kind}),{season_str} from {instance_name}"
             )
 
         except Exception as e:
@@ -581,6 +612,8 @@ def _process_poster_rename_job(
             "error_code": "NEW_COPY_NOT_IN_PLEX",
         }
     if result.get("success"):
+        if search:  # else this is that later look
+            behind = sorted({*behind, *result.get("music_unlisted", ())})
         _look_again_later(behind, media_items, logger.get_adapter("POST_RENAME"), logger, db)
     if result.get("notes"):
         result["message"] = _with_notes(result["message"], result)
@@ -700,7 +733,7 @@ def _handle_post_rename_actions(
         # `landed` gates the posters' part of the notification below: not in Plex, not told.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
-            log.info(f"[JOB:{job_id}] apply_method=kometa - no Plex upload")
+            log.info(f"[JOB:{job_id}] apply_method=kometa - no poster files go to Plex")
             landed = True
         elif _check_plex_upload_enabled(renamer.config) and manifest:
             from backend.util.upload_posters import PosterUploader

@@ -29,7 +29,11 @@ from backend.api.utils import (
 from backend.util.config import ConfigError, load_config
 from backend.util.database import ChubDB
 from backend.util.rate_limiter import webhook_limiter
-from backend.util.webhook_processor import WebhookProcessor, resolve_client_host
+from backend.util.webhook_processor import (
+    WebhookProcessor,
+    media_block_of,
+    resolve_client_host,
+)
 from backend.util.webhook_provisioner import (
     CHUB_NOTIFICATION_NAME,
     deprovision_all,
@@ -70,20 +74,14 @@ def verify_webhook_secret(request: Request) -> None:
 # on restart. Backed by the `webhook_cache` table via `db.webhook_cache`.
 _WEBHOOK_DEDUP_TTL_SECONDS = 600
 
-# Accepted webhook eventType values, per the authoritative Sonarr/Radarr
-# WebhookEventType enums. Both apps emit "Download" for a file import — the UI
-# triggers On File Import, On File Upgrade AND On Import Complete all send it
-# (OnDownload/OnImportComplete, isUpgrade distinguishes import vs upgrade). The
-# pre-download library add is "SeriesAdd" (Sonarr) / "MovieAdded" (Radarr).
-# There is NO "EpisodeFileImported"/"MovieFileImported" event — those never
-# existed in either enum. `Grab` (no file on disk yet) and lifecycle events
-# (Rename, *Delete, Health*, ApplicationUpdate, ManualInteractionRequired) are
-# 200-acknowledged but skipped.
+# Every import and upgrade trigger of an *arr sends "Download"; there is no
+# "EpisodeFileImported" or "MovieFileImported". Events not listed get a 200 and no job.
 _ACCEPTED_EVENT_TYPES = frozenset(
     {
-        "Download",  # Sonarr + Radarr — a file was imported (import/upgrade/import-complete)
+        "Download",  # all three — a file was imported (import/upgrade/import-complete)
         "SeriesAdd",  # Sonarr — series added to library (pre-download)
         "MovieAdded",  # Radarr — movie added to library (pre-download)
+        "ArtistAdd",  # Lidarr — artist added to library (pre-download)
     }
 )
 
@@ -138,19 +136,7 @@ async def process_poster_webhook(
     db: ChubDB = Depends(get_database),
     _secret: None = Depends(verify_webhook_secret),
 ) -> JSONResponse:
-    """
-    Process webhook events for automated poster management.
-
-    Handles webhook events from external services (like Radarr/Sonarr)
-    for automated poster renaming and upload processing. Creates
-    background jobs for the ADHOC poster processing workflow.
-
-    The webhook payload is analyzed to extract media information
-    and trigger appropriate poster processing operations.
-
-    Returns:
-        Job ID for tracking webhook processing status
-    """
+    """Queue the poster job a webhook asks for."""
     try:
         logger.debug("Serving POST /api/webhooks/poster/add")
 
@@ -294,25 +280,11 @@ async def process_poster_webhook(
 
 
 def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = None):
-    """Build the ``(item_type, item_name)`` dedup identity for a webhook, or
-    ``None`` when the payload has no media block.
-
-    The identity hashes media identity + phase + firing instance + season:
-
-    - **phase** (added vs import): a pre-download MovieAdded/SeriesAdd stays
-      distinct from the later import for the same media, so it can't debounce it.
-    - **instance**: two *arr instances (e.g. Radarr-HD and Radarr-4K) that both
-      import the same movie route to different libraries, so they must NOT
-      collapse into one job.
-    - **season**: Sonarr fires one webhook PER EPISODE, so per-episode webhooks
-      for the same season collapse to a single job — but a DIFFERENT season
-      imported in the same window keeps its own identity, so its season poster
-      isn't wrongly debounced away.
-    """
-    media_block = data.get("series") or data.get("movie") or {}
-    item_type = "series" if "series" in data else "movie" if "movie" in data else ""
+    """The ``(item_type, item_name)`` that marks a webhook's repeats, None without a media block."""
+    item_type = media_block_of(data)
     if not item_type:
         return None
+    media_block = data[item_type] or {}
 
     ci = client_info or {}
     instance = (
@@ -324,8 +296,10 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
     season = WebhookProcessor._extract_season_number(data)
     phase = "import" if data.get("eventType", "") in _IMPORT_EVENTS else "added"
     hash_fields = {
-        "phase": phase,
+        "phase": phase,  # an item's add must not swallow its import
+        # Two instances with one film serve different libraries: two jobs.
         "instance": str(instance).strip().lower(),
+        # Sonarr sends one webhook per episode: a job per season.
         "season": "" if season is None else str(season),
         "title": media_block.get("title", ""),
         "year": str(media_block.get("year", "")),
@@ -333,6 +307,9 @@ def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = 
         "tvdb_id": str(media_block.get("tvdbId", "")),
         "imdb_id": str(media_block.get("imdbId", "")),
     }
+    if item_type == "artist":  # Lidarr sends one webhook per album
+        album = data.get("album") or {}
+        hash_fields["music"] = [str(media_block.get("id")), str(album.get("id"))]
     item_name = hashlib.sha256(
         json.dumps(hash_fields, sort_keys=True).encode()
     ).hexdigest()[:16]
@@ -418,7 +395,7 @@ def _is_test_event(data: Dict[str, Any]) -> bool:
     summary="Get webhook wiring details",
     description=(
         "Return the path + optional shared secret the UI needs to build "
-        "ready-to-paste poster-webhook URLs for Sonarr/Radarr/Tautulli. "
+        "ready-to-paste poster-webhook URLs for Sonarr/Radarr/Lidarr/Tautulli. "
         "Returns the raw secret only when one is configured; this is the "
         "same value already required to call the poster/add endpoint, so "
         "exposing it inside the UI does not widen the threat model."
@@ -499,7 +476,7 @@ def _normalize_only(value):
     "/provision/status",
     summary="Poster-webhook provisioning status",
     description=(
-        "Dry-run reconcile: for each Radarr/Sonarr instance, report whether "
+        "Dry-run reconcile: for each Radarr/Sonarr/Lidarr instance, report whether "
         "CHUB's poster webhook is set up, drifted, missing, or the instance is "
         "unreachable/skipped. Returns booleans/drift-field names only — never the "
         "secret-bearing URL."
@@ -549,7 +526,7 @@ async def get_provision_status(
 
 @router.post(
     "/provision",
-    summary="Provision the poster webhook into Radarr/Sonarr",
+    summary="Provision the poster webhook into Radarr/Sonarr/Lidarr",
     description=(
         "Create or update CHUB's poster webhook (Connect entry) in the selected "
         "instances via each arr's own API, with ?instance= (and the secret, if "
@@ -620,7 +597,7 @@ async def provision_webhooks(
 
 @router.post(
     "/provision/remove",
-    summary="Remove CHUB's poster webhook from Radarr/Sonarr",
+    summary="Remove CHUB's poster webhook from Radarr/Sonarr/Lidarr",
     description=(
         "Delete the CHUB-owned poster webhook (Connect entry) from the selected "
         "instances. Only CHUB's own fixed-name entry is removed; user-made "

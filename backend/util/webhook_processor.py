@@ -7,13 +7,15 @@ from functools import partial
 from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
-from backend.util.config import load_config
+from backend.util.config import MUSIC_SOURCES, load_config
 from backend.util.helper import YEAR_MATCH_TOLERANCE
 from backend.util.imported_file import ImportedFile
 from backend.util.instance_names import renamed_from
+from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.normalization import stored_title_key
-from backend.util.plex import item_guids, years_in_plex
+from backend.util.plex import item_guids, music_search, plex_row, years_in_plex
 from backend.util.plex_identity import ids_agree
+from backend.util.plex_index import PlexMediaIndex
 
 # Short-lived DNS cache for resolving a configured instance hostname (e.g. a
 # Docker service name like "sonarr") to IP(s), so an inbound webhook's peer IP
@@ -30,6 +32,14 @@ _DNS_TTL_SECONDS = 60
 _NAME_CACHE: dict = {}
 _NAME_TTL_SECONDS = 300
 
+# The payload's media block, and the *arr that sends it.
+_MEDIA_BLOCKS = {"series": "sonarr", "movie": "radarr", "artist": "lidarr"}
+
+
+def media_block_of(webhook_data: Dict[str, Any]) -> Optional[str]:
+    """Which media block a payload has: "series", "movie" or "artist"."""
+    return next((block for block in _MEDIA_BLOCKS if block in webhook_data), None)
+
 
 def _same_title(theirs: str, ours: str) -> bool:
     """Compared as the uploader's index does, so the two agree on what Plex has."""
@@ -38,13 +48,14 @@ def _same_title(theirs: str, ours: str) -> bool:
 
 
 class _Lookup(NamedTuple):
-    """A title to search Plex for, its year and Plex guid when known, and the *arr's ids and kind (movie, show) of the import."""
+    """A title to search Plex for, its year and Plex guid when known, and the *arr's ids, kind (movie, show, artist, album) and album artist of the import."""
 
     title: str
     year: Optional[int] = None
     guid: Optional[str] = None
     ids: Optional[Dict[str, Optional[str]]] = None
     kind: Optional[str] = None
+    artist: Optional[str] = None
 
     def _same_id(self, item: Any) -> Optional[bool]:
         item._autoReload = False  # see plex_row
@@ -66,10 +77,10 @@ class _Lookup(NamedTuple):
         return None in (self.year, year) or abs(year - self.year) <= YEAR_MATCH_TOLERANCE
 
 
-def _lookups(title: str, year, plex_matches, ids, kind) -> List[_Lookup]:
+def _lookups(title: str, year, plex_matches, ids, kind, artist) -> List[_Lookup]:
     """The *arr's title, and Plex's own (title, year, guid) for the items the snapshot matched by guid."""
     names = dict.fromkeys([(title, year, None), *map(tuple, plex_matches)])
-    return [_Lookup(*name, ids, kind) for name in names]
+    return [_Lookup(*name, ids, kind, artist) for name in names]
 
 
 def _normalize_host(h):
@@ -256,6 +267,11 @@ class WebhookProcessor:
                 "error_code": "NO_INSTANCE",
             }
 
+        name = instance_info["name"]
+        if media_type == "artist" and name not in poster_matched_lidarr(self.config):
+            message = f"Webhook ignored: {name} is not selected under Instances in Poster Renamerr"
+            return {"success": False, "disabled": True, "message": message}
+
         season_number = self._extract_season_number(webhook_data)
 
         return {
@@ -280,12 +296,10 @@ class WebhookProcessor:
         Returns:
             tuple: (media_block, media_type, media_id)
         """
-        if "series" in webhook_data:
-            return webhook_data["series"], "series", webhook_data["series"].get("id")
-        elif "movie" in webhook_data:
-            return webhook_data["movie"], "movie", webhook_data["movie"].get("id")
-        else:
+        block = media_block_of(webhook_data)
+        if block is None:
             return None, None, None
+        return webhook_data[block], block, webhook_data[block].get("id")
 
     @staticmethod
     def _extract_season_number(webhook_data: dict) -> Optional[int]:
@@ -314,36 +328,15 @@ class WebhookProcessor:
         instance_name: Optional[str] = None,
         application_url: Optional[str] = None,
     ) -> dict:
-        """
-        The configured *arr a webhook came from; not found when unclear, since a media id means another item on another *arr.
-
-        Args:
-            client_info: Client connection information.
-            media_type: ``"series"`` or ``"movie"`` from the payload; scopes the
-                candidate pool to sonarr / radarr respectively. When ``None``
-                (legacy callers) all buckets are searched.
-            instance_name: The payload's ``instanceName`` (Sonarr/Radarr's own
-                instance name), used only to break a same-IP tie.
-            application_url: The payload's ``applicationUrl`` (the arr's own base
-                URL, when the user has set it). Carries the listen PORT, so it
-                can tell apart same-IP/different-port instances and can identify
-                the sender behind a reverse proxy that masks the peer IP.
-
-        Returns:
-            dict: Instance lookup result; ``disabled`` when it came from none that is on.
-        """
+        """The configured *arr a webhook came from, of ``media_type``'s app or else any; not found when unclear, since a media id means another item on another *arr."""
         if not client_info:
             return {"found": False, "error": "No client info provided"}
 
         peer_host = _normalize_host(client_info.get("client_host"))
         override = (client_info.get("instance_override") or "").strip()
 
-        if media_type == "series":
-            buckets = ("sonarr",)
-        elif media_type == "movie":
-            buckets = ("radarr",)
-        else:
-            buckets = ("radarr", "sonarr", "lidarr")
+        bucket = _MEDIA_BLOCKS.get(media_type)
+        buckets = (bucket,) if bucket else ("radarr", "sonarr", "lidarr")
 
         instances_config = self.config.instances
         pool = [
@@ -578,6 +571,24 @@ class WebhookProcessor:
                     continue
         return False
 
+    @classmethod
+    def _music_present(cls, plex, lookup: _Lookup, errors: list) -> bool:
+        """True when a music library has the artist or album; told by the uploader's index, as Plex and Lidarr give an album different ids."""
+        row = {
+            "asset_type": lookup.kind,
+            "title": lookup.title,
+            "parent_title": lookup.artist,
+            "musicbrainz_id": (lookup.ids or {}).get("mbid"),
+        }
+        by = music_search(lookup.title, lookup.artist)
+        found = [
+            plex_row(item, section, lookup.kind)
+            for section in plex.library.sections()
+            if getattr(section, "type", None) == "artist"
+            for item in cls._search(section, errors, libtype=lookup.kind, **by)
+        ]
+        return bool(PlexMediaIndex(found).resolve_row(row)[0])
+
     @staticmethod
     def _missed_message(label, waited, outcomes) -> str:
         """Why the webhook wait missed the item, from each instance's last check."""
@@ -602,6 +613,8 @@ class WebhookProcessor:
         """True when any lookup finds the item, its season, or, given ``has_file``, a video that passes it, in this Plex."""
         if has_file:
             return cls._file_present(plex, lookups, season_number, errors, has_file)
+        if lookups[0].kind in MUSIC_SOURCES:
+            return any(cls._music_present(plex, lookup, errors) for lookup in lookups)
         return any(
             cls._season_present(plex, lookup, season_number, errors)
             if season_number is not None
@@ -662,7 +675,7 @@ class WebhookProcessor:
         return targets
 
     def servers_behind(
-        self, media_title: str, year, season_number, plex_matches, servers=None, new_file=None, ids=None, kind=None
+        self, media_title: str, year, season_number, plex_matches, servers=None, new_file=None, ids=None, kind=None, artist=None
     ) -> List[str]:
         """Of two or more ``servers``, those not seen to have the item, its season, or ``new_file`` when given."""
         targets = self._plex_targets(servers)
@@ -670,7 +683,7 @@ class WebhookProcessor:
             return []
         from plexapi.server import PlexServer
 
-        lookups = _lookups(media_title, year, plex_matches, ids, kind)
+        lookups = _lookups(media_title, year, plex_matches, ids, kind, artist)
         return [
             target[0]
             for target in targets
@@ -688,6 +701,7 @@ class WebhookProcessor:
         servers: Optional[Iterable[str]] = None,
         ids: Optional[Dict[str, Optional[str]]] = None,
         kind: Optional[str] = None,
+        artist: Optional[str] = None,
     ) -> bool:
         """Whether Plex (one of ``servers``, else any) lists the item, its season, or ``new_file`` when given; an import waits for Plex's scan, an added event never."""
         log = self.logger.get_adapter("WEBHOOK")
@@ -699,7 +713,7 @@ class WebhookProcessor:
             if not targets:
                 return True  # Nothing checkable — don't block.
 
-            lookups = _lookups(media_title, year, plex_matches, ids, kind)
+            lookups = _lookups(media_title, year, plex_matches, ids, kind, artist)
 
             outcomes = {}  # each instance's last check: None, or why it failed
 

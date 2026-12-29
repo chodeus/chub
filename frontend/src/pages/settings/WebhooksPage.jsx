@@ -87,10 +87,10 @@ const SetupDetails = ({ wiring }) => {
             {open && (
                 <div className="px-5 pb-5 flex flex-col gap-4 border-t border-border-light">
                     <p className="text-sm text-fg-muted mt-4">
-                        Point Sonarr / Radarr / Tautulli at the base URL to rename and push posters
-                        the moment a new item lands — the same pipeline a scheduled poster_renamerr
-                        run uses (rename → border replacer → Plex upload → asset renamerr, each when
-                        it is on), scoped to the single item in the payload.
+                        Point Sonarr / Radarr / Lidarr / Tautulli at the base URL to rename and push
+                        posters the moment a new item lands — the same pipeline a scheduled
+                        poster_renamerr run uses (rename → border replacer → Plex upload → asset
+                        renamerr, each when it is on), scoped to the single item in the payload.
                     </p>
 
                     {secretConfigured ? (
@@ -107,7 +107,8 @@ const SetupDetails = ({ wiring }) => {
                             </div>
                             <div className="flex flex-col gap-1.5">
                                 <span className="text-xs text-fg-muted">
-                                    Preferred — header (Sonarr/Radarr &quot;Headers&quot; field):
+                                    Preferred — header (Sonarr/Radarr/Lidarr &quot;Headers&quot;
+                                    field):
                                 </span>
                                 <div className="flex items-center gap-2 p-2 rounded bg-surface font-mono text-xs break-all">
                                     <span className="flex-1">
@@ -171,6 +172,12 @@ const SetupDetails = ({ wiring }) => {
                             <em>On Movie Added</em>.
                         </li>
                         <li>
+                            <strong>Lidarr:</strong> Settings → Connect → + → Webhook. Triggers:{' '}
+                            <em>On Release Import</em>, <em>On Upgrade</em>, <em>On Artist Add</em>.
+                            Select the Lidarr under Instances in Poster Renamerr first; CHUB ignores
+                            its webhooks until then.
+                        </li>
+                        <li>
                             <strong>Tautulli:</strong> Settings → Notification Agents → Webhook.
                             Trigger: <em>Recently Added</em>. JSON format.
                         </li>
@@ -179,7 +186,7 @@ const SetupDetails = ({ wiring }) => {
                             caller&apos;s IP (a Docker service name like <code>sonarr</code> is
                             resolved automatically), so no extra setup is normally needed. Two
                             instances on the <em>same</em> IP but different ports are told apart by
-                            the payload&apos;s instance name, so give each Sonarr/Radarr a distinct{' '}
+                            the payload&apos;s instance name, so give each of them a distinct{' '}
                             <em>Instance Name</em> (Settings → General).
                         </li>
                         <li>
@@ -224,9 +231,40 @@ const STATUS_META = {
 
 const TYPE_LABEL = { radarr: 'Radarr', sonarr: 'Sonarr', lidarr: 'Lidarr' };
 
-/** Auto-provision the poster webhook into each Radarr/Sonarr via its own API —
- *  no manual "Settings → Connect → Webhook" per instance. Stateless: the arr's
- *  own notification list is the source of truth (dry-run status = read + diff). */
+/** Where the base URL in the box comes from. */
+const baseUrlOrigin = status => {
+    if (status?.public_url_configured) return 'From your saved public_url.';
+    if (status?.detected_base_url) return 'Auto-detected from an existing webhook in your *arrs.';
+    return 'Auto-filled from your browser address.';
+};
+
+/** Below an instance's status: its error or what is stale, a webhook that is not CHUB's, a note. */
+const WiringRemarks = ({ inst }) => {
+    const stale = inst.drift_fields?.length ? `Stale: ${inst.drift_fields.join(', ')}` : '';
+    const problem = inst.error || stale;
+    return (
+        <>
+            {(problem || inst.foreign_webhook) && (
+                <div className="mt-1 text-meta text-fg-subtle max-w-[46ch]">
+                    {problem}
+                    {inst.foreign_webhook && (
+                        <span className="text-warning">
+                            {' '}
+                            (another webhook “{inst.foreign_webhook}” also targets CHUB — left
+                            untouched)
+                        </span>
+                    )}
+                </div>
+            )}
+            {inst.note && (
+                <div className="mt-1 text-meta text-warning max-w-[46ch]">{inst.note}</div>
+            )}
+        </>
+    );
+};
+
+/** Adds the poster webhook to each *arr through its API; the *arr's own list of
+ *  notifications tells what is set up. */
 const AutoSetupBoard = () => {
     const toast = useToast();
     const [status, setStatus] = useState(null);
@@ -363,8 +401,9 @@ const AutoSetupBoard = () => {
             </div>
 
             <p className="px-5 text-sm text-fg-muted">
-                Let CHUB add its poster webhook to each Radarr/Sonarr for you — with the right
-                instance routing (and secret) baked in. On File Import only.
+                Let CHUB add its poster webhook to each Radarr/Sonarr/Lidarr for you — with the
+                right instance routing (and secret) baked in. On File Import only (Lidarr: On
+                Release Import).
             </p>
 
             {/* Base URL — must be reachable FROM the *arr containers */}
@@ -381,14 +420,9 @@ const AutoSetupBoard = () => {
                     className="h-9 px-3 rounded-lg bg-surface-inset border border-border font-mono text-dense text-fg focus:border-accent outline-none"
                 />
                 <span className="text-meta text-fg-subtle">
-                    {status?.public_url_configured
-                        ? 'From your saved public_url. '
-                        : status?.detected_base_url
-                          ? 'Auto-detected from an existing webhook in your *arrs. '
-                          : 'Auto-filled from your browser address. '}
-                    It must be reachable <em>from your *arr containers</em> — behind a reverse proxy
-                    that&apos;s usually a LAN IP or docker service name, not the public hostname.
-                    Edit it here, then{' '}
+                    {baseUrlOrigin(status)} It must be reachable <em>from your *arr containers</em>{' '}
+                    — behind a reverse proxy that&apos;s usually a LAN IP or docker service name,
+                    not the public hostname. Edit it here, then{' '}
                     <Link className="text-accent hover:underline" to="/settings/general">
                         save it on General
                     </Link>{' '}
@@ -418,7 +452,7 @@ const AutoSetupBoard = () => {
                     </div>
                 ) : instances.length === 0 ? (
                     <p className="px-5 pb-5 text-sm text-fg-muted">
-                        No Radarr/Sonarr instances configured.
+                        No Radarr/Sonarr/Lidarr instances configured.
                     </p>
                 ) : (
                     <table className="w-full text-sm">
@@ -448,23 +482,7 @@ const AutoSetupBoard = () => {
                                             >
                                                 {meta.label}
                                             </span>
-                                            {(inst.error ||
-                                                (inst.drift_fields || []).length > 0 ||
-                                                inst.foreign_webhook) && (
-                                                <div className="mt-1 text-meta text-fg-subtle max-w-[46ch]">
-                                                    {inst.error ||
-                                                        (inst.drift_fields?.length
-                                                            ? `Stale: ${inst.drift_fields.join(', ')}`
-                                                            : '')}
-                                                    {inst.foreign_webhook && (
-                                                        <span className="text-warning">
-                                                            {' '}
-                                                            (another webhook “{inst.foreign_webhook}
-                                                            ” also targets CHUB — left untouched)
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
+                                            <WiringRemarks inst={inst} />
                                         </td>
                                         <td className="px-5 py-3 text-right whitespace-nowrap">
                                             {inst.status !== 'skipped' && (
@@ -544,7 +562,7 @@ export const WebhooksPage = () => {
         <div className="flex flex-col gap-5">
             <PageHeader
                 title="Webhooks"
-                description="Incoming hooks that let Radarr / Sonarr / Plex trigger CHUB modules."
+                description="Incoming hooks that let Radarr / Sonarr / Lidarr / Plex trigger CHUB modules."
                 actions={
                     <>
                         <IconButton
@@ -632,7 +650,7 @@ export const WebhooksPage = () => {
                 {rows.length === 0 ? (
                     <p className="px-5 pb-5 text-sm text-fg-muted">
                         No webhook calls in the last 7 days yet. Hit the test button in
-                        Sonarr/Radarr after wiring it up.
+                        Sonarr/Radarr/Lidarr after wiring it up.
                     </p>
                 ) : (
                     <div className="overflow-x-auto">

@@ -15,7 +15,7 @@ from backend.modules.card_leftovers import CardLeftovers
 from backend.modules.card_placer import CardPlacer
 from backend.modules.card_uploader import CardUploader
 from backend.modules.episode_cards import CardPass
-from backend.modules.music_uploader import LOCAL, MusicUploader
+from backend.modules.music_uploader import MusicUploader
 from backend.modules.outranked_files import withdraw
 from backend.modules.poster_staging import (
     kept_gone,
@@ -1574,16 +1574,17 @@ class PosterRenamerr(ChubModule):
 
     def _asks_online(self) -> bool:
         """Whether a run has a Lidarr and an online source for its music."""
-        sources = {*self.config.artist_sources, *self.config.album_sources}
-        return self._music_in_scope() and sources != {LOCAL}
+        return self._music_in_scope() and self.config.asks_online()
 
-    def _place_music_art(self, db: ChubDB) -> MusicUploader:
-        """Online pictures for the artists and albums."""
+    def _place_music_art(
+        self, db: ChubDB, only: Optional[Set[int]] = None
+    ) -> MusicUploader:
+        """Online pictures for the artists and albums, or ``only`` these rows'."""
         music = MusicUploader(
             db, self.logger, self.is_cancelled, self.config, self._scan_plan()
         )
         try:
-            music.place(with_picks(self._rows_in_scope(db), self._held_items(db)))
+            music.place(with_picks(self._rows_in_scope(db), self._held_items(db)), only)
         except Exception as exc:  # as in the side passes: the run goes on
             self.logger.warning(f"Online music art stopped: {exc}")
             music.error = exc
@@ -2252,6 +2253,25 @@ class PosterRenamerr(ChubModule):
             if row:
                 yield row
 
+    def _matched_now(self, db: ChubDB, items: List[dict]) -> List[dict]:
+        """The rows of ``items`` that have a poster, or in their place the pick another instance has for the same Plex item."""
+        log = self.logger.get_adapter("POSTER_ADHOC")
+        held, matched = self._held_items(db), []
+        for row in self._rows_now(db, items):
+            pick = pick_over(row, held)
+            if pick and not self._has_source(pick):
+                warn_pick_gone(pick, "poster", pick.get("original_file"), log)
+                continue
+            if pick:
+                log.info(
+                    f"{pick.get('title')}: using the poster picked on"
+                    f" {pick.get('instance_name')}, for the same Plex item"
+                )
+                row = pick
+            if row.get("matched"):
+                matched.append(row)
+        return matched
+
     def run_poster_rename_adhoc(self, media_items: List[dict]) -> dict:
         """
         Process specific media items directly.
@@ -2275,63 +2295,51 @@ class PosterRenamerr(ChubModule):
                 # Clear and rebuild poster cache for current session. The lock
                 # spans clear+rebuild+match: a concurrent clear (second webhook
                 # worker or the scheduled run) must not empty the cache while
-                # this run's per-item match reads it — the item lists here are
-                # small webhook payloads, so holding it across the match+rename
-                # loop is cheap (see _POSTER_CACHE_REBUILD_LOCK).
-                with _POSTER_CACHE_REBUILD_LOCK, self._kept_sources_batch():
+                # this run's per-item match reads it (see _POSTER_CACHE_REBUILD_LOCK).
+                with _POSTER_CACHE_REBUILD_LOCK:
                     db.poster.clear()
                     self.merge_assets(source_dirs=self._scan_source_dirs(), db=db)
                     # Index gdrive_list folders outside source_dirs as
                     # search-only so Assets Search covers all local assets.
                     self.merge_gdrive_search_index(db)
                     self.read_unchained_artwork(db)
+                    for row in self._rows_now(db, media_items):
+                        self.match_item(row, db, row.get("asset_type") == "collection")
 
-                    # Process each media item
-                    output = {
-                        "collection": [],
-                        "movie": [],
-                        "show": [],
-                        "artist": [],
-                        "album": [],
-                    }
-                    manifest = {"media_cache": [], "collections_cache": []}
-
-                    held = self._held_items(db)
-                    matched_count = 0
-                    for media_item in self._rows_now(db, media_items):
-                        # Match poster to media
-                        is_collection = media_item.get("asset_type") == "collection"
-                        self.match_item(media_item, db, is_collection)
-                        table = db.collection if is_collection else db.media
-                        updated_item = table.get_by_id(media_item.get("id")) or {}
-                        pick = pick_over(updated_item, held)
-                        if pick and not self._has_source(pick):
-                            warn_pick_gone(pick, "poster", pick.get("original_file"), log)
-                            continue
-                        if pick:
-                            log.info(
-                                f"{pick.get('title')}: using the poster picked on"
-                                f" {pick.get('instance_name')}, for the same Plex item"
-                            )
-                            updated_item = pick
-                        if not updated_item.get("matched"):
-                            continue
-                        matched_count += 1
-                        kind = "collections_cache" if is_collection else "media_cache"
-                        rename_result = self.rename_file(item=updated_item, db=db)
+                output = {
+                    "collection": [],
+                    "movie": [],
+                    "show": [],
+                    "artist": [],
+                    "album": [],
+                }
+                manifest = {"media_cache": [], "collections_cache": []}
+                ids = {row["id"] for row in media_items if row.get("id")}
+                music: List[MusicUploader] = []
+                if self._asks_online() and any(
+                    row.get("asset_type") in MUSIC_SOURCES for row in media_items
+                ):
+                    music = [self._place_music_art(db, ids)]
+                # One worker at a time writes files: two imports can share a poster.
+                with _POSTER_CACHE_REBUILD_LOCK, self._kept_sources_batch():
+                    matched = self._matched_now(db, media_items)
+                    for item in self._without_online(matched):
+                        rename_result = self.rename_file(item=item, db=db)
                         if rename_result:
-                            asset_type = updated_item.get("asset_type", "movie")
+                            asset_type = item.get("asset_type", "movie")
                             output.setdefault(asset_type, []).append(rename_result)
-                            manifest[kind].append(updated_item["id"])
+                            of_plex = asset_type == "collection"
+                            kind = "collections_cache" if of_plex else "media_cache"
+                            manifest[kind].append(item["id"])
 
                 renamed = sum(len(items) for items in output.values())
-                passes: List[CardPass] = []
+                cards: List[CardPass] = []
                 if self._cards is not None:
-                    ids = {row["id"] for row in media_items if row.get("id")}
-                    passes = self._place_episode_cards(db, only=ids)
+                    cards = self._place_episode_cards(db, only=ids)
+                passes = [*music, *cards]
 
                 log.info(
-                    f"Processed {len(media_items)} media items, {matched_count} matched"
+                    f"Processed {len(media_items)} media items, {len(matched)} matched"
                 )
 
                 # No notification here: poster_jobs._handle_post_rename_actions sends the
@@ -2340,16 +2348,19 @@ class PosterRenamerr(ChubModule):
                     "success": True,
                     "output": output,
                     "manifest": manifest,
-                    "placed": [show for cards in passes for show in cards.output],
-                    "cards_wanted": sorted(set().union(*(c.wanted for c in passes))),
+                    "placed": [item for side in passes for item in side.output],
+                    "cards_wanted": sorted(set().union(*(c.wanted for c in cards))),
                     "cards_unlisted": sorted(
-                        {card for cards in passes for card in cards.unlisted}
+                        {card for each in cards for card in each.unlisted}
                     ),
-                    "notes": [note for cards in passes for note in cards.notes()],
-                    "message": f"Successfully processed {matched_count}/{len(media_items)} items",
+                    "music_unlisted": sorted(
+                        {server for each in music for server in each.unlisted}
+                    ),
+                    "notes": [note for side in passes for note in side.notes()],
+                    "message": f"Successfully processed {len(matched)}/{len(media_items)} items",
                     "stats": {
                         "total_items": len(media_items),
-                        "matched_items": matched_count,
+                        "matched_items": len(matched),
                         "renamed_items": renamed,
                     },
                 }
