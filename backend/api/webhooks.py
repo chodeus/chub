@@ -75,7 +75,7 @@ def verify_webhook_secret(request: Request) -> None:
 _WEBHOOK_DEDUP_TTL_SECONDS = 600
 
 # Every import and upgrade trigger of an *arr sends "Download"; there is no
-# "EpisodeFileImported" or "MovieFileImported". Any other event gets a 200 and no job.
+# "EpisodeFileImported" or "MovieFileImported". Events not listed get a 200 and no job.
 _ACCEPTED_EVENT_TYPES = frozenset(
     {
         "Download",  # all three — a file was imported (import/upgrade/import-complete)
