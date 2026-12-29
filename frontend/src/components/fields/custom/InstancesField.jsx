@@ -162,6 +162,15 @@ const UnconfiguredSelections = ({ entries, onRemove, disabled }) => (
     </div>
 );
 
+/** The Plex section type; a plain string (old API shape) is typed by its title. */
+const libraryType = library => {
+    if (typeof library !== 'string') return (library.type || '').toLowerCase();
+    const name = library.toLowerCase();
+    if (['movie', 'film'].some(word => name.includes(word))) return 'movie';
+    if (['series', 'show', 'tv'].some(word => name.includes(word))) return 'show';
+    return '';
+};
+
 /**
  * Plex Library Selector - Component for selecting libraries within a Plex instance
  * Handles library loading and selection for Plex instances
@@ -204,36 +213,15 @@ const PlexLibrarySelector = React.memo(
             const uncategorized = [];
 
             librariesData.forEach(library => {
-                if (!library) return;
                 // Respect the instance-level opt-in: a library the user has not
                 // enabled must never appear in a module picker (the list/catalog
                 // endpoints annotate each library with `enabled`).
-                if (typeof library === 'object' && library.enabled === false) return;
+                if (!library || library.enabled === false) return;
 
-                let title;
-                let type;
-                if (typeof library === 'string') {
-                    // Legacy / stale-cache shape: bucket by title substring.
-                    title = library;
-                    const lowerName = title.toLowerCase();
-                    if (lowerName.includes('movie') || lowerName.includes('film')) {
-                        type = 'movie';
-                    } else if (
-                        lowerName.includes('series') ||
-                        lowerName.includes('show') ||
-                        lowerName.includes('tv')
-                    ) {
-                        type = 'show';
-                    } else {
-                        type = '';
-                    }
-                } else if (typeof library === 'object' && library.title) {
-                    title = library.title;
-                    type = (library.type || '').toLowerCase();
-                } else {
-                    return; // Skip invalid entries
-                }
+                const title = typeof library === 'string' ? library : library.title;
+                if (!title) return;
 
+                const type = libraryType(library);
                 if (type === 'movie') {
                     movies.push(title);
                 } else if (type === 'show') {
@@ -903,15 +891,30 @@ const PlexScopeLibrarySelector = React.memo(
 
 PlexScopeLibrarySelector.displayName = 'PlexScopeLibrarySelector';
 
-/**
- * buildPlexScopeItem - Creates a flat plex_scope entry.
- */
-const buildPlexScopeItem = (instanceName, libraries, addPosters, matchCollections) => ({
-    instance: instanceName,
-    library_names: libraries,
-    add_posters: addPosters,
-    match_collections: matchCollections,
+/** A flat plex_scope entry for the named instance, from an entry's saved options. */
+const plexScopeItem = (instance, { library_names, add_posters, match_collections }) => ({
+    instance,
+    library_names: library_names || [],
+    add_posters: add_posters || false,
+    match_collections: match_collections || false,
 });
+
+/** One saved entry as a flat plex_scope entry; null when it has no known shape. */
+const parsePlexScopeEntry = item => {
+    if (typeof item === 'string') return plexScopeItem(item, {});
+    if (typeof item !== 'object' || item === null) return null;
+    if (item.instance) return plexScopeItem(item.instance, item);
+    if (item.name) {
+        return plexScopeItem(item.name, {
+            ...item,
+            library_names: item.library_names || item.libraries,
+            add_posters: item.add_posters || item.upload_posters,
+        });
+    }
+    // Legacy dict shape: {plex_1: {library_names, add_posters}}
+    const keys = Object.keys(item);
+    return keys.length === 1 ? plexScopeItem(keys[0], item[keys[0]] || {}) : null;
+};
 
 /**
  * parsePlexScopeValue - Normalises incoming value to flat plex_scope shape.
@@ -920,46 +923,8 @@ const buildPlexScopeItem = (instanceName, libraries, addPosters, matchCollection
  *   - Array<{name:{library_names, add_posters, ...}}>                   (legacy dict)
  *   - Array<string>                                                       (bare names)
  */
-const parsePlexScopeValue = items => {
-    if (!Array.isArray(items)) return [];
-    return items
-        .map(item => {
-            if (typeof item === 'string') {
-                return buildPlexScopeItem(item, [], false, false);
-            }
-            if (typeof item === 'object' && item !== null) {
-                if (item.instance) {
-                    return buildPlexScopeItem(
-                        item.instance,
-                        item.library_names || [],
-                        item.add_posters || false,
-                        item.match_collections || false
-                    );
-                }
-                if (item.name) {
-                    return buildPlexScopeItem(
-                        item.name,
-                        item.library_names || item.libraries || [],
-                        item.add_posters || item.upload_posters || false,
-                        item.match_collections || false
-                    );
-                }
-                // Legacy dict shape: {plex_1: {library_names, add_posters}}
-                const keys = Object.keys(item);
-                if (keys.length === 1) {
-                    const cfg = item[keys[0]] || {};
-                    return buildPlexScopeItem(
-                        keys[0],
-                        cfg.library_names || [],
-                        cfg.add_posters || false,
-                        cfg.match_collections || false
-                    );
-                }
-            }
-            return null;
-        })
-        .filter(Boolean);
-};
+const parsePlexScopeValue = items =>
+    Array.isArray(items) ? items.map(parsePlexScopeEntry).filter(Boolean) : [];
 
 /**
  * PlexScopeSelector - Renders plex_scope field.
@@ -1008,7 +973,7 @@ const PlexScopeSelector = React.memo(
         const handleInstanceToggle = useCallback(
             (instanceName, checked) => {
                 if (checked) {
-                    onChange([...parsedValue, buildPlexScopeItem(instanceName, [], false, false)]);
+                    onChange([...parsedValue, plexScopeItem(instanceName, {})]);
                 } else {
                     onChange(parsedValue.filter(e => e.instance !== instanceName));
                 }
@@ -1119,6 +1084,22 @@ const PlexScopeSelector = React.memo(
 
 PlexScopeSelector.displayName = 'PlexScopeSelector';
 
+/** The label above, and the description and any error below, in every state of the field. */
+const InstancesFieldFrame = ({ field, invalid, errorMessage = null, children }) => (
+    <FieldWrapper invalid={invalid}>
+        <FieldLabel
+            label={field.label}
+            required={field.required === true}
+            helpText={field.helpText}
+        />
+        {children}
+        {field.description && (
+            <FieldDescription id={`field-${field.key}-desc`} description={field.description} />
+        )}
+        {errorMessage && <FieldError id={`field-${field.key}-error`} message={errorMessage} />}
+    </FieldWrapper>
+);
+
 /**
  * InstancesField component - Schema-driven instances selection
  *
@@ -1142,7 +1123,6 @@ export const InstancesField = React.memo(
         // Parse schema configuration with stable reference
         const instanceTypes = useMemo(() => field.instance_types || [], [field.instance_types]);
         const showPosterOption = field.add_posters_option === true;
-        const isRequired = field.required === true;
         // When the backend model is `List[str]` (e.g. poster_cleanarr,
         // unmatched_assets), set valueFormat='string' on the schema so we emit
         // plain instance names instead of the full {instance, library_names} dict
@@ -1295,32 +1275,19 @@ export const InstancesField = React.memo(
         // Show loading state
         if (loading) {
             return (
-                <FieldWrapper invalid={highlightInvalid}>
-                    <FieldLabel
-                        label={field.label}
-                        required={isRequired}
-                        helpText={field.helpText}
-                    />
+                <InstancesFieldFrame field={field} invalid={highlightInvalid}>
                     <div className="flex flex-col items-center justify-center gap-3 text-center bg-surface border-2 text-fg-muted">
                         <Spinner size="large" />
                         <span>Loading instances...</span>
                     </div>
-                    {field.description && (
-                        <FieldDescription id={`${inputId}-desc`} description={field.description} />
-                    )}
-                </FieldWrapper>
+                </InstancesFieldFrame>
             );
         }
 
         // Show error state
         if (loadError) {
             return (
-                <FieldWrapper invalid={true}>
-                    <FieldLabel
-                        label={field.label}
-                        required={isRequired}
-                        helpText={field.helpText}
-                    />
+                <InstancesFieldFrame field={field} invalid>
                     <div className="flex flex-col items-center gap-3 text-center bg-surface border-2 border-error">
                         <div>⚠️</div>
                         <div className="flex flex-col gap-2">
@@ -1330,22 +1297,18 @@ export const InstancesField = React.memo(
                             </div>
                         </div>
                     </div>
-                    {field.description && (
-                        <FieldDescription id={`${inputId}-desc`} description={field.description} />
-                    )}
-                </FieldWrapper>
+                </InstancesFieldFrame>
             );
         }
 
         // plex_scope type — entirely separate render path, existing behavior untouched
         if (field.type === 'plex_scope') {
             return (
-                <FieldWrapper invalid={highlightInvalid}>
-                    <FieldLabel
-                        label={field.label}
-                        required={isRequired}
-                        helpText={field.helpText}
-                    />
+                <InstancesFieldFrame
+                    field={field}
+                    invalid={highlightInvalid}
+                    errorMessage={errorMessage}
+                >
                     <div id={inputId} className="flex flex-col gap-4">
                         <h4 className="text-lg font-bold text-fg mb-2 border-b border-border pb-2">
                             Plex
@@ -1361,11 +1324,7 @@ export const InstancesField = React.memo(
                             scopeId={scopeId}
                         />
                     </div>
-                    {field.description && (
-                        <FieldDescription id={`${inputId}-desc`} description={field.description} />
-                    )}
-                    {errorMessage && <FieldError id={`${inputId}-error`} message={errorMessage} />}
-                </FieldWrapper>
+                </InstancesFieldFrame>
             );
         }
 
@@ -1375,9 +1334,11 @@ export const InstancesField = React.memo(
         const hasPlex = instanceTypes.includes('plex');
 
         return (
-            <FieldWrapper invalid={highlightInvalid}>
-                <FieldLabel label={field.label} required={isRequired} helpText={field.helpText} />
-
+            <InstancesFieldFrame
+                field={field}
+                invalid={highlightInvalid}
+                errorMessage={errorMessage}
+            >
                 <div id={inputId} className="flex flex-col gap-5">
                     {arrTypes.length > 0 && (
                         <ArrInstancePills
@@ -1414,13 +1375,7 @@ export const InstancesField = React.memo(
                         </div>
                     )}
                 </div>
-
-                {field.description && (
-                    <FieldDescription id={`${inputId}-desc`} description={field.description} />
-                )}
-
-                {errorMessage && <FieldError id={`${inputId}-error`} message={errorMessage} />}
-            </FieldWrapper>
+            </InstancesFieldFrame>
         );
     }
 );

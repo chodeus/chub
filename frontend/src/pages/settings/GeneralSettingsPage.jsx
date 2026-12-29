@@ -356,9 +356,9 @@ export const GeneralSettingsPage = () => {
 
             {/* Settings card */}
             {GENERAL_SETTINGS_SCHEMA.filter(module => module.key !== 'user_interface').map(
-                (module, moduleIndex) => (
+                module => (
                     <div
-                        key={`module-${module.key}-${moduleIndex}`}
+                        key={module.key}
                         className="bg-surface border border-border rounded-xl p-5"
                     >
                         <h2 className="font-display text-heading font-semibold mb-4 text-fg">
@@ -405,9 +405,7 @@ export const GeneralSettingsPage = () => {
                                         }
 
                                         return (
-                                            <div
-                                                key={`field-${module.key}-${field.key}-${fieldIndex}`}
-                                            >
+                                            <div key={field.key}>
                                                 <MemoizedFieldComponent
                                                     field={{
                                                         ...field,
@@ -439,7 +437,7 @@ export const GeneralSettingsPage = () => {
                                         console.error(`Error rendering field ${field.key}:`, error);
                                         return (
                                             <div
-                                                key={`error-${module.key}-${field.key}-${fieldIndex}`}
+                                                key={field.key}
                                                 className="p-2 bg-warning/10 text-warning rounded"
                                             >
                                                 Field type &apos;{field.type}&apos; error:{' '}
