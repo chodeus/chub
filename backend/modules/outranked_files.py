@@ -5,7 +5,7 @@ from typing import Any, Iterable, List
 
 from backend.util.constants import plural
 from backend.util.database import ChubDB
-from backend.util.file_ops import remove_placed, removing_takes
+from backend.util.file_ops import inside, remove_placed, removing_takes
 
 
 def _is_spare(row: dict, action_type: str) -> bool:
@@ -46,10 +46,11 @@ def withdraw(
         db.media.set_renamed_file(row["id"], None)
     if config.apply_method == "plex":
         return  # what is staged there goes with the run
+    root = config.destination_dir
     for row in going:
         placed, home = row["renamed_file"], row["staged_source"] if moves else None
-        recorded = db.records_placed_path
-        if not remove_placed(placed, config.destination_dir, logger, recorded, home):
+        remove_placed(placed, root, logger, db.records_placed_path, home)
+        if os.path.lexists(placed) and inside(placed, root):
             db.media.set_renamed_file(row["id"], placed)  # the next run tries again
     if stay:
         logger.warning(

@@ -17,6 +17,7 @@ from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util import music_art
 from backend.util.config import InstanceDetail, PlexScope, PosterRenamerrConfig
 from backend.util.database import ChubDB
+from backend.util.database.episode_cards import EpisodeCards
 from backend.util.database.music_art import MusicArtRecords
 from backend.util.database.music_images_cache import MusicImagesCache
 from backend.util.run_summary import _music_text
@@ -650,12 +651,16 @@ def test_a_file_leaves_the_asset_folder_for_an_online_picture(lib, action):
         assert placed.read_bytes() == b"my file"
 
 
-def test_with_plex_as_the_method_the_asset_folder_is_left_alone(lib):
+@pytest.mark.parametrize(
+    "since", [{"apply_method": "plex"}, {"destination_dir": "/another"}]
+)
+def test_an_asset_folder_no_longer_in_use_is_left_alone(lib, since):
     lib.options.apply_method = "kometa"
     lib.options.artist_sources = ["local"]
     lib.file(ARTIST_FILE, b"my file")
     lib.run()
-    lib.options.apply_method = "plex"
+    for option, value in since.items():
+        setattr(lib.options, option, value)
     with lib.db() as db:
         ids = [row["id"] for row in db.media.get_all()]
         withdraw(ids, db, lib.options, StubLogger(), False)
@@ -664,7 +669,8 @@ def test_with_plex_as_the_method_the_asset_folder_is_left_alone(lib):
     assert placed.read_bytes() == b"my file"
 
 
-def test_a_file_that_cannot_be_taken_out_is_tried_again(lib):
+@pytest.mark.parametrize("fault", ["folder", "database"])
+def test_a_file_that_cannot_be_taken_out_is_tried_again(lib, monkeypatch, fault):
     lib.options.apply_method = "kometa"
     lib.options.artist_sources = ["local"]
     lib.fanart(artist=b"fan artist")
@@ -672,11 +678,19 @@ def test_a_file_that_cannot_be_taken_out_is_tried_again(lib):
     lib.run()
     [placed] = (lib.root / "assets").rglob("*.jpg")
     lib.options.artist_sources = ["fanart", "local"]
-    placed.parent.chmod(0o555)
-    lib.run()
+
+    def locked(*_args):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as broken:
+        if fault == "folder":
+            placed.parent.chmod(0o555)
+        else:  # whether another row has the file is not known then
+            broken.setattr(EpisodeCards, "holds", locked)
+        lib.run()
     placed.parent.chmod(0o755)
+    assert lib.plex.shown()["11"] == _key(b"fan artist")
     assert placed.exists()
-    assert "Could not remove placed asset" in str(lib.logger.messages["warning"])
     lib.run()
     assert not placed.exists()
 
