@@ -647,6 +647,23 @@ class SchemaManager:
         )
         self._add_table(episode_card_uploads)
 
+        # The picture each artist or album shows in Plex; upload_key and source are those of CHUB's own
+        music_art = TableDefinition(
+            name="music_art",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("plex_id", "TEXT", nullable=False),
+                ColumnDefinition("musicbrainz_id", "TEXT", nullable=False),
+                ColumnDefinition("state", "TEXT", nullable=False),
+                ColumnDefinition("thumb", "TEXT"),
+                ColumnDefinition("source", "TEXT"),
+                ColumnDefinition("upload_key", "TEXT"),
+            ],
+            constraints=["UNIQUE(instance_name, plex_id)"],
+        )
+        self._add_table(music_art)
+
         # Run State
         run_state = TableDefinition(
             name="run_state",
@@ -1013,6 +1030,22 @@ class SchemaManager:
             ],
         )
         self._add_table(fanart_images_cache)
+
+        # Music pictures by source and MusicBrainz id; MusicImagesCache.get expires them.
+        music_images_cache = TableDefinition(
+            name="music_images_cache",
+            columns=[
+                ColumnDefinition("source", "TEXT", nullable=False),
+                ColumnDefinition("mbid", "TEXT", nullable=False),
+                # JSON {mbid: [url, ...]}: a fanart.tv artist's albums are in its answer
+                ColumnDefinition("images", "TEXT", nullable=False),
+                ColumnDefinition(
+                    "cached_at", "TEXT", nullable=False, default="CURRENT_TIMESTAMP"
+                ),
+            ],
+            constraints=["PRIMARY KEY (source, mbid)"],
+        )
+        self._add_table(music_images_cache)
 
         # Tracks which one-shot data migrations have been applied.
         # See _run_rename_migrations for usage.

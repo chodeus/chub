@@ -22,6 +22,8 @@ from .media_metadata import (
     NEVER_POPULATED_FIELDS,
     is_missing_value,
 )
+from .music_art import MusicArtRecords
+from .music_images_cache import MusicImagesCache
 from .nohl_profiles import NohlProfiles
 from .plex_cache import PlexCache
 from .poster_cache import PosterCache
@@ -310,6 +312,11 @@ class ChubDB:
         return self._get_interface("card_uploads", CardUploads)
 
     @property
+    def music_art(self) -> MusicArtRecords:
+        """The pictures CHUB found or put on artists and albums in Plex."""
+        return self._get_interface("music_art", MusicArtRecords)
+
+    @property
     def episode_cards(self) -> EpisodeCards:
         """The episode title cards CHUB put in place."""
         return self._get_interface("episode_cards", EpisodeCards)
@@ -353,6 +360,11 @@ class ChubDB:
     def fanart_images_cache(self) -> FanartImagesCache:
         """Access to fanart.tv images cache (logo / background URLs)."""
         return self._get_interface("fanart_images_cache", FanartImagesCache)
+
+    @property
+    def music_images(self) -> MusicImagesCache:
+        """Access to the online music pictures cache."""
+        return self._get_interface("music_images", MusicImagesCache)
 
     @property
     def worker(self) -> DBWorker:
@@ -433,6 +445,7 @@ class ChubDB:
             ("plex_media_cache", None),
             ("collections_cache", None),
             ("episode_card_uploads", None),
+            ("music_art", None),
             ("upgradinatorr_progress", None),
             ("upgradinatorr_grabs", None),
             ("upgradinatorr_inflight", None),
@@ -444,6 +457,7 @@ class ChubDB:
             "plex_media_cache": {"plex"},
             "collections_cache": {"plex"},
             "episode_card_uploads": {"plex"},
+            "music_art": {"plex"},
             "upgradinatorr_progress": upgradinatorr,
             "upgradinatorr_grabs": upgradinatorr,
             "upgradinatorr_inflight": upgradinatorr,
@@ -488,6 +502,7 @@ class ChubDB:
                 "plex_media_cache",
                 "collections_cache",
                 "episode_card_uploads",
+                "music_art",
                 "tagarr_files",
                 "tagarr_tags",
                 "tagarr_profiles",

@@ -148,6 +148,11 @@ def _rules() -> Tuple[_Rule, ...]:
             ),
             r"\1[redacted]",
         ),
+        # So does TheAudioDB's.
+        (
+            re.compile(r"(theaudiodb\.com/api/v\d+/json/)[^/\s\"']+", re.IGNORECASE),
+            r"\1[redacted]",
+        ),
     )
 
 

@@ -135,6 +135,10 @@ class FanartClient:
         self._memo[memo_key] = images
         return images
 
+    def music(self, artist_mbid: str) -> Optional[dict]:
+        """fanart.tv's answer for an artist, their albums' covers in it; None as from get_images."""
+        return self._fetch("music", artist_mbid) if self.enabled else None
+
     # ----- selection ------------------------------------------------------
 
     @staticmethod
@@ -214,9 +218,9 @@ class FanartClient:
     # ----- http -----------------------------------------------------------
 
     def _fetch(self, kind: str, lookup_id: str) -> Any:
-        """GET /v3/{movies|tv}/{id}. Returns the raw dict, or None on a
+        """GET /v3/{movies|tv|music}/{id}. Returns the raw dict, or None on a
         transient failure; {} on a 404 (no art for this id)."""
-        path = "movies" if kind == "movie" else "tv"
+        path = "movies" if kind == "movie" else kind
         # quote() confines the id to a single path segment — a malformed id from
         # a media row can't traverse to another fanart.tv endpoint (SSRF-hardening).
         url = f"{self.BASE}/{path}/{quote(str(lookup_id), safe='')}"
