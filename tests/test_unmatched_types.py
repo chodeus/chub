@@ -18,7 +18,6 @@ from tests.test_card_placer import (  # noqa: F401
     FOLDER,
     SERIES,
     SHOW,
-    _cards,
     _episode,
     rig,
 )
@@ -128,7 +127,7 @@ def test_a_card_of_the_users_own_counts(library, folders):
     library.options.asset_folders = folders
     library.run()
     prefix = f"{FOLDER}/" if folders else f"{FOLDER}_"
-    for name in ("S01E03.PNG", "S02E01.txt", "S02_poster.jpg", "S01E01.webp"):
+    for name in ("S01E03.PNG", "S02E01.txt", "s02e02.jpg", "S02_poster.jpg", "S01E01.webp"):
         (library.assets / f"{prefix}{name}").write_bytes(b"mine")
     (library.assets / "Andor (2022)_S02E02.jpg").write_bytes(b"another show's")
 
@@ -225,6 +224,16 @@ def test_ignoring_the_show_poster_takes_the_cards_along(library):
     counts = _counts(_stats(library))
 
     assert (counts["seasons"], counts["episode_cards"]) == ((2, 2), (0, 0))
+
+
+def test_a_type_with_every_item_ignored_can_still_be_hidden(library):
+    library.sql("UPDATE media_cache SET ignored=1")
+    listed = _stats(library)
+    library.cfg.unmatched_assets.hidden_types = ["series", "seasons"]
+    hidden = _stats(library)
+
+    assert listed["ignored"] and listed["types"] == ["series", "seasons"]
+    assert (hidden["ignored"], hidden["types"]) == ([], ["series", "seasons"])
 
 
 def test_an_ignored_show_or_season_has_no_cards_to_count(library):

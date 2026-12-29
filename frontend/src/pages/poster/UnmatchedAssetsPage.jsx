@@ -313,12 +313,12 @@ const cardGaps = ({ missing_cards: seasons }) => {
     return `No card for ${gaps.join(', ')}`;
 };
 
-/** Which types the poster report lists and counts; each click is saved. */
-const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
+/** The types the poster report leaves out, and the switch of one; each click is saved. */
+const useHiddenTypes = (report, reload) => {
     const toast = useToast();
     const [saving, setSaving] = useState(false);
-    const [saved, setSaved] = useState(null); // what the page has not reloaded yet
-    const hidden = saved ?? loaded;
+    const [saved, setSaved] = useState(null); // holds until another report is loaded
+    const hidden = (saved && saved.over === report ? saved.hidden : report?.hidden_types) || [];
     const openRef = useRef(true); // the page: a reload it is left in answers "not reloaded"
     useEffect(() => {
         openRef.current = true;
@@ -332,9 +332,8 @@ const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
         setSaving(true);
         try {
             await configAPI.updateConfig({ unmatched_assets: { hidden_types: next } });
-            const reloaded = await onSaved();
-            setSaved(reloaded ? null : next);
-            if (!reloaded && openRef.current)
+            setSaved({ over: report, hidden: next });
+            if (!(await reload()) && openRef.current)
                 toast.error('Saved, but the list could not be loaded again');
         } catch {
             toast.error('Could not save which types to show');
@@ -342,7 +341,11 @@ const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
             setSaving(false);
         }
     };
+    return { hidden, saving, toggle };
+};
 
+/** Which types the poster report lists and counts. */
+const TypeFilter = ({ present, hidden, saving, toggle }) => {
     return (
         <div className="flex items-center gap-3 flex-wrap">
             <span className="text-xs text-fg-subtle">Show and count</span>
@@ -2160,6 +2163,7 @@ const UnmatchedAssetsPage = () => {
     const lockedRows = useMemo(() => data?.data?.locked || [], [data]);
     const presentTypes = data?.data?.types || [];
     const hiddenTypes = data?.data?.hidden_types || [];
+    const typeChoice = useHiddenTypes(data?.data, refresh);
     const grandTotal = summary.grand_total || {};
 
     const [viewMode, setViewMode] = useState('unmatched');
@@ -2220,9 +2224,8 @@ const UnmatchedAssetsPage = () => {
         t => summary[t.key] && (!t.optional || summary[t.key].total > 0)
     );
     const someHidden = hiddenTypes.length > 0;
-    const allHidden =
-        presentTypes.length > 0 && presentTypes.every(key => hiddenTypes.includes(key));
     const hasData = SUMMARY_TYPES.some(t => summary[t.key]?.total > 0);
+    const restHidden = !hasData && presentTypes.some(key => hiddenTypes.includes(key));
     // A type switched off takes its tab along, so the list must not stay on it.
     const filtered = SUMMARY_TYPES.filter(t => t.filter === posterTypeFilter);
     const isOff = filtered.length > 0 && filtered.every(t => hiddenTypes.includes(t.key));
@@ -2311,7 +2314,7 @@ const UnmatchedAssetsPage = () => {
             />
 
             {assetClass === 'poster' && (presentTypes.length > 0 || someHidden) && (
-                <TypeFilter present={presentTypes} hidden={hiddenTypes} onSaved={refresh} />
+                <TypeFilter present={presentTypes} {...typeChoice} />
             )}
 
             {assetClass === 'art' && (
@@ -2351,9 +2354,9 @@ const UnmatchedAssetsPage = () => {
             )}
             {assetClass === 'poster' &&
                 viewMode === 'unmatched' &&
-                (allHidden ? (
+                (restHidden ? (
                     <p className="text-sm text-fg-muted">
-                        Every type is switched off. Switch one on above to list it.
+                        Nothing to list in the types shown. Switch another one on above.
                     </p>
                 ) : !hasData ? (
                     <p className="text-sm text-fg-muted">

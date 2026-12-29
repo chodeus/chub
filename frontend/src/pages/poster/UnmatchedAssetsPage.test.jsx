@@ -485,7 +485,7 @@ describe('Show and count', () => {
         chips()
             .queryAllByRole('button', { pressed: true })
             .map(chip => chip.textContent);
-    /** The details answer with `hidden` types left out, as the backend sends it. */
+    /** The details with the `hidden` types out of the counts, and no movie listed if hidden. */
     const hiding = (...hidden) => {
         const base = payload({ movies: [A_MOVIE], series: [A_SERIES] });
         const shown = Object.entries(base.summary).filter(([key]) => !hidden.includes(key));
@@ -651,9 +651,34 @@ describe('Show and count', () => {
         unmatchedPayload = { ...hiding(...ALL), summary: {} };
         render(<UnmatchedAssetsPage />);
 
-        expect(screen.getByText(/Every type is switched off/)).toBeInTheDocument();
+        expect(screen.getByText(/^Nothing to list in the types shown/)).toBeInTheDocument();
         expect(screen.queryByText(/run Poster Renamerr to match/)).toBeNull();
         expect(pressed()).toEqual([]);
+    });
+
+    it('says so when the types shown have nothing and another one is off', () => {
+        unmatchedPayload = { ...hiding('series', 'seasons'), types: ALL };
+        unmatchedPayload.summary = { movies: { total: 0, unmatched: 0, percent_complete: 0 } };
+        render(<UnmatchedAssetsPage />);
+
+        expect(screen.getByText(/^Nothing to list in the types shown/)).toBeInTheDocument();
+        expect(screen.queryByText(/run Poster Renamerr to match/)).toBeNull();
+    });
+
+    it('keeps a choice whose reload failed while the artwork view is open', async () => {
+        refresh.mockResolvedValue(false);
+        unmatchedPayload = hiding();
+        render(<UnmatchedAssetsPage />);
+        await userEvent.click(chips().getByRole('button', { name: 'Seasons' }));
+
+        await userEvent.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+        await userEvent.click(screen.getByRole('radio', { name: /^Posters/ }));
+        expect(pressed()).toEqual(['Movies', 'Series']);
+        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
+
+        expect(mockConfigAPI.updateConfig).toHaveBeenLastCalledWith({
+            unmatched_assets: { hidden_types: ['seasons', 'movies'] },
+        });
     });
 
     it('stays out of the additional artwork view, which it does not filter', async () => {

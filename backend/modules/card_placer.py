@@ -47,6 +47,7 @@ def _cards_in(root: str) -> Dict[Optional[str], Set[Episode]]:
     except OSError:
         return found
     for name in names:
+        # Capitals only, as Kometa reads them
         card = re.fullmatch(r"(?:(.+)_)?S(\d{2,})E(\d{2,})", os.path.splitext(name)[0])
         if card and name.lower().endswith(ASSET_IMAGE_EXTENSIONS):
             found[card[1]].add((int(card[2]), int(card[3])))

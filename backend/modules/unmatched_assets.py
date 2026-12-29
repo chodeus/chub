@@ -217,12 +217,10 @@ class UnmatchedAssets(ChubModule):
     def _hides(self, key: Optional[str]) -> bool:
         return key in getattr(self.config, "hidden_types", [])
 
-    def _present_types(self, cards: List[Dict[str, Any]]) -> List[str]:
-        """The types there is something to report of, hidden ones included."""
-        present = {_type_key(row) for row in self.all_media}
-        present |= {"collections"} if self.all_collections else set()
-        present |= {"episode_cards"} if cards else set()
-        return [key for key in TYPE_KEYS if key in present]
+    def _library_types(self) -> Set[str]:
+        """The types of the rows read; before filter_by_config, ignored ones count too."""
+        collections = {"collections"} if self.all_collections else set()
+        return collections | {_type_key(row) for row in self.all_media}
 
     def filter_by_type(self) -> None:
         """List no row of a type the user hides; calculate_stats leaves it out of the counts."""
@@ -468,9 +466,10 @@ class UnmatchedAssets(ChubModule):
             self.logger.warning(f"TMDB backfill skipped in stats: {exc}")
 
         self.filter_by_instance()
+        present = self._library_types()
         self.filter_by_config()
         cards = self.card_coverage(db)
-        types = self._present_types(cards)
+        present |= {"episode_cards"} if cards else set()
         self.filter_by_type()
         unmatched, all_media_grouped, all_collections_grouped = self.group_assets()
         all_media_grouped["episode_cards"] = cards
@@ -494,7 +493,7 @@ class UnmatchedAssets(ChubModule):
             "ignored": ignored,
             "locked": locked,
             "summary": summary,
-            "types": types,
+            "types": [key for key in TYPE_KEYS if key in present],
             "hidden_types": list(self.config.hidden_types),
         }
 
