@@ -698,6 +698,37 @@ def test_a_file_that_cannot_be_taken_out_is_tried_again(lib, monkeypatch, fault)
     assert not placed.exists()
 
 
+@pytest.mark.parametrize("fails_at", ["artist", "album"])
+def test_a_database_that_fails_during_the_clean_up_loses_no_file(lib, fails_at):
+    lib.options.apply_method = "kometa"
+    lib.options.artist_sources = lib.options.album_sources = ["local"]
+    lib.fanart(artist=b"fan artist", album=b"fan album")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.file(ALBUM_FILE, b"my album")
+    lib.run()
+    assert len(list((lib.root / "assets").rglob("*.jpg"))) == 2
+    lib.options.artist_sources = lib.options.album_sources = ["fanart", "local"]
+    with lib.db() as db:
+        db.media.execute_query(
+            "CREATE TRIGGER full BEFORE UPDATE OF renamed_file ON media_cache"
+            f" WHEN NEW.renamed_file IS NULL AND NEW.asset_type='{fails_at}'"
+            " BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+        )
+
+    line = lib.run()
+    assert line == (
+        "❌ 2 uploaded, 0 already in Plex, stopped by an error (disk full), see the log"
+    )
+    assert "fanart.tv picture uploaded to Music" in str(lib.sent[-1]["album"])
+
+    with lib.db() as db:
+        db.media.execute_query("DROP TRIGGER full")
+    lib.run()
+    assert not list((lib.root / "assets").rglob("*.jpg"))
+    with lib.db() as db:
+        assert {row["renamed_file"] for row in db.media.get_all()} == {None}
+
+
 def test_a_file_deleted_during_the_run_keeps_its_staged_copy_on_record(lib):
     lib.options.apply_method = "kometa"
     lib.options.artist_sources = ["local"]

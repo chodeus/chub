@@ -283,7 +283,7 @@ def _hold(row: dict) -> Tuple[bool, str, bool]:
 
 
 def _gave_way(row: dict) -> bool:
-    """Whether an online picture in Plex goes before this artist's or album's file, which has no staged copy then."""
+    """Whether an artist or album has no staged file, as when an online picture goes before it."""
     return row.get("asset_type") in MUSIC_SOURCES and not row.get("renamed_file")
 
 

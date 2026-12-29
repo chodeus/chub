@@ -161,7 +161,7 @@ def remove_placed(
         real_base = os.path.realpath(root)
         if not inside(path, root):
             return True  # outside the destination: never ours to remove
-        # Call once the caller's row no longer records path: another row keeps it.
+        # ``recorded`` must not count the caller's own row: another row keeps it.
         if recorded(path):
             return True
         # A move has already taken it away; its emptied folder still goes.

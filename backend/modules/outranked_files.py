@@ -1,7 +1,9 @@
 """Takes the user's music files that are no longer used out of Kometa's asset folder."""
 
 import os
-from typing import Any, Iterable, List, Optional
+from collections import defaultdict
+from functools import partial
+from typing import Any, Dict, Iterable, List, Optional
 
 from backend.modules.poster_staging import Drives, out_of_reach
 from backend.util.constants import plural
@@ -34,7 +36,7 @@ def withdraw(
     moved_from: Optional[Drives] = None,
 ) -> None:
     """Un-stage the media rows ``ids`` and take out their files that have another copy; those a move took from the drives ``moved_from`` go back there."""
-    going: List[dict] = []
+    going: Dict[str, List[dict]] = defaultdict(list)
     stay = set()
     for row in filter(None, map(db.media.get_by_id, ids)):
         if not row["renamed_file"]:
@@ -42,20 +44,20 @@ def withdraw(
         if _is_spare(row, config.action_type) or (
             moved_from is not None and _can_go_home(row, moved_from)
         ):
-            going.append(row)
+            going[row["renamed_file"]].append(row)
         elif os.path.isfile(row["renamed_file"]):
             stay.add(row["renamed_file"])
-    for row in going:  # all of them first: a file that another row records stays
-        db.media.set_renamed_file(row["id"], None)
-    if config.apply_method == "plex":
-        return  # what is staged there goes with the run
     root = config.destination_dir
-    for row in going:
-        placed = row["renamed_file"]
-        home = None if moved_from is None else row["staged_source"]
-        remove_placed(placed, root, logger, db.records_placed_path, home)
-        if os.path.lexists(placed) and inside(placed, root):
-            db.media.set_renamed_file(row["id"], placed)  # the next run tries again
+    for placed, rows in going.items():
+        own = [row["id"] for row in rows]
+        if config.apply_method != "plex":  # there it goes with the run
+            home = None if moved_from is None else rows[0]["staged_source"]
+            recorded = partial(db.records_placed_path, own_media=own)
+            remove_placed(placed, root, logger, recorded, home)
+            if os.path.lexists(placed) and inside(placed, root):
+                continue  # still on record: the next run tries again
+        for row_id in own:
+            db.media.set_renamed_file(row_id, None)
     if stay:
         logger.warning(
             f"{plural(len(stay), 'music file')} no longer used, but left in the asset folder"

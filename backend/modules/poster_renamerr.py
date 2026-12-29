@@ -1511,7 +1511,8 @@ class PosterRenamerr(ChubModule):
         return [
             row
             for row in rows
-            if row.get("asset_type") not in MUSIC_SOURCES or row["id"] not in self._online
+            if row.get("asset_type") not in MUSIC_SOURCES
+            or row["id"] not in self._online
         ]
 
     def _note_uploaded_items(
@@ -1588,12 +1589,22 @@ class PosterRenamerr(ChubModule):
             music.error = exc
         self._online = music.claimed
         if not self.config.dry_run:
-            moved_from = self._scan_plan() if self._carries_moves() else None
-            withdraw(music.outranked, db, self.config, self.logger, moved_from)
+            self._take_out_outranked(music, db)
         if music.counts["failed"]:
             failed = plural(music.counts["failed"], "online music picture")
             self.logger.error(f"{failed} failed, see the warnings above")
         return music
+
+    def _take_out_outranked(self, music: MusicUploader, db: ChubDB) -> None:
+        """Un-stage the files online pictures went before; a fault leaves the rest to the next run."""
+        try:
+            moved_from = self._scan_plan() if self._carries_moves() else None
+            withdraw(music.outranked, db, self.config, self.logger, moved_from)
+        except Exception as exc:
+            self.logger.warning(
+                f"Taking out files that online pictures went before stopped: {exc}"
+            )
+            music.error = music.error or exc
 
     # The scanned drives' episode cards; None in a run that places none.
     _cards: Optional[List[dict]] = None

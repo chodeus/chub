@@ -2,7 +2,7 @@
 
 import sqlite3
 import threading
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from backend.util.paths import get_db_path
 from backend.util.logger import Logger
@@ -513,8 +513,13 @@ class ChubDB:
             )
         )
 
-    def records_placed_path(self, path: str, own: Optional[Tuple[str, int, str]] = None) -> bool:
-        """True when a poster or card row, or a live item's asset row other than ``own`` (kind, id, image type), records ``path``; True on a database error."""
+    def records_placed_path(
+        self,
+        path: str,
+        own: Optional[Tuple[str, int, str]] = None,
+        own_media: Sequence[int] = (),
+    ) -> bool:
+        """True when a poster row but for the media rows ``own_media``, a card row, or a live item's asset row other than ``own`` (kind, id, image type), records ``path``; True on a database error."""
         try:
             self._ensure_initialized()
             assets = (
@@ -523,8 +528,12 @@ class ChubDB:
             )
             if own:
                 assets += " AND NOT (m.target_kind=? AND m.target_id=? AND m.image_type=?)"
+            media = (
+                "SELECT 1 FROM media_cache WHERE renamed_file=?"
+                f" AND id NOT IN ({','.join('?' * len(own_media))}) LIMIT 1"
+            )
             checks = (
-                (self.media, "SELECT 1 FROM media_cache WHERE renamed_file=? LIMIT 1", (path,)),
+                (self.media, media, (path, *own_media)),
                 (self.collection, "SELECT 1 FROM collections_cache WHERE renamed_file=? LIMIT 1", (path,)),
                 (self.media_asset_matches, assets + " LIMIT 1", (path, *(own or ()))),
             )
