@@ -166,7 +166,7 @@ def remove_placed(
             return True
         # A move has already taken it away; its emptied folder still goes.
         if os.path.lexists(path):
-            if home and _free(home):
+            if home and is_free(home):
                 # Whole at home or not there at all: a failed copy leaves no part file.
                 kept = move_into_place(path, home)
                 logger.debug(f"[CLEANUP] moved {path} back to {home}")
@@ -189,6 +189,6 @@ def remove_placed(
         return False
 
 
-def _free(path: str) -> bool:
+def is_free(path: str) -> bool:
     """Nothing at ``path`` and its folder exists."""
     return not os.path.lexists(path) and os.path.isdir(os.path.dirname(path))

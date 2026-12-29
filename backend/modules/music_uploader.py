@@ -74,9 +74,9 @@ class MusicUploader(PlexPass):
             "failed": 0,
         }
         super().__init__(is_cancelled, counts, db, logger, config=config)
-        # Media rows whose file stays out of this run: an online picture goes before it, or may.
+        # Media rows whose file stays out of this run: files are off, or an online picture goes before it, or may.
         self.claimed: Set[int] = set()
-        # Those of them whose file is not used, and is staged: Plex shows the picture that goes before it.
+        # Those of them whose staged file is not used any more.
         self.outranked: Set[int] = set()
         self._drives = drives  # the dirs scanned for the user's own files
         self._items: Dict[Key, _Item] = {}

@@ -544,7 +544,7 @@ const CORE_SETTINGS_SCHEMA = [
                 ],
                 description: 'Where artist pictures come from; the first that has one is used.',
                 helpText:
-                    'fanart.tv and TheAudioDB are looked up by MusicBrainz ID and need their key under Settings → General. Their pictures go straight to Plex, whatever the Apply Method, so a Plex server needs "Upload posters" on under Plex Libraries. A source ahead of "My own files" goes before a file you have, unless you picked that file by hand; leave "My own files" out to use online pictures only. A run stops its lookups after 30 minutes and goes on the next time. With Kometa as Apply Method, CHUB takes your file out of the asset folder again when an online picture goes before it. A file you put there yourself stays, and Kometa can put it back.',
+                    'fanart.tv and TheAudioDB are looked up by MusicBrainz ID and need their key under Settings → General. Their pictures go straight to Plex, whatever the Apply Method, so a Plex server needs "Upload posters" on under Plex Libraries. A source ahead of "My own files" goes before a file you have, unless you picked that file by hand; leave "My own files" out to use online pictures only. A run stops its lookups after 30 minutes and goes on the next time. With Kometa as Apply Method, a file of yours that CHUB placed and no longer uses leaves the asset folder. One you put there yourself stays, and Kometa can use it.',
             },
             {
                 key: 'album_sources',
