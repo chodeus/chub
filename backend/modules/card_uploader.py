@@ -78,7 +78,7 @@ class CardUploader(CardPass, PosterUploader):
         self._absent = {key for key, (_, wanted) in busy.items() if wanted}
         for name in servers:
             index = upload_index(self.db, name)
-            here = [row for row in rows if row["instance_name"] == name]
+            here = {r["plex_id"]: r for r in rows if r["instance_name"] == name}
             self._on_server(name, busy, self._settle_show, index, busy, here)
         self.counts["waiting"] = len(self._waiting)
         if not self.cancelled:
@@ -165,9 +165,9 @@ class CardUploader(CardPass, PosterUploader):
         key: str,
         index: Optional[PlexMediaIndex],
         busy: Dict[str, Tuple[List[dict], Dict[Episode, str]]],
-        rows: List[dict],
+        rows: Dict[str, dict],
     ) -> None:
-        """Bring each of a show's copies on this server in line; ``rows``: this server's uploads."""
+        """Bring each of a show's copies on this server in line; ``rows``: its uploads not seen to yet, by episode."""
         if index is None:
             raise PlexConnectionError("its libraries were not read yet")
         group, wanted = busy[key]
@@ -180,15 +180,16 @@ class CardUploader(CardPass, PosterUploader):
         if copies:
             self._absent.discard(key)
         for show_id, library in copies.items():
-            mine = {r["plex_id"]: r for r in rows if r["show_id"] == show_id}
             before = dict(self.counts)
             self._cause = ""
             try:
-                self._settle_copy(client, key, show_id, wanted, mine)
+                self._settle_copy(client, key, show_id, wanted, rows)
             finally:
                 self._report(group[0], library, before)
         old = [
-            r for r in rows if r["identity_key"] == key and r["show_id"] not in copies
+            row
+            for row in rows.values()
+            if row["identity_key"] == key and row["show_id"] not in copies
         ]
         for show_id in {row["show_id"] for row in old}:
             if self._ask(client.show_episodes, show_id) == []:  # Plex removed that copy
@@ -202,7 +203,7 @@ class CardUploader(CardPass, PosterUploader):
         wanted: Dict[Episode, str],
         rows: Dict[str, dict],
     ) -> None:
-        """Upload the ``wanted`` cards to one copy of a show, then see to its other ``rows``."""
+        """Upload the ``wanted`` cards to one copy of a show, and see to its other ``rows``."""
         episodes = self._ask(client.show_episodes, show_id)
         if episodes is None:
             self._waiting.add(key)
@@ -228,7 +229,7 @@ class CardUploader(CardPass, PosterUploader):
                 self._take_off(client, item, row)
             elif row:  # a card whose source is gone stays, as a poster does
                 self._refresh(row, now)
-        self._forget(rows.values())  # of episodes Plex no longer has
+        self._forget(row for row in rows.values() if row["show_id"] == show_id)
 
     def _upload(self, item: Any, file: str, row: Optional[dict], now: dict) -> str:
         """Give an episode the card in ``file``: "placed", "current" or "failed"."""

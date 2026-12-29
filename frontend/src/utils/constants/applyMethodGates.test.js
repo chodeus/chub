@@ -35,10 +35,15 @@ it('Poster Renamerr shows its Plex-only upload settings for the Plex method', ()
     );
 });
 
-it.each(['clean_orphan_assets', 'episode_cards'])(
-    'Poster Renamerr offers %s only for Kometa, where the run performs it',
-    key => {
-        expect(visibleKeys('poster_renamerr', { apply_method: 'kometa' })).toContain(key);
-        expect(visibleKeys('poster_renamerr', { apply_method: 'plex' })).not.toContain(key);
-    }
-);
+it('Poster Renamerr offers clean_orphan_assets only for Kometa, where the run performs it', () => {
+    expect(visibleKeys('poster_renamerr', { apply_method: 'kometa' })).toContain(
+        'clean_orphan_assets'
+    );
+    expect(visibleKeys('poster_renamerr', { apply_method: 'plex' })).not.toContain(
+        'clean_orphan_assets'
+    );
+});
+
+it.each(['kometa', 'plex'])('Poster Renamerr offers episode_cards for %s', apply_method => {
+    expect(visibleKeys('poster_renamerr', { apply_method })).toContain('episode_cards');
+});

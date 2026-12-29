@@ -381,6 +381,20 @@ def test_an_episode_plex_added_again_gets_its_card_again(lib):
     assert lib.recorded() == {"201": UPLOADED["201"], "212": UPLOADED["202"]}
 
 
+def test_episodes_plex_moved_to_another_entry_keep_their_cards(lib):
+    lib.run()
+    lib.plex.add("103", "The Agency")
+    for key in UPLOADED:
+        lib.plex.items[key].show = "103"
+    del lib.plex.items[AGENCY]
+    lib.rig.sql("DELETE FROM plex_media_cache")
+    lib.snapshot("103", "The Agency", tvdb="430769")
+
+    line = lib.run()
+
+    assert (line, lib.recorded()) == ("0 uploaded, 2 already in Plex", UPLOADED)
+
+
 def test_a_card_moves_with_the_episodes_numbers(lib):
     lib.run()
     lib.plex.items["201"].place, lib.plex.items["202"].place = (1, 7), (1, 1)
