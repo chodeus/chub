@@ -39,6 +39,10 @@ class _Item:
     sources: List[str] = field(default_factory=list)
     file_next: bool = False  # the user's own file comes after them
 
+    def is_among(self, only: Optional[Set[int]]) -> bool:
+        """Whether one of its rows is in ``only``; None stands for them all."""
+        return only is None or any(row["id"] in only for row in self.rows)
+
     @property
     def name(self) -> str:
         row = self.rows[0]
@@ -102,12 +106,11 @@ class MusicUploader(PlexPass):
     def place(self, media: Iterable[dict], only: Optional[Set[int]] = None) -> None:
         """Give the artists and albums in ``media``, or of them ``only`` those with these row ids, their online pictures."""
         self._art = MusicArt(self.full_config, self.db, self.logger)
-        self._read_items(media)
+        self._read_items(media, only)
         asked = [
             key
             for key, item in self._items.items()
-            if item.sources
-            and (only is None or any(row["id"] in only for row in item.rows))
+            if item.sources and item.is_among(only)
         ]
         if not asked:
             return
@@ -149,8 +152,8 @@ class MusicUploader(PlexPass):
         order = getattr(self.config, f"{kind}_sources")
         return [s for s in order if s == LOCAL or self._art.has_key(s)]
 
-    def _read_items(self, media: Iterable[dict]) -> None:
-        """Collect ``media``'s artists and albums that have music, each with the sources to ask for it."""
+    def _read_items(self, media: Iterable[dict], only: Optional[Set[int]]) -> None:
+        """Collect ``media``'s artists and albums that have music, each with the sources to ask for it; files are claimed of ``only`` these rows."""
         for source in sorted({*self.config.artist_sources, *self.config.album_sources}):
             if source != LOCAL and not self._art.has_key(source):
                 self.logger.warning(
@@ -167,7 +170,7 @@ class MusicUploader(PlexPass):
             files = [row for row in item.rows if self._has_file(row)]
             if any(row.get("user_confirmed") for row in files):
                 order = [LOCAL]
-            elif LOCAL not in order:
+            elif LOCAL not in order and item.is_among(only):
                 self._claim(item)
             if files and LOCAL in order:
                 order, item.file_next = order[: order.index(LOCAL)], True

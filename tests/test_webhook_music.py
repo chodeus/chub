@@ -208,6 +208,26 @@ def test_an_online_picture_goes_before_the_imports_file(lidarr):
     assert not list((lidarr.lib.root / "assets").rglob("*.jpg"))
 
 
+def test_an_import_leaves_another_albums_file_to_the_next_run(lidarr):
+    """With the user's own files just switched off, which takes them all out."""
+    options, assets = lidarr.lib.options, lidarr.lib.root / "assets"
+    options.apply_method, options.album_sources = "kometa", ["local"]
+    lidarr.lidarr.albums[1]["statistics"] = ON_DISK
+    lidarr.lib.plex.add("22", "Bleach", "Nirvana", year=1989, provider=None)
+    lidarr.lib.file(f"Nirvana - Bleach {{mbid-{BLEACH}}}.jpg", b"my bleach")
+    lidarr.lib.fanart(album=b"fan album")
+    lidarr.handle(album=32)
+    assert [p.read_bytes() for p in assets.rglob("*.jpg")] == [b"my bleach"]
+
+    options.album_sources = ["fanart"]
+    lidarr.handle(album=31)
+    assert lidarr.lib.plex.shown()["21"] == _key(b"fan album")
+    assert [p.read_bytes() for p in assets.rglob("*.jpg")] == [b"my bleach"]
+
+    PosterRenamerr(logger=StubLogger()).run()
+    assert not list(assets.rglob("*.jpg"))
+
+
 def test_only_the_import_is_looked_up(lidarr):
     """Not the artist's other album, nor another artist's of the same name."""
     lidarr.lib.add_row("Bleach", BLEACH, "Nirvana", "1989-06-15")
