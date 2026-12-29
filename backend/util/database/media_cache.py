@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from typing import Any, List, Optional, Set
+from typing import Any, Iterable, List, Optional, Set, Tuple
 
 from backend.util.helper import parse_search_id
 from backend.util.normalization import normalize_titles
@@ -390,6 +390,11 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         return self.execute_query(
             "SELECT * FROM media_cache WHERE id=?", (id,), fetch_one=True
         )
+
+    def set_downloaded(self, show_id: int, episodes: Iterable[Tuple[int, int]]) -> None:
+        """Keep which (season, episode)s of a show have a file, as its Sonarr last told the card pass."""
+        sql = "UPDATE media_cache SET downloaded_episodes=? WHERE id=?"
+        self.execute_query(sql, (json.dumps(sorted(episodes)), show_id))
 
     def get_all(self) -> list:
         """Return all records from media_cache as a list of dicts."""

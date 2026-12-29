@@ -1,5 +1,6 @@
 # modules/unmatched_assets.py
 
+import json
 from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Set
 
@@ -256,8 +257,10 @@ class UnmatchedAssets(ChubModule):
                 continue
             cards = placed[row["identity_key"]]
             gaps = _card_gaps(cards, seasons)
-            if gaps:  # one of the user's own fills it too
-                gaps = _card_gaps(cards | own(row["folder"]), seasons)
+            if gaps:  # a downloaded episode's own card from the user fills it too
+                known = json.loads(row["downloaded_episodes"] or "[]")
+                downloaded = {tuple(episode) for episode in known}
+                gaps = _card_gaps(cards | own(row["folder"]) & downloaded, seasons)
             coverage.append(
                 {
                     **{field: row[field] for field in CARD_FIELDS},

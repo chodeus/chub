@@ -137,6 +137,19 @@ def test_a_card_of_the_users_own_counts(library, folders):
     assert show["missing_cards"] == [{"season_number": 2, "missing": 2, "total": 2}]
 
 
+def test_a_card_of_the_users_own_counts_only_for_a_downloaded_episode(library):
+    library.sonarr.episodes[SERIES].append(_episode(2, 3, has_file=False))
+    for name in ("S02E02.jpg", "S02E03.jpg"):
+        (library.assets / FOLDER / name).write_bytes(b"mine")
+    library.run()
+
+    [show] = _stats(library)["unmatched"]["episode_cards"]
+
+    assert (show["placed"], show["total"]) == (3, 5)
+    seasons = {gap["season_number"]: gap["missing"] for gap in show["missing_cards"]}
+    assert seasons == {1: 1, 2: 1}
+
+
 def test_the_flat_folder_is_read_once_for_all_shows(library, monkeypatch):
     library.options.asset_folders = False
     andor = _series(8, "Andor", "Andor (2022)", {1: 2}, year=2022, tvdbId=393189)

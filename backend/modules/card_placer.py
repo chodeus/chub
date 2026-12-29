@@ -128,6 +128,7 @@ class CardPlacer:
         for show, owned in self._owned(busy):
             if self._stops():
                 break
+            self.db.media.set_downloaded(show["id"], owned)
             rows = placed.get(show["identity_key"], {})
             # A card whose source is gone stays, as a poster does.
             kept = {
