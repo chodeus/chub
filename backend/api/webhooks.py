@@ -74,16 +74,8 @@ def verify_webhook_secret(request: Request) -> None:
 # on restart. Backed by the `webhook_cache` table via `db.webhook_cache`.
 _WEBHOOK_DEDUP_TTL_SECONDS = 600
 
-# Accepted webhook eventType values, per the authoritative Sonarr/Radarr/Lidarr
-# WebhookEventType enums. Each app emits "Download" for a file import — the UI
-# triggers On File Import, On File Upgrade AND On Import Complete all send it
-# (OnDownload/OnImportComplete, isUpgrade distinguishes import vs upgrade). The
-# pre-download library add is "SeriesAdd" (Sonarr) / "MovieAdded" (Radarr) /
-# "ArtistAdd" (Lidarr).
-# There is NO "EpisodeFileImported"/"MovieFileImported" event — those never
-# existed in either enum. `Grab` (no file on disk yet) and lifecycle events
-# (Rename, *Delete, Health*, ApplicationUpdate, ManualInteractionRequired) are
-# 200-acknowledged but skipped.
+# Every import and upgrade trigger of an *arr sends "Download"; there is no
+# "EpisodeFileImported" or "MovieFileImported". Any other event gets a 200 and no job.
 _ACCEPTED_EVENT_TYPES = frozenset(
     {
         "Download",  # all three — a file was imported (import/upgrade/import-complete)

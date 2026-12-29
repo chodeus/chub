@@ -263,9 +263,8 @@ const WiringRemarks = ({ inst }) => {
     );
 };
 
-/** Auto-provision the poster webhook into each *arr via its own API —
- *  no manual "Settings → Connect → Webhook" per instance. Stateless: the arr's
- *  own notification list is the source of truth (dry-run status = read + diff). */
+/** Adds the poster webhook to each *arr through its API; the *arr's own list of
+ *  notifications tells what is set up. */
 const AutoSetupBoard = () => {
     const toast = useToast();
     const [status, setStatus] = useState(null);

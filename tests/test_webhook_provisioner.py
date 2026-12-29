@@ -319,9 +319,6 @@ def test_deprovision_noop_when_absent():
     assert not any(c[0] == "delete" for c in client.calls)
 
 
-# --- provision_all (fleet: skip disabled, per-instance isolation) ---
-
-
 def _fake_config():
     return SimpleNamespace(
         general=SimpleNamespace(public_url=""),

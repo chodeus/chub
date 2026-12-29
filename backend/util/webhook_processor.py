@@ -328,24 +328,7 @@ class WebhookProcessor:
         instance_name: Optional[str] = None,
         application_url: Optional[str] = None,
     ) -> dict:
-        """
-        The configured *arr a webhook came from; not found when unclear, since a media id means another item on another *arr.
-
-        Args:
-            client_info: Client connection information.
-            media_type: ``"series"``, ``"movie"`` or ``"artist"`` from the payload; scopes
-                the candidate pool to sonarr / radarr / lidarr respectively. When
-                ``None`` (legacy callers) all buckets are searched.
-            instance_name: The payload's ``instanceName`` (Sonarr/Radarr's own
-                instance name), used only to break a same-IP tie.
-            application_url: The payload's ``applicationUrl`` (the arr's own base
-                URL, when the user has set it). Carries the listen PORT, so it
-                can tell apart same-IP/different-port instances and can identify
-                the sender behind a reverse proxy that masks the peer IP.
-
-        Returns:
-            dict: Instance lookup result; ``disabled`` when it came from none that is on.
-        """
+        """The configured *arr a webhook came from, of ``media_type``'s app or else any; not found when unclear, since a media id means another item on another *arr."""
         if not client_info:
             return {"found": False, "error": "No client info provided"}
 
