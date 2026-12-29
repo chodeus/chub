@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
 from .db_base import DatabaseBase
 
@@ -15,8 +15,8 @@ class MusicArtRecords(DatabaseBase):
         sql = "SELECT * FROM music_art WHERE instance_name=? AND plex_id=?"
         return self.execute_query(sql, (instance_name, plex_id), fetch_one=True) or {}
 
-    def record(self, shown: Dict[str, Any]) -> None:
-        """Store ``shown``, a dict keyed by the columns, over its item's last."""
+    def record(self, shown: Iterable[Dict[str, Any]]) -> None:
+        """Store each of ``shown``, dicts keyed by the columns, over its item's last."""
         sql = """
             INSERT INTO music_art
                 (instance_name, plex_id, musicbrainz_id, state, thumb, source, upload_key)
@@ -29,7 +29,12 @@ class MusicArtRecords(DatabaseBase):
                 source=excluded.source,
                 upload_key=excluded.upload_key
         """
-        self.execute_query(sql, shown)
+        self._write_in_chunks((sql, row) for row in shown)
+
+    def drop(self, instance_name: str, plex_ids: Iterable[str]) -> None:
+        """Drop the records of these items of one server."""
+        sql = "DELETE FROM music_art WHERE instance_name=? AND plex_id=?"
+        self._write_in_chunks((sql, (instance_name, plex_id)) for plex_id in plex_ids)
 
     def forget(self, musicbrainz_id: str) -> None:
         """Drop an artist's or album's records on every server."""

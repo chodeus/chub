@@ -18,13 +18,17 @@ from backend.util.upload_posters import PlexConnectionError, PosterUploadError
 
 LOCAL = "local"  # the user's own files, in a config's list of sources
 
-# What an item shows in Plex; all but NONE are stored in music_art.
-_NONE = "none"  # no picture
+# What an item shows in Plex, as stored in music_art.
+SHOWS_NONE = "none"  # no picture
 _PLACED = "placed"  # the one CHUB uploaded
 _CHOSEN = "chosen"  # one that somebody put over CHUB's
-_POOR = "poor"  # Last.fm's
+SHOWS_POOR = "poor"  # Last.fm's
 _KEPT = "kept"  # any other
-_REPLACED = {_NONE, _POOR, _PLACED}  # by an online picture, whatever the settings
+_REPLACED = {
+    SHOWS_NONE,
+    SHOWS_POOR,
+    _PLACED,
+}  # by an online picture, whatever the settings
 
 _TRIES = 3  # pictures of a source tried when the first ones can't be had
 
@@ -53,6 +57,12 @@ class _Item:
     def year(self) -> str:
         # An album row's year is its artist's.
         return str(self.rows[0].get("release_date") or "")[:4]
+
+
+def item_key(row: Dict[str, Any]) -> Key:
+    """The item a media row is of; without a MusicBrainz id each row is its own."""
+    mbid = str(row.get("musicbrainz_id") or "").lower()
+    return row["asset_type"], mbid or f"row {row['id']}"
 
 
 class MusicUploader(PlexPass):
@@ -90,6 +100,7 @@ class MusicUploader(PlexPass):
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
         self._has_music = False  # this server has a music library that CHUB may use
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
+        self._seen: Dict[str, dict] = {}  # records to store when the server is done
         self._later: Set[Key] = set()
         self._file_goes: Set[Key] = set()  # nothing online goes before their file
 
@@ -145,7 +156,9 @@ class MusicUploader(PlexPass):
         """One server's turn; returns the items it did not get to."""
         self._copies, self._has_music = None, False
         self._records = {r["plex_id"]: r for r in records if r["instance_name"] == name}
-        return self._on_server(name, asked, self._settle)
+        left = self._on_server(name, asked, self._settle)
+        self._save_seen(name)
+        return left
 
     def _sources(self, kind: str) -> List[str]:
         """The order set for ``kind``, without the sources that need a key and have none."""
@@ -163,8 +176,7 @@ class MusicUploader(PlexPass):
         items: Dict[Key, _Item] = defaultdict(_Item)
         for row in media:
             if row["asset_type"] in MUSIC_SOURCES:
-                mbid = str(row.get("musicbrainz_id") or "").lower()
-                items[row["asset_type"], mbid or f"row {row['id']}"].rows.append(row)
+                items[item_key(row)].rows.append(row)
         for key, item in items.items():
             order = orders[key[0]]
             files = [row for row in item.rows if self._has_file(row)]
@@ -239,18 +251,16 @@ class MusicUploader(PlexPass):
         """Whether an item's own picture gives way too: a file of the user's would go over it as well."""
         return item.file_next or self.config.music_online_replaces == "all"
 
-    def _state(
-        self, client: PlexClient, copy: dict, mbid: str, any_goes: bool
-    ) -> Optional[str]:
+    def _state(self, client: PlexClient, copy: dict, mbid: str) -> Optional[str]:
         """What a copy shows in Plex; None when Plex did not say."""
         was = self._record_of(copy, mbid)
         if not copy["thumb"]:
-            return _NONE
+            return self._saw(copy, mbid, SHOWS_NONE)
         if was.get("thumb") == copy["thumb"]:
             return was["state"]
-        looked_up = copy["asset_type"] == "artist" and not any_goes
-        if was.get("state") not in (_PLACED, _CHOSEN) and not looked_up:
-            return _KEPT
+        ours = was.get("state") in (_PLACED, _CHOSEN)
+        if copy["asset_type"] == "album" and not ours:
+            return self._saw(copy, mbid, _KEPT)
         # Read again: another import's job can have placed it since this pass began.
         self._records[copy["plex_id"]] = self.db.music_art.of(
             self._server, copy["plex_id"]
@@ -269,7 +279,7 @@ class MusicUploader(PlexPass):
         elif locked:  # as an upload or a pick in Plex leaves it
             state = _CHOSEN if ours else _KEPT
         else:
-            state = _POOR if shown["provider"] == "lastfm" else _KEPT
+            state = SHOWS_POOR if shown["provider"] == "lastfm" else _KEPT
         self._store(copy, mbid, {**was, "state": state, "thumb": copy["thumb"]})
         return state
 
@@ -287,19 +297,48 @@ class MusicUploader(PlexPass):
         was = self._records.get(copy["plex_id"]) or {}
         return was if was.get("musicbrainz_id") == mbid else {}
 
+    def _record(self, copy: dict, mbid: str, shown: dict) -> dict:
+        return {
+            "source": None,
+            "upload_key": None,
+            **shown,
+            "instance_name": self._server,
+            "plex_id": copy["plex_id"],
+            "musicbrainz_id": mbid,
+        }
+
     def _store(self, copy: dict, mbid: str, shown: dict) -> None:
-        if self.config.dry_run:
+        if not self.config.dry_run:
+            self.db.music_art.record([self._record(copy, mbid, shown)])
+
+    def _saw(self, copy: dict, mbid: str, state: str) -> str:
+        """Note a state the listing alone tells, without the ``thumb``: nobody looked at the picture."""
+        if self._record_of(copy, mbid).get("state") != state:
+            shown = {"state": state, "thumb": None}
+            self._seen[copy["plex_id"]] = self._record(copy, mbid, shown)
+        return state
+
+    def _save_seen(self, server: str) -> None:
+        """Store what this server's listing told, but over nothing written since, and forget the items it no longer has."""
+        seen, self._seen = self._seen, {}
+        if self._copies is None or self.config.dry_run:
             return
+        rows = self.db.music_art.rows()
+        now = {r["plex_id"]: r for r in rows if r["instance_name"] == server}
         self.db.music_art.record(
-            {
-                "source": None,
-                "upload_key": None,
-                **shown,
-                "instance_name": self._server,
-                "plex_id": copy["plex_id"],
-                "musicbrainz_id": mbid,
-            }
+            record
+            for plex_id, record in seen.items()
+            if now.get(plex_id, {}) == self._records.get(plex_id, {})
         )
+        listed = {
+            copy["plex_id"] for copies in self._copies.values() for copy in copies
+        }
+        gone = [
+            plex_id
+            for plex_id, was in self._records.items()
+            if plex_id not in listed and was["state"] not in (_PLACED, _CHOSEN)
+        ]
+        self.db.music_art.drop(server, gone)
 
     def _settle(self, client: PlexClient, key: Key) -> None:
         """Bring each of an item's copies on this server in line with its sources."""
@@ -312,7 +351,7 @@ class MusicUploader(PlexPass):
         any_goes = self._replaces_any(item)
         open_to = []
         for copy in copies:
-            state = self._state(client, copy, key[1], any_goes)
+            state = self._state(client, copy, key[1])
             if state is None:
                 self._wait(key, f"Plex did not answer ({self._cause})")
                 return

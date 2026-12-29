@@ -19,7 +19,7 @@ SHOWN = {
 @pytest.fixture
 def db(tmp_path):
     with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as database:
-        database.music_art.record(SHOWN)
+        database.music_art.record([SHOWN])
         yield database
 
 
@@ -28,16 +28,16 @@ def _rows(db):
 
 
 def test_an_item_has_one_record_on_each_server(db):
-    db.music_art.record({**SHOWN, "instance_name": "plex2"})
+    db.music_art.record([{**SHOWN, "instance_name": "plex2"}])
     now = {**SHOWN, "musicbrainz_id": "xyz", "state": "kept", "thumb": "/t/2"}
     now |= {"source": None, "upload_key": None}
-    db.music_art.record(now)
+    db.music_art.record([now])
     assert _rows(db) == [now, {**SHOWN, "instance_name": "plex2"}]
 
 
 def test_an_artist_is_forgotten_on_every_server(db):
-    db.music_art.record({**SHOWN, "instance_name": "plex2"})
-    db.music_art.record({**SHOWN, "plex_id": "12", "musicbrainz_id": "other"})
+    other = {**SHOWN, "plex_id": "12", "musicbrainz_id": "other"}
+    db.music_art.record([{**SHOWN, "instance_name": "plex2"}, other])
     db.music_art.forget("ABC")
     assert [row["plex_id"] for row in _rows(db)] == ["12"]
 

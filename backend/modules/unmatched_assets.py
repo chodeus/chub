@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 
 from backend.modules.card_placer import cards_there
 from backend.modules.episode_cards import Episode
+from backend.modules.music_gaps import music_gaps, online_kinds
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
@@ -143,6 +144,21 @@ class UnmatchedAssets(ChubModule):
         ]
         self.all_media = db.media.get_all()
         self.all_collections = db.collection.get_all()
+
+    def _judge_online_music(self, db: ChubDB) -> None:
+        """Count music that has an online source by what Plex shows, not by the user's files."""
+        kinds = online_kinds(self.full_config)
+        if not kinds:
+            return
+        gaps = music_gaps(self.full_config, self.all_media, db.music_art.rows())
+        seen = [row for row in self.all_media if row["id"] in gaps]
+        lacking = [
+            {**row, "match_reason": gaps[row["id"]]} for row in seen if gaps[row["id"]]
+        ]
+        self.all_media, self.unmatched_media = (
+            [row for row in rows if row["asset_type"] not in kinds] + more
+            for rows, more in ((self.all_media, seen), (self.unmatched_media, lacking))
+        )
 
     def compute_instance_filters(self) -> None:
         for name in getattr(self.config, "instances", []):
@@ -465,6 +481,7 @@ class UnmatchedAssets(ChubModule):
         except Exception as exc:
             self.logger.warning(f"TMDB backfill skipped in stats: {exc}")
 
+        self._judge_online_music(db)
         self.filter_by_instance()
         present = self._library_types()
         self.filter_by_config()

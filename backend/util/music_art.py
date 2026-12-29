@@ -30,12 +30,22 @@ Pictures = Dict[
 ]  # URLs, best first, by the MusicBrainz id they belong to
 
 
+def key_is_set(config: ChubConfig, source: str) -> bool:
+    """Whether the settings hold the key ``source`` needs; the Cover Art Archive needs none."""
+    keys = {
+        "fanart": config.fanart.client_key,
+        "audiodb": config.audiodb.client_key.strip(),
+    }
+    return bool(keys.get(source, True))
+
+
 class MusicArt:
     """fanart.tv, TheAudioDB and the Cover Art Archive behind one question; one object per run."""
 
     def __init__(self, config: ChubConfig, db: ChubDB, logger: Any) -> None:
         self.db = db
         self.logger = logger
+        self._config = config
         self._fanart = FanartClient(config.fanart, db, logger)
         self._audiodb_key = config.audiodb.client_key.strip()
         self._days = {"fanart": config.fanart.cache_expiration}
@@ -63,12 +73,10 @@ class MusicArt:
         return source not in self.off and self.has_key(source) and not self.time_is_up
 
     def has_key(self, source: str) -> bool:
-        """Whether ``source`` has a key it takes; the Cover Art Archive needs none."""
+        """Whether ``source`` has a key it takes, or needs none."""
         if source == "fanart":
             return self._fanart.enabled
-        return source not in self._refused and (
-            source != "audiodb" or bool(self._audiodb_key)
-        )
+        return source not in self._refused and key_is_set(self._config, source)
 
     @staticmethod
     def asked_id(source: str, row: Dict[str, Any]) -> str:
