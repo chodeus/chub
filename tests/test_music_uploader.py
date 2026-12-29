@@ -592,6 +592,7 @@ def test_the_border_pass_leaves_a_file_an_online_picture_replaced(
         (None, "move", True),
         ("drive/gone.jpg", "copy", True),
         ("drive/gone.jpg", "move", False),  # it goes back there
+        ("unmounted/gone.jpg", "move", True),
         ("offline/gone.jpg", "move", True),
         ("assets/nirvana.jpg", "copy", True),  # the asset folder is a source too
     ],
@@ -604,6 +605,8 @@ def test_only_a_file_with_another_copy_leaves_the_asset_folder(
         file.parent.mkdir(exist_ok=True)
         file.write_bytes(name.encode())
     kept, staged = files.values()
+    (lib.root / "unmounted").mkdir()
+    drives = [(str(lib.root / name), False) for name in ("drive", "unmounted")]
     lib.options.apply_method, lib.options.action_type = "kometa", action
     lib.options.destination_dir = str(staged.parent)
     source = came_from and str(lib.root / came_from)
@@ -617,7 +620,7 @@ def test_only_a_file_with_another_copy_leaves_the_asset_folder(
         for column, value in row.items():
             db.media.execute_query(f"UPDATE media_cache SET {column}=?", (value,))
         ids = [row["id"] for row in db.media.get_all()]
-        withdraw(ids, db, lib.options, logger, action == "move")
+        withdraw(ids, db, lib.options, logger, drives if action == "move" else None)
         on_record = {row["renamed_file"] for row in db.media.get_all()}
 
     assert (staged.exists(), on_record) == (stays, {str(staged) if stays else None})
@@ -663,7 +666,7 @@ def test_an_asset_folder_no_longer_in_use_is_left_alone(lib, since):
         setattr(lib.options, option, value)
     with lib.db() as db:
         ids = [row["id"] for row in db.media.get_all()]
-        withdraw(ids, db, lib.options, StubLogger(), False)
+        withdraw(ids, db, lib.options, StubLogger())
         assert {row["renamed_file"] for row in db.media.get_all()} == {None}
     [placed] = (lib.root / "assets").rglob("*.jpg")
     assert placed.read_bytes() == b"my file"

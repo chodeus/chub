@@ -1588,9 +1588,8 @@ class PosterRenamerr(ChubModule):
             music.error = exc
         self._online = music.claimed
         if not self.config.dry_run:
-            withdraw(
-                music.outranked, db, self.config, self.logger, self._carries_moves()
-            )
+            moved_from = self._scan_plan() if self._carries_moves() else None
+            withdraw(music.outranked, db, self.config, self.logger, moved_from)
         if music.counts["failed"]:
             failed = plural(music.counts["failed"], "online music picture")
             self.logger.error(f"{failed} failed, see the warnings above")
