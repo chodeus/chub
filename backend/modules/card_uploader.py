@@ -1,13 +1,11 @@
 """Uploads each show's episode title cards to Plex, and takes them off."""
 
-import io
 import os
 from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-import requests
-
 from backend.modules.episode_cards import CardPass, Episode, show_rows, wanted_cards
+from backend.modules.run_pass import PlexPass
 from backend.util.config import PosterRenamerrConfig
 from backend.util.constants import plural
 from backend.util.database import ChubDB
@@ -18,13 +16,9 @@ from backend.util.plex_index import PlexMediaIndex
 from backend.util.plex_metadata import upload_key
 from backend.util.upload_posters import (
     PlexConnectionError,
-    PosterUploader,
     PosterUploadError,
     upload_index,
 )
-
-# Requests in a row Plex may leave unanswered before a run leaves that server.
-_UNANSWERED = 3
 
 
 def _numbers(item: Any) -> Episode:
@@ -32,10 +26,11 @@ def _numbers(item: Any) -> Episode:
     return vars(item)["parentIndex"], vars(item)["index"]
 
 
-class CardUploader(CardPass, PosterUploader):
+class CardUploader(CardPass, PlexPass):
     """One run's pass over the cards of a set of shows, on each server posters go to."""
 
     goes_to = waits_for = "Plex"
+    late = "Episode cards wait"
 
     def __init__(
         self,
@@ -55,24 +50,12 @@ class CardUploader(CardPass, PosterUploader):
             "waiting": 0,  # shows left as they are: Plex did not answer
             "failed": 0,
         }
-        CardPass.__init__(self, is_cancelled, counts)
-        PosterUploader.__init__(
-            self,
-            db,
-            logger,
-            # A webhook's show is searched live: no walk of the whole library.
-            refresh_plex=not webhook or not db.plex.count(),
-            verify_skips=webhook,
-            config=config,
-        )
+        super().__init__(is_cancelled, counts, db, logger, webhook, config)
         self._scanned: Set[str] = set()
         self._walked: Set[str] = (
             set()
         )  # ids of this server's shows, their episodes seen
-        self._waiting: Set[str] = set()  # shows Plex could not be asked about
         self._absent: Set[str] = set()
-        self._unanswered = 0
-        self._cause = ""  # why the first card of a show failed
 
     def place(
         self, media: Iterable[dict], records: List[dict], only: Optional[Set[int]]
@@ -90,6 +73,7 @@ class CardUploader(CardPass, PosterUploader):
         self._scanned = {record["file"] for record in records}
         self._absent = {key for key, (_, wanted) in busy.items() if wanted}
         for name in servers:
+            self._walked = set()
             index = upload_index(self.db, name)
             here = {r["plex_id"]: r for r in rows if r["instance_name"] == name}
             settle = partial(self._settle_show, index=index, busy=busy, rows=here)
@@ -135,47 +119,6 @@ class CardUploader(CardPass, PosterUploader):
                 busy[key] = group, wanted
                 self.wanted |= set(wanted)
         return busy
-
-    def _on_server(
-        self,
-        name: str,
-        shows: Iterable[str],
-        settle: Callable[[PlexClient, str], None],
-        finish: Callable[[PlexClient], None] = lambda client: None,
-    ) -> None:
-        """``settle`` each show, then ``finish``; those left when Plex stops answering wait for the next run."""
-        self._server, self._unanswered, self._walked = name, 0, set()
-        left = list(shows)
-        try:
-            server = self.full_config.instances.plex.get(name)
-            if server is None:
-                raise PlexConnectionError("it is not in Settings → Instances")
-            with self._get_plex_client(name, server.url, server.api) as client:
-                while left and not self._stops():
-                    settle(client, left[0])
-                    left.pop(0)
-                finish(client)
-        except PlexConnectionError as e:
-            self._waiting.update(left)
-            self.logger.warning(
-                f"Episode cards wait for the next run, Plex server '{name}': {e}"
-            )
-        finally:
-            self._cleanup_connections()
-
-    def _ask(self, call: Callable[..., Any], *args: Any) -> Any:
-        """``call``'s answer, None when it failed; several unanswered in a row end this server's turn."""
-        try:
-            answer = call(*args)
-        except Exception as e:
-            self._cause = self._cause or str(e)
-            unanswered = isinstance(e, requests.RequestException)
-            self._unanswered = self._unanswered + 1 if unanswered else 0
-            if self._unanswered == _UNANSWERED:
-                raise PlexConnectionError(f"it stopped answering ({e})") from e
-            return None
-        self._unanswered = 0
-        return answer
 
     def _settle_show(
         self,
@@ -300,18 +243,6 @@ class CardUploader(CardPass, PosterUploader):
         self.db.card_uploads.record(card)
         return outcome
 
-    @staticmethod
-    def _send(item: Any, data: bytes) -> bool:
-        item.uploadPoster(filepath=io.BytesIO(data))
-        return True
-
-    @staticmethod
-    def _drop_overlay(item: Any) -> bool:
-        """Kometa then puts its overlay on the card."""
-        if any(label.tag == "Overlay" for label in item.labels):
-            item.removeLabel("Overlay")
-        return True
-
     def _refresh(self, row: dict, now: dict) -> None:
         """Store what changed of ``row``'s episode in Plex or in the library."""
         if not self.config.dry_run and {**row, **now} != row:
@@ -363,11 +294,6 @@ class CardUploader(CardPass, PosterUploader):
                 self.counts["failed"] += 1
         if self.counts["failed"] > failed:
             self.logger.warning(f"Episode cards not taken off in Plex: {self._cause}")
-
-    @staticmethod
-    def _find(client: PlexClient, plex_id: str) -> Any:
-        """The item with this id in Plex, False when there is none."""
-        return client.item_by_key(plex_id) or False
 
     def _forget(self, rows: Iterable[dict]) -> None:
         if not self.config.dry_run:

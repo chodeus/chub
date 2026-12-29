@@ -177,6 +177,13 @@ def _split_legacy_instances(value: Any) -> Any:
     return new
 
 
+# The online sources of music pictures, by the kind they have them of (see MusicArt).
+MUSIC_SOURCES = {
+    "artist": ("fanart", "audiodb"),
+    "album": ("fanart", "coverart", "audiodb"),
+}
+
+
 class PosterRenamerrConfig(BaseModel):
     log_level: str = "info"
     dry_run: bool = False
@@ -913,6 +920,12 @@ class FanartConfig(BaseModel):
     cache_expiration: int = Field(default=2, ge=1, le=3650)  # days
 
 
+class AudioDbConfig(BaseModel):
+    """TheAudioDB, a source of artist pictures and album covers; each user enters their own key."""
+
+    client_key: str = ""
+
+
 # Notifications is a dict of module_name to dicts (arbitrary structure, so keep Any)
 # extra="allow" keeps notification sections owned by self-registering
 # extensions (backend/extensions) — unknown module keys round-trip instead of
@@ -1013,6 +1026,7 @@ class ChubConfig(BaseModel):
     auth: AuthConfig = Field(default_factory=AuthConfig)
     tmdb: TMDBConfig = Field(default_factory=TMDBConfig)
     fanart: FanartConfig = Field(default_factory=FanartConfig)
+    audiodb: AudioDbConfig = Field(default_factory=AudioDbConfig)
 
 
 # Graft extension-owned config sections onto the root model (typed, with

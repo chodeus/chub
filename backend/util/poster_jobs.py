@@ -730,12 +730,14 @@ def _handle_post_rename_actions(
             "error_code": "POST_RENAME_FAILED",
         }
 
-    # The one notification, after the last step; a failed upload sends none, but of the cards placed.
+    # The one notification, after the last step; a failed upload sends none, but of what the side passes placed.
     output = output if landed else {}
-    cards = rename_result.get("cards") or []
-    if cards or any(output.values()):
-        shown = {**output, "server_errors": server_errors(upload_result)}
-        shown["show"] = [*(output.get("show") or []), *cards]
+    placed = rename_result.get("placed") or []
+    if placed or any(output.values()):
+        from backend.modules.run_pass import add_placed
+
+        shown = add_placed(dict(output), placed)
+        shown["server_errors"] = server_errors(upload_result)
         _notify(renamer.full_config, logger, "poster_renamerr", shown, log, job_id)
     return upload_result
 
