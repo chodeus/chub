@@ -617,7 +617,8 @@ def test_an_episode_gone_from_plex_is_forgotten_as_the_option_goes_off(lib):
     lib.run()
     del lib.plex.items["202"]
     lib.options.episode_cards = False
-    assert lib.run() == "0 uploaded, 0 already in Plex, 1 taken off"
+    line = lib.run()
+    assert line == "0 uploaded, 0 already in Plex, 1 taken off"
     assert lib.recorded() == {}
 
 
@@ -769,7 +770,8 @@ def test_every_server_and_library_with_the_show_gets_the_cards(lib):
         "2 episode cards uploaded to TV",
         "2 episode cards uploaded to TV",
     ]
-    assert lib.run() == "0 uploaded, 5 already in Plex"
+    again = lib.run()
+    assert again == "0 uploaded, 5 already in Plex"
 
 
 def test_two_servers_with_other_ids_for_a_show_each_keep_their_cards(lib):

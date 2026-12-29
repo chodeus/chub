@@ -25,7 +25,6 @@ Uploads/posters/ is bloat.
 Public surface:
     get_plex_metadata_dir(plex_path) -> str
     resolve_in_metadata_dir(file_path, plex_path) -> Optional[str]
-    upload_key(data) -> str
     get_in_use_hashes(db_path) -> Set[str]
     walk_metadata(metadata_dir) / is_uploaded_theme(path)
     transcoder_root(plex_path) / transcoder_files(plex_path) -> Iterator[(path, size)]
