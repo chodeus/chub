@@ -425,12 +425,8 @@ class UnmatchedAssets(ChubModule):
         return summary
 
     def get_stats_adhoc(self) -> Dict[str, Any]:
-        try:
-            with ChubDB(logger=self.logger) as db:
-                return self.get_stats(db)
-        except Exception as exc:
-            self.logger.error(f"\n\nAn error occurred: {exc}\n", exc_info=True)
-            return {}
+        with ChubDB(logger=self.logger) as db:
+            return self.get_stats(db)
 
     def get_stats(self, db: ChubDB) -> Dict[str, Any]:
         self.fetch_data(db)

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.api import config as config_api
+from backend.api import webhooks
 from backend.api.posters import matching
 from backend.modules.unmatched_assets import TYPE_KEYS, UnmatchedAssets
 from backend.util.arr import normalize_arr_media
@@ -406,3 +407,28 @@ def test_the_page_saves_a_hidden_type_and_reads_it_back(library, monkeypatch, tm
     assert data["hidden_types"] == ["seasons"]
     assert "seasons" not in data["summary"]
     assert (stored.hidden_types, stored.ignore_titles) == (["seasons"], ["Keep me"])
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "/api/posters/unmatched/stats",
+        "/api/posters/unmatched/details",
+        "/api/webhooks/unmatched/status",
+    ],
+)
+def test_a_report_that_cannot_be_read_is_an_error_not_an_empty_one(
+    library, monkeypatch, report
+):
+    monkeypatch.setattr("backend.util.base_module.load_config", lambda: library.cfg)
+    monkeypatch.setattr(
+        "backend.modules.unmatched_assets.ChubDB", lambda *a, **k: library.db()
+    )
+    for file in library.root.glob("chub.db*"):
+        file.write_bytes(b"no database" * 500)
+    app = FastAPI()
+    app.state.logger = StubLogger()
+    app.include_router(matching.router)
+    app.include_router(webhooks.router)
+    answer = TestClient(app).get(report)
+    assert (answer.status_code, answer.json()["success"]) == (500, False)
