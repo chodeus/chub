@@ -1,7 +1,7 @@
 """Episode title cards: which card file each episode of a show gets."""
 
 import os
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from backend.util.constants import card_episodes, plural
 from backend.util.database.media_cache import MediaCache
@@ -35,6 +35,8 @@ class CardPass:
         self.cancelled = False
         self.output: List[dict] = []  # shows that got cards, as rename_file reports one
         self.wanted = 0  # cards Plex is owed once it has their episodes
+        # (server, season, episode) of each card a copy of its show has no episode for.
+        self.unlisted: Set[Tuple[str, int, int]] = set()
 
     def _stops(self) -> bool:
         self.cancelled = self.cancelled or self._is_cancelled()

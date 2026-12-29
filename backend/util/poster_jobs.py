@@ -236,6 +236,7 @@ def _process_webhook_job(
                 f"Webhook processed successfully: {media['title']}", rename_result
             )
             up = rename_result.get("upload_result")
+            behind = _behind_on_cards(behind, rename_result, webhook_data)
             has_images = _has_images(rename_result, renamer.config)
             copy_missing = bool(new_file and not in_plex and has_images)
             owed = _owed_to_plex(up, copy_missing)
@@ -320,6 +321,14 @@ def _owed_to_plex(
     if copy_missing:
         return "new copy not found in Plex yet", "the wait ran out", "NEW_COPY_NOT_IN_PLEX"
     return None
+
+
+def _behind_on_cards(behind: List[str], rename_result: Dict[str, Any], webhook_data: Dict[str, Any]) -> List[str]:
+    """``behind`` and each server with no such episode yet for the card of one just imported."""
+    keys = ("seasonNumber", "episodeNumber")
+    imported = [[episode.get(key) for key in keys] for episode in webhook_data.get("episodes") or []]
+    unlisted = rename_result.pop("cards_unlisted", [])
+    return sorted({*behind, *(server for server, *episode in unlisted if episode in imported)})
 
 
 def _look_again_later(behind: List[str], media_items: list, log, logger, db: Optional[ChubDB]) -> None:

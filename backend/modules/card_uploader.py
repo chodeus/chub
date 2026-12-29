@@ -1,6 +1,8 @@
 """Uploads each show's episode title cards to Plex, and takes them off."""
 
 import io
+import os
+from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import requests
@@ -22,6 +24,11 @@ from backend.util.upload_posters import (
 
 # Requests in a row Plex may leave unanswered before a run leaves that server.
 _UNANSWERED = 3
+
+
+def _numbers(item: Any) -> Episode:
+    """A Plex episode's numbers; vars: plexapi asks Plex again at each look at one it lacks."""
+    return vars(item)["parentIndex"], vars(item)["index"]
 
 
 class CardUploader(CardPass, PosterUploader):
@@ -56,6 +63,9 @@ class CardUploader(CardPass, PosterUploader):
             verify_skips=webhook,
         )
         self._scanned: Set[str] = set()
+        self._walked: Set[str] = (
+            set()
+        )  # ids of this server's shows, their episodes seen
         self._waiting: Set[str] = set()  # shows Plex could not be asked about
         self._absent: Set[str] = set()
         self._unanswered = 0
@@ -79,7 +89,8 @@ class CardUploader(CardPass, PosterUploader):
         for name in servers:
             index = upload_index(self.db, name)
             here = {r["plex_id"]: r for r in rows if r["instance_name"] == name}
-            self._on_server(name, busy, self._settle_show, index, busy, here)
+            settle = partial(self._settle_show, index=index, busy=busy, rows=here)
+            self._on_server(name, busy, settle, partial(self._see_off, rows=here))
         self.counts["waiting"] = len(self._waiting)
         if not self.cancelled:
             self.counts["absent"] = len(self._absent - self._waiting)
@@ -97,7 +108,7 @@ class CardUploader(CardPass, PosterUploader):
             elif not server.enabled:
                 self.counts["off"] += len(shows)
             else:
-                self._on_server(name, shows, self._clear_show, shows)
+                self._on_server(name, shows, partial(self._clear_show, shows=shows))
         self.counts["waiting"] = len(self._waiting)
 
     def _busy(
@@ -123,10 +134,14 @@ class CardUploader(CardPass, PosterUploader):
         return busy
 
     def _on_server(
-        self, name: str, shows: Iterable[str], settle: Callable[..., None], *args: Any
+        self,
+        name: str,
+        shows: Iterable[str],
+        settle: Callable[[PlexClient, str], None],
+        finish: Callable[[PlexClient], None] = lambda client: None,
     ) -> None:
-        """``settle`` each show; those left when Plex stops answering wait for the next run."""
-        self._server, self._unanswered = name, 0
+        """``settle`` each show, then ``finish``; those left when Plex stops answering wait for the next run."""
+        self._server, self._unanswered, self._walked = name, 0, set()
         left = list(shows)
         try:
             server = self.full_config.instances.plex.get(name)
@@ -134,13 +149,13 @@ class CardUploader(CardPass, PosterUploader):
                 raise PlexConnectionError("it is not in Settings → Instances")
             with self._get_plex_client(name, server.url, server.api) as client:
                 while left and not self._stops():
-                    settle(client, left[0], *args)
+                    settle(client, left[0])
                     left.pop(0)
+                finish(client)
         except PlexConnectionError as e:
             self._waiting.update(left)
             self.logger.warning(
-                f"Episode cards of {plural(len(left), 'show')} wait for the next run,"
-                f" Plex server '{name}': {e}"
+                f"Episode cards wait for the next run, Plex server '{name}': {e}"
             )
         finally:
             self._cleanup_connections()
@@ -167,7 +182,7 @@ class CardUploader(CardPass, PosterUploader):
         busy: Dict[str, Tuple[List[dict], Dict[Episode, str]]],
         rows: Dict[str, dict],
     ) -> None:
-        """Bring each of a show's copies on this server in line; ``rows``: its uploads not seen to yet, by episode."""
+        """Bring each of a show's copies on this server in line; ``rows``: its uploads not seen yet, by episode."""
         if index is None:
             raise PlexConnectionError("its libraries were not read yet")
         group, wanted = busy[key]
@@ -179,40 +194,52 @@ class CardUploader(CardPass, PosterUploader):
                 self._waiting.add(key)
         if copies:
             self._absent.discard(key)
+        else:
+            self._miss(wanted)
         for show_id, library in copies.items():
             before = dict(self.counts)
             self._cause = ""
+            episodes = self._ask(client.show_episodes, show_id)
+            self._miss(wanted, episodes or ())
+            if episodes is None:
+                self._wait(key, f"of {group[0]['title']} in '{library}'")
+                continue
             try:
-                self._settle_copy(client, key, show_id, wanted, rows)
+                self._settle_copy(client, key, show_id, episodes, wanted, rows)
             finally:
                 self._report(group[0], library, before)
-        old = [
-            row
-            for row in rows.values()
-            if row["identity_key"] == key and row["show_id"] not in copies
-        ]
-        for show_id in {row["show_id"] for row in old}:
-            if self._ask(client.show_episodes, show_id) == []:  # Plex removed that copy
-                self._forget(row for row in old if row["show_id"] == show_id)
+        for show_id in {
+            r["show_id"] for r in rows.values() if r["identity_key"] == key
+        }:
+            if self._ask(client.show_episodes, show_id) == []:
+                self._walked.add(show_id)  # Plex removed that copy
+
+    def _miss(self, wanted: Iterable[Episode], episodes: Iterable[Any] = ()) -> None:
+        """Note the ``wanted`` cards with no episode among ``episodes``."""
+        left = set(wanted) - {_numbers(item) for item in episodes}
+        self.unlisted |= {(self._server, *episode) for episode in left}
+
+    def _wait(self, show: str, which: str) -> None:
+        self._waiting.add(show)
+        self.logger.warning(
+            f"Episode cards {which} wait for the next run,"
+            f" Plex did not list the episodes: {self._cause}"
+        )
 
     def _settle_copy(
         self,
         client: PlexClient,
         key: str,
         show_id: str,
+        episodes: List[Any],
         wanted: Dict[Episode, str],
         rows: Dict[str, dict],
     ) -> None:
         """Upload the ``wanted`` cards to one copy of a show, and see to its other ``rows``."""
-        episodes = self._ask(client.show_episodes, show_id)
-        if episodes is None:
-            self._waiting.add(key)
-            return
         for item in episodes:
             if self._stops():
                 return
-            # vars: plexapi asks Plex again at each look at a number an episode lacks.
-            season, number = vars(item)["parentIndex"], vars(item)["index"]
+            season, number = _numbers(item)
             now = {
                 "instance_name": self._server,
                 "plex_id": str(item.ratingKey),
@@ -229,7 +256,12 @@ class CardUploader(CardPass, PosterUploader):
                 self._take_off(client, item, row)
             elif row:  # a card whose source is gone stays, as a poster does
                 self._refresh(row, now)
-        self._forget(row for row in rows.values() if row["show_id"] == show_id)
+        self._walked.add(show_id)
+
+    def _see_off(self, client: PlexClient, rows: Dict[str, dict]) -> None:
+        """Clear the ``rows`` whose episode was in none of the shows walked."""
+        left = [row for row in rows.values() if row["show_id"] in self._walked]
+        self._clear(client, left, {})
 
     def _upload(self, item: Any, file: str, row: Optional[dict], now: dict) -> str:
         """Give an episode the card in ``file``: "placed", "current" or "failed"."""
@@ -287,22 +319,35 @@ class CardUploader(CardPass, PosterUploader):
         self, client: PlexClient, show_id: str, shows: Dict[str, List[dict]]
     ) -> None:
         """Take one show's cards off."""
-        self._cause = ""
+        self._cause, rows = "", shows[show_id]
         episodes = self._ask(client.show_episodes, show_id)
         if episodes is None:
-            self._waiting.add(show_id)
+            card = os.path.basename(rows[0]["source_file"])
+            self._wait(show_id, f"such as '{card}'")
             return
-        items = {str(item.ratingKey): item for item in episodes}
-        failed = self.counts["failed"]
-        for row in shows[show_id]:
+        self._clear(client, rows, {str(item.ratingKey): item for item in episodes})
+
+    def _clear(
+        self, client: PlexClient, rows: List[dict], items: Dict[str, Any]
+    ) -> None:
+        """Take the cards of ``rows`` off; an episode not in ``items`` moved to another show, or is gone."""
+        self._cause, failed = "", self.counts["failed"]
+        for row in rows:
             if self._stops():
-                return
-            if row["plex_id"] in items:
-                self._take_off(client, items[row["plex_id"]], row)
-            else:
+                break
+            key = row["plex_id"]
+            item = items.get(key) or self._ask(self._find, client, key)
+            if item:
+                self._take_off(client, item, row)
+            elif item is False:
                 self._forget([row])
         if self.counts["failed"] > failed:
             self.logger.warning(f"Episode cards not taken off in Plex: {self._cause}")
+
+    @staticmethod
+    def _find(client: PlexClient, plex_id: str) -> Any:
+        """The item with this id in Plex, False when there is none."""
+        return client.item_by_key(plex_id) or False
 
     def _forget(self, rows: Iterable[dict]) -> None:
         if not self.config.dry_run:

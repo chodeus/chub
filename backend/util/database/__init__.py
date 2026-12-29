@@ -432,6 +432,7 @@ class ChubDB:
             ("nohl_profiles", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
+            ("episode_card_uploads", None),
             ("upgradinatorr_progress", None),
             ("upgradinatorr_grabs", None),
             ("upgradinatorr_inflight", None),
@@ -442,6 +443,7 @@ class ChubDB:
         single_service = {
             "plex_media_cache": {"plex"},
             "collections_cache": {"plex"},
+            "episode_card_uploads": {"plex"},
             "upgradinatorr_progress": upgradinatorr,
             "upgradinatorr_grabs": upgradinatorr,
             "upgradinatorr_inflight": upgradinatorr,
@@ -485,6 +487,7 @@ class ChubDB:
                 "media_cache",
                 "plex_media_cache",
                 "collections_cache",
+                "episode_card_uploads",
                 "tagarr_files",
                 "tagarr_tags",
                 "tagarr_profiles",

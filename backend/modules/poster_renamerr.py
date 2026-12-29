@@ -1,6 +1,7 @@
 # modules/poster_renamerr.py
 
 import contextlib
+import copy
 import json
 import os
 import shutil
@@ -388,6 +389,7 @@ class PosterRenamerr(ChubModule):
             self.config.asset_folders,
         )
         staging_dir = tempfile.mkdtemp(prefix="chub_poster_plex_")
+        self._kometa_config = copy.copy(self.config)
         self.config.destination_dir = staging_dir
         self.config.action_type = "copy"
         self.config.asset_folders = False
@@ -1563,10 +1565,10 @@ class PosterRenamerr(ChubModule):
             passes.append(
                 CardUploader(db, self.logger, self.is_cancelled, webhook=only is not None)
             )
-        if not plex:  # on the Plex path the destination is a temp folder
+        if off or not plex:
             passes.append(
                 CardPlacer(
-                    self.config,
+                    self._kometa_config or self.config,
                     self.full_config.instances.sonarr,
                     db,
                     self.logger,
@@ -1631,6 +1633,8 @@ class PosterRenamerr(ChubModule):
     _pending_dests: Optional[Dict[str, Set[str]]] = None
     # The Plex apply path's temp dir while apply_staging runs, else None.
     _staging_dir: Optional[str] = None
+    # The settings apply_staging replaced: where Kometa's cards are.
+    _kometa_config: Any = None
 
     def rename_files(self, db: ChubDB, progress_ceiling: int = 100) -> tuple:
         output: Dict[str, List[Dict[str, Any]]] = {
@@ -2282,6 +2286,9 @@ class PosterRenamerr(ChubModule):
                     "manifest": manifest,
                     "cards": [show for cards in passes for show in cards.output],
                     "cards_wanted": sum(cards.wanted for cards in passes),
+                    "cards_unlisted": sorted(
+                        {card for cards in passes for card in cards.unlisted}
+                    ),
                     "notes": [note for cards in passes for note in cards.notes()],
                     "message": f"Successfully processed {matched_count}/{len(media_items)} items",
                     "stats": {

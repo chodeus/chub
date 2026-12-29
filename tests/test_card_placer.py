@@ -281,13 +281,15 @@ def test_no_card_goes_while_the_option_is_on_but_no_drive_was_scanned(rig):
 
 
 @pytest.mark.parametrize("option", [True, False])
-def test_the_plex_method_leaves_kometas_cards_alone(rig, monkeypatch, option):
+def test_the_plex_method_takes_kometas_cards_out_only_with_the_option_off(
+    rig, monkeypatch, option
+):
     rig.run()
     rig.options.episode_cards = option
     _apply_through(rig.root, monkeypatch, rig.cfg, "plex", "kometa")
     after = rig.run()
-    assert after is None
-    assert rig.placed() == BOTH
+    line = None if option else "0 placed, 0 already in place, 2 removed"
+    assert (after, rig.placed()) == (line, BOTH if option else {})
 
 
 @pytest.mark.parametrize("option", [True, False])

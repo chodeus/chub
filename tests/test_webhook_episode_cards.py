@@ -10,15 +10,17 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.api import webhooks
-from backend.util.poster_jobs import _process_webhook_job
+from backend.util.poster_jobs import _process_poster_rename_job, _process_webhook_job
 from tests.conftest import StubLogger
 from tests.test_card_placer import (  # noqa: F401
     FOLDER,
     SERIES,
+    SHOW,
     _cards,
     _episode,
     rig,
 )
+from tests.test_card_uploader import AGENCY, UPLOADED, _key, lib  # noqa: F401
 from tests.test_episode_cards import _apply_through
 
 SHOW_IN_SONARR = {
@@ -37,11 +39,14 @@ SHOW_IN_SONARR = {
 }
 
 
+RUN = {"webhook": _process_webhook_job, "poster_rename": _process_poster_rename_job}
+
+
 class Season:
     """Sonarr imports the episodes of season 1 one by one, and tells CHUB of each."""
 
     def __init__(self, library, monkeypatch):
-        self.rig = library
+        self.rig, self.logger = library, StubLogger()
         self.imported = []
         episodes = library.sonarr.answer
         pages = {
@@ -84,15 +89,15 @@ class Season:
         return self.post(number, event).json()["data"]["status"]
 
     def work(self, later=timedelta()):
-        """Run the webhook jobs due ``later``; how many there were."""
+        """Run the jobs due ``later``; how many there were."""
         now = (datetime.now(timezone.utc) + later).isoformat()
         due = "status='pending' AND (scheduled_at IS NULL OR scheduled_at <= ?)"
-        jobs = self.rig.sql(f"SELECT id, payload FROM jobs WHERE {due}", now)
+        jobs = self.rig.sql(f"SELECT id, type, payload FROM jobs WHERE {due}", now)
         for job in jobs:
             self.rig.sql("UPDATE jobs SET status='success' WHERE id=?", job["id"])
             with self.rig.db() as db:
                 payload = json.loads(job["payload"])
-                result = _process_webhook_job(payload, StubLogger(), job["id"], db)
+                result = RUN[job["type"]](payload, self.logger, job["id"], db)
             assert result["success"], result
         return len(jobs)
 
@@ -141,6 +146,66 @@ def test_a_season_has_a_later_job_only_for_its_cards(
     _apply_through(season.rig.root, monkeypatch, season.rig.cfg, method, "kometa")
     told = [season.imports(1), season.imports(2)]
     assert told == ["enqueued", second]
+
+
+@pytest.fixture
+def plex_season(lib, monkeypatch):  # noqa: F811
+    """Season 1 of The Agency, two episodes of it in Plex with their cards."""
+    lib.run()
+    lib.card(f"{SHOW} - S01E03.jpg", b"three")
+    lib.card(f"{SHOW} - S01E09.jpg", b"not out yet")
+    return Season(lib.rig, monkeypatch), lib
+
+
+def test_a_new_episode_plex_lists_minutes_later_gets_its_card(plex_season):
+    season, library = plex_season
+    season.imports(3)
+    at_once, before = season.work(), library.plex.cards()
+    library.plex.add("203", "Three", AGENCY, 1, 3)
+    later = [season.work(timedelta(minutes=wait)) for wait in (9, 10, 30)]
+    assert (at_once, later, before) == (1, [0, 1, 0], UPLOADED)
+    told = "Import not seen on plex1, uploading again in 10 min"
+    assert told in season.logger.messages["info"]
+    assert library.plex.cards() == {**UPLOADED, "203": _key(b"three")}
+
+
+def test_a_show_new_to_plex_gets_its_cards_once_it_is_there(lib, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("backend.util.webhook_processor.time.sleep", lambda _s: None)
+    (lib.drive / f"{SHOW}.jpg").unlink()  # its poster alone would try again too
+    lib.rig.sql("UPDATE plex_media_cache SET guids = '{}', title = 'Andor'")
+    kept, lib.plex.items = lib.plex.items, {}
+    season = Season(lib.rig, monkeypatch)
+    season.imports(1)
+    at_once = season.work()
+    lib.plex.items = kept
+    later = season.work(timedelta(minutes=10))
+    assert (at_once, later, lib.plex.cards()) == (1, 1, UPLOADED)
+
+
+def test_an_episode_plex_has_already_needs_one_job(plex_season):
+    season, library = plex_season
+    library.plex.add("203", "Three", AGENCY, 1, 3)
+    season.imports(3)
+    jobs = [season.work(), season.work(timedelta(minutes=30))]
+    assert (jobs, library.plex.cards()["203"]) == ([1, 0], _key(b"three"))
+
+
+def test_an_episode_that_never_comes_to_plex_is_looked_for_once_more(plex_season):
+    season, _ = plex_season
+    season.imports(3)
+    jobs = [season.work(timedelta(minutes=wait)) for wait in (0, 10, 60)]
+    assert jobs == [1, 1, 0]
+
+
+def test_a_second_copy_without_the_new_episode_is_looked_at_again(plex_season):
+    season, library = plex_season
+    library.add_4k()
+    library.plex.add("203", "Three", AGENCY, 1, 3)
+    season.imports(3)
+    season.work()
+    library.plex.add("213", "Three in 4K", "111", 1, 3)
+    season.work(timedelta(minutes=10))
+    assert library.plex.cards()["213"] == _key(b"three")
 
 
 def test_a_series_added_twice_has_one_job(season):

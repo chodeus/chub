@@ -13,7 +13,7 @@ from backend.modules.poster_renamerr import PosterRenamerr
 from backend.modules.unmatched_assets import UnmatchedAssets
 from backend.util.config import InstanceDetail, PlexScope
 from backend.util.poster_jobs import _has_images
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, rename_instance
 from tests.test_card_placer import (  # noqa: F401
     BOTH,
     FOLDER,
@@ -99,16 +99,22 @@ class Plex:
             return _tag(
                 "MediaContainer", _tag("Directory", key=1, type="show", title="TV")
             )
-        item = self.items.get(path.split("/")[3])
+        key, part = path.split("/")[3], path.split("/")[4:]
+        if part == ["children"] and key.endswith("001"):  # a season's
+            return self._episodes(key[:-3], headers)
+        item = self.items.get(key)
         if item is None:
             return None
-        part = path.split("/")[4:]
         if not part:
             return _tag("MediaContainer", self._xml(item, whole=True), size=1)
         if part == ["children"]:
+            season = f"{key}001"
+            own = {"key": f"/library/metadata/{season}/children", "ratingKey": season}
             return _tag(
                 "MediaContainer",
-                _tag("Directory", type="season", index=1, ratingKey=f"{item.key}1"),
+                _tag("Directory", type="season", index=1, title="Season 1", **own),
+                size=1,
+                totalSize=1,
             )
         if part == ["allLeaves"]:
             return self._episodes(item.key, headers)
@@ -395,6 +401,59 @@ def test_episodes_plex_moved_to_another_entry_keep_their_cards(lib):
     assert (line, lib.recorded()) == ("0 uploaded, 2 already in Plex", UPLOADED)
 
 
+@pytest.mark.parametrize("option", [True, False])
+def test_the_card_of_an_episode_plex_moved_to_another_show_comes_off(lib, option):
+    lib.rig.add_show(8, "Andor", 2022, "Andor (2022)", tvdb_id=393189)
+    lib.snapshot(ANDOR, "Andor", year=2022, tvdb="393189")
+    lib.plex.add(ANDOR, "Andor")
+    lib.run()
+    lib.plex.items["202"].show = ANDOR
+    lib.options.episode_cards = option
+
+    line = lib.run()
+
+    left = {"201": UPLOADED["201"]} if option else {}
+    assert line.endswith(f"{2 - option} taken off")
+    assert lib.plex.cards() == lib.recorded() == left
+
+
+def test_an_episode_moved_between_two_entries_keeps_the_users_picture(lib):
+    lib.plex.add("111", "The Agency")
+    lib.snapshot("111", "The Agency", tvdb="430769")
+    lib.run()
+    lib.plex.items["201"].show = "111"
+    lib.plex.items["201"].shown = "metadata://posters/own"
+
+    line = lib.run()
+
+    assert line == "0 uploaded, 2 already in Plex"
+    assert lib.plex.cards() == {"202": UPLOADED["202"]}
+
+
+def test_a_moved_episode_plex_cannot_show_now_is_seen_to_later(lib):
+    lib.run()
+    lib.plex.add(ANDOR, "Andor")
+    lib.plex.items["202"].show = ANDOR
+    lib.plex.broken["GET", "/library/metadata/202"] = 500
+    first, kept = lib.run(), lib.recorded()
+    lib.card(f"{SHOW} - S01E03.jpg", b"three")
+    lib.plex.add("203", "Three", AGENCY, 1, 3)
+    lib.plex.broken = {
+        ("POST", "/library/metadata/203/posters"): 503,
+        ("GET", "/library/metadata/202/posters"): 500,
+    }
+    logger = StubLogger()
+    second = lib.run(logger)
+    del lib.plex.items["203"]
+    lib.plex.broken = {}
+    third = lib.run()
+    assert (first, kept) == ("0 uploaded, 1 already in Plex", UPLOADED)
+    assert second == "❌ 0 uploaded, 1 already in Plex, 2 failed, see the log"
+    [told] = [m for m in logger.messages["warning"] if "not taken off in Plex" in m]
+    assert "(500)" in told
+    assert third == "0 uploaded, 1 already in Plex, 1 taken off"
+
+
 def test_a_card_moves_with_the_episodes_numbers(lib):
     lib.run()
     lib.plex.items["201"].place, lib.plex.items["202"].place = (1, 7), (1, 1)
@@ -540,9 +599,12 @@ def test_a_show_whose_episodes_cannot_be_read_waits(lib, cards):
     lib.run()
     lib.options.episode_cards = cards
     lib.plex.broken["GET", f"/library/metadata/{AGENCY}/allLeaves"] = 500
-    line = lib.run()
+    logger = StubLogger()
+    line = lib.run(logger)
     assert line == "❌ 0 uploaded, 0 already in Plex, 1 show waiting for Plex"
     assert lib.recorded() == UPLOADED
+    [told] = [m for m in logger.messages["warning"] if "wait for the next run" in m]
+    assert ["The Agency" in told, "(500)" in told] == [True, True]
 
 
 def test_cards_wait_for_a_server_that_is_down(lib):
@@ -607,6 +669,19 @@ def test_a_run_goes_on_while_plex_still_answers(lib, answers):
     line = lib.run()
     assert line == "❌ 2 uploaded, 0 already in Plex, 4 failed, see the log"
     assert "206" in lib.plex.cards()
+
+
+def test_each_show_that_waits_is_told_with_its_own_fault_as_the_option_goes_off(lib):
+    lib.add_andor()
+    lib.run()
+    lib.options.episode_cards = False
+    for show, status in ((AGENCY, 500), (ANDOR, 503)):
+        lib.plex.broken["GET", f"/library/metadata/{show}/allLeaves"] = status
+    logger = StubLogger()
+    lib.run(logger)
+    told = [m for m in logger.messages["warning"] if "wait for the next run" in m]
+    assert ["The Agency" in told[0], "(500)" in told[0]] == [True, True]
+    assert ["Andor" in told[1], "(503)" in told[1]] == [True, True]
 
 
 def test_each_show_is_told_with_its_own_fault(lib):
@@ -677,6 +752,15 @@ def test_two_servers_with_other_ids_for_a_show_each_keep_their_cards(lib):
     assert {**lib.plex.cards(), **other.cards()} == lib.recorded()
 
 
+def test_a_server_that_cannot_list_a_show_keeps_its_cards(lib):
+    other = lib.second_server()  # the two give their episodes the same ids
+    lib.run()
+    other.broken["GET", f"/library/metadata/{AGENCY}/allLeaves"] = 500
+    line = lib.run()
+    assert line == "❌ 0 uploaded, 2 already in Plex, 1 show waiting for Plex"
+    assert other.cards() == UPLOADED
+
+
 def test_a_show_in_two_sonarrs_is_uploaded_once(lib):
     lib.rig.add_show(8, "The Agency", 2024, FOLDER, "sonarr2", tvdb_id=430769)
     lib.options.instances = ["sonarr1", "sonarr2"]
@@ -715,6 +799,31 @@ def test_cards_on_a_server_no_longer_in_the_settings_are_forgotten(lib):
     assert (line, lib.recorded()) == (None, {})
 
 
+def _rename_plex(library):
+    with library.rig.db() as db:
+        rename_instance(db, "plex1", "Shows", "sonarr")  # a Sonarr of the same name
+        rename_instance(db, "plex1", "Home", "plex")
+    library.cfg.instances.plex["Home"] = library.cfg.instances.plex.pop("plex1")
+    library.options.plex_scope[0].instance = "Home"
+
+
+def test_a_renamed_server_keeps_its_cards_and_the_users_picture(lib):
+    lib.run()
+    lib.plex.items["201"].shown = "metadata://posters/own"
+    _rename_plex(lib)
+    line = lib.run()
+    assert line == "0 uploaded, 2 already in Plex"
+    assert lib.plex.cards() == {"202": UPLOADED["202"]}
+
+
+def test_the_cards_of_a_deleted_server_are_forgotten_others_not(lib):
+    other = lib.second_server(show="901", first="951")
+    lib.run()
+    with lib.rig.db() as db:
+        db.drop_instance("plex1", "plex")
+    assert lib.recorded() == other.cards()
+
+
 def test_no_server_to_upload_to_is_said_once_there_are_cards(lib):
     lib.options.plex_scope = []
     logger = StubLogger()
@@ -741,7 +850,7 @@ def test_a_cancelled_run_leaves_the_rest_to_the_next(lib):
     module = PosterRenamerr(logger=StubLogger())
     module.is_cancelled = lambda: bool(lib.plex.writes())  # once the first is off
     with lib.rig.db() as db:
-        [cards] = module._place_episode_cards(db)
+        cards, _ = module._place_episode_cards(db)
     assert (cards.cancelled, cards.counts["cleared"]) == (True, 1)
     assert lib.recorded() == lib.plex.cards() == {"202": UPLOADED["202"]}
 
@@ -755,11 +864,19 @@ def test_kometa_takes_over_with_plexs_cards_left_in_place(lib):
 
 
 def test_a_webhook_uploads_the_cards_of_its_show_only(lib):
+    lib.run()
     lib.add_andor()
+    lib.run()
+    for key in UPLOADED:
+        lib.plex.items[key].shown = "metadata://posters/own"
+    lib.rig.sql("DELETE FROM episode_card_uploads WHERE show_id = ?", AGENCY)
+    lib.plex.asked.clear()
+    lib.rig.sent.clear()
 
     result = lib.rig.webhook("title='The Agency'")
 
-    assert lib.plex.cards() == UPLOADED
+    assert UPLOADED.items() <= lib.plex.cards().items()
+    assert not [path for _, path in lib.plex.asked if f"/{ANDOR}" in path]
     assert result["notes"] == []
     assert "2 episode cards uploaded to TV" in lib.told()
 
