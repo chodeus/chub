@@ -1359,11 +1359,11 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         )
 
     def find_by_original_file(self, file: str) -> list:
-        """Identity fields of the rows whose poster is ``file``, the path stored."""
+        """Identity fields and online pick of the rows whose poster is ``file``, the path stored."""
         return (
             self.execute_query(
-                "SELECT id, title, instance_name, asset_type, year, season_number "
-                "FROM media_cache WHERE original_file = ?",
+                "SELECT id, title, instance_name, asset_type, year, season_number, "
+                "picked_url FROM media_cache WHERE original_file = ?",
                 (file,),
                 fetch_all=True,
             )

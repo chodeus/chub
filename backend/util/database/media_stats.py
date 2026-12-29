@@ -89,7 +89,8 @@ class StatsMixin(DatabaseBase):
     def count_unmatched(self) -> int:
         """Rows with no poster match — the Unmatched page's media figure."""
         row = self.execute_query(
-            "SELECT COUNT(*) AS total FROM media_cache WHERE matched=0",
+            "SELECT COUNT(*) AS total FROM media_cache "
+            "WHERE matched=0 AND picked_url IS NULL",
             fetch_one=True,
         )
         return int(row["total"]) if row else 0

@@ -52,9 +52,9 @@ def _outcome(music: MusicUploader, dry_run: bool, source: str) -> str:
         partly = counts["failed"] or counts["waiting"]
         rest = ", but not everywhere: see the log" if partly else ""
         return f"{source} picture uploaded to Plex{rest}"
-    whys = [why for count, why in _WHY_NOT.items() if counts[count]]
+    whys = [why.format(source=source) for c, why in _WHY_NOT.items() if counts[c]]
     why = str(music.error) if music.error else [*whys, _NOT_LISTED][0]
-    return f"Picture saved and locked, but not in Plex yet: {why.format(source=source)}"
+    return f"Picture saved and locked, but not in Plex yet: {why}"
 
 
 @router.get(
@@ -78,8 +78,11 @@ def get_online_pictures(
     for source in MUSIC_SOURCES[row["asset_type"]]:
         name = SOURCE_NAMES[source]
         urls = art.pictures(source, row)
+        if not art.has_key(source):
+            without_key.append(name)
+            continue  # a kept answer is no use: a run does not ask it either
         if urls is None:
-            (silent if art.has_key(source) else without_key).append(name)
+            silent.append(name)
         pictures += [{"source": source, "name": name, "url": url} for url in urls or []]
     return ok(
         f"{len(pictures)} online pictures",
@@ -93,6 +96,7 @@ def get_online_pictures(
     description="Lock a Lidarr artist or album to one of the pictures that "
     "GET /match/{media_id}/online lists, and upload it straight to Plex.",
     responses={
+        400: {"description": "The source has no key that it takes; nothing was saved"},
         404: {
             "description": "No such artist or album, or its source has no such picture"
         },
@@ -110,7 +114,14 @@ def apply_online_picture(
     if not row:
         return _not_found()
     name = SOURCE_NAMES[source]
-    known = MusicArt(load_config(), db, logger, patient=False).pictures(source, row)
+    art = MusicArt(load_config(), db, logger, patient=False)
+    known = art.pictures(source, row)
+    if not art.has_key(source):
+        return error(
+            f"Nothing was saved: {name} needs a valid key in Settings → General",
+            code="SOURCE_WITHOUT_KEY",
+            status_code=400,
+        )
     if known is None:
         return error(
             f"{name} did not answer, so nothing was saved. Try again later",

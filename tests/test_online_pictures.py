@@ -5,8 +5,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.api.posters import router
+from backend.modules.music_uploader import MusicUploader
+from backend.modules.poster_renamerr import PosterRenamerr
 from backend.modules.unmatched_assets import UnmatchedAssets
-from backend.util.config import InstanceDetail
+from backend.util.config import InstanceDetail, PlexScope
 from tests.conftest import StubLogger
 from tests.test_music_uploader import (  # noqa: F401
     AGENT,
@@ -15,6 +17,7 @@ from tests.test_music_uploader import (  # noqa: F401
     FANART,
     NEVERMIND,
     NIRVANA,
+    MusicPlex,
     _key,
     lib,
 )
@@ -112,6 +115,18 @@ def test_a_source_that_cannot_tell_is_named(lib, picker):  # noqa: F811
     assert picker.offered("Nirvana")["without_key"] == ["fanart.tv", "TheAudioDB"]
 
 
+def test_a_source_whose_key_was_taken_out_offers_nothing(lib, picker):  # noqa: F811
+    assert picker.offered("Nirvana")["pictures"]
+    lib.cfg.fanart.client_key = ""
+    found = picker.offered("Nirvana")
+    assert (found["pictures"], "fanart.tv" in found["without_key"]) == ([], True)
+    said = picker.pick("Nirvana", "artist")
+    assert (
+        said == "Nothing was saved: fanart.tv needs a valid key in Settings → General"
+    )
+    assert not picker.tabs()["locked"]
+
+
 @pytest.mark.parametrize("apply_method", ["plex", "kometa"])
 def test_a_pick_goes_over_the_users_file_and_stays(lib, picker, apply_method):  # noqa: F811
     lib.options.apply_method = apply_method
@@ -136,8 +151,10 @@ def test_a_pick_goes_over_the_users_file_and_stays(lib, picker, apply_method):  
 
 def test_a_run_uploads_a_pick_once(lib, picker):  # noqa: F811
     picker.pick("Nirvana", "artist")
-    assert lib.run() == "0 uploaded, 1 already in Plex"
-    assert lib.run() == "0 uploaded, 1 already in Plex"
+    line = lib.run()
+    assert line == "0 uploaded, 1 already in Plex"
+    line = lib.run()
+    assert line == "0 uploaded, 1 already in Plex"
     assert lib.plex.count("POST", "/posters") == 0
 
 
@@ -191,6 +208,80 @@ def test_a_later_decision_ends_a_pick(lib, picker, over):  # noqa: F811
     lib.run()
 
     assert lib.plex.shown()["11"] == _key(b"my file")
+
+
+def test_a_pick_outlives_the_file_it_went_over(lib, picker):  # noqa: F811
+    lib.options.artist_sources = ["audiodb", "local"]
+    lib.audiodb(b"adb artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    picker.pick("Nirvana", "artist")
+    with lib.db() as db:
+        picker.app.state.db = db
+        [poster] = db.poster.execute_query(
+            "SELECT id FROM poster_cache", fetch_all=True
+        )
+        url = f"/api/posters/{poster['id']}"
+        deleted = TestClient(picker.app).delete(url).json()["data"]
+        assert (deleted["media_unmatched"], db.media.count_unmatched()) == (0, 1)
+    lib.run()
+    assert lib.plex.shown()["11"] == _key(b"fan artist")
+    assert picker.tabs()["locked"] == {"Nirvana": "Picked from fanart.tv"}
+
+    picker.call("POST", "Nirvana", "unlock")
+    with lib.db() as db:
+        assert db.media.count_unmatched() == 2
+    gone = f"Its poster {ARTIST_FILE} was deleted"
+    assert picker.row("Nirvana")["match_reason"] == gone
+
+
+def test_a_pick_for_another_lidarrs_row_is_no_missing_file(lib, picker):  # noqa: F811
+    lib.cfg.instances.lidarr["lidarr2"] = InstanceDetail(url="http://two.test", api="k")
+    lib.options.instances = ["lidarr1", "lidarr2"]
+    lib.add_row("Nirvana", NIRVANA, lidarr="lidarr2")
+    picker.pick("Nirvana", "artist", lidarr="lidarr2")
+    module = PosterRenamerr(logger=StubLogger())
+    with module.apply_staging():
+        module.run_poster_rename_adhoc([picker.row("Nirvana")])
+    said = module.logger.messages["warning"]
+    assert not [text for text in said if "is gone" in text]
+
+
+@pytest.mark.parametrize("then", ["pick", "unlock"])
+def test_a_choice_made_during_a_run_stands(lib, picker, monkeypatch, then):  # noqa: F811
+    """Made on both servers before the run lists what the second one has."""
+    lib.options.artist_sources = ["audiodb"]
+    lib.options.music_online_replaces = "all"
+    second = lib.servers["127.0.0.2"] = MusicPlex()
+    second.add("7", "Nirvana", mbid=NIRVANA)
+    plex2 = InstanceDetail(url="http://127.0.0.2:32400", api="x")
+    lib.cfg.instances.plex["plex2"] = plex2
+    lib.options.plex_scope.append(PlexScope(instance="plex2", add_posters=True))
+    if then == "unlock":
+        lib.audiodb(b"adb artist")
+        picker.pick("Nirvana", "artist")
+        second.show(second.items["7"], "upload://posters/chosen")
+    else:
+        lib.audiodb(b"adb artist")
+    listing, visits = MusicUploader._read_copies, []
+
+    def choose_first(self, client):
+        if not self._partial:
+            visits.append(client)
+            if len(visits) == 2:
+                if then == "pick":
+                    picker.pick("Nirvana", "artist")
+                else:
+                    picker.call("POST", "Nirvana", "unlock")
+        return listing(self, client)
+
+    monkeypatch.setattr(MusicUploader, "_read_copies", choose_first)
+    lib.run()
+    assert len(visits) == 2
+    picked = _key(b"fan artist")
+    assert second.shown()["7"] == (
+        picked if then == "pick" else "upload://posters/chosen"
+    )
 
 
 def test_a_pick_goes_over_a_picture_chosen_in_plex_until_the_next_choice(lib, picker):  # noqa: F811
@@ -297,6 +388,14 @@ def test_why_a_pick_is_not_in_plex_is_said(lib, picker, fault, why):  # noqa: F8
     assert picker.tabs()["locked"] == {"Nevermind": "Picked from fanart.tv"}
 
 
+def test_an_error_text_is_said_as_it_is(lib, picker, monkeypatch):  # noqa: F811
+    def broken(*_args):
+        raise RuntimeError("bad {answer}")
+
+    monkeypatch.setattr(MusicUploader, "place", broken)
+    assert picker.pick("Nevermind", "album") == SAVED + "bad {answer}"
+
+
 def test_a_pick_that_waits_for_its_upload_is_not_missing(lib, picker):  # noqa: F811
     lib.options.album_sources = ["audiodb"]
     lib.run()
@@ -313,7 +412,8 @@ def test_the_next_run_uploads_it(lib, picker, fault):  # noqa: F811
     lib.plex.up = True
     lib.plex.broken.clear()
     lib.fanart(artist=b"fan artist", album=b"fan album")
-    assert lib.run() == "1 uploaded, 0 already in Plex"
+    line = lib.run()
+    assert line == "1 uploaded, 0 already in Plex"
     assert lib.plex.shown() == {"11": AGENT, "21": _key(b"fan album")}
 
 

@@ -443,6 +443,13 @@ class MusicUploader(PlexPass):
         log = self.logger.debug if source in self._art.off else self.logger.warning
         log(f"The picture of {self._items[key].name} waits for the next run: {why}")
 
+    def _picked_since(self, item: _Item) -> bool:
+        """Whether an online picture was picked, or unlocked, since this pass read the rows."""
+        now = [self.db.media.get_by_id(row["id"]) or row for row in item.rows]
+        return any(
+            new["picked_url"] != row["picked_url"] for new, row in zip(now, item.rows)
+        )
+
     def _upload(
         self, client: PlexClient, key: Key, copy: dict, source: str, data: bytes
     ) -> None:
@@ -452,7 +459,7 @@ class MusicUploader(PlexPass):
             return
         item, library = self._items[key], copy["library_name"]
         found = self._ask(self._find, client, copy["plex_id"])
-        if found and found.thumb != copy["thumb"]:
+        if found and (found.thumb != copy["thumb"] or self._picked_since(item)):
             self.counts["kept"] += 1  # somebody may have picked it: the next run looks
             return
         if not found or not self._ask(self._send, found, data):

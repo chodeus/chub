@@ -356,6 +356,7 @@ def test_find_by_original_file_returns_the_unmatch_fields(db):
         "asset_type",
         "year",
         "season_number",
+        "picked_url",
     }
 
 

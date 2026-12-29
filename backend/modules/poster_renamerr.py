@@ -2261,7 +2261,7 @@ class PosterRenamerr(ChubModule):
         held, matched = self._held_items(db), []
         for row in self._rows_now(db, items):
             pick = pick_over(row, held)
-            if pick and not self._has_source(pick):
+            if pick and not pick.get("picked_url") and not self._has_source(pick):
                 warn_pick_gone(pick, "poster", pick.get("original_file"), log)
                 continue
             if pick:

@@ -316,6 +316,8 @@ def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
             id=item["id"],
             **unmatched,
         )
+        if item["picked_url"]:
+            continue  # locked to an online picture, not to this file
         _release(db.media, item["id"])
         counts["media_unmatched"] += 1
     for row in db.collection.find_by_original_file(file):
