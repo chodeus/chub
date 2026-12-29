@@ -40,13 +40,17 @@ def key_is_set(config: ChubConfig, source: str) -> bool:
 
 
 class MusicArt:
-    """fanart.tv, TheAudioDB and the Cover Art Archive behind one question; one object per run."""
+    """fanart.tv, TheAudioDB and the Cover Art Archive behind one question; one object per run, or per click with ``patient`` off."""
 
-    def __init__(self, config: ChubConfig, db: ChubDB, logger: Any) -> None:
+    def __init__(
+        self, config: ChubConfig, db: ChubDB, logger: Any, patient: bool = True
+    ) -> None:
         self.db = db
         self.logger = logger
         self._config = config
+        self._waits = _WAITS if patient else ()
         self._fanart = FanartClient(config.fanart, db, logger)
+        self._fanart.MAX_RETRIES = len(self._waits) + 1
         self._audiodb_key = config.audiodb.client_key.strip()
         self._days = {"fanart": config.fanart.cache_expiration}
         self._answers: Dict[str, Dict[str, Pictures]] = {}  # by source, then id asked
@@ -182,8 +186,8 @@ class MusicArt:
         return {mbid: [url.replace("http://", "https://", 1) for url in urls if url]}
 
     def _get(self, source: str, url: str, **kwargs: Any) -> Optional[requests.Response]:
-        """The answer to a GET, tried three times; None when there was none to use."""
-        for wait in (*_WAITS, None):
+        """The answer to a GET, tried again after each wait; None when there was none to use."""
+        for wait in (*self._waits, None):
             self._pace(source)
             try:
                 resp = self._session.get(url, timeout=15, **kwargs)

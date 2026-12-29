@@ -1,0 +1,380 @@
+"""Picking an online picture for an artist or album by hand, through the poster API; Plex and the sources answer at requests' transport."""
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.api.posters import router
+from backend.modules.unmatched_assets import UnmatchedAssets
+from backend.util.config import InstanceDetail
+from tests.conftest import StubLogger
+from tests.test_music_uploader import (  # noqa: F401
+    AGENT,
+    ARTIST_FILE,
+    COVERART,
+    FANART,
+    NEVERMIND,
+    NIRVANA,
+    _key,
+    lib,
+)
+
+ON_PLEX = "fanart.tv picture uploaded to Plex"
+SAVED = "Picture saved and locked, but not in Plex yet: "
+AGAIN = "The next Poster Renamerr run tries again"
+
+
+class Picker:
+    """The poster picker of Unmatched Assets."""
+
+    def __init__(self, library, monkeypatch):
+        self.lib = library
+        place = "backend.api.posters.online_pictures.load_config"
+        monkeypatch.setattr(place, lambda: library.cfg)
+        self.app = FastAPI()
+        self.app.state.logger = StubLogger()
+        self.app.include_router(router)
+
+    def row(self, title, lidarr="lidarr1"):
+        with self.lib.db() as db:
+            rows = db.media.get_by_instance(lidarr)
+        return next(row for row in rows if row["title"] == title)
+
+    def call(self, method, title, action, lidarr="lidarr1", **asked):
+        with self.lib.db() as db:
+            self.app.state.db = db
+            url = f"/api/posters/match/{self.row(title, lidarr)['id']}/{action}"
+            return TestClient(self.app).request(method, url, params=asked)
+
+    def offered(self, title):
+        answer = self.call("GET", title, "online")
+        assert answer.status_code == 200, answer.text
+        return answer.json()["data"]
+
+    def pick(self, title, name, source="fanart", lidarr="lidarr1"):
+        """Pick the picture ``name`` of ``source``; what CHUB answers."""
+        url = self.lib.url(name)
+        answer = self.call(
+            "POST", title, "apply-online", lidarr, source=source, url=url
+        )
+        return answer.json()["message"]
+
+    def tabs(self):
+        """What each tab lists: {title: why}."""
+        with self.lib.db() as db:
+            stats = UnmatchedAssets(logger=StubLogger()).get_stats(db)
+        missing = [*stats["unmatched"]["artists"], *stats["unmatched"]["albums"]]
+        lists = {"missing": missing} | {
+            tab: stats[tab] for tab in ("needs_review", "locked")
+        }
+        return {
+            tab: {row["title"]: row["match_reason"] for row in rows}
+            for tab, rows in lists.items()
+        }
+
+
+@pytest.fixture
+def picker(lib, monkeypatch):  # noqa: F811
+    lib.options.artist_sources = lib.options.album_sources = ["local"]
+    lib.fanart(artist=b"fan artist", album=b"fan album")
+    return Picker(lib, monkeypatch)
+
+
+def test_each_source_is_asked_whatever_the_settings_use(lib, picker):  # noqa: F811
+    front = {"front": True, "thumbnails": {"1200": "https://archive.org/1200.jpg"}}
+    lib.serves(COVERART + NEVERMIND, {"images": [front]})
+    lib.audiodb(b"adb artist")
+
+    assert picker.offered("Nevermind") == {
+        "pictures": [
+            {"source": "fanart", "name": "fanart.tv", "url": lib.url("album")},
+            {
+                "source": "coverart",
+                "name": "Cover Art Archive",
+                "url": "https://archive.org/1200.jpg",
+            },
+        ],
+        "silent": [],
+        "without_key": [],
+    }
+    names = [picture["name"] for picture in picker.offered("Nirvana")["pictures"]]
+    assert names == ["fanart.tv", "TheAudioDB"]
+
+
+def test_a_source_that_cannot_tell_is_named(lib, picker):  # noqa: F811
+    lib.pages[FANART + NIRVANA] = (500, b"", {})
+    lib.cfg.audiodb.client_key = ""
+    found = picker.offered("Nirvana")
+    assert (found["silent"], found["without_key"]) == (["fanart.tv"], ["TheAudioDB"])
+    assert lib.online == [FANART + NIRVANA]  # once: somebody waits for it
+
+    lib.pages[FANART + NIRVANA] = (401, b"", {})
+    assert picker.offered("Nirvana")["without_key"] == ["fanart.tv", "TheAudioDB"]
+
+
+@pytest.mark.parametrize("apply_method", ["plex", "kometa"])
+def test_a_pick_goes_over_the_users_file_and_stays(lib, picker, apply_method):  # noqa: F811
+    lib.options.apply_method = apply_method
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+
+    said = picker.pick("Nirvana", "artist")
+    if apply_method == "kometa":
+        [placed] = (lib.root / "assets").rglob("*.jpg")
+        assert said == f"{ON_PLEX}. Delete {placed}, or Kometa can put it back"
+        placed.unlink()
+    else:
+        assert said == ON_PLEX
+    for _ in range(2):
+        assert lib.plex.shown()["11"] == _key(b"fan artist")
+        tabs = picker.tabs()
+        assert tabs["locked"] == {"Nirvana": "Picked from fanart.tv"}
+        assert "Nirvana" not in {**tabs["missing"], **tabs["needs_review"]}
+        lib.run()
+        assert not list((lib.root / "assets").rglob("*.jpg"))
+
+
+def test_a_run_uploads_a_pick_once(lib, picker):  # noqa: F811
+    picker.pick("Nirvana", "artist")
+    assert lib.run() == "0 uploaded, 1 already in Plex"
+    assert lib.run() == "0 uploaded, 1 already in Plex"
+    assert lib.plex.count("POST", "/posters") == 0
+
+
+@pytest.mark.parametrize("sources", [["local"], ["audiodb", "local"]])
+def test_an_unlocked_pick_makes_way_for_what_the_settings_say(lib, picker, sources):  # noqa: F811
+    lib.options.artist_sources = sources
+    lib.file(ARTIST_FILE, b"my file")
+    lib.audiodb(b"adb artist")
+    lib.run()
+    picker.pick("Nirvana", "artist")
+
+    picker.call("POST", "Nirvana", "unlock")
+    assert "Nirvana" in picker.tabs()["needs_review"]
+    lib.run()
+    wanted = b"my file" if sources == ["local"] else b"adb artist"
+    assert lib.plex.shown()["11"] == _key(wanted)
+
+
+def test_a_run_counts_a_pick_without_a_file_as_matched(lib, picker):  # noqa: F811
+    picker.pick("Nirvana", "artist")
+    lib.run()
+    lines = [str(m) for m in lib.logger.messages["info"]]
+    assert any("1 matched" in line and "1 unmatched" in line for line in lines), lines
+
+
+def test_an_unlocked_pick_without_a_file_has_no_match_to_review(lib, picker):  # noqa: F811
+    picker.pick("Nevermind", "album")
+    assert "Nevermind" not in picker.tabs()["missing"]
+    picker.call("POST", "Nevermind", "unlock")
+    tabs = picker.tabs()
+    assert "Nevermind" in tabs["missing"] and not tabs["needs_review"]
+
+
+@pytest.mark.parametrize("over", ["file", "approve", "ignore"])
+def test_a_later_decision_ends_a_pick(lib, picker, over):  # noqa: F811
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    picker.pick("Nirvana", "artist")
+    with lib.db() as db:
+        [poster] = db.poster.execute_query(
+            "SELECT id FROM poster_cache", fetch_all=True
+        )
+
+    if over == "file":
+        picker.call("POST", "Nirvana", "apply", poster_id=poster["id"])
+    elif over == "approve":
+        picker.call("POST", "Nirvana", "approve")
+    else:
+        picker.call("POST", "Nirvana", "ignore", ignored=True)
+        picker.call("POST", "Nirvana", "ignore", ignored=False)
+    lib.run()
+
+    assert lib.plex.shown()["11"] == _key(b"my file")
+
+
+def test_a_pick_goes_over_a_picture_chosen_in_plex_until_the_next_choice(lib, picker):  # noqa: F811
+    lib.options.artist_sources = ["fanart"]
+    lib.run()
+    lib.plex.show(lib.plex.items["11"], "upload://posters/chosen")
+    lib.run()
+
+    assert picker.pick("Nirvana", "artist") == ON_PLEX
+    assert lib.plex.shown()["11"] == _key(b"fan artist")
+    lib.plex.show(lib.plex.items["11"], "upload://posters/later")
+    lib.run()
+    assert lib.plex.shown()["11"] == "upload://posters/later"
+
+
+def test_of_two_picks_the_later_one_counts(lib, picker, monkeypatch):  # noqa: F811
+    names = {"first": "9", "second": "5"}
+    pictures = [{"url": lib.url(n), "likes": likes} for n, likes in names.items()]
+    lib.serves(FANART + NIRVANA, {"artistthumb": pictures}, first=b"1st", second=b"2nd")
+    lib.cfg.instances.lidarr["lidarr2"] = InstanceDetail(url="http://two.test", api="k")
+    lib.options.instances = ["lidarr1", "lidarr2"]
+    lib.add_row("Nirvana", NIRVANA, lidarr="lidarr2")
+
+    for lidarr, name, shown in (
+        ("lidarr2", "first", b"1st"),
+        ("lidarr1", "second", b"2nd"),
+        ("lidarr2", "first", b"1st"),
+    ):
+        assert picker.pick("Nirvana", name, lidarr=lidarr) == ON_PLEX
+        with lib.db() as db:  # they are a second apart at least
+            db.media.execute_query(
+                "UPDATE media_cache SET matched_at=datetime(matched_at, '-1 day')"
+            )
+        lib.run()
+        assert lib.plex.shown()["11"] == _key(shown)
+
+
+def test_a_pick_for_an_artist_keeps_what_is_known_of_albums(lib, picker):  # noqa: F811
+    lib.options.album_sources = ["audiodb"]
+    lib.run()
+    assert "21" in lib.states()
+    picker.pick("Nirvana", "artist")
+    assert lib.states() == {"11": ("placed", lib.url("artist")), "21": ("none", None)}
+
+
+def test_a_pick_touches_no_other_item(lib, picker):  # noqa: F811
+    lib.options.artist_sources = lib.options.album_sources = ["fanart"]
+    picker.pick("Nirvana", "artist")
+    assert lib.plex.shown() == {"11": _key(b"fan artist"), "21": None}
+
+
+# ----- a pick that is not in Plex at once -------------------------------------
+
+
+def _plex_off(lib):  # noqa: F811
+    lib.plex.up = False
+
+
+def _upload_fails(lib):  # noqa: F811
+    lib.plex.broken["POST", "/library/metadata/21/posters"] = 500
+
+
+def _picture_gone(lib):  # noqa: F811
+    del lib.pages[lib.url("album")]
+
+
+def _host_silent(lib):  # noqa: F811
+    lib.pages[lib.url("album")] = (503, b"", {})
+
+
+def _twin(lib):  # noqa: F811
+    lib.plex.add("22", "Nevermind", "Nirvana", year=1991)
+    lib.add_row("Nevermind", "a" * 36, "Nirvana", "1991-09-24")
+
+
+def _not_in_plex(lib):  # noqa: F811
+    del lib.plex.items["21"]
+
+
+def _no_server(lib):  # noqa: F811
+    lib.options.plex_scope[0].add_posters = False
+
+
+def _library_left_out(lib):  # noqa: F811
+    lib.cfg.instances.plex["plex1"].enabled_libraries = ["Films"]
+
+
+@pytest.mark.parametrize(
+    "fault,why",
+    [
+        (_plex_off, f"fanart.tv or Plex did not answer. {AGAIN}"),
+        (_host_silent, f"fanart.tv or Plex did not answer. {AGAIN}"),
+        (_upload_fails, f"the upload failed, see the log. {AGAIN}"),
+        (_picture_gone, "fanart.tv no longer has it. Pick another one"),
+        (_twin, "Plex has another item of the same name, so CHUB can't tell"),
+        (_not_in_plex, "Plex does not list it in a library that CHUB may use"),
+        (_library_left_out, "Plex does not list it in a library that CHUB may use"),
+        (_no_server, "no Plex server is on for poster uploads"),
+    ],
+)
+def test_why_a_pick_is_not_in_plex_is_said(lib, picker, fault, why):  # noqa: F811
+    fault(lib)
+    assert picker.pick("Nevermind", "album").startswith(SAVED + why)
+    assert picker.tabs()["locked"] == {"Nevermind": "Picked from fanart.tv"}
+
+
+def test_a_pick_that_waits_for_its_upload_is_not_missing(lib, picker):  # noqa: F811
+    lib.options.album_sources = ["audiodb"]
+    lib.run()
+    assert "Nevermind" in picker.tabs()["missing"]
+    _upload_fails(lib)
+    picker.pick("Nevermind", "album")
+    assert "Nevermind" not in picker.tabs()["missing"]
+
+
+@pytest.mark.parametrize("fault", [_plex_off, _host_silent, _upload_fails])
+def test_the_next_run_uploads_it(lib, picker, fault):  # noqa: F811
+    fault(lib)
+    picker.pick("Nevermind", "album")
+    lib.plex.up = True
+    lib.plex.broken.clear()
+    lib.fanart(artist=b"fan artist", album=b"fan album")
+    assert lib.run() == "1 uploaded, 0 already in Plex"
+    assert lib.plex.shown() == {"11": AGENT, "21": _key(b"fan album")}
+
+
+def test_a_dry_run_saves_the_pick_and_uploads_nothing(lib, picker):  # noqa: F811
+    lib.options.dry_run = True
+    said = picker.pick("Nevermind", "album")
+    assert "Nothing was uploaded: Dry Run is on" in said
+    assert lib.plex.shown()["21"] is None
+    lib.options.dry_run = False
+    lib.run()
+    assert lib.plex.shown()["21"] == _key(b"fan album")
+
+
+def test_a_pick_for_a_lidarr_poster_renamerr_leaves_out_says_what_to_select(
+    lib,  # noqa: F811
+    picker,
+):
+    lib.options.instances = []
+    assert "Select lidarr1 under Instances" in picker.pick("Nevermind", "album")
+    assert lib.plex.shown()["21"] is None
+
+
+# ----- what is refused --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "answer,name,status,said",
+    [
+        (None, "other", 404, "fanart.tv has no such picture"),
+        (
+            (500, b"", {}),
+            "artist",
+            502,
+            "fanart.tv did not answer, so nothing was saved",
+        ),
+    ],
+)
+def test_only_a_picture_the_source_lists_is_taken(
+    lib,  # noqa: F811
+    picker,
+    answer,
+    name,
+    status,
+    said,
+):
+    if answer:
+        lib.pages[FANART + NIRVANA] = answer
+    asked = {"source": "fanart", "url": lib.url(name)}
+    refused = picker.call("POST", "Nirvana", "apply-online", **asked)
+    assert refused.status_code == status and said in refused.json()["message"]
+    assert not picker.tabs()["locked"]
+
+
+@pytest.mark.parametrize("own", [{"asset_type": "movie"}, {"musicbrainz_id": None}])
+def test_only_music_with_an_id_has_online_pictures(lib, picker, own):  # noqa: F811
+    [(column, value)] = own.items()
+    with lib.db() as db:
+        db.media.execute_query(
+            f"UPDATE media_cache SET {column}=? WHERE title='Nirvana'", (value,)
+        )
+    asked = {"source": "fanart", "url": lib.url("artist")}
+    assert picker.call("GET", "Nirvana", "online").status_code == 404
+    refused = picker.call("POST", "Nirvana", "apply-online", **asked)
+    assert refused.status_code == 404 and not lib.online

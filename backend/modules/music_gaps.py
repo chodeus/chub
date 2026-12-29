@@ -58,7 +58,7 @@ def music_gaps(
             continue
         own = LOCAL in getattr(posters, f"{kind}_sources") or row.get("user_confirmed")
         states = shown.get(item_key(row)[1])
-        if row.get("matched") and own:
+        if row.get("picked_url") or (row.get("matched") and own):
             gaps[row["id"]] = ""
         elif states:
             gaps[row["id"]] = next(

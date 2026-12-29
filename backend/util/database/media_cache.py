@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import datetime
 from typing import Any, Iterable, List, Optional, Set, Tuple
 
 from backend.util.helper import parse_search_id
@@ -423,10 +424,11 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         )
 
     def get_unmatched(self) -> list:
-        """Return all media_cache records where matched=0."""
+        """Return all media_cache records with neither a match nor a picked online picture."""
         return (
             self.execute_query(
-                "SELECT * FROM media_cache WHERE matched=0", fetch_all=True
+                "SELECT * FROM media_cache WHERE matched=0 AND picked_url IS NULL",
+                fetch_all=True,
             )
             or []
         )
@@ -486,10 +488,10 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         """Toggle the user-dismissal flag for one media row; ignoring drops the lock."""
         # One statement, not two: a concurrent approve/unlock must not interleave
         # between the flag and the lock and leave the row in a mixed state.
+        unlock = ", user_confirmed=0, picked_url=NULL" if ignored else ""
         self.execute_query(
-            "UPDATE media_cache SET ignored=?, "
-            "user_confirmed=CASE WHEN ? THEN 0 ELSE user_confirmed END WHERE id=?",
-            (int(bool(ignored)), int(bool(ignored)), id),
+            f"UPDATE media_cache SET ignored=?{unlock} WHERE id=?",
+            (int(bool(ignored)), id),
         )
 
     def change_tags(
@@ -521,9 +523,23 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         """Toggle the manual-pick lock for one media row. While set, match_item
         leaves the row's match untouched on re-scans."""
         self.execute_query(
-            "UPDATE media_cache SET user_confirmed=? WHERE id=?",
+            "UPDATE media_cache SET user_confirmed=?, picked_url=NULL WHERE id=?",
             (int(bool(confirmed)), id),
         )
+
+    def pick_online(self, id: int, source: str, url: str) -> None:
+        """Lock an artist or album to an online picture; a file it matched waits for the unlock."""
+        self.execute_query(
+            "UPDATE media_cache SET picked_source=?, picked_url=?, user_confirmed=1, "
+            "ignored=0, match_status='matched', conflict_ids='[]', matched_at=?, "
+            "matched_poster_file=NULL WHERE id=?",
+            (source, url, datetime.now().isoformat(timespec="seconds"), id),
+        )
+
+    def has_online_pick(self) -> bool:
+        """Whether any artist or album is locked to an online picture."""
+        sql = "SELECT 1 FROM media_cache WHERE picked_url IS NOT NULL LIMIT 1"
+        return bool(self.execute_query(sql, fetch_one=True))
 
     def set_renamed_file(self, id: int, path: Optional[str] = None) -> None:
         """Set where one media row's poster is staged; None un-stages it, so the next run stages it again."""
@@ -564,15 +580,16 @@ class MediaCache(EditHistoryMixin, MetadataCompletenessMixin, StatsMixin, Databa
         # Locking here rather than in a second statement — see set_ignored.
         self.execute_query(
             "UPDATE media_cache SET match_status='matched', match_confidence=1.0, "
-            "conflict_ids='[]', user_confirmed=1 WHERE id=?",
+            "conflict_ids='[]', user_confirmed=1, picked_url=NULL WHERE id=?",
             (id,),
         )
 
     def reopen_for_review(self, id: int) -> None:
-        """Send one media row back to needs-review and release its manual lock."""
+        """Release one media row's manual lock and send it back to needs-review, or to unmatched when it has no match to review."""
         self.execute_query(
-            "UPDATE media_cache SET match_status='needs_review', user_confirmed=0 "
-            "WHERE id=?",
+            "UPDATE media_cache SET match_status=CASE WHEN picked_url IS NOT NULL AND "
+            "matched=0 THEN 'unmatched' ELSE 'needs_review' END, user_confirmed=0, "
+            "picked_url=NULL WHERE id=?",
             (id,),
         )
 

@@ -1005,7 +1005,7 @@ def test_a_cancelled_run_leaves_the_rest_to_the_next(lib):
     module = PosterRenamerr(logger=StubLogger())
     module.is_cancelled = lambda: lib.plex.count("POST", "/posters") > 0
     with lib.db() as db:
-        music = module._place_music_art(db)
+        music = module.place_music_art(db)
     text, failed = _music_text((music, False))
     assert text == "1 uploaded, 0 already in Plex, cancelled before the end"
     assert not failed

@@ -781,7 +781,7 @@ class PosterRenamerr(ChubModule):
                 f"↳ user-confirmed, preserving manual match: {title} ({year})"
             )
             return {
-                "matched": bool(media.get("matched")),
+                "matched": bool(media.get("matched") or media.get("picked_url")),
                 "match": None,
                 "candidates": [],
                 "reasons": ["user_confirmed: manual match preserved"],
@@ -1572,11 +1572,13 @@ class PosterRenamerr(ChubModule):
     # The media rows an online picture goes before, whose files stay out of this run.
     _online: Set[int] = frozenset()
 
-    def _asks_online(self) -> bool:
-        """Whether a run has a Lidarr and an online source for its music."""
-        return self._music_in_scope() and self.config.asks_online()
+    def _asks_online(self, db: ChubDB) -> bool:
+        """Whether a run has a Lidarr, and an online source or picked picture for its music."""
+        return self._music_in_scope() and (
+            self.config.asks_online() or db.media.has_online_pick()
+        )
 
-    def _place_music_art(
+    def place_music_art(
         self, db: ChubDB, only: Optional[Set[int]] = None
     ) -> MusicUploader:
         """Online pictures for the artists and albums, or ``only`` these rows'."""
@@ -2316,10 +2318,10 @@ class PosterRenamerr(ChubModule):
                 manifest = {"media_cache": [], "collections_cache": []}
                 ids = {row["id"] for row in media_items if row.get("id")}
                 music: List[MusicUploader] = []
-                if self._asks_online() and any(
+                if self._asks_online(db) and any(
                     row.get("asset_type") in MUSIC_SOURCES for row in media_items
                 ):
-                    music = [self._place_music_art(db, ids)]
+                    music = [self.place_music_art(db, ids)]
                 # One worker at a time writes files: two imports can share a poster.
                 with _POSTER_CACHE_REBUILD_LOCK, self._kept_sources_batch():
                     matched = self._matched_now(db, media_items)
@@ -2407,7 +2409,7 @@ class PosterRenamerr(ChubModule):
                     "match",
                     "match-quality",
                     "tmdb collections",
-                    *(["online music art"] if self._asks_online() else []),
+                    *(["online music art"] if self._asks_online(db) else []),
                     "rename",
                     "episode cards",
                 ]
@@ -2466,9 +2468,9 @@ class PosterRenamerr(ChubModule):
                 with self._phase("tmdb collections"):
                     self._link_tmdb_collections(db)
                 placed: List[dict] = []
-                if self._asks_online():
+                if self._asks_online(db):
                     with self._phase("online music art"):
-                        music = self._place_music_art(db)
+                        music = self.place_music_art(db)
                     self._run_summary.music_art(music, self.config.dry_run)
                     placed += music.output
                 # Post-rename tail allocation. rename always runs (small slice);

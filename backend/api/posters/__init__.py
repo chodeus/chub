@@ -14,6 +14,7 @@ from backend.api.posters import browse  # noqa: F401
 from backend.api.posters import collections  # noqa: F401
 from backend.api.posters import storage  # noqa: F401
 from backend.api.posters import matching  # noqa: F401
+from backend.api.posters import online_pictures  # noqa: F401
 from backend.api.posters import gdrive  # noqa: F401
 from backend.api.posters import files  # noqa: F401
 from backend.api.posters import reports  # noqa: F401
