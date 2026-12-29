@@ -1,8 +1,10 @@
 """Puts each show's episode title cards in Kometa's asset folder, and takes them out."""
 
 import os
+import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
+from functools import cache
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.episode_cards import Episode, wanted_cards
@@ -35,6 +37,30 @@ def _folder(row: dict) -> str:
     parent, name = os.path.split(row["placed_path"])
     stem, code = os.path.splitext(name)[0], _code(_key(row))
     return os.path.basename(parent) if stem == code else stem.removesuffix(f"_{code}")
+
+
+def _cards_in(root: str) -> Dict[Optional[str], Set[Episode]]:
+    """The episodes with a card file in ``root``, by the show folder its name starts with."""
+    found: Dict[Optional[str], Set[Episode]] = defaultdict(set)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return found
+    for name in names:
+        # Capitals only, as Kometa reads them
+        card = re.fullmatch(r"(?:(.+)_)?S(\d{2,})E(\d{2,})", os.path.splitext(name)[0])
+        if card and name.lower().endswith(ASSET_IMAGE_EXTENSIONS):
+            found[card[1]].add((int(card[2]), int(card[3])))
+    return found
+
+
+def cards_there(config: Any) -> Callable[[str], Set[Episode]]:
+    """A look-up of the episodes with a card file for the show in a folder, whoever put it there."""
+    root = config.destination_dir
+    listed = cache(_cards_in)  # the flat layout has all shows in one folder
+    if config.asset_folders:
+        return lambda folder: listed(os.path.join(root, folder))[None]
+    return lambda folder: listed(root)[folder]
 
 
 def _holds(path: str, file: str, action: str) -> bool:
@@ -102,6 +128,7 @@ class CardPlacer:
         for show, owned in self._owned(busy):
             if self._stops():
                 break
+            self.db.media.set_downloaded(show["id"], owned)
             rows = placed.get(show["identity_key"], {})
             # A card whose source is gone stays, as a poster does.
             kept = {

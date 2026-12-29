@@ -871,6 +871,8 @@ class UnmatchedAssetsConfig(BaseModel):
     ignore_tags: TextLines = Field(default_factory=list)
     ignore_collections: TextLines = Field(default_factory=list)
     ignore_unmonitored: bool = False
+    # unmatched_assets.TYPE_KEYS entries the report neither lists nor counts.
+    hidden_types: List[str] = Field(default_factory=list)
     instances: List[str] = Field(default_factory=list)
     plex_scope: List[PlexScope] = Field(default_factory=list)
 

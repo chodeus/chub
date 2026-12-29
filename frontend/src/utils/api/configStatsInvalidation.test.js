@@ -1,9 +1,10 @@
-// A config save can change whether a module reads an instance, which its stats report.
+// A config save can change what an instance's stats and the unmatched report say.
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { apiCore } from './core';
 import { configAPI } from './config';
 import { instancesAPI } from './instances';
+import { postersAPI } from './posters';
 
 const json = body =>
     new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -36,6 +37,21 @@ it('a config save makes the next instance stats read ask the server again', asyn
     await stats();
 
     expect(asked).toEqual(['/instances/Music/stats', '/config', '/instances/Music/stats']);
+});
+
+it('a config save makes the next unmatched report ask the server again', async () => {
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => json({ success: true, data: {} }))
+    );
+    await postersAPI.fetchUnmatchedDetails();
+    await postersAPI.fetchUnmatchedDetails();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await configAPI.updateConfig({ unmatched_assets: { hidden_types: ['seasons'] } });
+    await postersAPI.fetchUnmatchedDetails();
+
+    expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it('a config save leaves other cached reads alone', async () => {

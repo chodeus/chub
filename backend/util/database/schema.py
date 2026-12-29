@@ -234,6 +234,8 @@ class SchemaManager:
                 ColumnDefinition("episode_files", "INTEGER"),
                 ColumnDefinition("aired_episodes", "INTEGER"),
                 ColumnDefinition("total_episodes", "INTEGER"),
+                # On a show row: MediaCache.set_downloaded
+                ColumnDefinition("downloaded_episodes", "TEXT"),
                 # Parent artist's monitored flag on Lidarr album rows — so
                 # "missing" can exclude albums under an unmonitored artist
                 # (matches Lidarr's Wanted page). NULL = treat as monitored.

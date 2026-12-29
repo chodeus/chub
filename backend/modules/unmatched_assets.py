@@ -1,7 +1,11 @@
 # modules/unmatched_assets.py
 
-from typing import Any, Dict, List, Optional, Sequence
+import json
+from collections import Counter, defaultdict
+from typing import Any, Dict, List, Optional, Sequence, Set
 
+from backend.modules.card_placer import cards_there
+from backend.modules.episode_cards import Episode
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
@@ -13,6 +17,10 @@ from backend.util.tmdb import collection_links
 
 MUSIC_TYPES = ("artist", "album")
 MUSIC_KEYS = ("artists", "albums")
+# Each type a user can hide, in the order the report lists them.
+TYPE_KEYS = ("movies", "series", "seasons", *MUSIC_KEYS, "collections", "episode_cards")
+# Reported only when there are any.
+OPTIONAL_KEYS = (*MUSIC_KEYS, "episode_cards")
 # What the page shows or acts on; a big Lidarr has tens of thousands of rows.
 MUSIC_FIELDS = (
     "id",
@@ -24,6 +32,17 @@ MUSIC_FIELDS = (
     "musicbrainz_id",
     "match_reason",
 )
+
+
+CARD_FIELDS = ("title", "year", "instance_name", "tmdb_id", "tvdb_id", "imdb_id")
+
+
+def _type_key(row: Dict[str, Any]) -> Optional[str]:
+    """The TYPE_KEYS entry a media row counts under."""
+    if row.get("asset_type") in ("show", "series"):
+        return "series" if row.get("season_number") is None else "seasons"
+    singular = {"movie": "movies", "artist": "artists", "album": "albums"}
+    return singular.get(row.get("asset_type"))
 
 
 def _is_unmonitored(asset: Dict[str, Any]) -> bool:
@@ -50,9 +69,12 @@ def _percent_text(row: Dict[str, Any]) -> str:
 
 
 def _summary_table(summary: Dict[str, Any]) -> List[List[Any]]:
-    """The summary as a table; a music row only when there is music to report."""
-    keys = ["movies", "series", "seasons", "collections", "grand_total"]
-    keys[3:3] = [key for key in MUSIC_KEYS if summary[key]["total"]]
+    """The summary as a table: the types shown, an optional one only when there are any."""
+    keys = [
+        key
+        for key in (*TYPE_KEYS, "grand_total")
+        if key in summary and (key not in OPTIONAL_KEYS or summary[key]["total"])
+    ]
     return [["Type", "Total", "Unmatched", "Percent Complete"]] + [
         [
             key.replace("_", " ").title(),
@@ -61,6 +83,32 @@ def _summary_table(summary: Dict[str, Any]) -> List[List[Any]]:
             _percent_text(summary[key]),
         ]
         for key in keys
+    ]
+
+
+def _log_line(asset_type: str, item: Dict[str, Any]) -> str:
+    """One unmatched item, and what it lacks, for the log."""
+    title = item.get("title", "Unknown")
+    if asset_type == "series":
+        parts = ["main"] if item.get("missing_main_poster") else []
+        seasons = sorted(item.get("missing_seasons", []))
+        parts += [", ".join(f"S{season}" for season in seasons)] if seasons else []
+        return f"{title} ({item.get('year', '')}) — missing: {' + '.join(parts)}"
+    if asset_type == "episode_cards":
+        counts = f"{item['placed']} of {item['total']} episodes have a card"
+        return f"{title} ({item['year']}) — {counts}"
+    artist = f"{item['parent_title']} - " if item.get("parent_title") else ""
+    year = f" ({item['year']})" if item.get("year") else ""
+    return f"{artist}{title}{year}"
+
+
+def _card_gaps(cards: Set[Episode], seasons: Dict[int, int]) -> List[Dict[str, int]]:
+    """The seasons with more episode files than ``cards``, and how many lack one."""
+    counts = Counter(season for season, _ in cards)
+    return [
+        {"season_number": season, "missing": files - counts[season], "total": files}
+        for season, files in sorted(seasons.items())
+        if counts[season] < files
     ]
 
 
@@ -154,8 +202,6 @@ class UnmatchedAssets(ChubModule):
             return False
         tags = asset.get("tags", [])
         if isinstance(tags, str):
-            import json
-
             try:
                 tags = json.loads(tags)
             except Exception:
@@ -166,6 +212,63 @@ class UnmatchedAssets(ChubModule):
         # An ignored artist takes the albums along
         titles = (asset.get("title"), asset.get("parent_title"))
         return not any(title_listed(title, getattr(cfg, "ignore_titles", [])) for title in titles)
+
+    def _hides(self, key: Optional[str]) -> bool:
+        return key in getattr(self.config, "hidden_types", [])
+
+    def _library_types(self) -> Set[str]:
+        """The types of the rows read; before filter_by_config, ignored ones count too."""
+        collections = {"collections"} if self.all_collections else set()
+        return collections | {_type_key(row) for row in self.all_media}
+
+    def filter_by_type(self) -> None:
+        """List no row of a type the user hides; calculate_stats leaves it out of the counts."""
+        self.unmatched_media = [
+            a for a in self.unmatched_media if not self._hides(_type_key(a))
+        ]
+        if self._hides("collections"):
+            self.unmatched_collections = []
+
+    def card_coverage(self, db: ChubDB) -> List[Dict[str, Any]]:
+        """Per show CHUB placed a card for, how many of its downloaded episodes have one."""
+        config = self.full_config.poster_renamerr
+        if not config.places_cards:
+            return []
+        placed: Dict[str, Set[Episode]] = defaultdict(set)
+        for row in db.episode_cards.rows():
+            placed[row["identity_key"]].add((row["season_number"], row["episode_number"]))
+        files: Dict[tuple, Dict[int, int]] = defaultdict(dict)
+        for row in self.all_media:
+            if row["season_number"] is not None:
+                show = files[row["instance_name"], row["arr_id"]]
+                show[row["season_number"]] = row["episode_files"] or 0
+        own = cards_there(config)
+        coverage = []
+        for row in self.all_media:
+            seasons = files.get((row["instance_name"], row["arr_id"]), {})
+            total = sum(seasons.values())
+            if (
+                row["identity_key"] not in placed  # a season's row never is
+                or row["instance_name"] not in config.instances
+                or not total
+            ):
+                continue
+            cards = placed[row["identity_key"]]
+            gaps = _card_gaps(cards, seasons)
+            if gaps:  # a downloaded episode's own card from the user fills it too
+                known = json.loads(row["downloaded_episodes"] or "[]")
+                downloaded = {tuple(episode) for episode in known}
+                gaps = _card_gaps(cards | own(row["folder"]) & downloaded, seasons)
+            coverage.append(
+                {
+                    **{field: row[field] for field in CARD_FIELDS},
+                    "asset_type": "episode_cards",
+                    "placed": total - sum(gap["missing"] for gap in gaps),
+                    "total": total,
+                    "missing_cards": gaps,
+                }
+            )
+        return coverage
 
     def filter_by_config(self) -> None:
         self.unmatched_media = [
@@ -306,6 +409,12 @@ class UnmatchedAssets(ChubModule):
             summary[key] = _coverage(
                 len(all_media_grouped.get(key, [])), len(unmatched.get(key, []))
             )
+        cards = all_media_grouped.get("episode_cards", [])
+        summary["episode_cards"] = _coverage(
+            sum(card["total"] for card in cards),
+            sum(card["total"] - card["placed"] for card in cards),
+        )
+        summary = {key: row for key, row in summary.items() if not self._hides(key)}
         summary["grand_total"] = _coverage(
             sum(row["total"] for row in summary.values()),
             sum(row["unmatched"] for row in summary.values()),
@@ -358,8 +467,18 @@ class UnmatchedAssets(ChubModule):
             self.logger.warning(f"TMDB backfill skipped in stats: {exc}")
 
         self.filter_by_instance()
+        present = self._library_types()
         self.filter_by_config()
+        cards = self.card_coverage(db)
+        present |= {"episode_cards"} if cards else set()
+        self.filter_by_type()
         unmatched, all_media_grouped, all_collections_grouped = self.group_assets()
+        all_media_grouped["episode_cards"] = cards
+        unmatched["episode_cards"] = [
+            card
+            for card in cards
+            if card["missing_cards"] and not self._hides("episode_cards")
+        ]
         summary = self.calculate_stats(
             unmatched, all_media_grouped, all_collections_grouped
         )
@@ -375,6 +494,8 @@ class UnmatchedAssets(ChubModule):
             "ignored": ignored,
             "locked": locked,
             "summary": summary,
+            "types": [key for key in TYPE_KEYS if key in present],
+            "hidden_types": list(self.config.hidden_types),
         }
 
     # Additional (non-poster) artwork types surfaced on the Unmatched →
@@ -699,42 +820,43 @@ class UnmatchedAssets(ChubModule):
         return out
 
     def get_review_and_ignored(self, db: ChubDB) -> tuple:
-        """Return (needs_review, ignored, locked) flat lists for the tabs.
+        """The rows of the Needs Review, Ignored and Locked tabs; none of a type the user hides."""
 
-        needs_review honors the same instance/config gates as unmatched (minus
-        the ignored gate, which the query already applies). ignored is the
-        user's explicit dismissal list; locked is the rows the user manually
-        applied/approved (user_confirmed) — both instance-filtered only.
-        """
+        def media_listed(row: Dict[str, Any]) -> bool:
+            return self.allowed_media(row) and not self._hides(_type_key(row))
+
+        def collection_listed(row: Dict[str, Any]) -> bool:
+            return self.allowed_collection(row) and not self._hides("collections")
+
         review_rows = [
             self._serialize_match_row(r, False)
             for r in db.media.get_needs_review()
-            if self.allowed_media(r) and self.should_include(r)
+            if media_listed(r) and self.should_include(r)
         ] + [
             self._serialize_match_row(r, True)
             for r in db.collection.get_needs_review()
-            if self.allowed_collection(r) and self.should_include(r)
+            if collection_listed(r) and self.should_include(r)
         ]
         ignored_rows = self._group_match_rows(
             [
                 self._serialize_match_row(r, False)
                 for r in db.media.get_ignored()
-                if self.allowed_media(r)
+                if media_listed(r)
             ]
             + [
                 self._serialize_match_row(r, True)
                 for r in db.collection.get_ignored()
-                if self.allowed_collection(r)
+                if collection_listed(r)
             ]
         )
         locked_rows = [
             self._serialize_match_row(r, False)
             for r in db.media.get_user_confirmed()
-            if self.allowed_media(r)
+            if media_listed(r)
         ] + [
             self._serialize_match_row(r, True)
             for r in db.collection.get_user_confirmed()
-            if self.allowed_collection(r)
+            if collection_listed(r)
         ]
         return review_rows, ignored_rows, locked_rows
 
@@ -745,38 +867,17 @@ class UnmatchedAssets(ChubModule):
             stats = self.get_stats(db)
             unmatched = stats["unmatched"]
             summary = stats["summary"]
-            asset_types = ["movies", "series", *MUSIC_KEYS, "collections"]
+            asset_types = ["movies", "series", *MUSIC_KEYS, "collections", "episode_cards"]
 
             for asset_type in asset_types:
                 data_set = unmatched.get(asset_type, [])
                 if not data_set:
                     continue
                 self.logger.info(
-                    create_table([[f"Unmatched {asset_type.capitalize()}"]])
+                    create_table([[f"Unmatched {asset_type.replace('_', ' ').title()}"]])
                 )
                 for item in data_set:
-                    if asset_type == "series":
-                        title = item.get("title", "Unknown")
-                        year = item.get("year", "")
-                        missing_seasons = item.get("missing_seasons", [])
-                        missing_main = item.get("missing_main_poster", False)
-                        parts = []
-                        if missing_main:
-                            parts.append("main")
-                        if missing_seasons:
-                            seasons_str = ", ".join(
-                                f"S{s}" for s in sorted(missing_seasons)
-                            )
-                            parts.append(seasons_str)
-                        if parts:
-                            self.logger.info(
-                                f"{title} ({year}) — missing: {' + '.join(parts)}"
-                            )
-                    else:
-                        artist = item.get("parent_title")
-                        name = f"{artist} - " if artist else ""
-                        year = f" ({item.get('year')})" if item.get("year") else ""
-                        self.logger.info(f"{name}{item.get('title')}{year}")
+                    self.logger.info(_log_line(asset_type, item))
 
             self.logger.info(create_table([["Statistics"]]))
             self.logger.info(create_table(_summary_table(summary)))
