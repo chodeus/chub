@@ -5,7 +5,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.util.constants import plural
 from backend.util.database import ChubDB
@@ -13,6 +13,8 @@ from backend.util.imported_file import ImportedFile, imported_file
 from backend.util.plex_identity import row_ids
 from backend.util.public_error import failure_text
 from backend.util.upload_posters import server_errors, upload_enabled_instances
+
+Episode = Tuple[Any, Any]  # season, episode, as Sonarr gives them
 
 # (title, year) of what a job is placing artwork for now; read and changed under _ARTWORK_TURN.
 _ARTWORK_TITLES: Set[Tuple[Any, Any]] = set()
@@ -236,7 +238,10 @@ def _process_webhook_job(
                 f"Webhook processed successfully: {media['title']}", rename_result
             )
             up = rename_result.get("upload_result")
-            has_images = _has_images(rename_result, renamer.config)
+            imported = _numbers(webhook_data.get("episodes"))
+            has_images = _has_images(rename_result, renamer.config, imported)
+            on_disk = partial(_season_episodes, instance_info, media_id, webhook_season, log)
+            late = _behind_on_cards(rename_result, webhook_season, imported, on_disk)
             copy_missing = bool(new_file and not in_plex and has_images)
             owed = _owed_to_plex(up, copy_missing)
             if owed:
@@ -267,8 +272,9 @@ def _process_webhook_job(
                     f"in {delay // 60} min"
                 )
                 message += f" ({label}; retry queued)"
-            elif has_images:
-                _look_again_later(behind, media_items, log, logger, db)
+            else:
+                late.update(behind if has_images else [])
+                _look_again_later(sorted(late), media_items, log, logger, db)
             return {
                 "success": True,
                 "message": message,
@@ -322,6 +328,35 @@ def _owed_to_plex(
     return None
 
 
+def _numbers(episodes: Optional[List[Dict[str, Any]]]) -> Set[Episode]:
+    """(season, episode) of each of Sonarr's episode records."""
+    return {(e.get("seasonNumber"), e.get("episodeNumber")) for e in episodes or []}
+
+
+def _behind_on_cards(
+    rename_result: Dict[str, Any], season: Optional[int], imported: Set[Episode], on_disk: Callable[[], Set[Episode]]
+) -> Set[str]:
+    """Each server that lacks an episode of the season with a card: any on disk, as one job can stand for several imports."""
+    unlisted = [card for card in rename_result.pop("cards_unlisted", []) if card[1] == season]
+    have = imported | on_disk() if unlisted else imported
+    return {server for server, *episode in unlisted if tuple(episode) in have}
+
+
+def _season_episodes(instance: Dict[str, Any], media_id: Any, season: int, logger) -> Set[Episode]:
+    """The season's episodes Sonarr has a file for; none when it cannot say."""
+    from backend.util.arr import ARRPermanentError, create_arr_client
+
+    client = create_arr_client(instance["url"], instance["api"], logger)
+    if not client:
+        return set()
+    with closing(client.session):
+        try:
+            episodes = client.get_episode_data_by_season(media_id, season)
+        except ARRPermanentError:  # logged; the next scheduled run places the cards
+            episodes = None
+    return _numbers([e for e in episodes or [] if e.get("hasFile")])
+
+
 def _look_again_later(behind: List[str], media_items: list, log, logger, db: Optional[ChubDB]) -> None:
     """One more upload in 10 min for the servers the import was not seen on, no failure when they still lack it: they may never get it."""
     if not behind:
@@ -355,9 +390,10 @@ def _queue_retry(
         return {"success": False, "message": str(e)}
 
 
-def _has_images(rename_result: Dict[str, Any], config) -> bool:
-    """Whether a copy Plex lacks is owed a poster or artwork; a dry run owes nothing."""
+def _has_images(rename_result: Dict[str, Any], config, imported: Set[Episode]) -> bool:
+    """Whether a copy Plex lacks is owed a poster, artwork or the card of an imported episode; a dry run owes nothing."""
     staged = any((rename_result.get("manifest") or {}).values())
+    staged = staged or not imported.isdisjoint(rename_result.pop("cards_wanted", ()))
     posters = staged and _posters_in_plex(config) and not config.dry_run
     if _no_server(rename_result.get("upload_result")):
         posters = False
@@ -661,7 +697,7 @@ def _handle_post_rename_actions(
             log.info(f"[JOB:{job_id}] Border replacer completed")
 
         # "plex" must upload here, not in a queued job: apply_staging() deletes the staged files on exit.
-        # `landed` gates the notification below: a failed upload must not send one.
+        # `landed` gates the posters' part of the notification below: not in Plex, not told.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
             log.info(f"[JOB:{job_id}] apply_method=kometa - no Plex upload")
@@ -694,9 +730,12 @@ def _handle_post_rename_actions(
             "error_code": "POST_RENAME_FAILED",
         }
 
-    # The one notification, after the last step; a failed upload sends none.
-    if landed and any(output.values()):
+    # The one notification, after the last step; a failed upload sends none, but of the cards placed.
+    output = output if landed else {}
+    cards = rename_result.get("cards") or []
+    if cards or any(output.values()):
         shown = {**output, "server_errors": server_errors(upload_result)}
+        shown["show"] = [*(output.get("show") or []), *cards]
         _notify(renamer.full_config, logger, "poster_renamerr", shown, log, job_id)
     return upload_result
 

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Set, Tuple
 
-from backend.util.config import load_config
+from backend.util.config import PosterRenamerrConfig, load_config
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.file_ops import copy_into_place, source_mtime
@@ -199,9 +199,11 @@ class PosterUploader:
         force: bool = False,
         refresh_plex: bool = True,
         verify_skips: bool = False,
+        config: Optional[PosterRenamerrConfig] = None,
     ):
         self.full_config = load_config()
-        self.config = self.full_config.poster_renamerr
+        # A run passes its own: a schedule block can override the saved settings.
+        self.config = config or self.full_config.poster_renamerr
         self.db = db
         self.logger = logger or Logger(self.config.log_level, "poster_uploader")
         self.logger = self.logger.get_adapter("poster_uploader")

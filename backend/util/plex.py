@@ -319,6 +319,11 @@ class PlexClient:
         found = self._fetch_by_rating_key(plex_id)
         return found[0] if found else None
 
+    def show_episodes(self, plex_id: Any) -> List[Any]:
+        """The episodes of the show with this ratingKey; [] when Plex has no such show."""
+        show = self.item_by_key(plex_id)
+        return show.episodes() if show else []
+
     def get_collections(
         self,
         library_name: str,
@@ -1040,7 +1045,7 @@ class PlexClient:
         plex_id: Any = None,
         dry_run: bool = False,
     ) -> Optional[List[str]]:
-        """Per copy "reset", "upload", "none" or "own" (_reset_copy); None on error."""
+        """Per copy what reset_copy says; None on error."""
         try:
             targets = self._locate_targets(
                 library_name,
@@ -1049,20 +1054,20 @@ class PlexClient:
                 season_number=season_number,
                 plex_id=plex_id,
             )
-            return [self._reset_copy(tgt, ours, dry_run) for tgt in targets]
+            return [self.reset_copy(tgt, ours, dry_run) for tgt in targets]
         except Exception as e:
             self.logger.debug(
                 f"Could not reset the poster of '{item_title}' in '{library_name}': {e}"
             )
             return None
 
-    def _reset_copy(
+    def reset_copy(
         self,
         target: Any,
         ours: Callable[[str, Callable[[], Optional[bytes]]], bool],
         dry_run: bool,
     ) -> str:
-        """Select Plex's own poster (unlocked) when ``ours`` owns the one shown."""
+        """Select Plex's own poster (unlocked) when ``ours`` owns the one shown: "reset", else why not."""
         posters = target.posters()
         selected = next((p for p in posters if p.selected), None)
         if selected is None:
@@ -1070,11 +1075,13 @@ class PlexClient:
         shown = str(selected.ratingKey)
         if not shown.startswith("upload://"):
             return "own"
+        if not ours(shown, lambda: self._poster_bytes(selected)):
+            return "upload"
         own = next(
             (p for p in posters if not str(p.ratingKey).startswith("upload://")), None
         )
-        if own is None or not ours(shown, lambda: self._poster_bytes(selected)):
-            return "upload"
+        if own is None:
+            return "only"  # ours, and Plex has none of its own yet
         if not dry_run:
             target.setPoster(own)
             target.unlockPoster()

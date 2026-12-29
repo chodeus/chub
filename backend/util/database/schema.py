@@ -628,6 +628,25 @@ class SchemaManager:
         )
         self._add_table(episode_cards)
 
+        # Episode title cards CHUB uploaded, by Plex episode; identity_key is MediaCache.media_identity's
+        episode_card_uploads = TableDefinition(
+            name="episode_card_uploads",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("plex_id", "TEXT", nullable=False),
+                ColumnDefinition("show_id", "TEXT", nullable=False),
+                ColumnDefinition("identity_key", "TEXT", nullable=False),
+                ColumnDefinition("season_number", "INTEGER"),
+                ColumnDefinition("episode_number", "INTEGER"),
+                ColumnDefinition("source_file", "TEXT", nullable=False),
+                ColumnDefinition("source_mtime", "REAL"),
+                ColumnDefinition("upload_key", "TEXT", nullable=False),
+            ],
+            constraints=["UNIQUE(instance_name, plex_id)"],
+        )
+        self._add_table(episode_card_uploads)
+
         # Run State
         run_state = TableDefinition(
             name="run_state",

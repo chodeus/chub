@@ -8,6 +8,7 @@ from backend.util.paths import get_db_path
 from backend.util.logger import Logger
 
 from .border_state import BorderState
+from .card_uploads import CardUploads
 from .collection_cache import CollectionCache
 from .db_base import DatabaseBase, escape_like
 from .episode_cards import EpisodeCards
@@ -304,6 +305,11 @@ class ChubDB:
         return self._get_interface("upgradinatorr_inflight", UpgradinatorrInflight)
 
     @property
+    def card_uploads(self) -> CardUploads:
+        """The episode title cards CHUB uploaded to Plex."""
+        return self._get_interface("card_uploads", CardUploads)
+
+    @property
     def episode_cards(self) -> EpisodeCards:
         """The episode title cards CHUB put in place."""
         return self._get_interface("episode_cards", EpisodeCards)
@@ -426,6 +432,7 @@ class ChubDB:
             ("nohl_profiles", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
+            ("episode_card_uploads", None),
             ("upgradinatorr_progress", None),
             ("upgradinatorr_grabs", None),
             ("upgradinatorr_inflight", None),
@@ -436,6 +443,7 @@ class ChubDB:
         single_service = {
             "plex_media_cache": {"plex"},
             "collections_cache": {"plex"},
+            "episode_card_uploads": {"plex"},
             "upgradinatorr_progress": upgradinatorr,
             "upgradinatorr_grabs": upgradinatorr,
             "upgradinatorr_inflight": upgradinatorr,
@@ -479,6 +487,7 @@ class ChubDB:
                 "media_cache",
                 "plex_media_cache",
                 "collections_cache",
+                "episode_card_uploads",
                 "tagarr_files",
                 "tagarr_tags",
                 "tagarr_profiles",

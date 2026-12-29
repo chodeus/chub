@@ -118,14 +118,41 @@ def _cards_text(counts: Dict[str, Any]) -> Line:
     return _dry((", ".join(parts), failed), counts.get("dry_run"))
 
 
-def _kometa_cards_text(result: Tuple[Any, bool]) -> Line:
-    """``result`` is a CardPlacer that ran, and whether it was a dry run."""
-    placer, dry_run = result
-    if placer.error:
-        return f"skipped ({placer.error}), see the log", True
-    counts = placer.counts
-    if not any(counts.values()) and not placer.cancelled:
+def _placed_cards_text(result: Tuple[Any, bool]) -> Line:
+    """``result`` is a CardPlacer or CardUploader that ran, and whether it was a dry run."""
+    cards, dry_run = result
+    if cards.error:
+        return f"skipped ({cards.error}), see the log", True
+    if not any(cards.counts.values()) and not cards.cancelled:
         return "no card for an episode you have", False
+    parts = (_plex_parts if cards.goes_to == "Plex" else _kometa_parts)(cards.counts)
+    if cards.counts["waiting"]:
+        shows = plural(cards.counts["waiting"], "show")
+        parts.append(f"{shows} waiting for {cards.waits_for}")
+    if cards.counts["failed"]:
+        parts.append(f"{cards.counts['failed']} failed, see the log")
+    if cards.cancelled:
+        parts.append("cancelled before the end")
+    failed = bool(cards.counts["waiting"] or cards.counts["failed"])
+    return _dry((", ".join(parts), failed), dry_run)
+
+
+def _plex_parts(counts: Dict[str, int]) -> List[str]:
+    """What a CardUploader's ``counts`` say, but for what went wrong."""
+    parts = [f"{counts['placed']} uploaded", f"{counts['current']} already in Plex"]
+    if counts["cleared"]:
+        parts.append(f"{counts['cleared']} taken off")
+    if counts["kept"]:
+        parts.append(f"{counts['kept']} left as they are in Plex")
+    if counts["absent"]:
+        parts.append(plural(counts["absent"], "show") + " not in a Plex library CHUB uses")
+    if counts["off"]:
+        parts.append(plural(counts["off"], "show") + " skipped, the Plex server is off")
+    return parts
+
+
+def _kometa_parts(counts: Dict[str, int]) -> List[str]:
+    """What a CardPlacer's ``counts`` say, but for what went wrong."""
     parts = [f"{counts['placed']} placed", f"{counts['current']} already in place"]
     if counts["cleared"]:
         parts.append(f"{counts['cleared']} removed")
@@ -135,14 +162,7 @@ def _kometa_cards_text(result: Tuple[Any, bool]) -> Line:
         parts.append(f"{counts['foreign']} skipped, a file CHUB did not place is there")
     if counts["off"]:
         parts.append(plural(counts["off"], "show") + " skipped, Sonarr is off")
-    if counts["waiting"]:
-        parts.append(plural(counts["waiting"], "show") + " waiting for Sonarr")
-    if counts["failed"]:
-        parts.append(f"{counts['failed']} failed, see the log")
-    if placer.cancelled:
-        parts.append("cancelled before the end")
-    failed = bool(counts["waiting"] or counts["failed"])
-    return _dry((", ".join(parts), failed), dry_run)
+    return parts
 
 
 def _assets_text(output: Dict[str, List[dict]]) -> Line:
@@ -188,10 +208,10 @@ class RunSummary:
     def cards_skipped(self, error: Exception) -> None:
         self._add("Episode cards", _as_is, (f"skipped ({error}), see the log", True))
 
-    def cards_placed(self, placer: Any, wanted: bool, dry_run: bool) -> None:
+    def cards_placed(self, cards: Any, wanted: bool, dry_run: bool) -> None:
         """Only where a run places cards (``wanted``), or takes the placed ones out."""
-        if wanted or placer.error or any(placer.counts.values()):
-            self._add("Cards for Kometa", _kometa_cards_text, (placer, dry_run))
+        if wanted or cards.error or any(cards.counts.values()):
+            self._add(f"Cards for {cards.goes_to}", _placed_cards_text, (cards, dry_run))
 
     def orphans(self, result: Dict[str, Any]) -> None:
         self._add("Orphan cleanup", _orphans_text, result)

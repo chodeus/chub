@@ -418,10 +418,9 @@ const CORE_SETTINGS_SCHEMA = [
                 label: 'Place episode cards',
                 type: 'check_box',
                 section: 'chain',
-                conditional: KOMETA_ONLY,
-                description: 'Give Kometa the episode title cards in your source folders.',
+                description: 'Use the episode title cards in your source folders.',
                 helpText:
-                    'Places the card of each episode that Sonarr has a file for, beside the show posters. A file of your own that is there already stays. Turning this off removes the placed cards. Plex keeps a card it already shows, unless Kometa puts an overlay on that episode. File names and details: Modules page of the CHUB wiki.',
+                    "Puts a card on each episode you have, where the posters go. Kometa: beside the show posters; a file of your own that is there already stays. Plex: uploaded to each episode, over the picture it has. Turning this off takes CHUB's cards out again. Kometa: only the files, Plex keeps a card it already shows, unless Kometa puts an overlay on that episode. Plex: an episode that shows another uploaded picture, such as a card with a Kometa overlay, keeps it. File names and details: Modules page of the CHUB wiki.",
             },
             {
                 key: 'clean_orphan_assets',

@@ -276,18 +276,20 @@ def test_turning_the_option_off_removes_only_the_placed_cards(rig):
 def test_no_card_goes_while_the_option_is_on_but_no_drive_was_scanned(rig):
     rig.run()
     with rig.db() as db:
-        placer = PosterRenamerr(logger=StubLogger())._place_episode_cards(db)
+        [placer] = PosterRenamerr(logger=StubLogger())._place_episode_cards(db)
     assert (placer.error, rig.placed()) == (None, BOTH)
 
 
 @pytest.mark.parametrize("option", [True, False])
-def test_the_plex_method_leaves_kometas_cards_alone(rig, monkeypatch, option):
+def test_the_plex_method_takes_kometas_cards_out_only_with_the_option_off(
+    rig, monkeypatch, option
+):
     rig.run()
     rig.options.episode_cards = option
     _apply_through(rig.root, monkeypatch, rig.cfg, "plex", "kometa")
     after = rig.run()
-    assert after is None
-    assert rig.placed() == BOTH
+    line = None if option else "0 placed, 0 already in place, 2 removed"
+    assert (after, rig.placed()) == (line, BOTH if option else {})
 
 
 @pytest.mark.parametrize("option", [True, False])
@@ -300,7 +302,8 @@ def test_a_cancelled_run_leaves_the_cards_it_did_not_reach(rig, option):
     module.is_cancelled = lambda: True
     summary = RunSummary()
     with rig.db() as db:
-        summary.cards_placed(module._place_episode_cards(db), option, False)
+        for cards in module._place_episode_cards(db):
+            summary.cards_placed(cards, option, False)
     summary.log(module.logger, None, None, True, False)
     assert rig.placed() == BOTH
     told = [m for m in module.logger.messages["info"] if "Cards for Kometa" in m]

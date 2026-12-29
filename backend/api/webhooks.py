@@ -355,7 +355,7 @@ def _later_cards_job(
 ) -> Tuple[Tuple[str, str], Optional[str]]:
     """Dedup identity and due time of the one job that places the cards of a season's debounced imports; no time when none is needed."""
     later = identity[0], f"{identity[1]}+cards"
-    if not data.get("episodes") or not load_config().poster_renamerr.places_cards:
+    if not data.get("episodes") or not load_config().poster_renamerr.episode_cards:
         return later, None
     if db.webhook_cache.is_duplicate(*later, _WEBHOOK_DEDUP_TTL_SECONDS):
         return later, None

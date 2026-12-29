@@ -42,6 +42,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
+import hashlib
 import os
 import re
 import shutil
@@ -123,6 +124,12 @@ def resolve_in_metadata_dir(file_path: str, plex_path: str) -> Optional[str]:
     if not real.startswith(metadata_dir + os.sep):
         return None
     return real
+
+
+def upload_key(data: bytes) -> str:
+    """The ratingKey Plex gives a poster uploaded with these bytes."""
+    digest = hashlib.sha1(data, usedforsecurity=False).hexdigest()
+    return f"upload://posters/{digest}"
 
 
 _UPLOADED_THEMES = f"{os.sep}Uploads{os.sep}themes{os.sep}"
