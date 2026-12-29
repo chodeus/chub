@@ -7,7 +7,10 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { GENERAL_SETTINGS_SCHEMA } from '../../utils/constants/general_settings_schema.js';
+import {
+    API_KEYS,
+    GENERAL_SETTINGS_SCHEMA,
+} from '../../utils/constants/general_settings_schema.js';
 import { FieldRegistry } from '../../components/fields/FieldRegistry.jsx';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { ToolBar } from '../../components/ToolBar';
@@ -106,12 +109,9 @@ export const GeneralSettingsPage = () => {
         };
         const initialData = {
             user_interface: configData.data.user_interface || { theme: 'auto' },
-            // tmdb + fanart surface their API keys on this page (see
-            // general_settings_schema). Load them so the fields show current
-            // state (the redacted placeholder when a key is set) and the save
-            // round-trips the section intact.
-            tmdb: configData.data.tmdb || {},
-            fanart: configData.data.fanart || {},
+            // Loaded so the fields show a set key's placeholder and the save
+            // sends each section back intact.
+            ...Object.fromEntries(API_KEYS.map(key => [key, configData.data[key] || {}])),
             general: {
                 ...generalData,
                 duplicate_exclude_groups: normalizeDuplicateExcludeGroups(
@@ -356,9 +356,9 @@ export const GeneralSettingsPage = () => {
 
             {/* Settings card */}
             {GENERAL_SETTINGS_SCHEMA.filter(module => module.key !== 'user_interface').map(
-                (module, moduleIndex) => (
+                module => (
                     <div
-                        key={`module-${module.key}-${moduleIndex}`}
+                        key={module.key}
                         className="bg-surface border border-border rounded-xl p-5"
                     >
                         <h2 className="font-display text-heading font-semibold mb-4 text-fg">
@@ -405,9 +405,7 @@ export const GeneralSettingsPage = () => {
                                         }
 
                                         return (
-                                            <div
-                                                key={`field-${module.key}-${field.key}-${fieldIndex}`}
-                                            >
+                                            <div key={field.key}>
                                                 <MemoizedFieldComponent
                                                     field={{
                                                         ...field,
@@ -439,7 +437,7 @@ export const GeneralSettingsPage = () => {
                                         console.error(`Error rendering field ${field.key}:`, error);
                                         return (
                                             <div
-                                                key={`error-${module.key}-${field.key}-${fieldIndex}`}
+                                                key={field.key}
                                                 className="p-2 bg-warning/10 text-warning rounded"
                                             >
                                                 Field type &apos;{field.type}&apos; error:{' '}

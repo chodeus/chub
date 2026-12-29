@@ -9,20 +9,18 @@ import { SETTINGS_MODULES, SETTINGS_SCHEMA, CONFIG_ONLY_MODULE_KEYS } from './se
 
 // Dashboard-toggleable modules = the executable modules the dashboard lists
 // (backend MODULES / GET /api/modules). Derived from SETTINGS_MODULES so it
-// stays in sync; tmdb + fanart are config-only and never get a dashboard card,
-// as are any modules flagged runnable:false (e.g. the CL2K Maker).
+// stays in sync; the API_KEYS are config-only and never get a dashboard card, as
+// are any modules flagged runnable:false (e.g. the CL2K Maker).
+export const API_KEYS = ['tmdb', 'fanart', 'audiodb'];
 const DASHBOARD_MODULE_OPTIONS = SETTINGS_MODULES.filter(
-    m => m.key !== 'tmdb' && m.key !== 'fanart' && !CONFIG_ONLY_MODULE_KEYS.has(m.key)
+    m => !API_KEYS.includes(m.key) && !CONFIG_ONLY_MODULE_KEYS.has(m.key)
 ).map(m => ({ value: m.key, label: m.name }));
 
-// tmdb + fanart carry the TMDB / fanart.tv API keys but are config-only modules
-// with no card in the Modules hub (moduleOrder omits them), which left the keys
-// unreachable after the settings redesign. Surface those sections here on the
-// General page. Reuse the canonical field defs from SETTINGS_SCHEMA so the
-// labels/descriptions never drift from the source schema.
-const API_KEY_SECTIONS = ['tmdb', 'fanart']
-    .map(key => SETTINGS_SCHEMA.find(m => m.key === key))
-    .filter(Boolean);
+// No card in the Modules hub (moduleOrder omits them), so the keys are set here;
+// the field definitions stay in SETTINGS_SCHEMA.
+const API_KEY_SECTIONS = API_KEYS.map(key => SETTINGS_SCHEMA.find(m => m.key === key)).filter(
+    Boolean
+);
 
 export const GENERAL_SETTINGS_SCHEMA = [
     {

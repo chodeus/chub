@@ -58,7 +58,8 @@ class MusicArt:
         """Whether this run may ask for nothing more; what it has kept can still be read."""
         return time.monotonic() >= self._until
 
-    def _may_ask(self, source: str) -> bool:
+    def may_ask(self, source: str) -> bool:
+        """Whether ``source`` can still be asked for something new in this run."""
         return source not in self.off and self.has_key(source) and not self.time_is_up
 
     def has_key(self, source: str) -> bool:
@@ -69,13 +70,18 @@ class MusicArt:
             source != "audiodb" or bool(self._audiodb_key)
         )
 
+    @staticmethod
+    def asked_id(source: str, row: Dict[str, Any]) -> str:
+        """The MusicBrainz id ``source`` is asked for an artist or album row."""
+        # fanart.tv's answer for an artist holds the covers of all their albums.
+        of_artist = source == "fanart" and row["asset_type"] == "album"
+        column = "parent_musicbrainz_id" if of_artist else "musicbrainz_id"
+        return str(row.get(column) or "").lower()
+
     def pictures(self, source: str, row: Dict[str, Any]) -> Optional[List[str]]:
         """``source``'s pictures of an artist or album row, best first; None when it could not be asked."""
         wanted = str(row.get("musicbrainz_id") or "").lower()
-        asked = wanted
-        if source == "fanart" and row["asset_type"] == "album":
-            # Its answer for an artist holds the covers of all their albums.
-            asked = str(row.get("parent_musicbrainz_id") or "").lower()
+        asked = self.asked_id(source, row)
         if not (wanted and asked) or source not in MUSIC_SOURCES[row["asset_type"]]:
             return []
         found = self._kept(source).get(asked)
@@ -91,7 +97,7 @@ class MusicArt:
         return self._answers[source]
 
     def _ask(self, source: str, mbid: str, kind: str) -> Optional[Pictures]:
-        if not self._may_ask(source):
+        if not self.may_ask(source):
             return None
         try:
             found = self._readers[source](mbid, kind)
@@ -191,7 +197,7 @@ class MusicArt:
 
     def download(self, source: str, url: str) -> Optional[bytes]:
         """The picture at ``url``, held in memory only; b"" when its host has none, None when it could not be asked."""
-        if not self._may_ask(source):
+        if not self.may_ask(source):
             return None
         for _hop in range(5):
             if not _is_image_host(url):

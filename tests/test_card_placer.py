@@ -604,15 +604,21 @@ def test_cards_that_cannot_be_recorded_are_placed_by_the_next_run(
             os.utime(source, (1, 1))
     _fails_once(monkeypatch, "record")
 
+    rig.sent.clear()
     line = rig.run()
-    after = rig.placed()
+    said, after = str(rig.sent), rig.placed()
     again = rig.run()
 
-    assert line == "❌ skipped (database is locked), see the log"
-    if before == "no card":
+    if before == "no card":  # they are taken out again
+        assert line == "❌ skipped (database is locked), see the log"
         assert (after, rig.placed()) == ({}, BOTH)
     else:
-        assert rig.placed() == dict.fromkeys(BOTH, b"redrawn")
+        assert line == (
+            "❌ 2 placed, 0 already in place,"
+            " stopped by an error (database is locked), see the log"
+        )
+        assert after == rig.placed() == dict.fromkeys(BOTH, b"redrawn")
+    assert ("2 episode cards placed" in said) == bool(after)
     assert again == "2 placed, 0 already in place"
 
 

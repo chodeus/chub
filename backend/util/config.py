@@ -15,6 +15,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     ValidationError,
+    ValidationInfo,
     create_model,
     field_validator,
     model_validator,
@@ -247,6 +248,22 @@ class PosterRenamerrConfig(BaseModel):
     # background.jpg for artists) into the Plex music library folders for
     # refresh-proof art. Writes image files only; never audio.
     music_lma_sidecars: bool = False
+    # Where artist and album pictures come from, first choice first: "local" (the
+    # user's own files) and MUSIC_SOURCES, which go straight to Plex.
+    artist_sources: List[str] = Field(default_factory=lambda: ["local"])
+    album_sources: List[str] = Field(default_factory=lambda: ["local"])
+    # What an online picture replaces: "missing" (no picture, or an artist's from Last.fm) or "all".
+    music_online_replaces: Literal["missing", "all"] = "missing"
+
+    @field_validator("artist_sources", "album_sources", mode="before")
+    @classmethod
+    def _clean_music_sources(cls, value: Any, info: ValidationInfo) -> Any:
+        """Known sources only, each once; an empty list is the default."""
+        if not isinstance(value, list):
+            return value
+        online = MUSIC_SOURCES[info.field_name.removesuffix("_sources")]
+        known = [s for s in value if s == "local" or s in online]
+        return list(dict.fromkeys(known)) or ["local"]
 
     @field_validator("action_type", mode="before")
     @classmethod

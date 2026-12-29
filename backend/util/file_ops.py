@@ -156,17 +156,19 @@ def remove_placed(
     recorded: Callable[[str], bool],
     home: Optional[str] = None,
 ) -> bool:
-    """Remove ``path`` or move it to a free ``home``; False on an OS error."""
+    """Remove ``path``, or move it to ``home`` when given; False on an OS error or when ``home`` is not free."""
     try:
         real_base = os.path.realpath(root)
         if not inside(path, root):
             return True  # outside the destination: never ours to remove
-        # Call once the caller's row no longer records path: another row keeps it.
+        # ``recorded`` must not count the caller's own row: another row keeps it.
         if recorded(path):
             return True
         # A move has already taken it away; its emptied folder still goes.
         if os.path.lexists(path):
-            if home and _free(home):
+            if home:
+                if not is_free(home):  # the caller saw it free, perhaps a while ago
+                    raise OSError(f"{home} is taken or out of reach")
                 # Whole at home or not there at all: a failed copy leaves no part file.
                 kept = move_into_place(path, home)
                 logger.debug(f"[CLEANUP] moved {path} back to {home}")
@@ -189,6 +191,6 @@ def remove_placed(
         return False
 
 
-def _free(path: str) -> bool:
+def is_free(path: str) -> bool:
     """Nothing at ``path`` and its folder exists."""
     return not os.path.lexists(path) and os.path.isdir(os.path.dirname(path))

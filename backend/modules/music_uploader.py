@@ -1,0 +1,395 @@
+"""Puts online pictures on the artists and albums in Plex that a source ranks above the user's own files, or that have none."""
+
+import os
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+
+from backend.modules.poster_staging import Drives, out_of_reach
+from backend.modules.run_pass import PlexPass
+from backend.util.config import MUSIC_SOURCES, PosterRenamerrConfig
+from backend.util.database import ChubDB
+from backend.util.music_art import SOURCE_NAMES, MusicArt
+from backend.util.plex import PlexClient
+from backend.util.plex_index import PlexMediaIndex
+from backend.util.plex_metadata import upload_key
+from backend.util.upload_posters import PlexConnectionError, PosterUploadError
+
+LOCAL = "local"  # the user's own files, in a config's list of sources
+
+# What an item shows in Plex; all but NONE are stored in music_art.
+_NONE = "none"  # no picture
+_PLACED = "placed"  # the one CHUB uploaded
+_CHOSEN = "chosen"  # one that somebody put over CHUB's
+_POOR = "poor"  # Last.fm's
+_KEPT = "kept"  # any other
+_REPLACED = {_NONE, _POOR, _PLACED}  # by an online picture, whatever the settings
+
+_TRIES = 3  # pictures of a source tried when the first ones can't be had
+
+Key = Tuple[str, str]  # an artist's or album's kind and MusicBrainz id
+
+
+@dataclass
+class _Item:
+    """One artist or album: its row in each Lidarr that has it, and the sources to ask for a picture."""
+
+    rows: List[dict] = field(default_factory=list)
+    sources: List[str] = field(default_factory=list)
+    file_next: bool = False  # the user's own file comes after them
+
+    @property
+    def name(self) -> str:
+        row = self.rows[0]
+        artist = f"{row['parent_title']} - " if row.get("parent_title") else ""
+        return f"{artist}{row['title']}"
+
+    @property
+    def year(self) -> str:
+        # An album row's year is its artist's.
+        return str(self.rows[0].get("release_date") or "")[:4]
+
+
+class MusicUploader(PlexPass):
+    """One run's pass over the artists and albums, on each server posters go to."""
+
+    late = "Online music art waits"
+
+    def __init__(
+        self,
+        db: ChubDB,
+        logger: Any,
+        is_cancelled: Callable[[], bool],
+        config: Optional[PosterRenamerrConfig] = None,
+        drives: Drives = (),
+    ) -> None:
+        counts = {
+            "placed": 0,
+            "current": 0,
+            "kept": 0,  # left with the picture they have
+            "none": 0,  # no source has a picture
+            "unclear": 0,  # not told apart from another of the same name
+            "later": 0,  # left for the next run: this one's time is up
+            "waiting": 0,  # left for the next run: a source or Plex did not answer
+            "failed": 0,
+        }
+        super().__init__(is_cancelled, counts, db, logger, config=config)
+        # Media rows whose file stays out of this run: files are off, or an online picture goes before it, or may.
+        self.claimed: Set[int] = set()
+        # Those of them whose staged file is not used any more.
+        self.outranked: Set[int] = set()
+        self._drives = drives  # the dirs scanned for the user's own files
+        self._items: Dict[Key, _Item] = {}
+        self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
+        self._records: Dict[str, dict] = {}  # this server's, by ratingKey
+        self._later: Set[Key] = set()
+        self._file_goes: Set[Key] = set()  # nothing online goes before their file
+
+    def place(self, media: Iterable[dict]) -> None:
+        """Give the artists and albums in ``media`` their online pictures."""
+        self._art = MusicArt(self.full_config, self.db, self.logger)
+        self._read_items(media)
+        asked = [key for key, item in self._items.items() if item.sources]
+        if not asked:
+            return
+        servers = self._get_enabled_instances()
+        if not servers:
+            raise PosterUploadError("no Plex server is on for poster uploads")
+        left = set(asked)  # all of them when this breaks half way
+        try:
+            # Those that got no answer last time come last: a few in a row end a source's
+            # turn. Then artists first: time can run out.
+            missed = self.db.music_images.missed()
+            asked.sort(
+                key=lambda key: (self._last_miss(key, missed), key[0] == "album")
+            )
+            records = self.db.music_art.rows()
+            left = {k for name in servers for k in self._visit(name, asked, records)}
+        finally:
+            for key in left - self._file_goes:
+                self._hold(self._items[key])
+        self.counts["later"] = len(self._later - self._waiting)
+        self.counts["waiting"] = len(self._waiting)
+
+    def _last_miss(self, key: Key, missed: Dict[Tuple[str, str], str]) -> str:
+        """When a source of an item last gave nothing usable for it; "" when none did."""
+        item = self._items[key]
+        return max(
+            missed.get((source, self._art.asked_id(source, item.rows[0])), "")
+            for source in item.sources
+        )
+
+    def _visit(self, name: str, asked: List[Key], records: List[dict]) -> List[Key]:
+        """One server's turn; returns the items it did not get to."""
+        self._copies = None
+        self._records = {r["plex_id"]: r for r in records if r["instance_name"] == name}
+        return self._on_server(name, asked, self._settle)
+
+    def _sources(self, kind: str) -> List[str]:
+        """The order set for ``kind``, without the sources that need a key and have none."""
+        order = getattr(self.config, f"{kind}_sources")
+        return [s for s in order if s == LOCAL or self._art.has_key(s)]
+
+    def _read_items(self, media: Iterable[dict]) -> None:
+        """Collect ``media``'s artists and albums that have music, each with the sources to ask for it."""
+        for source in sorted({*self.config.artist_sources, *self.config.album_sources}):
+            if source != LOCAL and not self._art.has_key(source):
+                self.logger.warning(
+                    f"{SOURCE_NAMES[source]} is not asked for music art: it has no key in Settings"
+                )
+        orders = {kind: self._sources(kind) for kind in MUSIC_SOURCES}
+        items: Dict[Key, _Item] = defaultdict(_Item)
+        for row in media:
+            if row["asset_type"] in MUSIC_SOURCES:
+                mbid = str(row.get("musicbrainz_id") or "").lower()
+                items[row["asset_type"], mbid or f"row {row['id']}"].rows.append(row)
+        for key, item in items.items():
+            order = orders[key[0]]
+            files = [row for row in item.rows if self._has_file(row)]
+            if any(row.get("user_confirmed") for row in files):
+                order = [LOCAL]
+            elif LOCAL not in order:
+                self._claim(item)
+            if files and LOCAL in order:
+                order, item.file_next = order[: order.index(LOCAL)], True
+            if not all(row.get("ignored") for row in item.rows):
+                item.sources = [source for source in order if source != LOCAL]
+            if any(row.get("has_content") in (None, 1) for row in item.rows):
+                self._items[key] = item
+
+    def _has_file(self, row: dict) -> bool:
+        """Whether a row has a file of the user's: matched now, or before and since moved to where it is staged, or out of reach."""
+        if row.get("matched"):
+            return True
+        staged = row.get("renamed_file")
+        if staged and os.path.isfile(staged):
+            return True
+        return out_of_reach(row.get("original_file"), self._drives)
+
+    def _hold(self, item: _Item) -> None:
+        self.claimed.update(row["id"] for row in item.rows)
+
+    def _claim(self, item: _Item) -> None:
+        self._hold(item)
+        self.outranked.update(row["id"] for row in item.rows if row.get("renamed_file"))
+
+    def _read_copies(self, client: PlexClient) -> Dict[Key, List[dict]]:
+        """This server's artists and albums, by the item each one is."""
+        kinds = {kind for (kind, _), item in self._items.items() if item.sources}
+        listed: List[dict] = []
+        self._cause = ""
+        sections = self._ask(client.collection_sections)
+        for section in sections or ():
+            if section.type != "artist" or not self._opted_in(section.title):
+                continue
+            for kind in sorted(kinds):
+                rows = self._ask(client.music_rows, section, kind)
+                if rows is None:
+                    raise PlexConnectionError(
+                        f"it did not list its music ({self._cause})"
+                    )
+                listed += rows
+        if sections is None:
+            raise PlexConnectionError(f"it did not list its libraries ({self._cause})")
+        index = PlexMediaIndex(listed)
+        found: Dict[str, Tuple[dict, List[Key]]] = {}
+        for key, item in self._items.items():
+            entries = [e for row in item.rows for e in index.resolve_row(row)[0]]
+            for plex_id, entry in {e["plex_id"]: e for e in entries}.items():
+                found.setdefault(plex_id, (entry, []))[1].append(key)
+        copies: Dict[Key, List[dict]] = defaultdict(list)
+        for entry, keys in found.values():
+            owner = self._owner(entry, keys)
+            if owner:
+                copies[owner].append(entry)
+            elif any(self._items[key].sources for key in keys):
+                self.counts["unclear"] += 1
+        return copies
+
+    def _owner(self, entry: dict, keys: List[Key]) -> Optional[Key]:
+        """Which of ``keys`` a Plex item is; an album and its title song share a name."""
+        if len(keys) > 1:
+            keys = [key for key in keys if self._items[key].year == entry["year"] != ""]
+        return keys[0] if len(keys) == 1 else None
+
+    def _replaces_any(self, item: _Item) -> bool:
+        """Whether an item's own picture gives way too: a file of the user's would go over it as well."""
+        return item.file_next or self.config.music_online_replaces == "all"
+
+    def _state(
+        self, client: PlexClient, copy: dict, mbid: str, any_goes: bool
+    ) -> Optional[str]:
+        """What a copy shows in Plex; None when Plex did not say."""
+        was = self._record_of(copy, mbid)
+        if not copy["thumb"]:
+            return _NONE
+        if was.get("thumb") == copy["thumb"]:
+            return was["state"]
+        ours = was.get("state") in (_PLACED, _CHOSEN)
+        if not ours and (any_goes or copy["asset_type"] == "album"):
+            return _KEPT
+        item = self._ask(self._find, client, copy["plex_id"])
+        if not item:
+            return None if item is None else _KEPT  # gone since it was listed
+        shown = self._ask(self._shown, item)
+        if shown is None:
+            return None
+        locked = any(f.name == "thumb" and f.locked for f in item.fields)
+        if ours and shown["key"] == was["upload_key"]:
+            state = _PLACED
+        elif locked:  # as an upload or a pick in Plex leaves it
+            state = _CHOSEN if ours else _KEPT
+        else:
+            state = _POOR if shown["provider"] == "lastfm" else _KEPT
+        self._store(copy, mbid, {**was, "state": state, "thumb": copy["thumb"]})
+        return state
+
+    @staticmethod
+    def _shown(item: Any) -> Dict[str, Optional[str]]:
+        """The key and the provider of the picture ``item`` shows, as Plex names them."""
+        shown = next((p for p in item.posters() if p.selected), None)
+        return {
+            "key": getattr(shown, "ratingKey", None),
+            "provider": getattr(shown, "provider", None),
+        }
+
+    def _record_of(self, copy: dict, mbid: str) -> dict:
+        """The copy's record; Plex can give a removed item's number to another."""
+        was = self._records.get(copy["plex_id"]) or {}
+        return was if was.get("musicbrainz_id") == mbid else {}
+
+    def _store(self, copy: dict, mbid: str, shown: dict) -> None:
+        if self.config.dry_run:
+            return
+        self.db.music_art.record(
+            {
+                "source": None,
+                "upload_key": None,
+                **shown,
+                "instance_name": self._server,
+                "plex_id": copy["plex_id"],
+                "musicbrainz_id": mbid,
+            }
+        )
+
+    def _settle(self, client: PlexClient, key: Key) -> None:
+        """Bring each of an item's copies on this server in line with its sources."""
+        if self._copies is None:
+            self._copies = self._read_copies(client)
+        item, copies = self._items[key], self._copies.get(key, [])
+        self._cause = ""
+        any_goes = self._replaces_any(item)
+        open_to = []
+        for copy in copies:
+            state = self._state(client, copy, key[1], any_goes)
+            if state is None:
+                self._wait(key, f"Plex did not answer ({self._cause})")
+                return
+            if state in _REPLACED or (state == _KEPT and any_goes):
+                source = self._record_of(copy, key[1]).get("source")
+                open_to.append((copy, source if state == _PLACED else None))
+                continue
+            self.counts["kept"] += 1
+            if state == _CHOSEN:
+                self._claim(item)  # a file of the user's would go over it
+        if open_to:
+            self._offer(client, key, open_to)
+
+    def _offer(
+        self, client: PlexClient, key: Key, open_to: List[Tuple[dict, Optional[str]]]
+    ) -> None:
+        """Give the copies in ``open_to``, each with the source of CHUB's picture on it, that of the first source with one."""
+        item = self._items[key]
+        for source in item.sources:
+            left = [(copy, had) for copy, had in open_to if had != source]
+            if len(left) < len(open_to):
+                self.counts["current"] += len(open_to) - len(left)
+                self._claim(item)
+            if not left:
+                return
+            open_to = left
+            asked = self._art.may_ask(source)
+            data = self._picture(source, item.rows[0])
+            if data is None:
+                if not self._art.has_key(source):
+                    continue  # refused just now: as a source without its key
+                if asked:
+                    mbid = self._art.asked_id(source, item.rows[0])
+                    self.db.music_images.put(source, mbid, None)
+                self._wait(key, f"{SOURCE_NAMES[source]} did not answer", source)
+                return
+            if data:
+                self._hold(item)
+                for copy, _ in open_to:
+                    self._upload(client, key, copy, source, data)
+                return
+        if item.file_next:
+            self._file_goes.add(key)
+            return
+        placed = sum(1 for _, had in open_to if had)
+        self.counts["current"] += placed
+        self.counts["none"] += len(open_to) - placed
+
+    def _picture(self, source: str, row: dict) -> Optional[bytes]:
+        """``source``'s best picture that can be had; b"" when it has none, None when it did not answer."""
+        urls = self._art.pictures(source, row)
+        if not urls:
+            return None if urls is None else b""
+        if self.config.dry_run:
+            return b"not downloaded"
+        for url in urls[:_TRIES]:
+            data = self._art.download(source, url)
+            if data or data is None:
+                return data
+        return b""
+
+    def _wait(self, key: Key, why: str, source: str = "") -> None:
+        """Leave an item to the next run, its file too: the source not heard goes before it."""
+        self._hold(self._items[key])
+        if source and self._art.time_is_up:
+            self._later.add(key)
+            return
+        self._waiting.add(key)
+        # One warning was logged when the source was given up.
+        log = self.logger.debug if source in self._art.off else self.logger.warning
+        log(f"The picture of {self._items[key].name} waits for the next run: {why}")
+
+    def _upload(
+        self, client: PlexClient, key: Key, copy: dict, source: str, data: bytes
+    ) -> None:
+        """Upload a picture to one copy and count it: "placed" or "failed", "kept" when its own changed meanwhile."""
+        if self.config.dry_run:
+            self.counts["placed"] += 1
+            return
+        item, library = self._items[key], copy["library_name"]
+        found = self._ask(self._find, client, copy["plex_id"])
+        if found and found.thumb != copy["thumb"]:
+            self.counts["kept"] += 1  # somebody may have picked it: the next run looks
+            return
+        if not found or not self._ask(self._send, found, data):
+            why = self._cause or "Plex no longer has it"
+            self.logger.warning(f"No picture for {item.name} in '{library}': {why}")
+            self.counts["failed"] += 1
+            return
+        # It is in Plex: counted before a step below can fail.
+        self.counts["placed"] += 1
+        self._note(
+            item.rows[0], f"{SOURCE_NAMES[source]} picture uploaded to {library}"
+        )
+        self._claim(item)
+        # Plex's name for the picture shows at the next run.
+        self._store(
+            copy,
+            key[1],
+            {
+                "state": _PLACED,
+                "thumb": None,
+                "source": source,
+                "upload_key": upload_key(data),
+            },
+        )
+        self.db.media.forget_uploads([row["id"] for row in item.rows])
+        if key[0] == "artist":
+            self._lock_artist_art(client, copy)
+        self._ask(self._drop_overlay, found)
+        self._throttle()

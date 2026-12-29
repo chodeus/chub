@@ -21,6 +21,7 @@ vi.mock('../../../utils/api', () => ({
 }));
 
 const { InstancesField } = await import('./InstancesField.jsx');
+const { SETTINGS_SCHEMA } = await import('../../../utils/constants/settings_schema.js');
 
 const posterField = {
     key: 'instances',
@@ -127,9 +128,11 @@ describe('InstancesField', () => {
         expect(container.querySelectorAll('div[role="button"], div[tabindex]')).toHaveLength(0);
     });
 
-    it('notes on the Poster Renamerr upload toggle that only the Plex method uses it', async () => {
-        const { SETTINGS_SCHEMA } = await import('../../../utils/constants/settings_schema.js');
-        const plexScope = SETTINGS_SCHEMA.find(m => m.key === 'poster_renamerr').fields.find(
+    it.each([
+        ['poster_renamerr', /^Used when .* Online artist and album pictures need it whatever/],
+        ['asset_renamerr', /^Only used when this module's Apply Method is set to Plex\.$/],
+    ])('says on the upload toggle of %s what uses it', async (module, hint) => {
+        const plexScope = SETTINGS_SCHEMA.find(m => m.key === module).fields.find(
             f => f.key === 'plex_scope'
         );
         render(
@@ -140,11 +143,9 @@ describe('InstancesField', () => {
             />
         );
 
-        expect(
-            await screen.findByText("Only used when this module's Apply Method is set to Plex.")
-        ).toBeInTheDocument();
+        expect(await screen.findByText(hint)).toBeInTheDocument();
         expect(
             screen.getByRole('switch', { name: 'Upload posters to this Plex instance' })
-        ).toHaveAccessibleDescription("Only used when this module's Apply Method is set to Plex.");
+        ).toHaveAccessibleDescription(hint);
     });
 });

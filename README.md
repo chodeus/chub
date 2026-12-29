@@ -125,7 +125,7 @@ I write large portions of CHUB's source, tests, and documentation with the help 
 
 CHUB is a fork of [DAPS](https://github.com/Drazzilb08/daps) by **Drazzilb08** — thank you for the scripts and inspiration that made this possible.
 
-Media title logos and background artwork are sourced from [fanart.tv](https://fanart.tv) — images and metadata are provided by fanart.tv and its contributors.
+Media title logos, background artwork, and artist and album pictures are sourced from [fanart.tv](https://fanart.tv) — images and metadata are provided by fanart.tv and its contributors. Artist and album pictures also come from [TheAudioDB](https://www.theaudiodb.com) and the [Cover Art Archive](https://coverartarchive.org).
 
 CHUB's media-bot logo, vector variants, GitHub headers, and favicon sources are included in the [brand assets](assets/branding/README.md).
 
