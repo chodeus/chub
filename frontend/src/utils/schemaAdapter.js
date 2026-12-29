@@ -17,7 +17,10 @@ const LOG_LEVEL_OPTIONS = ['debug', 'info', 'warning', 'error', 'critical'];
 // the Modules config page. Keyed by "moduleKey.fieldKey". Add entries here
 // when a backend model exposes a per-job scratch field that the API populates
 // itself (e.g. UI-driven selection carried in a cleanup job payload).
-const RUNTIME_ONLY_FIELDS = new Set(['poster_cleanarr.target_paths']);
+const RUNTIME_ONLY_FIELDS = new Set([
+    'poster_cleanarr.target_paths',
+    'unmatched_assets.hidden_types', // set on the Unmatched Assets page
+]);
 
 /**
  * Convert a snake_case key to a human-readable label.

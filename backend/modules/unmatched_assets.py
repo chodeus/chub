@@ -1,8 +1,10 @@
 # modules/unmatched_assets.py
 
-from collections import Counter
-from typing import Any, Dict, List, Optional, Sequence
+from collections import Counter, defaultdict
+from typing import Any, Dict, List, Optional, Sequence, Set
 
+from backend.modules.card_placer import cards_there
+from backend.modules.episode_cards import Episode
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
@@ -97,6 +99,16 @@ def _log_line(asset_type: str, item: Dict[str, Any]) -> str:
     artist = f"{item['parent_title']} - " if item.get("parent_title") else ""
     year = f" ({item['year']})" if item.get("year") else ""
     return f"{artist}{title}{year}"
+
+
+def _card_gaps(cards: Set[Episode], seasons: Dict[int, int]) -> List[Dict[str, int]]:
+    """The seasons with more episode files than ``cards``, and how many lack one."""
+    counts = Counter(season for season, _ in cards)
+    return [
+        {"season_number": season, "missing": files - counts[season], "total": files}
+        for season, files in sorted(seasons.items())
+        if counts[season] < files
+    ]
 
 
 class UnmatchedAssets(ChubModule):
@@ -221,48 +233,43 @@ class UnmatchedAssets(ChubModule):
             self.unmatched_collections = []
 
     def card_coverage(self, db: ChubDB) -> List[Dict[str, Any]]:
-        """Per listed show with a card, how many of its downloaded episodes have one."""
-        if not self.full_config.poster_renamerr.places_cards:
+        """Per show CHUB placed a card for, how many of its downloaded episodes have one."""
+        config = self.full_config.poster_renamerr
+        if not config.places_cards:
             return []
-        held = Counter(
-            (row["identity_key"], row["season_number"])
-            for row in db.episode_cards.rows()
-        )
-        with_cards = {identity for identity, _ in held}
-        shows = {
-            (row["instance_name"], row["arr_id"]): (
-                row["identity_key"],
+        placed: Dict[str, Set[Episode]] = defaultdict(set)
+        for row in db.episode_cards.rows():
+            placed[row["identity_key"]].add((row["season_number"], row["episode_number"]))
+        files: Dict[tuple, Dict[int, int]] = defaultdict(dict)
+        for row in self.all_media:
+            if row["season_number"] is not None:
+                show = files[row["instance_name"], row["arr_id"]]
+                show[row["season_number"]] = row["episode_files"] or 0
+        coverage = []
+        for row in self.all_media:
+            seasons = files.get((row["instance_name"], row["arr_id"]), {})
+            total = sum(seasons.values())
+            if (
+                row["season_number"] is not None
+                or row["identity_key"] not in placed
+                or row["instance_name"] not in config.instances
+                or not total
+            ):
+                continue
+            cards = placed[row["identity_key"]]
+            gaps = _card_gaps(cards, seasons)
+            if gaps:  # one of the user's own fills it too
+                gaps = _card_gaps(cards | cards_there(config, row["folder"]), seasons)
+            coverage.append(
                 {
                     **{field: row[field] for field in CARD_FIELDS},
                     "asset_type": "episode_cards",
-                    "placed": 0,
-                    "total": 0,
-                    "missing_cards": [],
-                },
+                    "placed": total - sum(gap["missing"] for gap in gaps),
+                    "total": total,
+                    "missing_cards": gaps,
+                }
             )
-            for row in self.all_media
-            if row["season_number"] is None and row["identity_key"] in with_cards
-        }
-        seasons = [row for row in self.all_media if row["season_number"] is not None]
-        for row in sorted(seasons, key=lambda season: season["season_number"]):
-            show = shows.get((row["instance_name"], row["arr_id"]))
-            if show is None:
-                continue
-            identity, card = show
-            episodes = row["episode_files"] or 0
-            # The two counts are of different moments: a file can have gone since.
-            placed = min(held[identity, row["season_number"]], episodes)
-            card["total"] += episodes
-            card["placed"] += placed
-            if placed < episodes:
-                card["missing_cards"].append(
-                    {
-                        "season_number": row["season_number"],
-                        "missing": episodes - placed,
-                        "total": episodes,
-                    }
-                )
-        return [card for _, card in shows.values() if card["total"]]
+        return coverage
 
     def filter_by_config(self) -> None:
         self.unmatched_media = [
@@ -813,14 +820,7 @@ class UnmatchedAssets(ChubModule):
         return out
 
     def get_review_and_ignored(self, db: ChubDB) -> tuple:
-        """Return (needs_review, ignored, locked) flat lists for the tabs.
-
-        needs_review honors the same instance/config gates as unmatched (minus
-        the ignored gate, which the query already applies). ignored is the
-        user's explicit dismissal list; locked is the rows the user manually
-        applied/approved (user_confirmed) — both instance-filtered only.
-        A type the user hides is in none of them.
-        """
+        """The rows of the Needs Review, Ignored and Locked tabs; none of a type the user hides."""
 
         def media_listed(row: Dict[str, Any]) -> bool:
             return self.allowed_media(row) and not self._hides(_type_key(row))

@@ -483,7 +483,8 @@ describe('Show and count', () => {
 
     beforeEach(() => {
         detailsError = null;
-        refresh.mockClear();
+        refresh.mockReset().mockResolvedValue(true);
+        toast.error.mockClear();
         mockConfigAPI.updateConfig.mockReset().mockResolvedValue({});
     });
 
@@ -543,6 +544,86 @@ describe('Show and count', () => {
         expect(toast.error).toHaveBeenLastCalledWith('Could not save which types to show');
         expect(refresh).not.toHaveBeenCalled();
         expect(chips().getByRole('button', { name: 'Movies' })).toBeEnabled();
+    });
+
+    it('keeps a saved choice when the list could not be loaded again', async () => {
+        refresh.mockResolvedValue(false);
+        unmatchedPayload = hiding();
+        render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
+        expect(toast.error).toHaveBeenLastCalledWith(
+            'Saved, but the list could not be loaded again'
+        );
+        expect(pressed()).toEqual(['Series', 'Seasons']);
+        await userEvent.click(chips().getByRole('button', { name: 'Seasons' }));
+
+        expect(mockConfigAPI.updateConfig).toHaveBeenLastCalledWith({
+            unmatched_assets: { hidden_types: ['movies', 'seasons'] },
+        });
+    });
+
+    it('follows the list once it is loaded again', async () => {
+        unmatchedPayload = hiding();
+        const { rerender } = render(<UnmatchedAssetsPage />);
+
+        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
+        unmatchedPayload = hiding('series');
+        rerender(<UnmatchedAssetsPage />);
+
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(pressed()).toEqual(['Movies', 'Seasons']);
+    });
+
+    it('still offers a hidden type that has nothing left', () => {
+        unmatchedPayload = { ...hiding('collections'), types: [] };
+        render(<UnmatchedAssetsPage />);
+
+        const offered = chips().getAllByRole('button');
+        expect(offered.map(chip => chip.textContent)).toEqual(['Collections']);
+        expect(pressed()).toEqual([]);
+    });
+
+    it('lists the other types when the one the list was filtered to is switched off', async () => {
+        unmatchedPayload = hiding();
+        const { rerender } = render(<UnmatchedAssetsPage />);
+        await userEvent.click(screen.getByTitle('Filter the list to movies'));
+        expect(screen.queryByRole('link', { name: A_SERIES.title })).toBeNull();
+
+        unmatchedPayload = hiding('movies');
+        rerender(<UnmatchedAssetsPage />);
+
+        expect(screen.getByRole('link', { name: A_SERIES.title })).toBeInTheDocument();
+    });
+
+    it('stays on series while only their seasons are switched off', async () => {
+        unmatchedPayload = hiding();
+        const { rerender } = render(<UnmatchedAssetsPage />);
+        await userEvent.click(screen.getByTitle('Filter the list to series'));
+
+        unmatchedPayload = hiding('seasons');
+        rerender(<UnmatchedAssetsPage />);
+
+        expect(screen.queryByRole('link', { name: A_MOVIE.title })).toBeNull();
+        expect(screen.getByRole('link', { name: A_SERIES.title })).toBeInTheDocument();
+    });
+
+    it.each([
+        [/^Needs Review/, /every match is confident/, /Nothing to review in the types shown/],
+        [/^Locked/, /^No locked items\./, /^No locked items in the types shown\./],
+        [/^Ignored/, /^No ignored items\./, /^No ignored items in the types shown\./],
+    ])('says %s has nothing only for the types shown', async (tab, all, shown) => {
+        const texts = [];
+        for (const hidden of [[], ['movies']]) {
+            unmatchedPayload = hiding(...hidden);
+            const { unmount } = render(<UnmatchedAssetsPage />);
+            await userEvent.click(screen.getByRole('radio', { name: tab }));
+            texts.push(screen.getByText(/^(Nothing to review|No (locked|ignored) items)/));
+            unmount();
+        }
+
+        expect(texts[0].textContent).toMatch(all);
+        expect(texts[1].textContent).toMatch(shown);
     });
 
     it('shows no summary card for a hidden type', () => {

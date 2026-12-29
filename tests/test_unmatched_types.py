@@ -122,6 +122,32 @@ def test_a_show_with_every_card_is_counted_not_listed(library):
     assert _counts(stats)["episode_cards"] == (3, 0)
 
 
+@pytest.mark.parametrize("folders", [True, False], ids=["folders", "flat"])
+def test_a_card_of_the_users_own_counts(library, folders):
+    library.options.asset_folders = folders
+    library.run()
+    prefix = f"{FOLDER}/" if folders else f"{FOLDER}_"
+    for name in ("S01E03.png", "S02E01.txt", "S02_poster.jpg", "S01E01.webp"):
+        (library.assets / f"{prefix}{name}").write_bytes(b"mine")
+    (library.assets / "Andor (2022)_S02E02.jpg").write_bytes(b"another show's")
+
+    [show] = _stats(library)["unmatched"]["episode_cards"]
+
+    assert (show["placed"], show["total"]) == (3, 5)
+    assert show["missing_cards"] == [{"season_number": 2, "missing": 2, "total": 2}]
+
+
+def test_a_sonarr_poster_renamerr_no_longer_covers_has_no_cards_to_count(library):
+    library.options.instances = []
+    library.cfg.unmatched_assets.instances = ["sonarr1"]
+
+    stats = _stats(library)
+
+    assert _counts(stats)["episode_cards"] == (0, 0)
+    assert "episode_cards" not in stats["types"]
+    assert _counts(stats)["series"] == (1, 0)
+
+
 def test_a_show_without_any_card_is_not_counted(library):
     other = _series(8, "Andor", "Andor (2022)", {1: 12}, tvdbId=393189)
     _sync(library, _agency(s1=2), other)

@@ -310,16 +310,20 @@ const cardGaps = item =>
         .join(', ')}`;
 
 /** Which types the poster report lists and counts; each click is saved. */
-const TypeFilter = ({ present, hidden, onSaved }) => {
+const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
     const toast = useToast();
     const [saving, setSaving] = useState(false);
+    const [saved, setSaved] = useState(null); // what the page has not reloaded yet
+    const hidden = saved ?? loaded;
 
     const toggle = async key => {
         const next = hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key];
         setSaving(true);
         try {
             await configAPI.updateConfig({ unmatched_assets: { hidden_types: next } });
-            await onSaved();
+            const reloaded = await onSaved();
+            setSaved(reloaded ? null : next);
+            if (!reloaded) toast.error('Saved, but the list could not be loaded again');
         } catch {
             toast.error('Could not save which types to show');
         } finally {
@@ -333,10 +337,9 @@ const TypeFilter = ({ present, hidden, onSaved }) => {
             <ChipGroup
                 size="sm"
                 ariaLabel="Types to show and count"
-                options={SUMMARY_TYPES.filter(t => present.includes(t.key)).map(t => ({
-                    value: t.key,
-                    label: t.label,
-                }))}
+                options={SUMMARY_TYPES.filter(
+                    t => present.includes(t.key) || hidden.includes(t.key)
+                ).map(t => ({ value: t.key, label: t.label }))}
                 isSelected={key => !hidden.includes(key)}
                 onToggle={toggle}
                 disabled={saving}
@@ -898,7 +901,7 @@ const REVIEW_SORT = {
  * confidence + reason the backend now records, plus per-row actions:
  * review → Approve / Ignore, ignored → Restore.
  */
-const MatchReviewList = ({ rows, mode, onRefresh, onPick }) => {
+const MatchReviewList = ({ rows, mode, someHidden, onRefresh, onPick }) => {
     const toast = useToast();
     const [query, setQuery] = useState('');
     const [busyId, setBusyId] = useState(null);
@@ -948,15 +951,16 @@ const MatchReviewList = ({ rows, mode, onRefresh, onPick }) => {
     };
 
     if (rows.length === 0) {
+        const inShown = someHidden ? ' in the types shown' : '';
         let emptyMsg;
         if (mode === 'review') {
-            emptyMsg = 'Nothing to review — every match is confident.';
+            emptyMsg = someHidden
+                ? 'Nothing to review in the types shown.'
+                : 'Nothing to review — every match is confident.';
         } else if (mode === 'locked') {
-            emptyMsg =
-                'No locked items. Approving a match or applying a poster manually locks it here.';
+            emptyMsg = `No locked items${inShown}. Approving a match or applying a poster manually locks it here.`;
         } else {
-            emptyMsg =
-                'No ignored items. Dismiss a row from Unmatched or Needs Review to park it here.';
+            emptyMsg = `No ignored items${inShown}. Dismiss a row from Unmatched or Needs Review to park it here.`;
         }
         return <p className="text-sm text-fg-muted">{emptyMsg}</p>;
     }
@@ -2201,9 +2205,14 @@ const UnmatchedAssetsPage = () => {
     const summaryTypes = SUMMARY_TYPES.filter(
         t => summary[t.key] && (!t.optional || summary[t.key].total > 0)
     );
+    const someHidden = hiddenTypes.length > 0;
     const allHidden =
         presentTypes.length > 0 && presentTypes.every(key => hiddenTypes.includes(key));
     const hasData = SUMMARY_TYPES.some(t => summary[t.key]?.total > 0);
+    // A type switched off takes its tab along, so the list must not stay on it.
+    const filtered = SUMMARY_TYPES.filter(t => t.filter === posterTypeFilter);
+    const isOff = filtered.length > 0 && filtered.every(t => hiddenTypes.includes(t.key));
+    const typeFilter = isOff ? 'all' : posterTypeFilter;
 
     return (
         <div className="flex flex-col gap-5">
@@ -2287,7 +2296,7 @@ const UnmatchedAssetsPage = () => {
                 onToggle={setViewMode}
             />
 
-            {assetClass === 'poster' && presentTypes.length > 0 && (
+            {assetClass === 'poster' && (presentTypes.length > 0 || someHidden) && (
                 <TypeFilter present={presentTypes} hidden={hiddenTypes} onSaved={refresh} />
             )}
 
@@ -2305,15 +2314,26 @@ const UnmatchedAssetsPage = () => {
                 <MatchReviewList
                     rows={reviewRows}
                     mode="review"
+                    someHidden={someHidden}
                     onRefresh={refresh}
                     onPick={setPickerItem}
                 />
             )}
             {assetClass === 'poster' && viewMode === 'locked' && (
-                <MatchReviewList rows={lockedRows} mode="locked" onRefresh={refresh} />
+                <MatchReviewList
+                    rows={lockedRows}
+                    mode="locked"
+                    someHidden={someHidden}
+                    onRefresh={refresh}
+                />
             )}
             {assetClass === 'poster' && viewMode === 'ignored' && (
-                <MatchReviewList rows={ignoredRows} mode="ignored" onRefresh={refresh} />
+                <MatchReviewList
+                    rows={ignoredRows}
+                    mode="ignored"
+                    someHidden={someHidden}
+                    onRefresh={refresh}
+                />
             )}
             {assetClass === 'poster' &&
                 viewMode === 'unmatched' &&
@@ -2347,7 +2367,7 @@ const UnmatchedAssetsPage = () => {
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                             {summaryTypes.map(({ key, label, icon, filter: filterFor }) => {
                                 const typeData = summary[key] || {};
-                                const isActive = posterTypeFilter === filterFor;
+                                const isActive = typeFilter === filterFor;
                                 return (
                                     <button
                                         key={key}
@@ -2382,10 +2402,10 @@ const UnmatchedAssetsPage = () => {
 
                         <UnmatchedList
                             items={items}
-                            someHidden={presentTypes.some(key => hiddenTypes.includes(key))}
+                            someHidden={someHidden}
                             onRefresh={refresh}
                             onPick={setPickerItem}
-                            typeKey={posterTypeFilter}
+                            typeKey={typeFilter}
                             onTypeChange={setPosterTypeFilter}
                         />
                     </>

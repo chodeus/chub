@@ -1,6 +1,7 @@
 """Puts each show's episode title cards in Kometa's asset folder, and takes them out."""
 
 import os
+import re
 import sqlite3
 from collections import Counter
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
@@ -35,6 +36,21 @@ def _folder(row: dict) -> str:
     parent, name = os.path.split(row["placed_path"])
     stem, code = os.path.splitext(name)[0], _code(_key(row))
     return os.path.basename(parent) if stem == code else stem.removesuffix(f"_{code}")
+
+
+def cards_there(config: Any, folder: str) -> Set[Episode]:
+    """The episodes with a card file for the show in ``folder``, whoever put it there."""
+    root, prefix = config.destination_dir, f"{folder}_"
+    if config.asset_folders:
+        root, prefix = os.path.join(root, folder), ""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return set()
+    codes = re.compile(re.escape(prefix) + r"S(\d{2,})E(\d{2,})")
+    stems = map(os.path.splitext, names)
+    found = (codes.fullmatch(s) for s, ext in stems if ext in ASSET_IMAGE_EXTENSIONS)
+    return {(int(code[1]), int(code[2])) for code in found if code}
 
 
 def _holds(path: str, file: str, action: str) -> bool:
