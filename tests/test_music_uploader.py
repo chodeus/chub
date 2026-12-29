@@ -512,18 +512,25 @@ def test_a_file_moved_away_still_goes_before_online_pictures(lib):
     assert staged.read_bytes() == b"my file"
 
 
-@pytest.mark.parametrize("mount_point", [False, True])
-def test_a_folder_out_of_reach_hands_no_picture_over(lib, mount_point):
+@pytest.mark.parametrize("drive", ["missing", "empty", "unreadable"])
+def test_a_folder_out_of_reach_hands_no_picture_over(lib, drive):
     lib.options.artist_sources = ["local", "fanart"]
     lib.options.music_online_replaces = "all"
-    lib.fanart(artist=b"fan artist")
+    lib.options.album_sources = ["local"]
+    lib.fanart(artist=b"fan artist", album=b"fan album")
     lib.file(ARTIST_FILE, b"my file")
     lib.run()
-    lib.drive.rename(lib.root / "offline")
-    if mount_point:
+    lib.options.album_sources = ["fanart"]
+    if drive == "unreadable":
+        lib.drive.chmod(0)
+    else:
+        lib.drive.rename(lib.root / "offline")
+    if drive == "empty":
         lib.drive.mkdir()
     lib.run()
-    assert lib.plex.shown()["11"] == _key(b"my file")
+    if drive == "unreadable":
+        lib.drive.chmod(0o755)
+    assert lib.plex.shown() == {"11": _key(b"my file"), "21": _key(b"fan album")}
 
 
 def test_a_deleted_file_makes_way_for_an_online_picture(lib):
@@ -596,6 +603,29 @@ def test_a_staged_file_that_is_the_only_copy_stays_on_record(lib, own, staged):
         assert [row["renamed_file"] for row in db.media.get_all()] == [staged] * 2
 
 
+def test_a_file_deleted_during_the_run_keeps_its_staged_copy_on_record(lib):
+    lib.options.apply_method = "kometa"
+    lib.options.artist_sources = ["local"]
+    lib.fanart(artist=b"fan artist")
+    lib.file(ARTIST_FILE, b"my file")
+    lib.run()
+    [staged] = (lib.root / "assets").rglob("*.jpg")
+    lib.options.artist_sources = ["fanart"]
+    plain = lib.plex.answer
+
+    def answer(request):
+        if request.method == "POST":
+            (lib.drive / ARTIST_FILE).unlink()
+        return plain(request)
+
+    lib.plex.answer = answer
+    lib.run()
+    assert lib.plex.shown()["11"] == _key(b"fan artist")
+    with lib.db() as db:
+        rows = {row["title"]: row["renamed_file"] for row in db.media.get_all()}
+    assert rows["Nirvana"] == str(staged)
+
+
 @pytest.mark.parametrize("apply_method", ["plex", "kometa"])
 def test_a_source_that_is_down_keeps_the_file_back_for_one_run(lib, apply_method):
     lib.options.apply_method = apply_method
@@ -615,24 +645,46 @@ def test_a_source_that_is_down_keeps_the_file_back_for_one_run(lib, apply_method
     assert lib.plex.shown()["11"] == _key(b"fan artist")
 
 
+@pytest.mark.parametrize("source", ["coverart", "fanart"])
 @pytest.mark.parametrize("dead", ["answers", "pictures"])
-def test_albums_a_source_never_answers_for_do_not_keep_it_from_the_rest(lib, dead):
-    lib.options.artist_sources, lib.options.album_sources = ["local"], ["coverart"]
+def test_albums_a_source_never_answers_for_do_not_keep_it_from_the_rest(
+    lib, source, dead
+):
+    lib.options.artist_sources, lib.options.album_sources = ["local"], [source]
     for n in range(4):
         mbid = f"0000000{n}-4da6-387b-8658-8678046e4cef"
-        art = f"https://coverartarchive.org/{n}.jpg"
-        images = [{"front": True, "thumbnails": {"large": art}}]
-        lib.add_row(f"Album {n}", mbid, "Nirvana", "1991-01-01")
+        owner = f"0000000{n}-a62d-471e-81fc-a69a8278c7da"
+        released = {"released": "1991-01-01", "parent_musicbrainz_id": owner}
+        lib.add_row(f"Album {n}", mbid, "Nirvana", **released)
         lib.plex.add(f"3{n}", f"Album {n}", "Nirvana", year=1991, provider=None)
-        lib.pages[COVERART + mbid] = (200, json.dumps({"images": images}).encode(), {})
+        art, lookup = lib.url(f"cover{n}"), FANART + owner
+        body = {"albums": {mbid: {"albumcover": [{"url": art, "likes": "1"}]}}}
+        if source == "coverart":
+            art, lookup = f"https://coverartarchive.org/{n}.jpg", COVERART + mbid
+            body = {"images": [{"front": True, "thumbnails": {"large": art}}]}
+        lib.pages[lookup] = (200, json.dumps(body).encode(), {})
         lib.pages[art] = (200, b"cover", {"Content-Type": "image/jpeg"})
         if n < 3:
-            lib.pages[COVERART + mbid if dead == "answers" else art] = (503, b"", {})
+            lib.pages[lookup if dead == "answers" else art] = (503, b"", {})
 
     lib.run()
     assert lib.plex.shown()["33"] is None
     lib.run()
     assert lib.plex.shown()["33"] == _key(b"cover")
+
+
+def test_an_album_that_got_its_cover_late_is_no_longer_asked_last(lib):
+    lib.fanart(album=b"fan album")
+    cover = lib.pages[lib.url("album")]
+    lib.pages[lib.url("album")] = (503, b"", {})
+    lib.run()
+    with lib.db() as db:
+        assert db.music_images.missed()
+    lib.pages[lib.url("album")] = cover
+    lib.run()
+    assert lib.plex.shown()["21"] == _key(b"fan album")
+    with lib.db() as db:
+        assert db.music_images.missed() == {}
 
 
 @pytest.mark.parametrize("source,status", [("fanart", 401), ("audiodb", 404)])

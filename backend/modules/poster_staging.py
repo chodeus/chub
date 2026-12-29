@@ -116,11 +116,14 @@ def _drive_of(path: str, drives: Drives) -> Optional[Tuple[int, str, bool]]:
 
 
 def out_of_reach(path: Optional[str], drives: Drives) -> bool:
-    """Whether the scanned dir that had ``path`` is missing or empty, as one not mounted is."""
+    """Whether the scanned dir that had ``path`` is missing or empty, as one not mounted is, or can't be read."""
     drive = _drive_of(path, drives) if path else None
-    return drive is not None and not (
-        os.path.isdir(drive[1]) and os.listdir(drive[1])
-    )
+    if drive is None:
+        return False
+    try:
+        return not os.listdir(drive[1])
+    except OSError:
+        return True
 
 
 def source_updated(

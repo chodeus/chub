@@ -1,5 +1,5 @@
 import json
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .db_base import DatabaseBase
 
@@ -17,14 +17,14 @@ class MusicImagesCache(DatabaseBase):
         )
         return {row["mbid"]: json.loads(row["images"]) for row in rows or []}
 
-    def missed(self) -> Dict[str, str]:
-        """When each item that a source last gave nothing usable for was asked about."""
+    def missed(self) -> Dict[Tuple[str, str], str]:
+        """When each (source, id asked for) whose last answer was no use was asked about."""
         rows = self.execute_query(
-            "SELECT mbid, MAX(cached_at) AS at FROM music_images_cache "
-            "WHERE images='null' GROUP BY mbid",
+            "SELECT source, mbid, cached_at FROM music_images_cache "
+            "WHERE images='null'",
             fetch_all=True,
         )
-        return {row["mbid"]: row["at"] for row in rows or []}
+        return {(row["source"], row["mbid"]): row["cached_at"] for row in rows or []}
 
     def put(
         self, source: str, mbid: str, images: Optional[Dict[str, List[str]]]

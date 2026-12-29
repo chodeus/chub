@@ -70,13 +70,18 @@ class MusicArt:
             source != "audiodb" or bool(self._audiodb_key)
         )
 
+    @staticmethod
+    def asked_id(source: str, row: Dict[str, Any]) -> str:
+        """The MusicBrainz id ``source`` is asked for an artist or album row."""
+        # fanart.tv's answer for an artist holds the covers of all their albums.
+        of_artist = source == "fanart" and row["asset_type"] == "album"
+        column = "parent_musicbrainz_id" if of_artist else "musicbrainz_id"
+        return str(row.get(column) or "").lower()
+
     def pictures(self, source: str, row: Dict[str, Any]) -> Optional[List[str]]:
         """``source``'s pictures of an artist or album row, best first; None when it could not be asked."""
         wanted = str(row.get("musicbrainz_id") or "").lower()
-        asked = wanted
-        if source == "fanart" and row["asset_type"] == "album":
-            # Its answer for an artist holds the covers of all their albums.
-            asked = str(row.get("parent_musicbrainz_id") or "").lower()
+        asked = self.asked_id(source, row)
         if not (wanted and asked) or source not in MUSIC_SOURCES[row["asset_type"]]:
             return []
         found = self._kept(source).get(asked)

@@ -77,7 +77,7 @@ class MusicUploader(PlexPass):
         # Media rows whose file stays out of this run: an online picture goes before it, or may.
         self.claimed: Set[int] = set()
         # Those of them whose file is not used: Plex shows the picture that goes before it.
-        self.outranked: Set[int] = set()
+        self._outranked: Dict[int, Optional[str]] = {}
         self._drives = drives  # the dirs scanned for the user's own files
         self._items: Dict[Key, _Item] = {}
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
@@ -94,7 +94,7 @@ class MusicUploader(PlexPass):
         # Those that got no answer last time come last: a few in a row end a source's
         # turn. Then artists first: time can run out.
         missed = self.db.music_images.missed()
-        asked.sort(key=lambda key: (missed.get(key[1], ""), key[0] == "album"))
+        asked.sort(key=lambda key: (self._last_miss(key, missed), key[0] == "album"))
         servers = self._get_enabled_instances()
         if not servers:
             raise PosterUploadError("no Plex server is on for poster uploads")
@@ -108,6 +108,14 @@ class MusicUploader(PlexPass):
             raise
         self.counts["later"] = len(self._later - self._waiting)
         self.counts["waiting"] = len(self._waiting)
+
+    def _last_miss(self, key: Key, missed: Dict[Tuple[str, str], str]) -> str:
+        """When a source of an item last gave nothing usable for it; "" when none did."""
+        item = self._items[key]
+        return max(
+            missed.get((source, self._art.asked_id(source, item.rows[0])), "")
+            for source in item.sources
+        )
 
     def _visit(self, name: str, asked: List[Key], records: List[dict]) -> None:
         """One server's turn, with its ``records``."""
@@ -176,7 +184,16 @@ class MusicUploader(PlexPass):
 
     def _claim(self, item: _Item) -> None:
         self._hold(item)
-        self.outranked.update(row["id"] for row in item.rows)
+        self._outranked.update(
+            (row["id"], row.get("original_file")) for row in item.rows
+        )
+
+    @property
+    def outranked(self) -> List[int]:
+        """Those rows of ``claimed`` whose file is not used and still there: Plex shows the picture that goes before it."""
+        return [
+            i for i, file in self._outranked.items() if file and os.path.isfile(file)
+        ]
 
     def _read_copies(self, client: PlexClient) -> Dict[Key, List[dict]]:
         """This server's artists and albums, by the item each one is."""
@@ -319,7 +336,8 @@ class MusicUploader(PlexPass):
                 if not self._art.has_key(source):
                     continue  # refused just now: as a source without its key
                 if asked:
-                    self.db.music_images.put(source, key[1], None)
+                    mbid = self._art.asked_id(source, item.rows[0])
+                    self.db.music_images.put(source, mbid, None)
                 self._wait(key, f"{SOURCE_NAMES[source]} did not answer", source)
                 return
             if data:

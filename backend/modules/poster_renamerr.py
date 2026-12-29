@@ -2349,17 +2349,7 @@ class PosterRenamerr(ChubModule):
             }
 
     def run(self):
-        """
-        Full scheduled run.
-
-        Strict either/or apply pipeline (see PosterRenamerrConfig.apply_method):
-          - "kometa": rename/copy posters into destination_dir for Kometa; no
-            Plex upload.
-          - "plex": stage posters in a temp dir (so the existing rename → border
-            pipeline still works), upload them straight to Plex for instances
-            whose per-instance add_posters opt-in is set, then discard the temp
-            dir. destination_dir is not written.
-        """
+        """Full scheduled run; PosterRenamerrConfig.apply_method says where matched posters go."""
         apply_method = getattr(self.config, "apply_method", "kometa")
         self._run_summary = RunSummary()
         failure: Optional[BaseException] = None
@@ -2559,7 +2549,7 @@ class PosterRenamerr(ChubModule):
                         )
                     self._run_summary.border(border_counts)
 
-                # Strict either/or: upload to Plex only on the "plex" path. The
+                # Strict either/or: the user's files go to Plex only on the "plex" path. The
                 # uploader still gates per-instance on add_posters, so only
                 # opted-in Plex servers receive the staged posters. The result
                 # is kept: the notification below reports genuine uploads, not
