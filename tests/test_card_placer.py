@@ -608,7 +608,10 @@ def test_cards_that_cannot_be_recorded_are_placed_by_the_next_run(
     after = rig.placed()
     again = rig.run()
 
-    assert line == "❌ skipped (database is locked), see the log"
+    assert line == (
+        "❌ 2 placed, 0 already in place,"
+        " stopped by an error (database is locked), see the log"
+    )
     if before == "no card":
         assert (after, rig.placed()) == ({}, BOTH)
     else:

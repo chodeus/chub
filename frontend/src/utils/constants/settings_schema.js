@@ -325,7 +325,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: true,
                 description: 'Plex uploads straight to Plex · Kometa writes to the destination.',
                 helpText:
-                    'Where matched posters go (either/or). "Plex" uploads posters straight to Plex for the instances whose "Upload to this Plex instance" box is ticked below — nothing is written to disk. "Kometa" renames/copies posters into the Destination Directory for Kometa to apply — no Plex upload. The Destination Directory / File Action / Asset folders settings apply to the "Kometa" method.',
+                    'Where matched posters go (either/or). "Plex" uploads posters straight to Plex for the instances whose "Upload to this Plex instance" box is ticked below — nothing is written to disk. "Kometa" renames/copies posters into the Destination Directory for Kometa to apply and uploads none of them to Plex. Online artist and album pictures go to Plex with either one. The Destination Directory / File Action / Asset folders settings apply to the "Kometa" method.',
             },
             {
                 key: 'action_type',

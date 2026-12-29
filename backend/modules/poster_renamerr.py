@@ -1583,7 +1583,7 @@ class PosterRenamerr(ChubModule):
         try:
             music.place(with_picks(self._rows_in_scope(db), self._held_items(db)))
         except Exception as exc:  # as in the side passes: the run goes on
-            self.logger.warning(f"Online music art skipped: {exc}")
+            self.logger.warning(f"Online music art stopped: {exc}")
             music.error = exc
         self._online = music.claimed
         if not self.config.dry_run:
@@ -1626,7 +1626,7 @@ class PosterRenamerr(ChubModule):
                 else:
                     cards.place(self._rows_in_scope(db), self._cards or [], only)
             except Exception as exc:
-                self.logger.warning(f"Episode cards for {cards.goes_to} skipped: {exc}")
+                self.logger.warning(f"Episode cards for {cards.goes_to} stopped: {exc}")
                 cards.error = exc
             # One ERROR for them all: each can be a failure notification.
             if cards.counts["failed"]:

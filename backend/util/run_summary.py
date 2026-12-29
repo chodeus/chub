@@ -118,31 +118,39 @@ def _cards_text(counts: Dict[str, Any]) -> Line:
     return _dry((", ".join(parts), failed), counts.get("dry_run"))
 
 
+def _pass_line(side: Any, parts: List[str], failed: bool, dry_run: bool) -> Line:
+    """The line of a RunPass that did something: its ``parts``, then what ended it early."""
+    if side.cancelled:
+        parts.append("cancelled before the end")
+    if side.error:
+        parts.append(f"stopped by an error ({side.error}), see the log")
+    return _dry((", ".join(parts), failed or bool(side.error)), dry_run)
+
+
 def _placed_cards_text(result: Tuple[Any, bool]) -> Line:
     """``result`` is a CardPlacer or CardUploader that ran, and whether it was a dry run."""
     cards, dry_run = result
-    if cards.error:
-        return f"skipped ({cards.error}), see the log", True
-    if not any(cards.counts.values()) and not cards.cancelled:
-        return "no card for an episode you have", False
+    if not any(cards.counts.values()):
+        if cards.error:
+            return f"skipped ({cards.error}), see the log", True
+        if not cards.cancelled:
+            return "no card for an episode you have", False
     parts = (_plex_parts if cards.goes_to == "Plex" else _kometa_parts)(cards.counts)
     if cards.counts["waiting"]:
         shows = plural(cards.counts["waiting"], "show")
         parts.append(f"{shows} waiting for {cards.waits_for}")
     if cards.counts["failed"]:
         parts.append(f"{cards.counts['failed']} failed, see the log")
-    if cards.cancelled:
-        parts.append("cancelled before the end")
     failed = bool(cards.counts["waiting"] or cards.counts["failed"])
-    return _dry((", ".join(parts), failed), dry_run)
+    return _pass_line(cards, parts, failed, dry_run)
 
 
 def _music_text(result: Tuple[Any, bool]) -> Line:
     """``result`` is a MusicUploader that ran, and whether it was a dry run."""
     music, dry_run = result
-    if music.error:
-        return f"skipped ({music.error}), see the log", True
     counts = music.counts
+    if music.error and not any(counts.values()):
+        return f"skipped ({music.error}), see the log", True
     said = {
         "kept": "left as they are in Plex",
         "none": "with no picture online",
@@ -153,9 +161,8 @@ def _music_text(result: Tuple[Any, bool]) -> Line:
     }
     parts = [f"{counts['placed']} uploaded", f"{counts['current']} already in Plex"]
     parts += [f"{counts[kind]} {text}" for kind, text in said.items() if counts[kind]]
-    if music.cancelled:
-        parts.append("cancelled before the end")
-    return _dry((", ".join(parts), bool(counts["waiting"] or counts["failed"])), dry_run)
+    failed = bool(counts["waiting"] or counts["failed"])
+    return _pass_line(music, parts, failed, dry_run)
 
 
 def _plex_parts(counts: Dict[str, int]) -> List[str]:

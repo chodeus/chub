@@ -121,7 +121,8 @@ def out_of_reach(path: Optional[str], drives: Drives) -> bool:
     if drive is None:
         return False
     try:
-        return not os.listdir(drive[1])
+        with os.scandir(drive[1]) as found:
+            return next(found, None) is None
     except OSError:
         return True
 

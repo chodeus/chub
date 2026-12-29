@@ -732,6 +732,19 @@ def test_a_pass_that_breaks_puts_no_file_over_an_online_picture(
     assert placed.read_bytes() == b"my album"
 
 
+def test_a_pass_that_breaks_half_way_says_what_it_did(lib):
+    lib.fanart(artist=b"fan artist", album=b"fan album")
+    with lib.db() as db:
+        db.music_art.execute_query(
+            "CREATE TRIGGER full BEFORE INSERT ON music_art WHEN NEW.plex_id='21'"
+            " BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+        )
+    line = lib.run()
+    assert line == (
+        "❌ 1 uploaded, 0 already in Plex, stopped by an error (disk full), see the log"
+    )
+
+
 @pytest.mark.parametrize("part", ["", "/posters"])
 def test_an_artist_plex_cannot_show_waits(lib, part):
     lib.fanart(artist=b"fan artist", album=b"fan album")

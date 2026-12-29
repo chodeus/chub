@@ -899,7 +899,7 @@ def test_no_server_to_upload_to_is_said_once_there_are_cards(lib):
     line = lib.run(logger)
     cause = "no Plex server is on for poster uploads"
     assert line == f"❌ skipped ({cause}), see the log"
-    assert f"Episode cards for Plex skipped: {cause}" in logger.messages["warning"]
+    assert f"Episode cards for Plex stopped: {cause}" in logger.messages["warning"]
 
 
 def test_a_run_cancelled_while_it_uploads_leaves_the_rest_to_the_next(lib):

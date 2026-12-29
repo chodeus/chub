@@ -241,7 +241,7 @@ class MusicUploader(PlexPass):
     def _state(
         self, client: PlexClient, copy: dict, mbid: str, any_goes: bool
     ) -> Optional[str]:
-        """What a copy shows in Plex, not looked up when ``any_goes``; None when Plex did not say."""
+        """What a copy shows in Plex; None when Plex did not say."""
         was = self._record_of(copy, mbid)
         if not copy["thumb"]:
             return _NONE
