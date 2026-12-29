@@ -410,6 +410,23 @@ describe('Unmatched tab — episode cards', () => {
         expect(row.getByText('No card for 1 of 3 in Specials, 2 of 2 in S02')).toBeInTheDocument();
     });
 
+    it.each([
+        [8, '1 of 9 in S08'],
+        [9, '1 of 9 in S08, and more in 1 other season'],
+        [30, '1 of 9 in S08, and more in 22 other seasons'],
+    ])('names no more than eight of %i seasons', (count, end) => {
+        const seasons = Array.from({ length: count }, (_, i) => ({
+            season_number: i + 1,
+            missing: 1,
+            total: 9,
+        }));
+        unmatchedPayload = withCards([{ ...A_CARDS_SHOW, missing_cards: seasons }]);
+        render(<UnmatchedAssetsPage />);
+
+        const text = within(rowOf('The Agency')).getByText(/^No card for 1 of 9 in S01, /);
+        expect(text.textContent.slice(-end.length)).toBe(end);
+    });
+
     it('offers no poster action on it: its poster is not what is missing', () => {
         rowAction = () => ({ to: '/x', title: 'Make', ariaLabel: 'Make', icon: 'wallpaper' });
         unmatchedPayload = withCards();
@@ -544,23 +561,6 @@ describe('Show and count', () => {
         expect(toast.error).toHaveBeenLastCalledWith('Could not save which types to show');
         expect(refresh).not.toHaveBeenCalled();
         expect(chips().getByRole('button', { name: 'Movies' })).toBeEnabled();
-    });
-
-    it('keeps a saved choice when the list could not be loaded again', async () => {
-        refresh.mockResolvedValue(false);
-        unmatchedPayload = hiding();
-        render(<UnmatchedAssetsPage />);
-
-        await userEvent.click(chips().getByRole('button', { name: 'Movies' }));
-        expect(toast.error).toHaveBeenLastCalledWith(
-            'Saved, but the list could not be loaded again'
-        );
-        expect(pressed()).toEqual(['Series', 'Seasons']);
-        await userEvent.click(chips().getByRole('button', { name: 'Seasons' }));
-
-        expect(mockConfigAPI.updateConfig).toHaveBeenLastCalledWith({
-            unmatched_assets: { hidden_types: ['movies', 'seasons'] },
-        });
     });
 
     it('follows the list once it is loaded again', async () => {

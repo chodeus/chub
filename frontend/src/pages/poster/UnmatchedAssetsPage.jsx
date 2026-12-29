@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useApiData } from '../../hooks/useApiData.js';
 import { useStreamToken } from '../../hooks/useStreamToken.js';
@@ -303,11 +303,15 @@ const MissingCards = ({ item }) => (
     </span>
 );
 
-/** The seasons with episodes that lack a card, and how many in each. */
-const cardGaps = item =>
-    `No card for ${item.missing_cards
-        .map(s => `${s.missing} of ${s.total} in ${formatSeason(s.season_number)}`)
-        .join(', ')}`;
+/** The seasons with episodes that lack a card, and how many in each, capped as the chips are. */
+const cardGaps = ({ missing_cards: seasons }) => {
+    const more = seasons.length - SEASON_CHIP_CAP;
+    const gaps = seasons
+        .slice(0, SEASON_CHIP_CAP)
+        .map(s => `${s.missing} of ${s.total} in ${formatSeason(s.season_number)}`);
+    if (more > 0) gaps.push(`and more in ${more} other season${more === 1 ? '' : 's'}`);
+    return `No card for ${gaps.join(', ')}`;
+};
 
 /** Which types the poster report lists and counts; each click is saved. */
 const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
@@ -315,6 +319,13 @@ const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(null); // what the page has not reloaded yet
     const hidden = saved ?? loaded;
+    const openRef = useRef(true); // the page: a reload it is left in answers "not reloaded"
+    useEffect(() => {
+        openRef.current = true;
+        return () => {
+            openRef.current = false;
+        };
+    }, []);
 
     const toggle = async key => {
         const next = hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key];
@@ -323,7 +334,8 @@ const TypeFilter = ({ present, hidden: loaded, onSaved }) => {
             await configAPI.updateConfig({ unmatched_assets: { hidden_types: next } });
             const reloaded = await onSaved();
             setSaved(reloaded ? null : next);
-            if (!reloaded) toast.error('Saved, but the list could not be loaded again');
+            if (!reloaded && openRef.current)
+                toast.error('Saved, but the list could not be loaded again');
         } catch {
             toast.error('Could not save which types to show');
         } finally {
@@ -2200,7 +2212,9 @@ const UnmatchedAssetsPage = () => {
     });
     const recentPosters = useMemo(() => recentPostersData?.data?.items || [], [recentPostersData]);
 
-    if (isLoading) return <Spinner size="large" text="Loading unmatched assets..." center />;
+    // A reload keeps the page: what its parts hold, such as a choice just saved, must survive it.
+    if (isLoading && !data)
+        return <Spinner size="large" text="Loading unmatched assets..." center />;
 
     const summaryTypes = SUMMARY_TYPES.filter(
         t => summary[t.key] && (!t.optional || summary[t.key].total > 0)
@@ -2218,7 +2232,7 @@ const UnmatchedAssetsPage = () => {
         <div className="flex flex-col gap-5">
             <PageHeader
                 title="Unmatched Assets"
-                description="Library items missing a poster or background — match a source or request the artwork."
+                description="Library items missing a poster, a background or episode cards — match a source or request the artwork."
                 actions={
                     grandTotal.total > 0 && (
                         <span className="font-mono text-xs text-fg-subtle whitespace-nowrap">

@@ -1,5 +1,6 @@
 """Unmatched Assets counts episode cards, and leaves out the types a user hides."""
 
+import os
 import json
 
 import pytest
@@ -137,6 +138,23 @@ def test_a_card_of_the_users_own_counts(library, folders):
     assert show["missing_cards"] == [{"season_number": 2, "missing": 2, "total": 2}]
 
 
+def test_the_flat_folder_is_read_once_for_all_shows(library, monkeypatch):
+    library.options.asset_folders = False
+    andor = _series(8, "Andor", "Andor (2022)", {1: 2}, year=2022, tvdbId=393189)
+    (library.root / "CL2K" / "Andor (2022) - S01E01.jpg").write_bytes(b"andor")
+    library.sonarr.episodes[8] = [_episode(1, 1), _episode(1, 2)]
+    _sync(library, _agency(s1=3, s2=2), andor)
+    library.run()
+    read, listdir = [], os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: read.append(path) or listdir(path))
+
+    shows = _stats(library)["unmatched"]["episode_cards"]
+
+    placed = {show["title"]: (show["placed"], show["total"]) for show in shows}
+    assert placed == {"Andor": (1, 2), "The Agency": (2, 5)}
+    assert read.count(str(library.assets)) == 1
+
+
 def test_placed_cards_count_while_their_folder_cannot_be_read(library):
     (library.assets / FOLDER).rename(library.assets / "elsewhere")
 
@@ -199,6 +217,14 @@ def test_cards_are_not_counted_when_none_are_placed(library, change):
     assert stats["unmatched"]["episode_cards"] == []
     assert _counts(stats)["episode_cards"] == (0, 0)
     assert "episode_cards" not in stats["types"]
+
+
+def test_ignoring_the_show_poster_takes_the_cards_along(library):
+    library.sql("UPDATE media_cache SET ignored=1 WHERE season_number IS NULL")
+
+    counts = _counts(_stats(library))
+
+    assert (counts["seasons"], counts["episode_cards"]) == ((2, 2), (0, 0))
 
 
 def test_an_ignored_show_or_season_has_no_cards_to_count(library):

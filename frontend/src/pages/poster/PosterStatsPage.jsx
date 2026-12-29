@@ -262,7 +262,7 @@ const SummaryCards = ({ stats, grandTotal, totalSyncedBytes, gdriveStats }) => {
                 valueColor={percent == null ? '' : 'success'}
                 subtext={
                     grandTotal.total > 0
-                        ? `${(grandTotal.total - (grandTotal.unmatched ?? 0)).toLocaleString()} linked to library`
+                        ? `${(grandTotal.total - (grandTotal.unmatched ?? 0)).toLocaleString()} of ${grandTotal.total.toLocaleString()}`
                         : undefined
                 }
             />

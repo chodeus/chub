@@ -3,7 +3,8 @@
 import os
 import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
+from functools import cache
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from backend.modules.episode_cards import Episode, wanted_cards
@@ -38,19 +39,27 @@ def _folder(row: dict) -> str:
     return os.path.basename(parent) if stem == code else stem.removesuffix(f"_{code}")
 
 
-def cards_there(config: Any, folder: str) -> Set[Episode]:
-    """The episodes with a card file for the show in ``folder``, whoever put it there."""
-    root, prefix = config.destination_dir, f"{folder}_"
-    if config.asset_folders:
-        root, prefix = os.path.join(root, folder), ""
+def _cards_in(root: str) -> Dict[Optional[str], Set[Episode]]:
+    """The episodes with a card file in ``root``, by the show folder its name starts with."""
+    found: Dict[Optional[str], Set[Episode]] = defaultdict(set)
     try:
         names = os.listdir(root)
     except OSError:
-        return set()
-    codes = re.compile(re.escape(prefix) + r"S(\d{2,})E(\d{2,})")
-    cards = (name for name in names if name.lower().endswith(ASSET_IMAGE_EXTENSIONS))
-    found = (codes.fullmatch(os.path.splitext(name)[0]) for name in cards)
-    return {(int(code[1]), int(code[2])) for code in found if code}
+        return found
+    for name in names:
+        card = re.fullmatch(r"(?:(.+)_)?S(\d{2,})E(\d{2,})", os.path.splitext(name)[0])
+        if card and name.lower().endswith(ASSET_IMAGE_EXTENSIONS):
+            found[card[1]].add((int(card[2]), int(card[3])))
+    return found
+
+
+def cards_there(config: Any) -> Callable[[str], Set[Episode]]:
+    """A look-up of the episodes with a card file for the show in a folder, whoever put it there."""
+    root = config.destination_dir
+    listed = cache(_cards_in)  # the flat layout has all shows in one folder
+    if config.asset_folders:
+        return lambda folder: listed(os.path.join(root, folder))[None]
+    return lambda folder: listed(root)[folder]
 
 
 def _holds(path: str, file: str, action: str) -> bool:

@@ -37,7 +37,7 @@ CARD_FIELDS = ("title", "year", "instance_name", "tmdb_id", "tvdb_id", "imdb_id"
 
 
 def _type_key(row: Dict[str, Any]) -> Optional[str]:
-    """The TYPE_KEYS entry a media or collection row counts under."""
+    """The TYPE_KEYS entry a media row counts under."""
     if row.get("asset_type") in ("show", "series"):
         return "series" if row.get("season_number") is None else "seasons"
     singular = {"movie": "movies", "artist": "artists", "album": "albums"}
@@ -245,6 +245,7 @@ class UnmatchedAssets(ChubModule):
             if row["season_number"] is not None:
                 show = files[row["instance_name"], row["arr_id"]]
                 show[row["season_number"]] = row["episode_files"] or 0
+        own = cards_there(config)
         coverage = []
         for row in self.all_media:
             seasons = files.get((row["instance_name"], row["arr_id"]), {})
@@ -258,7 +259,7 @@ class UnmatchedAssets(ChubModule):
             cards = placed[row["identity_key"]]
             gaps = _card_gaps(cards, seasons)
             if gaps:  # one of the user's own fills it too
-                gaps = _card_gaps(cards | cards_there(config, row["folder"]), seasons)
+                gaps = _card_gaps(cards | own(row["folder"]), seasons)
             coverage.append(
                 {
                     **{field: row[field] for field in CARD_FIELDS},
