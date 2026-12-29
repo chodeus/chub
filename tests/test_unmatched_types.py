@@ -127,7 +127,7 @@ def test_a_card_of_the_users_own_counts(library, folders):
     library.options.asset_folders = folders
     library.run()
     prefix = f"{FOLDER}/" if folders else f"{FOLDER}_"
-    for name in ("S01E03.png", "S02E01.txt", "S02_poster.jpg", "S01E01.webp"):
+    for name in ("S01E03.PNG", "S02E01.txt", "S02_poster.jpg", "S01E01.webp"):
         (library.assets / f"{prefix}{name}").write_bytes(b"mine")
     (library.assets / "Andor (2022)_S02E02.jpg").write_bytes(b"another show's")
 
@@ -135,6 +135,14 @@ def test_a_card_of_the_users_own_counts(library, folders):
 
     assert (show["placed"], show["total"]) == (3, 5)
     assert show["missing_cards"] == [{"season_number": 2, "missing": 2, "total": 2}]
+
+
+def test_placed_cards_count_while_their_folder_cannot_be_read(library):
+    (library.assets / FOLDER).rename(library.assets / "elsewhere")
+
+    [show] = _stats(library)["unmatched"]["episode_cards"]
+
+    assert (show["placed"], show["total"]) == (2, 5)
 
 
 def test_a_sonarr_poster_renamerr_no_longer_covers_has_no_cards_to_count(library):

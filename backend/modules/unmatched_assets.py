@@ -250,8 +250,7 @@ class UnmatchedAssets(ChubModule):
             seasons = files.get((row["instance_name"], row["arr_id"]), {})
             total = sum(seasons.values())
             if (
-                row["season_number"] is not None
-                or row["identity_key"] not in placed
+                row["identity_key"] not in placed  # a season's row never is
                 or row["instance_name"] not in config.instances
                 or not total
             ):

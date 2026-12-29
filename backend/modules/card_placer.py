@@ -48,8 +48,8 @@ def cards_there(config: Any, folder: str) -> Set[Episode]:
     except OSError:
         return set()
     codes = re.compile(re.escape(prefix) + r"S(\d{2,})E(\d{2,})")
-    stems = map(os.path.splitext, names)
-    found = (codes.fullmatch(s) for s, ext in stems if ext in ASSET_IMAGE_EXTENSIONS)
+    cards = (name for name in names if name.lower().endswith(ASSET_IMAGE_EXTENSIONS))
+    found = (codes.fullmatch(os.path.splitext(name)[0]) for name in cards)
     return {(int(code[1]), int(code[2])) for code in found if code}
 
 
