@@ -8,7 +8,7 @@ from backend.modules.poster_staging import is_card
 from backend.util.connector import Connector
 from backend.util.constants import plural
 from backend.util.database import ChubDB
-from backend.util.file_ops import inside, remove_placed
+from backend.util.file_ops import inside, is_free, remove_placed
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
 from backend.util.plex_metadata import upload_key
@@ -199,6 +199,7 @@ class CardLeftovers:
             media.set_renamed_file(row["id"], None)  # so only other rows keep the file
             # Removed, or put back where a move took it from when that spot is free.
             home = row["staged_source"] if self._moves else None
+            home = home if home and is_free(home) else None
             recorded = self.db.records_placed_path
             if not remove_placed(placed, root, self.logger, recorded, home):
                 media.set_renamed_file(row["id"], placed)

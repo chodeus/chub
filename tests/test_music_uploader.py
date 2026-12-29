@@ -629,6 +629,73 @@ def test_only_a_file_with_another_copy_leaves_the_asset_folder(
     assert (lib.root / "drive/gone.jpg").exists() == went_back
 
 
+def _staged(lib, db, **rows):
+    """Make each title's row one that a move staged: (where the file came from, where it is now)."""
+    (lib.drive / "other.jpg").write_bytes(b"other")  # an empty one may not be mounted
+    for title, (home, placed) in rows.items():
+        placed.parent.mkdir(parents=True, exist_ok=True)
+        placed.write_bytes(b"my file")
+        db.media.execute_query(
+            "UPDATE media_cache SET staged_source=?, renamed_file=? WHERE title=?",
+            (str(home), str(placed), title),
+        )
+    lib.options.apply_method, lib.options.action_type = "kometa", "move"
+    lib.options.destination_dir = str(lib.root / "assets")
+    return [row["id"] for row in db.media.get_all()]
+
+
+def test_a_drive_that_goes_during_the_clean_up_does_not_cost_the_only_copy(
+    lib, monkeypatch
+):
+    home, away = lib.drive / "mine.jpg", lib.root / "away"
+    placed = lib.root / "assets/Nirvana/poster.jpg"
+    drives, logger = [(str(lib.drive), False)], StubLogger()
+
+    def unplugged(_self, _path):
+        lib.drive.rename(away)
+        return False
+
+    with lib.db() as db:
+        ids = _staged(lib, db, Nirvana=(home, placed))
+        with monkeypatch.context() as gone:
+            gone.setattr(EpisodeCards, "holds", unplugged)
+            withdraw(ids, db, lib.options, logger, drives)
+        assert placed.read_bytes() == b"my file"
+        assert f"{home} is taken or out of reach" in str(logger.messages["warning"])
+
+        away.rename(lib.drive)
+        withdraw(ids, db, lib.options, logger, drives)
+        assert (home.read_bytes(), placed.exists()) == (b"my file", False)
+        assert {row["renamed_file"] for row in db.media.get_all()} == {None}
+
+
+def test_two_placed_copies_of_one_moved_file_leave_together(lib):
+    home = lib.drive / "mine.jpg"
+    placed = [lib.root / f"assets/{name}/poster.jpg" for name in ("A", "B")]
+    with lib.db() as db:
+        both = dict(zip(("Nirvana", "Nevermind"), [(home, path) for path in placed]))
+        ids = _staged(lib, db, **both)
+        withdraw(ids, db, lib.options, StubLogger(), [(str(lib.drive), False)])
+        assert {row["renamed_file"] for row in db.media.get_all()} == {None}
+    assert home.read_bytes() == b"my file"
+    assert not any(path.exists() for path in placed)
+
+
+@pytest.mark.parametrize("kept_by", ["Nirvana", "Nevermind"])
+def test_a_shared_file_goes_back_to_the_row_that_has_no_other_copy(lib, kept_by):
+    placed = lib.root / "assets/Nirvana/poster.jpg"
+    homes = {title: lib.drive / f"{title}.jpg" for title in ("Nirvana", "Nevermind")}
+    homes[kept_by].write_bytes(b"another copy")
+    with lib.db() as db:
+        shared = {title: (home, placed) for title, home in homes.items()}
+        ids = _staged(lib, db, **shared)
+        withdraw(ids, db, lib.options, StubLogger(), [(str(lib.drive), False)])
+    assert not placed.exists()
+    assert homes.pop(kept_by).read_bytes() == b"another copy"
+    [home] = homes.values()
+    assert home.read_bytes() == b"my file"
+
+
 @pytest.mark.parametrize("action", ["copy", "hardlink", "symlink", "move"])
 def test_a_file_leaves_the_asset_folder_for_an_online_picture(lib, action):
     lib.options.apply_method, lib.options.action_type = "kometa", action

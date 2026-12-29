@@ -22,10 +22,12 @@ def _is_spare(row: dict, action_type: str) -> bool:
     )
 
 
-def _can_go_home(row: dict, drives: Drives) -> bool:
-    """Whether the spot a move took ``row``'s file from is there and free; an empty one of ``drives`` may not be mounted."""
-    home = row["staged_source"]
-    return bool(home) and is_free(home) and not out_of_reach(home, drives)
+def _can_go_home(rows: List[dict], drives: Drives) -> bool:
+    """Whether the spots a move took the file of ``rows`` from are there and free; an empty one of ``drives`` may not be mounted."""
+    homes = {row["staged_source"] for row in rows}
+    return all(
+        home and is_free(home) and not out_of_reach(home, drives) for home in homes
+    )
 
 
 def withdraw(
@@ -36,22 +38,22 @@ def withdraw(
     moved_from: Optional[Drives] = None,
 ) -> None:
     """Un-stage the media rows ``ids`` and take out their files that have another copy; those a move took from the drives ``moved_from`` go back there."""
-    going: Dict[str, List[dict]] = defaultdict(list)
-    stay = set()
+    staged: Dict[str, List[dict]] = defaultdict(list)
     for row in filter(None, map(db.media.get_by_id, ids)):
-        if not row["renamed_file"]:
-            continue
-        if _is_spare(row, config.action_type) or (
-            moved_from is not None and _can_go_home(row, moved_from)
-        ):
-            going[row["renamed_file"]].append(row)
-        elif os.path.isfile(row["renamed_file"]):
-            stay.add(row["renamed_file"])
+        if row["renamed_file"]:
+            staged[row["renamed_file"]].append(row)
     root = config.destination_dir
-    for placed, rows in going.items():
+    stay = []
+    for placed, rows in staged.items():
+        # Those for which this may be the only copy.
+        sole = [row for row in rows if not _is_spare(row, config.action_type)]
+        if sole and (moved_from is None or not _can_go_home(sole, moved_from)):
+            if os.path.isfile(placed):
+                stay.append(placed)
+            continue
         own = [row["id"] for row in rows]
         if config.apply_method != "plex":  # there it goes with the run
-            home = None if moved_from is None else rows[0]["staged_source"]
+            home = sole[0]["staged_source"] if sole else None
             recorded = partial(db.records_placed_path, own_media=own)
             remove_placed(placed, root, logger, recorded, home)
             if os.path.lexists(placed) and inside(placed, root):
