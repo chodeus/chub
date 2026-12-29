@@ -725,9 +725,13 @@ def test_a_pass_that_breaks_puts_no_file_over_an_online_picture(
     def breaks(*_args):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(music_uploader.MusicUploader, "_read_copies", breaks)
-    line = lib.run()
+    with monkeypatch.context() as broken:
+        broken.setattr(music_uploader.MusicUploader, "_read_copies", breaks)
+        line = lib.run()
     assert line == "❌ skipped (boom), see the log"
+    assert not list((lib.root / "assets").rglob("*.jpg"))
+
+    lib.run()  # the album has no picture online
     [placed] = (lib.root / "assets").rglob("*.jpg")
     assert placed.read_bytes() == b"my album"
 
@@ -800,13 +804,20 @@ def test_a_plex_that_stops_half_way_gets_no_file_over_an_online_picture(lib):
     assert not list((lib.root / "assets").rglob("*.jpg"))
 
 
-def test_a_plex_that_never_answered_keeps_no_file_back(lib):
-    lib.options.apply_method = "kometa"
+@pytest.mark.parametrize("apply_method", ["plex", "kometa"])
+def test_a_night_without_plex_keeps_a_new_artists_file_back(lib, apply_method):
+    lib.options.apply_method = apply_method
     lib.file(ARTIST_FILE, b"my file")
+    lib.fanart(artist=b"fan artist")
     lib.plex.up = False
+    line = lib.run()
+    assert "2 waiting for an answer, see the log" in line
+    assert not list((lib.root / "assets").rglob("*.jpg"))
+
+    lib.plex.up = True
     lib.run()
-    [placed] = (lib.root / "assets").rglob("*.jpg")
-    assert placed.read_bytes() == b"my file"
+    assert lib.plex.shown()["11"] == _key(b"fan artist")
+    assert not list((lib.root / "assets").rglob("*.jpg"))
 
 
 def test_lookups_end_with_their_time_and_go_on_next_run(lib):
@@ -917,6 +928,19 @@ def test_one_server_down_does_not_stop_the_other(lib, second):
     lib.fanart(artist=b"fan artist")
     lib.run()
     assert second.shown() == {"11": _key(b"fan artist")}
+
+
+@pytest.mark.parametrize("down", ["127.0.0.1", "127.0.0.2"])
+def test_a_server_that_is_down_keeps_back_no_file_the_other_has_a_use_for(
+    lib, second, down
+):
+    lib.options.apply_method = "kometa"
+    lib.servers[down].up = False
+    lib.file(ARTIST_FILE, b"my file")
+    lib.fanart()
+    lib.run()
+    [placed] = (lib.root / "assets").rglob("*.jpg")
+    assert placed.read_bytes() == b"my file"
 
 
 def test_albums_of_one_name_are_told_apart_by_their_year(lib):

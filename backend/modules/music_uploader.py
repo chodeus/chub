@@ -83,6 +83,7 @@ class MusicUploader(PlexPass):
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
         self._later: Set[Key] = set()
+        self._file_goes: Set[Key] = set()  # nothing online goes before their file
 
     def place(self, media: Iterable[dict]) -> None:
         """Give the artists and albums in ``media`` their online pictures."""
@@ -99,13 +100,12 @@ class MusicUploader(PlexPass):
         if not servers:
             raise PosterUploadError("no Plex server is on for poster uploads")
         records = self.db.music_art.rows()
+        left = set(asked)  # all of them when this breaks half way
         try:
-            for name in servers:
-                here = [r for r in records if r["instance_name"] == name]
-                self._visit(name, asked, here)
-        except Exception:
-            self._hold_shown(asked, records)
-            raise
+            left = {k for name in servers for k in self._visit(name, asked, records)}
+        finally:
+            for key in left - self._file_goes:
+                self._hold(self._items[key])
         self.counts["later"] = len(self._later - self._waiting)
         self.counts["waiting"] = len(self._waiting)
 
@@ -117,26 +117,11 @@ class MusicUploader(PlexPass):
             for source in item.sources
         )
 
-    def _visit(self, name: str, asked: List[Key], records: List[dict]) -> None:
-        """One server's turn, with its ``records``."""
+    def _visit(self, name: str, asked: List[Key], records: List[dict]) -> List[Key]:
+        """One server's turn; returns the items it did not get to."""
         self._copies = None
-        self._records = {r["plex_id"]: r for r in records}
-        left = self._on_server(name, asked, self._settle)
-        if self._copies is None:
-            # Of a server that lists nothing, only what CHUB put there before is known.
-            self._hold_shown(left, records)
-            return
-        for key in left:
-            self._hold(self._items[key])
-
-    def _hold_shown(self, keys: Iterable[Key], records: List[dict]) -> None:
-        """Keep the files of ``keys`` off the pictures that CHUB, or somebody after it, put in Plex."""
-        shown = {
-            r["musicbrainz_id"] for r in records if r["state"] in (_PLACED, _CHOSEN)
-        }
-        for key in keys:
-            if key[1] in shown:
-                self._hold(self._items[key])
+        self._records = {r["plex_id"]: r for r in records if r["instance_name"] == name}
+        return self._on_server(name, asked, self._settle)
 
     def _sources(self, kind: str) -> List[str]:
         """The order set for ``kind``, without the sources that need a key and have none."""
@@ -345,10 +330,12 @@ class MusicUploader(PlexPass):
                 for copy, _ in open_to:
                     self.counts[self._upload(client, key, copy, source, data)] += 1
                 return
-        if not item.file_next:
-            placed = sum(1 for _, had in open_to if had)
-            self.counts["current"] += placed
-            self.counts["none"] += len(open_to) - placed
+        if item.file_next:
+            self._file_goes.add(key)
+            return
+        placed = sum(1 for _, had in open_to if had)
+        self.counts["current"] += placed
+        self.counts["none"] += len(open_to) - placed
 
     def _picture(self, source: str, row: dict) -> Optional[bytes]:
         """``source``'s best picture that can be had; b"" when it has none, None when it did not answer."""

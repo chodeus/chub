@@ -233,11 +233,16 @@ class CardPlacer(CardPass):
                     "placed_path": path,
                 }
             )
-        self._report(show, tried)
-        if not self.config.dry_run:
-            self._record(new)
-            for card in new:  # recorded elsewhere now, so the old copy is nobody's
-                self._drop_old(rows.get(_key(card)), card["placed_path"])
+        try:
+            if not self.config.dry_run:
+                self._record(new)
+                for card in new:  # recorded elsewhere now, so the old copy is nobody's
+                    self._drop_old(rows.get(_key(card)), card["placed_path"])
+        except sqlite3.Error:
+            tried["placed"] = sum(os.path.isfile(card["placed_path"]) for card in new)
+            raise
+        finally:
+            self._report(show, tried)
         for episode, row in rows.items():
             if episode not in wanted:
                 self._clear(row)

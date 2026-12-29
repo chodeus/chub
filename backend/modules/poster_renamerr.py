@@ -2549,11 +2549,8 @@ class PosterRenamerr(ChubModule):
                         )
                     self._run_summary.border(border_counts)
 
-                # Strict either/or: the user's files go to Plex only on the "plex" path. The
-                # uploader still gates per-instance on add_posters, so only
-                # opted-in Plex servers receive the staged posters. The result
-                # is kept: the notification below reports genuine uploads, not
-                # the staged set.
+                # The user's files go to Plex only on the "plex" path, and there only to servers
+                # with add_posters. The notification below reads the result, not the staged set.
                 upload_result: Optional[Dict[str, Any]] = None
                 if apply_method == "plex":
                     with self._phase("plex upload"):
