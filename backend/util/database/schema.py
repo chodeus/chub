@@ -279,6 +279,10 @@ class SchemaManager:
                 # so a scheduled poster_renamerr run can never revert the manual
                 # pick. Cleared if the user re-opens it for review. Defaults 0.
                 ColumnDefinition("user_confirmed", "BOOLEAN", default=0),
+                # The online picture an artist or album is locked to; the URL is
+                # NULL without one. See MediaCache.pick_online.
+                ColumnDefinition("picked_source", "TEXT"),
+                ColumnDefinition("picked_url", "TEXT"),
                 # mtime of the matched poster file at last successful upload. A
                 # single os.stat() against this skips the sha256 read when the
                 # file is unchanged (page-cache-friendly fast path). Paired with

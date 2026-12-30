@@ -552,6 +552,23 @@ export const postersAPI = {
         return res;
     },
 
+    /** The pictures online sources have of a Lidarr artist or album. */
+    fetchOnlinePictures: (id, signal) =>
+        apiCore.get(`/posters/match/${id}/online`, { useCache: false, timeout: 120000, signal }),
+
+    /** Lock an artist or album to one of those pictures and upload it to Plex. */
+    applyOnlinePicture: async (id, { source, url }) => {
+        const params = new URLSearchParams({ source, url });
+        // The server lists Plex's albums first, which takes a while in a big library.
+        const res = await apiCore.post(
+            `/posters/match/${id}/apply-online?${params}`,
+            {},
+            { timeout: 120000 }
+        );
+        apiCore.clearCache('/posters/unmatched/details');
+        return res;
+    },
+
     /**
      * Get GDrive synchronization statistics
      * @returns {Promise<Object>} GDrive sync statistics

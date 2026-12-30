@@ -20,6 +20,8 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { StyleStamp } from '../../components/ui/StyleStamp.jsx';
 import SegmentedControl from '../../components/ui/SegmentedControl.jsx';
 import { PageHeader } from '../../components/ui/PageHeader';
+import OnlinePictures from './OnlinePictures.jsx';
+import PickerThumb from './PickerThumb.jsx';
 
 // Optional extension hook: (item) => { to, title, ariaLabel, icon } | null.
 // Renders an extra per-row action link (e.g. a poster-maker shortcut) when an
@@ -1719,53 +1721,6 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
     );
 };
 
-/** One selectable poster thumbnail in the picker. */
-const PickerThumb = ({ cand, busy, square, onApply }) => {
-    const [failed, setFailed] = useState(false);
-    return (
-        <button
-            type="button"
-            disabled={busy}
-            onClick={() => onApply(cand.poster_id)}
-            title={cand.would_match ? 'Would match' : cand.reason}
-            className={`group relative rounded-lg overflow-hidden border text-left ${
-                cand.would_match ? 'border-success/60' : 'border-border'
-            } hover:border-primary disabled:opacity-50`}
-        >
-            <div
-                className="bg-input flex items-center justify-center"
-                style={{ aspectRatio: square ? '1 / 1' : '2 / 3' }}
-            >
-                {failed ? (
-                    <span className="material-symbols-outlined text-fg-subtle text-3xl">
-                        broken_image
-                    </span>
-                ) : (
-                    <img
-                        src={postersAPI.getThumbnailUrl(cand.poster_id, 200)}
-                        alt={cand.title || `#${cand.poster_id}`}
-                        loading="lazy"
-                        className="object-cover w-full h-full"
-                        onError={() => setFailed(true)}
-                    />
-                )}
-            </div>
-            <div className="px-2 py-1">
-                {/* A cover's folder is its album, so covers of two artists would read the same */}
-                <p className="text-xs text-fg-muted truncate">
-                    {cand.parent_title || cand.style || cand.owner || '—'}
-                </p>
-                {cand.season_number != null && (
-                    <p className="text-micro text-fg-subtle">Season {cand.season_number}</p>
-                )}
-            </div>
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary opacity-0 group-hover:opacity-100 transition-opacity">
-                <span className="material-symbols-outlined text-on-color">check</span>
-            </span>
-        </button>
-    );
-};
-
 /** Modal that fetches candidate posters for a media row and applies the chosen one. */
 const PosterPickerModal = ({ item, onClose, onApplied }) => {
     const toast = useToast();
@@ -1778,7 +1733,7 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
     // Tagged with the target it loaded for, so switching shows the loading state
     // without a synchronous setState in the effect — as ArtworkPickerModal does.
     const [result, setResult] = useState({ targetId: undefined, list: null });
-    const [busy, setBusy] = useState(null);
+    const [busy, setBusy] = useState(false);
 
     useEffect(() => {
         if (targetId == null) return undefined;
@@ -1798,11 +1753,11 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
     const candidates = targetId == null ? [] : loaded ? result.list : null;
     const loadFailed = loaded && Boolean(result.failed);
 
-    const apply = async posterId => {
+    const apply = async send => {
         if (targetId == null) return;
-        setBusy(posterId);
+        setBusy(true);
         try {
-            const res = await postersAPI.applyMatch(targetId, posterId, { kind });
+            const res = await send(targetId);
             // Prefer the backend's precise outcome ("Poster applied to Plex" /
             // "Poster copied to assets directory (Kometa will apply)") so the
             // user sees which Apply Method path ran; fall back to a generic msg.
@@ -1814,9 +1769,9 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
             );
             onApplied?.();
             onClose();
-        } catch {
-            toast.error('Failed to apply poster');
-            setBusy(null);
+        } catch (e) {
+            toast.error(e?.message || 'Failed to apply poster');
+            setBusy(false);
         }
     };
 
@@ -1881,13 +1836,30 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
                         {candidates.map(c => (
                             <PickerThumb
                                 key={c.poster_id}
-                                cand={c}
-                                busy={busy != null}
+                                src={postersAPI.getThumbnailUrl(c.poster_id, 200)}
+                                alt={c.title || `#${c.poster_id}`}
+                                // A cover's folder is its album, so covers of two artists would read the same
+                                label={c.parent_title || c.style || c.owner || '—'}
+                                season={c.season_number}
+                                title={c.would_match ? 'Would match' : c.reason}
+                                good={c.would_match}
+                                busy={busy}
                                 square={item.asset_type === 'album'}
-                                onApply={apply}
+                                onPick={() =>
+                                    apply(id => postersAPI.applyMatch(id, c.poster_id, { kind }))
+                                }
                             />
                         ))}
                     </div>
+                )}
+                {['artist', 'album'].includes(item.asset_type) && targetId != null && (
+                    <OnlinePictures
+                        key={targetId}
+                        mediaId={targetId}
+                        square={item.asset_type === 'album'}
+                        busy={busy}
+                        onPick={picture => apply(id => postersAPI.applyOnlinePicture(id, picture))}
+                    />
                 )}
             </Modal.Body>
         </Modal>

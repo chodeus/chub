@@ -98,7 +98,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: false,
                 placeholder: 'TheAudioDB API key',
                 description:
-                    'Your TheAudioDB API key, from theaudiodb.com. Needed only when Poster Renamerr has TheAudioDB among its artist or album picture sources. CHUB asks it for at most 30 items a minute, the limit of a free key.',
+                    'Your TheAudioDB API key. Their API guide says which key to use: theaudiodb.com/free_music_api. Needed only for artist and album pictures from TheAudioDB. CHUB asks it for at most 30 items a minute, the limit of a free key.',
             },
         ],
     },
@@ -405,7 +405,8 @@ const CORE_SETTINGS_SCHEMA = [
                 add_posters_hint:
                     'Used when Apply Method is set to Plex. Online artist and album pictures need it whatever the Apply Method.',
                 match_collections_option: true,
-                description: 'Plex instances/libraries to upload to and match collections from.',
+                description:
+                    'Plex servers to upload to, and the libraries to match collections from. Uploads go to every enabled library.',
                 helpText:
                     'Plex instances to upload posters to and/or match collections from. ' +
                     'Pick libraries to scope collection matching (empty = all enabled libraries). ' +
@@ -828,7 +829,7 @@ const CORE_SETTINGS_SCHEMA = [
                 add_posters_option: true,
                 match_collections_option: true,
                 description:
-                    'Plex instances/libraries to upload assets to and match collections from.',
+                    'Plex servers to upload assets to, and the libraries to match collections from. Uploads go to every enabled library.',
                 helpText:
                     'Plex instances to upload assets (logo/background/squareart) to and/or match collections from. ' +
                     'Pick libraries to scope collection matching (empty = all enabled libraries). ' +

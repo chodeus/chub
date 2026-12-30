@@ -19,9 +19,10 @@ SOURCE_NAMES = {
 
 # The hosts the sources keep their pictures on, subdomains included.
 _IMAGE_HOSTS = ("fanart.tv", "theaudiodb.com", "coverartarchive.org", "archive.org")
-_GAP = {"audiodb": 2.0}  # seconds between requests: a free key has 30 a minute
+_GAP = {"audiodb": 2.1}  # seconds between requests: a free key has 30 a minute
 _KEEP_DAYS = 14
 _WAITS = (2, 5)  # seconds before the second and third try
+_LIMITED = 60  # seconds instead, after "too many requests"
 _SILENT = 3  # requests in a row without an answer, then the source is left alone
 _BUDGET = 30 * 60  # seconds a run may ask for; CHUB's other jobs wait behind it
 
@@ -40,13 +41,17 @@ def key_is_set(config: ChubConfig, source: str) -> bool:
 
 
 class MusicArt:
-    """fanart.tv, TheAudioDB and the Cover Art Archive behind one question; one object per run."""
+    """fanart.tv, TheAudioDB and the Cover Art Archive behind one question; one object per run, or per click with ``patient`` off."""
 
-    def __init__(self, config: ChubConfig, db: ChubDB, logger: Any) -> None:
+    def __init__(
+        self, config: ChubConfig, db: ChubDB, logger: Any, patient: bool = True
+    ) -> None:
         self.db = db
         self.logger = logger
         self._config = config
+        self._waits = _WAITS if patient else ()
         self._fanart = FanartClient(config.fanart, db, logger)
+        self._fanart.MAX_RETRIES = len(self._waits) + 1
         self._audiodb_key = config.audiodb.client_key.strip()
         self._days = {"fanart": config.fanart.cache_expiration}
         self._answers: Dict[str, Dict[str, Pictures]] = {}  # by source, then id asked
@@ -182,8 +187,9 @@ class MusicArt:
         return {mbid: [url.replace("http://", "https://", 1) for url in urls if url]}
 
     def _get(self, source: str, url: str, **kwargs: Any) -> Optional[requests.Response]:
-        """The answer to a GET, tried three times; None when there was none to use."""
-        for wait in (*_WAITS, None):
+        """The answer to a GET, tried again after each wait; None when there was none to use."""
+        for wait in (*self._waits, None):
+            limited = False
             self._pace(source)
             try:
                 resp = self._session.get(url, timeout=15, **kwargs)
@@ -193,8 +199,9 @@ class MusicArt:
                 if resp.status_code != 429 and resp.status_code < 500:
                     return resp
                 self.logger.debug(f"{SOURCE_NAMES[source]} answered {resp.status_code}")
+                limited = resp.status_code == 429
             if wait:
-                time.sleep(wait)
+                time.sleep(_LIMITED if limited else wait)
         return None
 
     def _pace(self, source: str) -> None:
@@ -203,9 +210,9 @@ class MusicArt:
             time.sleep(_GAP[source] - since)
         self._asked[source] = time.monotonic()
 
-    def download(self, source: str, url: str) -> Optional[bytes]:
-        """The picture at ``url``, held in memory only; b"" when its host has none, None when it could not be asked."""
-        if not self.may_ask(source):
+    def download(self, source: str, url: str, keyless: bool = False) -> Optional[bytes]:
+        """The picture at ``url``, held in memory only; b"" when its host has none, None when it could not be asked; ``keyless`` asks without a key too."""
+        if self.time_is_up or not (keyless or self.may_ask(source)):
             return None
         for _hop in range(5):
             if not _is_image_host(url):

@@ -294,7 +294,22 @@ def test_a_free_audiodb_key_is_asked_30_times_a_minute_at_most(web, new):
         web.pages[f"{AUDIODB}/artist-mb.php?i=a{i}"] = _page({"artists": None})
         art.pictures("audiodb", {**ARTIST, "musicbrainz_id": f"a{i}"})
     times = [at for _, at in web.asked]
-    assert times == [0, 2, 4, 6]
+    gaps = [later - at for at, later in zip(times, times[1:])]
+    assert len(gaps) == 3 and all(60 / 30 < gap < 60 / 28 for gap in gaps)
+
+
+def test_too_many_requests_cost_a_minute_not_the_picture(web, new, monkeypatch):
+    page = f"{AUDIODB}/artist-mb.php?i={NIRVANA}"
+    web.pages[page] = _page(b"", 429)
+
+    def sleep(seconds):
+        web.now += seconds
+        if web.now >= 60:
+            web.pages[page] = _page({"artists": [{"strArtistThumb": "a picture"}]})
+
+    monkeypatch.setattr(music_art.time, "sleep", sleep)
+    found = new().pictures("audiodb", ARTIST)
+    assert (found, len(web.asked)) == (["a picture"], 2)
 
 
 def test_a_picture_is_downloaded_through_its_hosts_redirects(web, new):

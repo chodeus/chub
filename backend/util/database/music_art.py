@@ -40,3 +40,8 @@ class MusicArtRecords(DatabaseBase):
         """Drop an artist's or album's records on every server."""
         sql = "DELETE FROM music_art WHERE musicbrainz_id=?"
         self.execute_query(sql, (musicbrainz_id.lower(),))
+
+    def forget_source(self, musicbrainz_id: str) -> None:
+        """Forget where CHUB's picture of an artist or album is from, on every server."""
+        sql = "UPDATE music_art SET source=NULL WHERE musicbrainz_id=?"
+        self.execute_query(sql, (musicbrainz_id.lower(),))

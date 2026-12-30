@@ -1005,7 +1005,7 @@ def test_a_cancelled_run_leaves_the_rest_to_the_next(lib):
     module = PosterRenamerr(logger=StubLogger())
     module.is_cancelled = lambda: lib.plex.count("POST", "/posters") > 0
     with lib.db() as db:
-        music = module._place_music_art(db)
+        music = module.place_music_art(db)
     text, failed = _music_text((music, False))
     assert text == "1 uploaded, 0 already in Plex, cancelled before the end"
     assert not failed
@@ -1310,6 +1310,28 @@ def test_the_notification_names_what_was_uploaded(lib, apply_method):
     assert [(a["title"], a["messages"]) for a in sent["artist"] + sent["album"]] == [
         ("Nirvana", ["fanart.tv picture uploaded to Music"]),
         ("Nevermind", ["fanart.tv picture uploaded to Music"]),
+    ]
+
+
+def test_a_run_that_asks_for_artists_only_keeps_what_albums_show(lib):
+    lib.fanart()
+    lib.run()
+    assert lib.states()["21"] == ("none", None)
+    with lib.db() as db:  # an artist Plex no longer has, and an album it was not asked for
+        gone = {**db.music_art.of("plex1", "21"), "plex_id": "13", "musicbrainz_id": "x"}
+        db.music_art.record([gone])
+    lib.options.album_sources = ["local"]
+    lib.run()
+    assert lib.states()["21"] == ("none", None)
+    assert "13" not in lib.states()
+
+
+def test_the_log_calls_unmatched_music_what_it_is(lib):
+    lib.run()
+    told = [m for m in lib.logger.messages["debug"] if "No match" in str(m)]
+    assert sorted(told) == [
+        "✗ No match: [album] Nevermind (None)",
+        "✗ No match: [artist] Nirvana (None)",
     ]
 
 

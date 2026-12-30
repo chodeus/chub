@@ -12,6 +12,7 @@ from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.logger import Logger
+from backend.util.music_art import SOURCE_NAMES
 from backend.util.normalization import title_listed
 from backend.util.notification import NotificationManager
 from backend.util.release_readiness import is_release_ready
@@ -779,6 +780,9 @@ class UnmatchedAssets(ChubModule):
                     conflicts = parsed
             except (ValueError, TypeError):
                 conflicts = []
+        confidence, reason = row.get("match_confidence"), row.get("match_reason")
+        if row.get("picked_url"):  # they are of the file it had before
+            confidence, reason = None, f"Picked from {SOURCE_NAMES[row['picked_source']]}"
         return {
             "id": row.get("id"),
             "title": row.get("title"),
@@ -793,8 +797,8 @@ class UnmatchedAssets(ChubModule):
             "musicbrainz_id": row.get("musicbrainz_id"),
             "parent_title": row.get("parent_title"),
             "match_status": row.get("match_status"),
-            "match_confidence": row.get("match_confidence"),
-            "match_reason": row.get("match_reason"),
+            "match_confidence": confidence,
+            "match_reason": reason,
             "conflicts": conflicts,
         }
 

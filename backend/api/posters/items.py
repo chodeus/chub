@@ -307,6 +307,8 @@ def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
         conflict_ids="[]",
     )
     for item in db.media.find_by_original_file(file):
+        # One locked to an online picture stays matched: a run flags unmatched rows for review.
+        picked = {"match_status": "matched"} if item["picked_url"] else {}
         db.media.update(
             asset_type=item["asset_type"],
             title=item["title"],
@@ -314,8 +316,10 @@ def _unmatch_users(db: ChubDB, file: str, counts: Dict[str, int]) -> None:
             instance_name=item["instance_name"],
             season_number=item.get("season_number"),
             id=item["id"],
-            **unmatched,
+            **{**unmatched, **picked},
         )
+        if picked:
+            continue
         _release(db.media, item["id"])
         counts["media_unmatched"] += 1
     for row in db.collection.find_by_original_file(file):

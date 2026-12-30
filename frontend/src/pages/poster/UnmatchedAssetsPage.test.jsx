@@ -13,6 +13,8 @@ const mockPostersAPI = {
     setMatchIgnored: vi.fn(),
     fetchMatchCandidates: vi.fn(),
     applyMatch: vi.fn(),
+    fetchOnlinePictures: vi.fn(),
+    applyOnlinePicture: vi.fn(),
     getThumbnailUrl: vi.fn(() => ''),
 };
 
@@ -124,12 +126,15 @@ const ignoreButtonsIn = () => screen.queryAllByRole('button', { name: IGNORE_BTN
 const sortedIgnoreCalls = () =>
     [...mockPostersAPI.setMatchIgnored.mock.calls].sort((a, b) => a[0] - b[0]);
 
+const online = own => ({ pictures: [], silent: [], without_key: [], ...own });
+
 beforeEach(() => {
     unmatchedPayload = null;
     artworkPayload = null;
     rowAction = null;
     mockPostersAPI.setMatchIgnored.mockResolvedValue({});
     mockPostersAPI.fetchMatchCandidates.mockResolvedValue({ data: { candidates: [] } });
+    mockPostersAPI.fetchOnlinePictures.mockResolvedValue({ data: online() });
 });
 
 describe('Unmatched tab — row actions', () => {
@@ -324,6 +329,84 @@ describe('Unmatched tab — music', () => {
         const dialog = within(screen.getByRole('dialog'));
         expect(await dialog.findByText('Queen')).toBeInTheDocument();
         expect(dialog.getByText('ABBA')).toBeInTheDocument();
+    });
+
+    const openPicker = async title => {
+        const user = userEvent.setup();
+        unmatchedPayload = withMusic();
+        render(<UnmatchedAssetsPage />);
+        await user.click(within(rowOf(title)).getByRole('button', { name: 'Match' }));
+        return { user, dialog: within(screen.getByRole('dialog')) };
+    };
+    const FAN = { source: 'fanart', name: 'fanart.tv', url: 'https://assets.fanart.tv/q.jpg' };
+    const ADB = { source: 'audiodb', name: 'TheAudioDB', url: 'https://theaudiodb.com/q.jpg' };
+
+    it('applies the online picture that is clicked and says what CHUB answers', async () => {
+        mockPostersAPI.fetchOnlinePictures.mockResolvedValue({
+            data: online({ pictures: [FAN, ADB] }),
+        });
+        const message = 'Picture saved and locked, but not in Plex yet: Plex did not answer';
+        mockPostersAPI.applyOnlinePicture.mockResolvedValue({ message, data: { applied: false } });
+        const { user, dialog } = await openPicker('Queen');
+        expect(mockPostersAPI.fetchOnlinePictures.mock.calls[0][0]).toBe(30);
+        expect(await dialog.findByAltText('From fanart.tv')).toHaveAttribute('src', FAN.url);
+
+        await user.click(dialog.getByRole('button', { name: /TheAudioDB/ }));
+
+        expect(mockPostersAPI.applyOnlinePicture).toHaveBeenCalledWith(30, ADB);
+        expect(mockPostersAPI.applyMatch).not.toHaveBeenCalled();
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(toast.success).toHaveBeenCalledWith(message);
+        expect(refresh).toHaveBeenCalled();
+    });
+
+    it('stays open and says why when an online picture is refused', async () => {
+        mockPostersAPI.fetchOnlinePictures.mockResolvedValue({ data: online({ pictures: [FAN] }) });
+        mockPostersAPI.applyOnlinePicture.mockRejectedValue(new Error('fanart.tv did not answer'));
+        const { user, dialog } = await openPicker('Jazz');
+
+        await user.click(await dialog.findByRole('button', { name: /fanart\.tv/ }));
+
+        expect(toast.error).toHaveBeenCalledWith('fanart.tv did not answer');
+        expect(dialog.getByRole('button', { name: /fanart\.tv/ })).toBeEnabled();
+    });
+
+    it.each([
+        [online(), 'No online source that CHUB can ask has a picture.'],
+        [online({ silent: ['fanart.tv'] }), 'No answer from fanart.tv. Try again later.'],
+        [
+            online({ without_key: ['fanart.tv', 'TheAudioDB'] }),
+            'For pictures from fanart.tv and TheAudioDB, enter a working key under Settings → General.',
+        ],
+    ])('says why there is no online picture: %o', async (data, text) => {
+        mockPostersAPI.fetchOnlinePictures.mockResolvedValue({ data });
+        const { dialog } = await openPicker('Queen');
+        expect(await dialog.findByText(text)).toBeInTheDocument();
+        if (data.silent.length)
+            expect(dialog.queryByText(/No online source that CHUB can ask/)).toBeNull();
+    });
+
+    it('says when the online pictures cannot be loaded', async () => {
+        mockPostersAPI.fetchOnlinePictures.mockRejectedValue(new Error('Request timeout'));
+        const { dialog } = await openPicker('Queen');
+        expect(await dialog.findByText(/online pictures: Request timeout/)).toBeInTheDocument();
+    });
+
+    it('stops asking for online pictures when the picker is closed', async () => {
+        mockPostersAPI.fetchOnlinePictures.mockReturnValue(new Promise(() => {}));
+        const { user } = await openPicker('Queen');
+        const [, signal] = mockPostersAPI.fetchOnlinePictures.mock.calls[0];
+        expect(signal.aborted).toBe(false);
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(signal.aborted).toBe(true);
+    });
+
+    it('has no online pictures for a film', async () => {
+        const { dialog } = await openPicker('Blade Runner 2049');
+        await waitFor(() => expect(mockPostersAPI.fetchMatchCandidates).toHaveBeenCalled());
+        expect(dialog.queryByText('Online pictures')).toBeNull();
+        expect(mockPostersAPI.fetchOnlinePictures).not.toHaveBeenCalled();
     });
 
     it('finds an album by its artist', async () => {

@@ -42,6 +42,7 @@ class _Item:
     rows: List[dict] = field(default_factory=list)
     sources: List[str] = field(default_factory=list)
     file_next: bool = False  # the user's own file comes after them
+    picked: str = ""  # the URL of the picture picked by hand, of its one source
 
     def is_among(self, only: Optional[Set[int]]) -> bool:
         """Whether one of its rows is in ``only``; None stands for them all."""
@@ -97,6 +98,7 @@ class MusicUploader(PlexPass):
         # Servers with music that do not list an item asked for: an import can be new to them.
         self.unlisted: Set[str] = set()
         self._items: Dict[Key, _Item] = {}
+        self._asked: Set[Key] = set()
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
         self._has_music = False  # this server has a music library that CHUB may use
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
@@ -125,6 +127,7 @@ class MusicUploader(PlexPass):
         ]
         if not asked:
             return
+        self._asked = set(asked)
         servers = self._get_enabled_instances()
         if not servers:
             raise PosterUploadError("no Plex server is on for poster uploads")
@@ -180,9 +183,16 @@ class MusicUploader(PlexPass):
         for key, item in items.items():
             order = orders[key[0]]
             files = [row for row in item.rows if self._has_file(row)]
-            if any(row.get("user_confirmed") for row in files):
-                order = [LOCAL]
-            elif LOCAL not in order and item.is_among(only):
+            picks = [
+                row
+                for row in item.rows
+                if row.get("picked_url") or (row.get("user_confirmed") and row in files)
+            ]
+            if picks:
+                last = max(picks, key=lambda row: row.get("matched_at") or "")
+                item.picked = last.get("picked_url") or ""
+                order = [last["picked_source"] if item.picked else LOCAL]
+            if LOCAL not in order and item.is_among(only):
                 self._claim(item)
             if files and LOCAL in order:
                 order, item.file_next = order[: order.index(LOCAL)], True
@@ -209,7 +219,7 @@ class MusicUploader(PlexPass):
 
     def _read_copies(self, client: PlexClient) -> Dict[Key, List[dict]]:
         """This server's artists and albums, by the item each one is."""
-        kinds = {kind for (kind, _), item in self._items.items() if item.sources}
+        kinds = {kind for kind, _ in self._asked}
         listed: List[dict] = []
         self._cause = ""
         sections = self._ask(client.collection_sections)
@@ -237,7 +247,7 @@ class MusicUploader(PlexPass):
             owner = self._owner(entry, keys)
             if owner:
                 copies[owner].append(entry)
-            elif any(self._items[key].sources for key in keys):
+            elif self._asked.intersection(keys):
                 self.counts["unclear"] += 1
         return copies
 
@@ -249,7 +259,8 @@ class MusicUploader(PlexPass):
 
     def _replaces_any(self, item: _Item) -> bool:
         """Whether an item's own picture gives way too: a file of the user's would go over it as well."""
-        return item.file_next or self.config.music_online_replaces == "all"
+        replaces_all = self.config.music_online_replaces == "all"
+        return bool(item.picked) or item.file_next or replaces_all
 
     def _state(self, client: PlexClient, copy: dict, mbid: str) -> Optional[str]:
         """What a copy shows in Plex; None when Plex did not say."""
@@ -335,10 +346,14 @@ class MusicUploader(PlexPass):
         listed = {
             copy["plex_id"] for copies in self._copies.values() for copy in copies
         }
+        kinds = {kind for kind, _ in self._asked}  # Plex listed no others
+        unlisted = {mbid for kind, mbid in self._items if kind not in kinds}
         gone = {
             plex_id: was["state"]
             for plex_id, was in self._records.items()
-            if plex_id not in listed and was["state"] not in (_PLACED, _CHOSEN)
+            if plex_id not in listed
+            and was["musicbrainz_id"] not in unlisted
+            and was["state"] not in (_PLACED, _CHOSEN)
         }
         self.db.music_art.drop(server, gone)
 
@@ -357,8 +372,12 @@ class MusicUploader(PlexPass):
             if state is None:
                 self._wait(key, f"Plex did not answer ({self._cause})")
                 return
-            if state in _REPLACED or (state == _KEPT and any_goes):
-                source = self._record_of(copy, key[1]).get("source")
+            source = self._record_of(copy, key[1]).get("source")
+            if state == _CHOSEN:  # it goes only for a picture picked in CHUB since
+                goes = bool(item.picked) and source != item.picked
+            else:
+                goes = state in _REPLACED or any_goes
+            if goes:
                 open_to.append((copy, source if state == _PLACED else None))
                 continue
             self.counts["kept"] += 1
@@ -373,7 +392,8 @@ class MusicUploader(PlexPass):
         """Give the copies in ``open_to``, each with the source of CHUB's picture on it, that of the first source with one."""
         item = self._items[key]
         for source in item.sources:
-            left = [(copy, had) for copy, had in open_to if had != source]
+            wanted = item.picked or source
+            left = [(copy, had) for copy, had in open_to if had != wanted]
             if len(left) < len(open_to):
                 self.counts["current"] += len(open_to) - len(left)
                 self._claim(item)
@@ -381,9 +401,9 @@ class MusicUploader(PlexPass):
                 return
             open_to = left
             asked = self._art.may_ask(source)
-            data = self._picture(source, item.rows[0])
+            data = self._picture(source, item)
             if data is None:
-                if not self._art.has_key(source):
+                if not item.picked and not self._art.has_key(source):
                     continue  # refused just now: as a source without its key
                 if asked:
                     mbid = self._art.asked_id(source, item.rows[0])
@@ -402,15 +422,17 @@ class MusicUploader(PlexPass):
         self.counts["current"] += placed
         self.counts["none"] += len(open_to) - placed
 
-    def _picture(self, source: str, row: dict) -> Optional[bytes]:
-        """``source``'s best picture that can be had; b"" when it has none, None when it did not answer."""
-        urls = self._art.pictures(source, row)
+    def _picture(self, source: str, item: _Item) -> Optional[bytes]:
+        """The picked picture, or ``source``'s best that can be had; b"" when it has none, None when it did not answer."""
+        urls = (
+            [item.picked] if item.picked else self._art.pictures(source, item.rows[0])
+        )
         if not urls:
             return None if urls is None else b""
         if self.config.dry_run:
             return b"not downloaded"
         for url in urls[:_TRIES]:
-            data = self._art.download(source, url)
+            data = self._art.download(source, url, keyless=bool(item.picked))
             if data or data is None:
                 return data
         return b""
@@ -426,6 +448,13 @@ class MusicUploader(PlexPass):
         log = self.logger.debug if source in self._art.off else self.logger.warning
         log(f"The picture of {self._items[key].name} waits for the next run: {why}")
 
+    def _picked_since(self, item: _Item) -> bool:
+        """Whether an online picture was picked, or unlocked, since this pass read the rows."""
+        now = [self.db.media.get_by_id(row["id"]) or row for row in item.rows]
+        return any(
+            new["picked_url"] != row["picked_url"] for new, row in zip(now, item.rows)
+        )
+
     def _upload(
         self, client: PlexClient, key: Key, copy: dict, source: str, data: bytes
     ) -> None:
@@ -435,7 +464,7 @@ class MusicUploader(PlexPass):
             return
         item, library = self._items[key], copy["library_name"]
         found = self._ask(self._find, client, copy["plex_id"])
-        if found and found.thumb != copy["thumb"]:
+        if found and (found.thumb != copy["thumb"] or self._picked_since(item)):
             self.counts["kept"] += 1  # somebody may have picked it: the next run looks
             return
         if not found or not self._ask(self._send, found, data):
@@ -456,7 +485,7 @@ class MusicUploader(PlexPass):
             {
                 "state": _PLACED,
                 "thumb": None,
-                "source": source,
+                "source": item.picked or source,
                 "upload_key": upload_key(data),
             },
         )
