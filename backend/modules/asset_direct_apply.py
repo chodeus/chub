@@ -35,6 +35,9 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
     "squareart": "upload_square_art",
     "background": "upload_art",
 }
+# What the reason of art Plex failed to take begins with, unlike a title it lacks.
+SEARCH_FAILED = "could not search"
+UPLOAD_FAILED = "the upload failed for"
 
 
 class DirectApply:
@@ -387,7 +390,7 @@ class DirectApply:
         if not client:
             return "could not connect to Plex for"
         if target["unread"]:
-            return "could not search"
+            return SEARCH_FAILED
         sent = getattr(client, method_name)(
             target["library_name"],
             target["title"],
@@ -397,4 +400,4 @@ class DirectApply:
         )
         if sent:
             return ""
-        return "the upload failed for" if sent is False else "not found in"
+        return UPLOAD_FAILED if sent is False else "not found in"

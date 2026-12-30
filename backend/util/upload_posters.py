@@ -156,7 +156,7 @@ class UploadResult:
     asset_title: str
     asset_type: str
     success: bool
-    action: str  # 'updated', 'skipped', 'hidden' (see _live_fallback_targets), 'absent' (see _settle_absent), 'failed'
+    action: str  # 'updated', 'skipped', 'hidden' (see _live_fallback_targets), 'absent' and 'missing' (see _settle_absent), 'failed'
     reason: str
     library_name: Optional[str] = None
     match_type: Optional[str] = None
@@ -164,6 +164,7 @@ class UploadResult:
     # "Season NN" for genuinely uploaded posters without re-querying the DB.
     year: Optional[Any] = None
     season_number: Optional[Any] = None
+    artist: Optional[str] = None  # an album's
     row: Optional[Tuple[str, int]] = None  # its kind and database id, the same on every server
 
 
@@ -578,6 +579,7 @@ class PosterUploader:
                     match_type=match_type,
                     year=asset.get("year"),
                     season_number=asset.get("season_number"),
+                    artist=asset.get("parent_title"),
                 )
                 return replace(updated, **miss)
             else:
@@ -956,13 +958,13 @@ class PosterUploader:
 
     @staticmethod
     def _settle_absent(instance_results: List[InstanceResult]) -> List[InstanceResult]:
-        """A title one server lacks failed only when no other server has it."""
+        """A title one server lacks is missing only when no other server has it."""
         has = {u.row for result in instance_results for u in result.uploads if u.success}
         return [
             replace(
                 result,
                 uploads=[
-                    replace(u, action="failed") if u.action == "absent" and u.row not in has else u
+                    replace(u, action="missing") if u.action == "absent" and u.row not in has else u
                     for u in result.uploads
                 ],
             )
@@ -996,7 +998,7 @@ class PosterUploader:
                     [r for r in instance_result.uploads if r.action in ("skipped", "hidden")]
                 )
                 failed = len(
-                    [r for r in instance_result.uploads if r.action == "failed"]
+                    [r for r in instance_result.uploads if r.action in ("failed", "missing")]
                 )
                 uploaded_records.extend(
                     {
@@ -1004,6 +1006,7 @@ class PosterUploader:
                         "year": r.year,
                         "asset_type": r.asset_type,
                         "season_number": r.season_number,
+                        "artist": r.artist,
                         "library_name": r.library_name,
                         "instance": instance_result.instance_name,
                     }
@@ -1041,8 +1044,11 @@ class PosterUploader:
 
         uploads = [u for r in instance_results for u in r.uploads]
         failed_details = [
-            f"  • {u.asset_title}: {u.reason}" for u in uploads if u.action == "failed"
+            f"  • {u.asset_title}: {u.reason}" for u in uploads if u.action in ("failed", "missing")
         ]
+        # Of "failed": what the notification tells apart, each poster once for all servers.
+        unsent = {u.row for u in uploads if u.action == "failed"}
+        not_in_plex = {u.row for u in uploads if u.action == "missing"} - unsent
         if failed_details:
             self.logger.info("Failed uploads:\n" + "\n".join(failed_details))
         hidden = Counter(u.library_name for u in uploads if u.action == "hidden")
@@ -1066,6 +1072,8 @@ class PosterUploader:
                 "updated": total_updated,
                 "skipped": total_skipped,
                 "failed": total_failed,
+                "unsent": len(unsent),
+                "not_in_plex": len(not_in_plex),
                 "hidden": dict(hidden),
                 "uploaded": uploaded_records,
                 "year_discrepancies": list(self._year_discrepancies),

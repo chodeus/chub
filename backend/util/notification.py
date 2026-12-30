@@ -17,6 +17,10 @@ from backend.util.rate_limiter import Throttle
 # contains this reports on every module.
 ALL_MODULES_SENTINEL = "__ALL__"
 
+# Discord takes 10 embeds and 6000 characters a message; the rest is a margin.
+MESSAGE_EMBED_LIMIT = 10
+MESSAGE_CHAR_LIMIT = 5800
+
 # Shared by every webhook POST: calls start at most once per second, counted on entry as the old decorator did.
 _WEBHOOK_THROTTLE = Throttle(rate=1, burst=1)
 
@@ -31,9 +35,25 @@ def _part_color(part: Dict[str, Any], default: Any) -> Any:
 
 
 def _part_title(module_title: str, part: Dict[str, Any]) -> str:
-    """The formatter's own embed title, else the generic one, plus any part suffix."""
-    title = part.get("title") or f"{module_title} Notification"
-    return f"{title}{part.get('part', '')}"
+    """The formatter's own embed title, else the module's name, plus any part suffix."""
+    return f"{part.get('title') or module_title}{part.get('part', '')}"
+
+
+def _embed_size(embed: Dict[str, Any]) -> int:
+    """The characters Discord counts toward a message's limit."""
+    texts = [embed["title"], embed["description"], embed["footer"]["text"]]
+    texts += [text for f in embed["fields"] for text in (f.get("name"), f.get("value"))]
+    return sum(len(str(text)) for text in texts if text)
+
+
+def _joins(payload: Dict[str, Any], last: Optional[Dict[str, Any]]) -> bool:
+    """Whether an embed fits in the message before it, which saves the user a ping."""
+    if not last or "embeds" not in payload or "embeds" not in last:
+        return False
+    together = last["embeds"] + payload["embeds"]
+    return len(together) <= MESSAGE_EMBED_LIMIT and (
+        sum(map(_embed_size, together)) <= MESSAGE_CHAR_LIMIT
+    )
 
 
 @dataclass
@@ -269,7 +289,10 @@ class NotificationManager:
             elif dry_run:
                 payload["content"] = "__**Dry Run**__"
             payload["username"] = bot_name or "Notification Bot"
-            payloads.append(payload)
+            if _joins(payload, payloads[-1] if payloads else None):
+                payloads[-1]["embeds"] += payload["embeds"]
+            else:
+                payloads.append(payload)
         return payloads
 
     @staticmethod
@@ -377,6 +400,7 @@ class NotificationManager:
 
         from backend.util.notification_formatting import format_for_discord
 
+        dry = " (dry run)" if getattr(self.module_config, "dry_run", False) else ""
         data, _ = format_for_discord(self.format_config, output)
         parts: List[Dict[str, Any]] = []
         if isinstance(data, dict):
@@ -396,7 +420,7 @@ class NotificationManager:
         messages: list = []
         for part in parts:
             pt_payload = {
-                "notification": {"update": False, "name": module_title, "event": ""},
+                "notification": {"update": False, "name": module_title + dry, "event": ""},
                 "discord": {
                     "color": "",
                     "ping": {"pingUser": 0, "pingRole": 0},
@@ -414,7 +438,7 @@ class NotificationManager:
                     for f in part.get("fields", [])
                 ]
                 pt_payload["discord"]["text"] = {
-                    "title": _part_title(module_title, part),
+                    "title": _part_title(module_title, part) + dry,
                     "fields": fields,
                 }
                 if part.get("description"):

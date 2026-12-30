@@ -260,13 +260,14 @@ class PosterSelfHeal(ChubModule):
                 f"{len(drive_posters)} on Drive)"
                 f"{' [auto-apply ON]' if auto else ''}"
             )
-            proposed = pending = applied = failed = dismissed = 0
+            scanned = proposed = pending = applied = failed = dismissed = 0
             # Cheap first filter; re-checked live before each rename below.
             dismissed_files = reviews.dismissed_files() if auto else set()
             for idx, (poster, heal_folder_id) in enumerate(posters, 1):
                 if self.is_cancelled():
                     self.logger.info("poster_self_heal cancelled.")
                     break
+                scanned = idx
                 try:
                     prop = resolve_poster(
                         poster, media_index, heal_folder_id, tmdb_client, self.config
@@ -334,7 +335,7 @@ class PosterSelfHeal(ChubModule):
             # exactly the one worth telling the user about.
             if applied or proposed or pending or failed:
                 output = {
-                    "scanned": total,
+                    "scanned": scanned,
                     "applied": applied,
                     "proposed": proposed,
                     "pending": pending,

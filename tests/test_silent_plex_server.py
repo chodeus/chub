@@ -3,15 +3,22 @@
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from backend.util.config import ChubConfig, InstanceDetail, PlexScope
 from backend.util.database import ChubDB
-from backend.util.notification_formatting import format_for_discord
 from backend.util.poster_jobs import _process_poster_rename_job, _process_webhook_job
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_poster_renamerr import _apply_dune_pick, _poster_run_with_chained_assets
 
 SILENT = "Instance plex2 failed: could not connect to Plex — see the server log"
+NEW_POSTER = "Movies: 1 got a new poster in Plex"
+
+
+def _plex_movie(server, plex_id, title, year, tmdb):
+    return {"instance_name": server, "plex_id": plex_id, "library_name": "Movies", "asset_type": "movie",
+            "title": title, "normalized_title": title.lower(), "year": year, "season_number": None,
+            "labels": [], "guids": {"tmdb": tmdb}}
 
 
 @pytest.fixture
@@ -42,6 +49,9 @@ def two_servers(tmp_path, monkeypatch):
         def remove_label(self, *_a, **_k):
             return True
 
+        def copies_without_upload(self, *_a, **_k):
+            return []
+
     def open_db(*_a, **_k):
         return ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db"))
 
@@ -55,18 +65,12 @@ def two_servers(tmp_path, monkeypatch):
         )
     with open_db() as db:
         for name in ("plex1", "plex2"):
-            db.plex.upsert(
-                {"instance_name": name, "plex_id": "501", "library_name": "Movies",
-                 "asset_type": "movie", "title": "Dune", "normalized_title": "dune", "year": 2021,
-                 "season_number": None, "labels": [], "guids": {"tmdb": "438631"}}
-            )
+            db.plex.upsert(_plex_movie(name, "501", "Dune", 2021, "438631"))
         dune = dict(db.media.get_by_id(1))
 
     def manager(_cfg, _log, module_name):
         def send(output):
-            fields, ok = format_for_discord(SimpleNamespace(module_name=module_name), output)
-            assert ok
-            sent.append({f["name"]: f["value"].strip("`") for f in fields[1]})
+            sent.append(discord_text(module_name, output))
 
         return SimpleNamespace(send_notification=send)
 
@@ -78,15 +82,14 @@ def two_servers(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.util.poster_jobs.ChubDB", open_db)
     monkeypatch.setattr("backend.modules.poster_renamerr.NotificationManager", manager)
     monkeypatch.setattr("backend.util.notification.NotificationManager", manager)
-    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune)
+    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune, db=open_db, cfg=cfg)
 
 
 def test_a_run_names_the_silent_server_beside_what_the_other_one_got(two_servers):
     two_servers.run()
 
     [note] = two_servers.sent
-    assert list(note) == ["Movies", "Not uploaded"]
-    assert ("Uploaded to Movies" in note["Movies"], note["Not uploaded"]) == (True, SILENT)
+    assert note == {NEW_POSTER: "• Dune (2021)", "Not uploaded": SILENT}
 
 
 def test_a_run_with_nothing_new_does_not_say_nothing_changed_for_a_silent_server(two_servers):
@@ -95,7 +98,7 @@ def test_a_run_with_nothing_new_does_not_say_nothing_changed_for_a_silent_server
 
     two_servers.run()
 
-    assert two_servers.sent == [{"No posters were uploaded.": "", "Not uploaded": SILENT}]
+    assert two_servers.sent == [{"": "No posters were uploaded.", "Not uploaded": SILENT}]
 
 
 def test_a_run_that_reached_every_server_says_nothing_changed(two_servers):
@@ -105,7 +108,7 @@ def test_a_run_that_reached_every_server_says_nothing_changed(two_servers):
 
     two_servers.run()
 
-    assert two_servers.sent == [{"No posters were uploaded (nothing changed).": ""}]
+    assert two_servers.sent == [{"": "No posters were uploaded (nothing changed)."}]
 
 
 def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
@@ -114,7 +117,73 @@ def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
 
     two_servers.run()
 
-    assert two_servers.sent == [{"No posters were uploaded (2 failed — check the logs).": ""}]
+    assert two_servers.sent == [
+        {"": "No posters were uploaded.\n1 poster could not be placed: see the server log"}
+    ]
+
+
+@pytest.mark.parametrize("webhook", [False, True])
+def test_a_poster_whose_border_failed_is_told_once_beside_the_one_that_went_up(two_servers, tmp_path, webhook):
+    """No border, no staged file: the uploader's own count already holds it."""
+    two_servers.down.clear()
+    two_servers.cfg.poster_renamerr.run_border_replacerr = True
+    two_servers.cfg.border_replacerr.border_workers = 1
+    two_servers.cfg.border_replacerr.border_colors = ["#00FF00"]
+    Image.new("RGB", (1000, 1500)).save(tmp_path / "src" / "Arrival (2016) {tmdb-329865}.jpg")
+    with two_servers.db() as db:
+        arrival = {"title": "Arrival", "normalized_title": "arrival", "alternate_titles": "[]", "year": 2016,
+                   "tmdb_id": 329865, "folder": "Arrival (2016)", "status": "released", "has_content": 1}
+        db.media.upsert(arrival, "movie", "radarr", "radarr1")
+        for name in ("plex1", "plex2"):
+            db.plex.upsert(_plex_movie(name, "502", "Arrival", 2016, "329865"))
+        rows = [dict(db.media.get_by_id(n)) for n in (1, 2)]
+
+    if webhook:
+        _process_poster_rename_job({"media_items": rows}, StubLogger(), 1)
+    else:
+        two_servers.run()
+
+    [note] = [n for n in two_servers.sent if NEW_POSTER in n]
+    assert note == {
+        "": "1 poster could not be placed: see the server log", NEW_POSTER: "• Arrival (2016)",
+    }
+
+
+def test_a_title_plex_does_not_have_is_no_failed_upload(two_servers, monkeypatch):
+    two_servers.down.clear()
+    monkeypatch.setattr("backend.util.upload_posters.PlexClient.find_live", lambda *_a, **_k: ([], []))
+    with two_servers.db() as db:
+        db.plex.execute_query("UPDATE plex_media_cache SET title='Arrival', normalized_title='arrival', guids='{}'")
+
+    two_servers.run()
+
+    assert two_servers.sent == [{"": "No posters were uploaded (1 has no match in Plex)."}]
+
+
+def test_an_upload_that_broke_off_is_told_with_its_reason(two_servers, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("no space")
+
+    monkeypatch.setattr("backend.util.upload_posters.PosterUploader._process_instance", broken)
+
+    two_servers.run()
+
+    [note] = two_servers.sent
+    assert note[""] == "No posters were uploaded."
+    assert note["Not uploaded"].startswith("Poster upload failed: ")
+
+
+def test_a_webhook_tells_only_the_posters_it_uploaded(two_servers):
+    two_servers.down.clear()
+    jobs = {"media_items": [two_servers.dune]}
+
+    first = _process_poster_rename_job(jobs, StubLogger(), 1)
+    told = list(two_servers.sent)
+    second = _process_poster_rename_job(jobs, StubLogger(), 2)
+
+    assert (first["success"], second["success"]) == (True, True)
+    assert told == [{NEW_POSTER: "• Dune (2021)"}]
+    assert two_servers.sent == told  # Plex had it: nothing to tell
 
 
 def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_servers):
@@ -125,7 +194,7 @@ def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_serve
     two_servers.run()
 
     [note] = two_servers.sent
-    assert list(note) == ["Movies"]
+    assert list(note) == [NEW_POSTER]
 
 
 def test_a_webhook_job_and_its_notification_name_the_silent_server(two_servers):

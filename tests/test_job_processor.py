@@ -9,6 +9,7 @@ import pytest
 
 import backend.util.job_processor as jp
 import backend.util.poster_jobs as pj
+from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import ChubConfig, InstanceDetail
 from tests.conftest import StubLogger
 
@@ -288,6 +289,7 @@ def test_adhoc_rename_attaches_upload_result(monkeypatch):
         },
         config=NS(apply_method="plex", run_border_replacerr=False),
         full_config=None,
+        _build_plex_notify_output=PosterRenamerr._build_plex_notify_output,
     )
 
     class _StubNotifier:
@@ -341,6 +343,7 @@ def _outcome_renamer(apply_method="plex"):
         },
         config=NS(apply_method=apply_method, run_border_replacerr=False),
         full_config=None,
+        _build_plex_notify_output=PosterRenamerr._build_plex_notify_output,
     )
 
 
@@ -368,6 +371,9 @@ class _OutcomeDB:
         return False
 
 
+_UPLOADED = {"success": True, "payload": {"uploaded": [{"title": "Dune", "asset_type": "movie"}]}}
+
+
 def _uploader_returning(result):
     class _U:
         def __init__(self, *a, **k):
@@ -393,7 +399,7 @@ def test_adhoc_rename_notifies_on_upload_success_not_failure(monkeypatch):
     # Successful upload → notify once.
     monkeypatch.setattr(
         "backend.util.upload_posters.PosterUploader",
-        _uploader_returning({"success": True}),
+        _uploader_returning(_UPLOADED),
     )
     pj._adhoc_rename_and_post(_outcome_renamer(), [{}], _logger(), 1)
     assert len(notes) == 1
@@ -408,7 +414,7 @@ def test_adhoc_rename_notifies_on_upload_success_not_failure(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "updated, unchanged, notified", [(0, 0, 0), (1, 0, 1), (0, 1, 1)]
+    "updated, unchanged, notified", [(0, 0, 0), (1, 0, 1), (0, 1, 0)]
 )
 def test_a_poster_kept_out_of_plex_by_the_settings_is_not_notified(
     updated, unchanged, notified, tmp_path, monkeypatch
@@ -455,7 +461,7 @@ def test_no_server_set_to_receive_posters_sends_no_notification(add_posters, not
     )
     monkeypatch.setattr(pj, "ChubDB", _OutcomeDB)
     monkeypatch.setattr(
-        "backend.util.upload_posters.PosterUploader", _uploader_returning({"success": True})
+        "backend.util.upload_posters.PosterUploader", _uploader_returning(_UPLOADED)
     )
     renamer = _outcome_renamer()
     renamer.config.plex_scope = [PlexScope(instance="plex1", add_posters=add_posters)]

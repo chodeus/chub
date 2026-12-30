@@ -108,16 +108,15 @@ def test_build_discord_payload_handles_str_color():
 
 
 def test_build_discord_payload_handles_dict_data():
-    """If data is a dict, it's converted to a list of embeds."""
+    """If data is a dict, it's converted to a list of embeds, here small enough for one message."""
     payloads = NotificationManager.build_discord_payload(
         "Mod",
         {1: [{"name": "f1", "value": "v1"}], 2: [{"name": "f2", "value": "v2"}]},
         "2024-01-01T00:00:00Z",
     )
-    assert len(payloads) == 2
-    # Multi-part should label parts
-    titles = [p["embeds"][0]["title"] for p in payloads]
-    assert any("Part" in t for t in titles)
+    [payload] = payloads
+    titles = [embed["title"] for embed in payload["embeds"]]
+    assert titles == ["Mod (Part 1 of 2)", "Mod (Part 2 of 2)"]
 
 
 # --- destination resolution: _resolve_targets ---
@@ -627,39 +626,6 @@ def test_webhook_throttle_starts_at_most_five_calls_in_any_five_seconds():
 # --- summary collapse: huge runs don't fan out into dozens of Discord messages ---
 
 
-def _poster_output(n):
-    return {
-        "movie": [
-            {
-                "title": f"Movie {i}",
-                "year": 2001,
-                "messages": [f"poster {i}.jpg -renamed-> {i}.jpg"],
-            }
-            for i in range(n)
-        ]
-    }
-
-
-def test_format_for_discord_caps_bulk_renames():
-    """A bulk run is capped to NOTIFICATION_ITEM_CAP items plus a tally — the
-    rest stays in the server log rather than flooding the webhook."""
-    from backend.util.notification_formatting import (
-        NOTIFICATION_ITEM_CAP,
-        format_for_discord,
-    )
-
-    cfg = SimpleNamespace(module_name="poster_renamerr")
-    data, ok = format_for_discord(cfg, _poster_output(400))
-    assert ok
-    assert len(data) <= 2  # would have been 400 fields before capping
-    values = " ".join(f.get("value", "") for fields in data.values() for f in fields)
-    assert "400 movies renamed" in values  # the tally is always present
-    assert "Movie 0 (2001)" in values
-    assert f"Movie {NOTIFICATION_ITEM_CAP} (2001)" not in values  # past the cap
-    assert f"and {400 - NOTIFICATION_ITEM_CAP} more" in values
-    assert "see the server log" in values
-
-
 def test_format_for_discord_collapses_huge_run():
     """The rate-limit backstop still fires for a formatter that emits many
     sections, even though each section is individually capped."""
@@ -674,75 +640,6 @@ def test_format_for_discord_collapses_huge_run():
     assert ok
     assert len(data) == 1  # collapsed to a single summary embed
     assert "collapsed" in data[1][0]["value"].lower()
-
-
-def test_format_for_discord_keeps_small_run_detailed():
-    from backend.util.notification_formatting import format_for_discord
-
-    cfg = SimpleNamespace(module_name="poster_renamerr")
-    data, ok = format_for_discord(cfg, _poster_output(5))
-    assert ok
-    values = " ".join(f.get("value", "") for fields in data.values() for f in fields)
-    assert "5 movies renamed" in values  # tally accompanies the detail
-    assert "Movie 0 (2001)" in values  # per-item detail preserved
-    assert "poster 0.jpg -renamed-> 0.jpg" in values
-    assert "see the server log" not in values  # nothing truncated under the cap
-    names = [f.get("name", "") for fields in data.values() for f in fields]
-    assert not any("items processed" in n for n in names)  # not summarised
-
-
-def test_format_for_discord_empty_text_override():
-    """The plex upload path replaces the default 'No files were renamed.'
-    heartbeat with an upload-accurate line via the empty_text key."""
-    from backend.util.notification_formatting import format_for_discord
-
-    cfg = SimpleNamespace(module_name="poster_renamerr")
-    data, ok = format_for_discord(
-        cfg,
-        {
-            "collection": [],
-            "movie": [],
-            "show": [],
-            "empty_text": "No posters were uploaded (nothing changed).",
-        },
-    )
-    assert ok
-    fields = data[1]
-    assert fields[0]["name"] == "No posters were uploaded (nothing changed)."
-
-
-def test_format_for_discord_empty_default_unchanged():
-    from backend.util.notification_formatting import format_for_discord
-
-    cfg = SimpleNamespace(module_name="poster_renamerr")
-    data, _ = format_for_discord(cfg, {"collection": [], "movie": [], "show": []})
-    assert data[1][0]["name"] == "No files were renamed."
-
-
-def test_format_for_discord_renders_artist_and_album():
-    """Music uploads must render, not silently fall through to the empty
-    heartbeat (artist/album previously weren't handled by the formatter)."""
-    from backend.util.notification_formatting import format_for_discord
-
-    cfg = SimpleNamespace(module_name="poster_renamerr")
-    data, _ = format_for_discord(
-        cfg,
-        {
-            "artist": [{"title": "Queen", "year": None, "messages": ["Uploaded to Music"]}],
-            "album": [
-                {
-                    "title": "Greatest Hits",
-                    "year": 1981,
-                    "messages": ["Uploaded to Music"],
-                }
-            ],
-        },
-    )
-    values = " ".join(f.get("value", "") for fields in data.values() for f in fields)
-    assert "Queen" in values
-    assert "Greatest Hits (1981)" in values
-    names = [f.get("name", "") for fields in data.values() for f in fields]
-    assert not any("No files were renamed" in n for n in names)
 
 
 # --- notifications carry summaries, not the run log's debug detail ---
@@ -901,14 +798,14 @@ def test_upgradinatorr_notifiarr_post_carries_the_instance_title_and_summary():
     assert text["fields"][0]["title"] == "300 (2006) — upgraded"
 
 
-def test_build_discord_payload_keeps_the_generic_title_without_a_part_title():
+def test_build_discord_payload_uses_the_modules_name_without_a_part_title():
     payloads = NotificationManager.build_discord_payload(
         "Mod",
         [{"embed": True, "fields": [], "part": " (Part 1 of 2)"}],
         "2024-01-01T00:00:00Z",
     )
     embed = payloads[0]["embeds"][0]
-    assert embed["title"] == "Mod Notification (Part 1 of 2)"
+    assert embed["title"] == "Mod (Part 1 of 2)"
     assert embed["description"] is None
 
 

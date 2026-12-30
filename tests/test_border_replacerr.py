@@ -1109,7 +1109,7 @@ def test_one_unwritable_folder_fails_only_its_posters(tmp_path, monkeypatch):
     br, encodes, holiday_saves = _colour_run(tmp_path, monkeypatch, renamed)
     locked.chmod(0o555)
     try:
-        br.run(process_all=True)
+        counts = br.run(process_all=True)
         refusal = _refusal(locked)
     finally:
         locked.chmod(0o755)
@@ -1124,6 +1124,7 @@ def test_one_unwritable_folder_fails_only_its_posters(tmp_path, monkeypatch):
     assert len(encodes) == 1
     assert (dest / "open" / "poster.jpg").exists()
     assert not (locked / "poster.jpg").exists()
+    assert counts["failed_files"] == [str(locked / "poster.jpg")]
     assert len(holiday_saves) == 1
 
 
@@ -1249,6 +1250,7 @@ def test_an_excluded_poster_refused_beside_a_bordered_one_is_counted(
         "1 replaced, 0 skipped — see the ERROR lines above."
     ]
     assert (counts["failed"], counts["replaced"]) == (1, 1)
+    assert counts["failed_files"] == [str(locked / "inman.jpg")]
     assert [p.name for p in dest_dir.rglob("*.jpg")] == ["outman.jpg"]
 
 

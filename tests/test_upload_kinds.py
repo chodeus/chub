@@ -5,12 +5,13 @@ from types import SimpleNamespace
 import pytest
 from plexapi.exceptions import NotFound
 
+from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util import upload_posters
 from backend.util.database import ChubDB
 from backend.util.normalization import normalize_titles
 from backend.util.plex import PlexClient
 from backend.util.plex_index import PlexMediaIndex
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_collection_identity import _matched as _matched_collection
 from tests.test_collection_identity import _sync_collection
 from tests.test_poster_plex_identity import (
@@ -151,16 +152,14 @@ def test_one_run_uploads_every_kind_to_its_own_item_in_kind_order(db, tmp_path):
         ("Music", "4", False, None),
         ("Music", "5", False, None),
     ]
-    assert [
-        (r["title"], r["season_number"]) for r in result["payload"]["uploaded"]
-    ] == [
-        ("Dune", None),
-        ("Daredevil", None),
-        ("Daredevil", 1),
-        ("Dune Collection", None),
-        ("REZZ", None),
-        ("Hits", None),
-    ]
+    told = PosterRenamerr._build_plex_notify_output(result)
+    assert discord_text("poster_renamerr", told) == {
+        "Collections: 1 got a new poster in Plex": "• Dune Collection",
+        "Movies: 1 got a new poster in Plex": "• Dune",
+        "Shows: 1 got new posters in Plex": "• Daredevil: main poster, Season 1",
+        "Artists: 1 got a new picture in Plex": "• REZZ",
+        "Albums: 1 got a new picture in Plex": "• REZZ - Hits",
+    }
 
 
 def test_an_unmatched_row_in_the_manifest_gets_no_upload(db, tmp_path):

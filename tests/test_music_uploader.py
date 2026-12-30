@@ -21,7 +21,7 @@ from backend.util.database.episode_cards import EpisodeCards
 from backend.util.database.music_art import MusicArtRecords
 from backend.util.database.music_images_cache import MusicImagesCache
 from backend.util.run_summary import _music_text
-from tests.conftest import StubLogger, rename_instance
+from tests.conftest import StubLogger, discord_text, rename_instance
 from tests.test_episode_cards import _show_run, _solid_jpeg
 
 NIRVANA = "5b11f4ce-a62d-471e-81fc-a69a8278c7da"
@@ -1307,10 +1307,10 @@ def test_the_notification_names_what_was_uploaded(lib, apply_method):
     lib.fanart(artist=b"fan artist", album=b"fan album")
     lib.run()
     [sent] = lib.sent
-    assert [(a["title"], a["messages"]) for a in sent["artist"] + sent["album"]] == [
-        ("Nirvana", ["fanart.tv picture uploaded to Music"]),
-        ("Nevermind", ["fanart.tv picture uploaded to Music"]),
-    ]
+    assert discord_text("poster_renamerr", sent) == {
+        "Artists: 1 got a new picture in Plex": "1 from fanart.tv\n• Nirvana",
+        "Albums: 1 got a new picture in Plex": "1 from fanart.tv\n• Nirvana - Nevermind",
+    }
 
 
 def test_a_run_that_asks_for_artists_only_keeps_what_albums_show(lib):

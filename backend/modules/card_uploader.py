@@ -309,4 +309,5 @@ class CardUploader(CardPass, PlexPass):
                 f" '{library}': {self._cause}"
             )
         if placed:
-            self._note(show, f"{plural(placed, 'episode card')} uploaded to {library}")
+            told = f"{plural(placed, 'episode card')} uploaded to {library}"
+            self._note(show, told, cards=placed, in_plex=True)

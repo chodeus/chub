@@ -589,7 +589,7 @@ def _process_poster_rename_job(
     search = payload.get("search")
     arrived, behind = _look_for_import(search, logger) if search else (True, [])
     renamer = PosterRenamerr(logger=logger)
-    result = _adhoc_rename_and_post(renamer, media_items, logger, job_id, retry=True)
+    result = _adhoc_rename_and_post(renamer, media_items, logger, job_id)
     up = result.get("upload_result")
     if result.get("success") and up and not up.get("success"):
         # Fail the job so the worker's backoff retry re-stages (a fresh
@@ -626,14 +626,14 @@ def _with_notes(message: str, result: Dict[str, Any]) -> str:
 
 
 def _adhoc_rename_and_post(
-    renamer, media_items, logger, job_id: int, force_upload: bool = False, retry: bool = False
+    renamer, media_items, logger, job_id: int, force_upload: bool = False
 ) -> Dict[str, Any]:
     """Rename, border and upload inside one apply_staging(), so the Plex path's temp folder outlives the upload; then the artwork."""
     with renamer.apply_staging():
         result = renamer.run_poster_rename_adhoc(media_items)
         if result.get("success") and result.get("output"):
             upload_result = _handle_post_rename_actions(
-                result, renamer, logger, job_id, force_upload=force_upload, retry=retry
+                result, renamer, logger, job_id, force_upload=force_upload
             )
             if upload_result is not None:
                 # The rename itself succeeded; each caller decides how a
@@ -712,29 +712,30 @@ def _handle_post_rename_actions(
     logger,
     job_id: int,
     force_upload: bool = False,
-    retry: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Border, upload, notify (a ``retry`` only of a poster it uploaded). Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
+    """Border, upload, notify. Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
+    from backend.modules.run_pass import add_placed, written_posters
+
     log = logger.get_adapter("POST_RENAME")
 
     upload_result: Optional[Dict[str, Any]] = None
-    output = rename_result.get("output", {})
-    landed = False
+    told: Dict[str, List[dict]] = {}  # the new posters, for the notification below
+    bordered: Dict[str, Any] = {}
     try:
         manifest = rename_result.get("manifest", {})
 
         # Border replacer first, so a notified success reflects the FINISHED
         # poster (border applied), not the intermediate rename.
         if getattr(renamer.config, "run_border_replacerr", False) and manifest:
-            renamer.run_border_replacerr(manifest)
+            bordered = renamer.run_border_replacerr(manifest) or {}
             log.info(f"[JOB:{job_id}] Border replacer completed")
 
         # "plex" must upload here, not in a queued job: apply_staging() deletes the staged files on exit.
-        # `landed` gates the posters' part of the notification below: not in Plex, not told.
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
             log.info(f"[JOB:{job_id}] apply_method=kometa - no poster files go to Plex")
-            landed = True
+            for kind, rows in written_posters(rename_result.get("output", {}), bordered).items():
+                told[kind] = [row for row in rows if row.get("new", True)]
         elif _check_plex_upload_enabled(renamer.config) and manifest:
             from backend.util.upload_posters import PosterUploader
 
@@ -748,9 +749,9 @@ def _handle_post_rename_actions(
                     refresh_plex=refresh_plex,
                     verify_skips=True,
                 ).run()
-            landed = _upload_landed(upload_result, log, job_id)
-            if retry and not (upload_result.get("payload") or {}).get("updated"):
-                landed = False
+            _log_upload(upload_result, log, job_id)
+            # Not the staged rows: Plex may have those already, or have refused them.
+            told = renamer._build_plex_notify_output(upload_result)
         else:
             log.info(
                 f"[JOB:{job_id}] Nothing uploaded: Plex upload not enabled or no manifest"
@@ -763,31 +764,29 @@ def _handle_post_rename_actions(
             "error_code": "POST_RENAME_FAILED",
         }
 
-    # The one notification, after the last step; a failed upload sends none, but of what the side passes placed.
-    output = output if landed else {}
+    # The one notification, after the last step. A failed upload alone fails the job, which tells it.
     placed = rename_result.get("placed") or []
-    if placed or any(output.values()):
-        from backend.modules.run_pass import add_placed
-
-        shown = add_placed(dict(output), placed)
+    # An upload counts these itself: a border that failed leaves no staged file.
+    unwritten = 0 if upload_result else bordered.get("failed", 0)
+    if placed or unwritten or any(told.values()):
+        shown = add_placed(told, placed)
         shown["server_errors"] = server_errors(upload_result)
+        unsent = ((upload_result or {}).get("payload") or {}).get("unsent", 0)
+        shown["failed"] = unwritten or unsent
         _notify(renamer.full_config, logger, "poster_renamerr", shown, log, job_id)
     return upload_result
 
 
-def _upload_landed(result: Optional[Dict[str, Any]], log: Any, job_id: int) -> bool:
-    """Whether the posters are in Plex after an upload; logs its outcome."""
+def _log_upload(result: Optional[Dict[str, Any]], log: Any, job_id: int) -> None:
+    """Log the outcome of an upload."""
     from backend.util.upload_posters import HIDDEN, hidden_only
 
     if result and not result.get("success"):
         log.warning(f"[JOB:{job_id}] Plex upload failed: {result.get('message')}")
-        return False
-    libraries = hidden_only(result)
-    if libraries:
+    elif libraries := hidden_only(result):
         log.info(f"[JOB:{job_id}] Nothing uploaded, {HIDDEN}: {libraries}")
-        return False
-    log.info(f"[JOB:{job_id}] Plex upload completed")
-    return True
+    else:
+        log.info(f"[JOB:{job_id}] Plex upload completed")
 
 
 def _apply_failure(up: Dict[str, Any]) -> Tuple[str, str, str]:
