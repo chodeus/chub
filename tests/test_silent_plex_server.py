@@ -42,6 +42,9 @@ def two_servers(tmp_path, monkeypatch):
         def remove_label(self, *_a, **_k):
             return True
 
+        def copies_without_upload(self, *_a, **_k):
+            return []
+
     def open_db(*_a, **_k):
         return ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db"))
 
@@ -76,7 +79,7 @@ def two_servers(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.util.poster_jobs.ChubDB", open_db)
     monkeypatch.setattr("backend.modules.poster_renamerr.NotificationManager", manager)
     monkeypatch.setattr("backend.util.notification.NotificationManager", manager)
-    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune)
+    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune, db=open_db)
 
 
 def test_a_run_names_the_silent_server_beside_what_the_other_one_got(two_servers):
@@ -112,8 +115,45 @@ def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
     two_servers.run()
 
     assert two_servers.sent == [
-        {"": "No posters were uploaded.\n2 uploads failed: see the server log"}
+        {"": "No posters were uploaded.\n1 poster could not be placed: see the server log"}
     ]
+
+
+def test_a_title_plex_does_not_have_is_no_failed_upload(two_servers, monkeypatch):
+    two_servers.down.clear()
+    monkeypatch.setattr("backend.util.upload_posters.PlexClient.find_live", lambda *_a, **_k: ([], []))
+    with two_servers.db() as db:
+        db.plex.execute_query("UPDATE plex_media_cache SET title='Arrival', normalized_title='arrival', guids='{}'")
+
+    two_servers.run()
+
+    assert two_servers.sent == [{"": "No posters were uploaded (1 has no match in Plex)."}]
+
+
+def test_an_upload_that_broke_off_is_told_with_its_reason(two_servers, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("no space")
+
+    monkeypatch.setattr("backend.util.upload_posters.PosterUploader._process_instance", broken)
+
+    two_servers.run()
+
+    [note] = two_servers.sent
+    assert note[""] == "No posters were uploaded."
+    assert note["Not uploaded"].startswith("Poster upload failed: ")
+
+
+def test_a_webhook_tells_only_the_posters_it_uploaded(two_servers):
+    two_servers.down.clear()
+    jobs = {"media_items": [two_servers.dune]}
+
+    first = _process_poster_rename_job(jobs, StubLogger(), 1)
+    told = list(two_servers.sent)
+    second = _process_poster_rename_job(jobs, StubLogger(), 2)
+
+    assert (first["success"], second["success"]) == (True, True)
+    assert told == [{NEW_POSTER: "• Dune (2021)"}]
+    assert two_servers.sent == told  # Plex had it: nothing to tell
 
 
 def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_servers):

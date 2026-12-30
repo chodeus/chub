@@ -148,3 +148,42 @@ def test_run_stops_before_any_proposal_without_a_fresh_index(
         heal.module.run()
 
     assert bool(reviews_opened) is reaches_reviews
+
+
+def test_a_cancelled_run_tells_how_many_posters_it_scanned(heal, monkeypatch):
+    seen, sent = [], []
+
+    class _SameDB:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return heal.db
+
+        def __exit__(self, *exc):
+            return False
+
+    def resolve(poster, *_a):
+        seen.append(poster)
+        return {"poster_file": f"{len(seen)}.jpg", "drift_type": "id", "current_filename": "a.jpg",
+                "proposed_filename": "b.jpg", "status": "pending"}
+
+    names = [f"Movie {n} (200{n}) {{tmdb-{n}}}.jpg" for n in range(1, 6)]
+    modname = "backend.modules.poster_self_heal"
+    monkeypatch.setattr(f"{modname}.ChubDB", _SameDB)
+    monkeypatch.setattr(f"{modname}.local_dirs_for", lambda cl2k: [])
+    monkeypatch.setattr(f"{modname}.drive_twins", lambda cl2k: (["drive"], lambda t: None))
+    monkeypatch.setattr(f"{modname}.list_files", lambda *_a: names)
+    monkeypatch.setattr(f"{modname}.TMDBClient", lambda *a, **k: SimpleNamespace(enabled=True))
+    monkeypatch.setattr(f"{modname}.resolve_poster", resolve)
+    monkeypatch.setattr(
+        f"{modname}.NotificationManager", lambda *a, **k: SimpleNamespace(send_notification=sent.append)
+    )
+    monkeypatch.setattr(PosterSelfHeal, "_fresh_media_index", lambda self, db: {})
+    heal.module.config = SimpleNamespace(auto_apply=False)
+    heal.module.is_cancelled = lambda: len(seen) == 2
+    heal.module._report_progress = lambda pct: None
+
+    heal.module.run()
+
+    assert (sent[0]["scanned"], sent[0]["pending"]) == (2, 2)

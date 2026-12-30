@@ -7,10 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.modules import poster_renamerr
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.modules.poster_staging import note_source_mtime, staged_from_elsewhere
 from backend.util.database import ChubDB
-from tests.conftest import StubLogger
+from backend.util.poster_jobs import _adhoc_rename_and_post
+from tests.conftest import StubLogger, discord_text
 from tests.test_episode_cards import FOLDER, SHOW, _show_run
 from tests.test_poster_renamerr import _centre, _solid_jpeg
 
@@ -330,8 +332,97 @@ def test_with_borders_a_rewritten_source_is_bordered_not_listed(tmp_path, monkey
     m.run()
 
     shown = _centre(staged)
-    assert not any(sent[0].values())  # no poster listed as renamed
+    assert discord_text("poster_renamerr", sent[0]) == {
+        "": "No new posters this run; Border Replacerr updated 1."
+    }
     assert shown == "blue"
+
+
+def test_with_borders_a_webhook_tells_a_poster_once(tmp_path, monkeypatch):
+    m, staged, cfg = _show_run(
+        tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": _solid_jpeg((255, 0, 0))}}
+    )
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.poster_renamerr.run_asset_renamerr = False
+    cfg.border_replacerr.border_workers = 1
+    cfg.border_replacerr.border_colors = ["#00FF00"]
+    sent = []
+    monkeypatch.setattr(
+        "backend.util.notification.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        show = dict(db.media.get_by_id(1))
+
+    results = [_adhoc_rename_and_post(m, [show], StubLogger(), job_id=n) for n in (1, 2)]
+
+    assert [r["success"] for r in results] == [True, True]
+    assert staged.read_bytes() != (tmp_path / "CL2K" / f"{SHOW}.jpg").read_bytes()  # bordered
+    assert [discord_text("poster_renamerr", out) for out in sent] == [
+        {"Shows: 1 got a new poster": "• The Agency (2024)"}
+    ]
+
+
+def _told_by_a_run(m, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        "backend.modules.poster_renamerr.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+    m.run()
+    return discord_text("poster_renamerr", sent[0])
+
+
+def _told_by_a_webhook(m, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        "backend.util.notification.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+    m.full_config.poster_renamerr.run_asset_renamerr = False
+    with poster_renamerr.ChubDB(StubLogger()) as db:
+        show = dict(db.media.get_by_id(1))
+    _adhoc_rename_and_post(m, [show], StubLogger(), job_id=1)
+    return discord_text("poster_renamerr", sent[0])
+
+
+def test_a_poster_that_kept_its_name_is_told_with_only_renames_logged(tmp_path, monkeypatch):
+    m, _, cfg = _show_run(tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": b"poster"}})
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.execute_query("UPDATE media_cache SET folder = ?", (SHOW,))
+    cfg.poster_renamerr.asset_folders = False
+    cfg.poster_renamerr.print_only_renames = True
+
+    told = _told_by_a_run(m, monkeypatch)
+
+    assert os.listdir(tmp_path / "assets") == [f"{SHOW}.jpg"]
+    assert told == {"Shows: 1 got a new poster": "• The Agency (2024)"}
+    logged = "\n".join(m.logger.messages["info"])
+    assert "No shows to rename" in logged and "-not-renamed->" not in logged
+
+
+@pytest.mark.parametrize("webhook", [False, True])
+def test_a_poster_the_border_pass_could_not_write_is_told(tmp_path, monkeypatch, webhook):
+    m, staged, cfg = _show_run(tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": b"no image"}})
+    cfg.poster_renamerr.run_border_replacerr = True
+    cfg.border_replacerr.border_workers = 1
+    cfg.border_replacerr.border_colors = ["#00FF00"]
+
+    told = (_told_by_a_webhook if webhook else _told_by_a_run)(m, monkeypatch)
+
+    assert not staged.exists()
+    assert told[""] == "1 poster could not be placed: see the server log"
+
+
+def test_a_poster_that_could_not_be_written_is_told(tmp_path, monkeypatch):
+    m, staged, _ = _show_run(tmp_path, monkeypatch, {"CL2K": {f"{SHOW}.jpg": b"poster"}})
+    staged.parent.write_bytes(b"a file where the title's folder goes")
+
+    told = _told_by_a_run(m, monkeypatch)
+
+    assert told == {
+        "": "No new posters this run.\n1 poster could not be placed: see the server log"
+    }
 
 
 def test_a_collection_poster_updated_under_the_same_name_is_staged_again(tmp_path):

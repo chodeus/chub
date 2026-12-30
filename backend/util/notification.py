@@ -400,8 +400,7 @@ class NotificationManager:
 
         from backend.util.notification_formatting import format_for_discord
 
-        if getattr(self.module_config, "dry_run", False):
-            module_title += " (dry run)"
+        dry = " (dry run)" if getattr(self.module_config, "dry_run", False) else ""
         data, _ = format_for_discord(self.format_config, output)
         parts: List[Dict[str, Any]] = []
         if isinstance(data, dict):
@@ -421,7 +420,7 @@ class NotificationManager:
         messages: list = []
         for part in parts:
             pt_payload = {
-                "notification": {"update": False, "name": module_title, "event": ""},
+                "notification": {"update": False, "name": module_title + dry, "event": ""},
                 "discord": {
                     "color": "",
                     "ping": {"pingUser": 0, "pingRole": 0},
@@ -439,7 +438,7 @@ class NotificationManager:
                     for f in part.get("fields", [])
                 ]
                 pt_payload["discord"]["text"] = {
-                    "title": _part_title(module_title, part),
+                    "title": _part_title(module_title, part) + dry,
                     "fields": fields,
                 }
                 if part.get("description"):

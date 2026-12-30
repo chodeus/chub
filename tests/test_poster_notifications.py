@@ -96,14 +96,21 @@ def test_albums_of_one_name_are_told_apart_by_their_artist():
 
 def test_a_film_in_two_instances_is_one_film():
     shown = discord_text("poster_renamerr", {"movie": [_row("Dune", 2021), _row("Dune", 2021)]})
-    assert shown == {"Movies: 1 got new posters": "• Dune (2021)"}
+    assert shown == {"Movies: 1 got a new poster": "• Dune (2021)"}
+
+
+def test_a_picture_sent_to_two_servers_is_one_picture():
+    shown = discord_text("poster_renamerr", {"artist": _artists(2) + _artists(2)})
+    assert shown == {
+        "Artists: 2 got a new picture in Plex": "2 from TheAudioDB\n• Artist 0\n• Artist 1"
+    }
 
 
 def test_a_long_list_shares_rows_and_counts_the_rest():
     shown = discord_text("poster_renamerr", {"artist": _artists(277) + _artists(1, "fanart.tv")[:1]})
     [(heading, text)] = shown.items()
     lead, names, rest = text.split("\n")
-    assert heading == "Artists: 277 got new pictures in Plex"
+    assert heading == "Artists: 277 got a new picture in Plex"
     assert lead == "277 from TheAudioDB, 1 from fanart.tv"
     assert names.split(", ") == [f"Artist {i}" for i in range(NOTIFICATION_ITEM_CAP)]
     assert rest == f"…and {277 - NOTIFICATION_ITEM_CAP} more — see the server log"
@@ -138,9 +145,9 @@ def test_a_name_that_opens_a_row_is_no_heading_quote_or_list(first):
         ({"empty_text": "No posters were uploaded (nothing changed)."},
          "No posters were uploaded (nothing changed).", 0x112233),
         ({"empty_text": "No posters were uploaded.", "failed": 1},
-         "No posters were uploaded.\n1 upload failed: see the server log", RED),
+         "No posters were uploaded.\n1 poster could not be placed: see the server log", RED),
         ({"movie": [_row("Dune", 2021)], "failed": 2},
-         "2 uploads failed: see the server log", RED),
+         "2 posters could not be placed: see the server log", RED),
         ({"movie": [_row("Dune", 2021)]}, None, GREEN),
         ({"movie": [_row("Dune", 2021)], "server_errors": ["plex2 failed"]}, None, RED),
     ],
@@ -271,11 +278,17 @@ def test_notifiarr_carries_the_same_message(dry_run, title):
     output = {"movie": [_row("Dune", 2021)], "failed": 1}
     [body] = _posted("poster_renamerr", output, "notifiarr", NOTIFIARR, dry_run=dry_run)
     text = body["discord"]["text"]
-    assert (text["title"], text["description"]) == (title, "1 upload failed: see the server log")
+    assert (text["title"], text["description"]) == (title, "1 poster could not be placed: see the server log")
     assert [(f["title"], f["text"]) for f in text["fields"]] == [
         ("Movies: 1 got a new poster", "• Dune (2021)")
     ]
     assert body["discord"]["color"] == f"{RED:06X}"
+
+
+def test_notifiarr_marks_a_dry_run_under_an_instances_own_title():
+    [body] = _posted("upgradinatorr", _runs(1), "notifiarr", NOTIFIARR, dry_run=True)
+    assert body["discord"]["text"]["title"] == "Upgradinatorr: Radarr (dry run)"
+    assert body["notification"]["name"] == "Upgradinatorr (dry run)"
 
 
 def test_no_poster_module_posts_a_code_block():

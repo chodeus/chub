@@ -204,3 +204,24 @@ def test_a_poster_replaced_at_the_same_name_gets_its_new_size(sync):
 
     assert first == [("Dune", 600)]
     assert [(r["title"], r["width"]) for r in rows] == [("Dune", 2000)]
+
+
+def test_a_cancelled_sync_tells_how_many_folders_it_did(sync, monkeypatch):
+    from backend.util.config import GDriveListEntry
+    from tests.conftest import discord_text
+
+    sync.cfg.sync_gdrive.gdrive_list = [
+        GDriveListEntry(id=str(n), name=f"Drive {n}", location=str(sync.root / str(n))) for n in range(12)
+    ]
+    done, sent = [], []
+    sync.module.is_cancelled = lambda: len(done) >= 4
+    monkeypatch.setattr("backend.modules.sync_gdrive._SYNC_WORKERS", 1)
+    monkeypatch.setattr(sync.module, "sync_folder", lambda *a, **k: (done.append(a) or True, {}))
+    monkeypatch.setattr(
+        "backend.modules.sync_gdrive.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+
+    sync.module.run()
+
+    assert discord_text("sync_gdrive", sent[0])[""].startswith("4 of 12 folders synced in ")

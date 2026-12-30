@@ -980,7 +980,7 @@ class SyncGDrive(ChubModule):
                         manager.send_notification(
                             {
                                 "total": total,
-                                "succeeded": total - failed_count,
+                                "succeeded": sum(1 for it in synced_items if it["success"]),
                                 "failed": failed_count,
                                 "elapsed": time.time() - start_time,
                                 "items": synced_items,

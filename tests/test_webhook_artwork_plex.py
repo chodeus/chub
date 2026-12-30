@@ -9,6 +9,8 @@ from backend.modules import asset_direct_apply
 from backend.modules.asset_renamerr import AssetRenamerr
 from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
 from backend.util.config import InstanceDetail, PlexScope
+from backend.util.notification_embeds import RED
+from backend.util.poster_notifications import build_asset_renamerr_embeds
 from tests.conftest import StubLogger, discord_text
 from tests.test_silent_plex_server import SILENT
 from tests.test_webhook_artwork import hook  # noqa: F401
@@ -162,6 +164,23 @@ def test_a_scheduled_run_names_the_silent_server_in_its_artwork_notification(hoo
         AssetRenamerr(logger=StubLogger()).run()
 
     assert discord_text("asset_renamerr", hook.notes["asset_renamerr"])["Not uploaded"] == SILENT
+
+
+@pytest.mark.parametrize("why, color", [("refused", RED), ("absent", None)])
+def test_only_artwork_plex_refused_turns_the_message_red(hook, plex, monkeypatch, why, color):  # noqa: F811
+    plex.add("plex1")
+    if why == "refused":
+        _snapshot(hook, "plex1")
+        monkeypatch.setattr(asset_direct_apply.PlexClient, "_upload", lambda *_a, **_k: False)
+    else:
+        _snapshot(hook, "plex1", "Other", "1")
+        plex.items.clear()
+
+    hook.whole_run()
+
+    [part] = build_asset_renamerr_embeds(hook.notes["asset_renamerr"])
+    assert part["description"].startswith("No new artwork this run.\nNot applied: ")
+    assert part.get("color") == color
 
 
 @pytest.mark.parametrize(

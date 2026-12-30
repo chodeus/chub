@@ -76,7 +76,7 @@ def _named(row: Dict[str, Any]) -> str:
 
 
 def _details(rows: List[Dict[str, Any]]) -> str:
-    """What one item got besides its own poster: ``Specials, Season 2, 3 episode cards``."""
+    """What one item got: ``main poster, Season 2, 3 episode cards``; "" for its own poster alone."""
     posters = [row.get("season_number") for row in rows if not row.get("cards")]
     names = _season_names({n for n in posters if n is not None})
     cards = sum(row.get("cards") or 0 for row in rows)
@@ -87,13 +87,13 @@ def _details(rows: List[Dict[str, Any]]) -> str:
     return ", ".join(names)
 
 
-def _new_images(rows: List[Dict[str, Any]], items: int, word: str) -> str:
-    """``a new poster in Plex``, ``new episode cards``, ``new images``: what the rows of these items are."""
+def _new_images(rows: List[Dict[str, Any]], one_each: bool, word: str) -> str:
+    """``a new poster in Plex``, ``new episode cards``, ``new images``: what these rows are."""
     carded = [bool(row.get("cards")) for row in rows]
     if any(carded):
         what = "new episode cards" if all(carded) else "new images"
     else:
-        what = f"a new {word}" if len(rows) == items else f"new {word}s"
+        what = f"a new {word}" if one_each else f"new {word}s"
     return f"{what} in Plex" if all(row.get("in_plex") for row in rows) else what
 
 
@@ -107,8 +107,13 @@ def _poster_fields(heading: str, word: str, rows: List[Dict[str, Any]]) -> List[
         details = _details(got)
         detailed = detailed or bool(details)
         entries.append(_named(got[0]) + (f": {details}" if details else ""))
-    name = f"{heading}: {len(items)} got {_new_images(rows, len(items), word)}"
-    lead = _source_line(row.get("source") for row in rows)
+    # One poster can have a row per Plex server and library.
+    one_each = all(len({row.get("season_number") for row in got}) == 1 for got in items.values())
+    name = f"{heading}: {len(items)} got {_new_images(rows, one_each, word)}"
+    images = dict.fromkeys(
+        (key, row.get("season_number"), row.get("source")) for key, got in items.items() for row in got
+    )
+    lead = _source_line(source for _, _, source in images)
     return line_fields(name, listed(entries, lead, bullets=detailed))
 
 
@@ -122,7 +127,7 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     failed = output.get("failed") or 0
     lines = [] if fields else [md(output.get("empty_text") or "No new posters this run.")]
     if failed:
-        lines.append(f"{plural(failed, 'upload')} failed: see the server log")
+        lines.append(f"{plural(failed, 'poster')} could not be placed: see the server log")
     down = _not_uploaded(output)
     color = _color(failed or down, fields)
     return embeds(None, "\n".join(lines) or None, fields + down, color)
@@ -132,10 +137,11 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     """Asset Renamerr's applied artwork by type; what it did not apply is only counted."""
     output = output or {}
     fields: List[Dict[str, str]] = []
-    left = []
+    left, failed = [], False
     for image_type, entries in output.items():
         if image_type == "server_errors":
             continue
+        failed = failed or any(entry.get("failed") for entry in entries)
         applied = [entry for entry in entries if entry.get("applied")]
         heading = _ARTWORK_HEADINGS.get(image_type, image_type)
         if applied:
@@ -151,7 +157,7 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     if left:
         lines.append(f"Not applied: {', '.join(left)}")
     down = _not_uploaded(output)
-    return embeds(None, "\n".join(lines) or None, fields + down, _color(down, fields))
+    return embeds(None, "\n".join(lines) or None, fields + down, _color(failed or down, fields))
 
 
 def _moved(counters: Optional[Dict[str, int]]) -> str:
@@ -162,10 +168,10 @@ def _moved(counters: Optional[Dict[str, int]]) -> str:
 
 def build_sync_gdrive_embeds(output: Any) -> List[Dict[str, Any]]:
     """Sync Gdrive's run: what moved on disk, by folder; never how much a folder holds."""
-    total, failed = output.get("total") or 0, output.get("failed") or 0
+    total, failed = output["total"], output["failed"]
     moved = _moved(output.get("agg_counters"))
     lines = [
-        f"{total - failed} of {plural(total, 'folder')} synced in {took(output.get('elapsed') or 0)}: "
+        f"{output['succeeded']} of {plural(total, 'folder')} synced in {took(output.get('elapsed') or 0)}: "
         + (moved or "nothing new")
     ]
     if failed:

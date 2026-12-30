@@ -1425,7 +1425,8 @@ class PosterRenamerr(ChubModule):
         messages = []
         file_ops_enabled = not config.run_border_replacerr
 
-        if not (held or self._in_place(file, new_file_path)):
+        placed = not (held or self._in_place(file, new_file_path))
+        if placed:
             if file_name != new_file_name:
                 messages.append(f"{file_name} -renamed-> {new_file_name}")
             elif not config.print_only_renames:
@@ -1457,7 +1458,7 @@ class PosterRenamerr(ChubModule):
             self._release_held(item, previous_renamed, new_file_path, db)
             self._remove_superseded(previous_renamed, new_file_path, db)
 
-        if messages:
+        if placed:
             return {
                 "title": item.get("title"),
                 "year": item.get("year"),
@@ -1747,17 +1748,7 @@ class PosterRenamerr(ChubModule):
 
     @staticmethod
     def _build_plex_notify_output(upload_result: Optional[dict]) -> dict:
-        """Notification payload for the plex apply path: ONLY the posters the
-        uploader genuinely pushed this run (action == "updated"), in the same
-        {asset_type: [{title, year, season_number, artist}]} shape the formatter consumes.
-
-        The staged/rename output must NOT feed the notification here — it
-        lists what was staged, so a poster whose upload failed or was skipped
-        (unchanged bytes, re-flow retries) would spam every scheduled run as
-        if it had been uploaded. Failures and skips stay in the log summary.
-        Returns an all-empty shape when nothing genuinely uploaded; the caller
-        then attaches a one-line heartbeat instead of a poster list.
-        """
+        """The posters this run uploaded, for the notification: never the staged ones, which Plex may have or refuse."""
         out: Dict[str, List[Dict[str, Any]]] = {
             "collection": [],
             "movie": [],
@@ -1786,10 +1777,15 @@ class PosterRenamerr(ChubModule):
         add_placed(output, placed)
         errors = server_errors(upload_result)
         result = upload_result or {}
-        failed = (result.get("payload") or {}).get("failed", 0)
+        if result.get("error_code") == "UPLOAD_EXCEPTION":
+            errors.append(result["message"])
+        payload = result.get("payload") or {}
+        failed, absent = payload.get("unsent", 0), payload.get("not_in_plex", 0)
         if not any(output.values()):
             if failed or errors:
                 why = "."
+            elif absent:
+                why = f" ({absent} {'has' if absent == 1 else 'have'} no match in Plex)."
             elif result.get("success"):
                 why = " (nothing changed)."
             else:
@@ -1798,6 +1794,16 @@ class PosterRenamerr(ChubModule):
         output["failed"] = failed
         output["server_errors"] = errors
         return output
+
+    @staticmethod
+    def _kometa_notification(output: dict, border_counts: Optional[dict]) -> dict:
+        """The placed posters, or one line that names the ones only Border Replacerr touched, and its failures."""
+        counts = border_counts or {}
+        told = {**output, "failed": counts.get("failed", 0)}
+        redone = counts.get("replaced", 0) + counts.get("removed", 0)
+        if redone and not any(output.values()):
+            told["empty_text"] = f"No new posters this run; Border Replacerr updated {redone}."
+        return told
 
     def _music_in_scope(self) -> bool:
         """Whether this run's instances can yield artist/album rows at all.
@@ -1835,7 +1841,8 @@ class PosterRenamerr(ChubModule):
             "album": "Album",
         }
         for asset_type in self._output_sections(output):
-            assets = output.get(asset_type, [])
+            # Without messages: placed under its own name, with print_only_renames on.
+            assets = [a for a in output.get(asset_type, []) if a.get("messages")]
             header = f"{headers.get(asset_type, asset_type.capitalize())}s"
             self.logger.info(create_table([[header]]))
 
@@ -2314,8 +2321,11 @@ class PosterRenamerr(ChubModule):
                 with _POSTER_CACHE_REBUILD_LOCK, self._kept_sources_batch():
                     matched = self._matched_now(db, media_items)
                     for item in self._without_online(matched):
+                        # A border makes a placed poster differ from its source: only one not placed before is new.
+                        new = not self.config.run_border_replacerr or self._needs_staging(item, db)
                         rename_result = self.rename_file(item=item, db=db)
                         if rename_result:
+                            rename_result["new"] = new
                             asset_type = item.get("asset_type", "movie")
                             output.setdefault(asset_type, []).append(rename_result)
                             of_plex = asset_type == "collection"
@@ -2547,6 +2557,7 @@ class PosterRenamerr(ChubModule):
                         )
                     self._run_summary.orphans(orphans)
 
+                border_counts = None
                 if self.config.run_border_replacerr:
                     with self._phase("border_replacerr"):
                         # kometa: full-library pass so a border-settings change
@@ -2584,9 +2595,11 @@ class PosterRenamerr(ChubModule):
                 # uploaded, a one-line heartbeat replaces the poster list.
                 if any(output.values()):
                     self.handle_output(output)
-                notify_output: Dict[str, Any] = output
+                notify_output: Dict[str, Any] = self._kometa_notification(output, border_counts)
                 if apply_method == "plex":
                     notify_output = self._plex_notification(upload_result, placed)
+                failed = notify_output.get("failed", 0) + self._rename_failures
+                notify_output = {**notify_output, "failed": failed}
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )

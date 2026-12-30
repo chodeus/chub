@@ -254,5 +254,6 @@ def discord_text(module_name: str, output) -> dict:
         for embed in payload["embeds"]:
             if embed["description"]:
                 shown[""] = embed["description"]
-            shown.update({f["name"]: f["value"] for f in embed["fields"]})
+            for field in embed["fields"]:  # a list over the limit goes on under a blank heading
+                shown[field["name"]] = "\n".join(filter(None, [shown.get(field["name"]), field["value"]]))
     return shown

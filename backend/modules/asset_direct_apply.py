@@ -35,6 +35,8 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
     "squareart": "upload_square_art",
     "background": "upload_art",
 }
+# Begins the reason of an upload Plex refused, unlike a title it lacks.
+UPLOAD_FAILED = "the upload failed for"
 
 
 class DirectApply:
@@ -397,4 +399,4 @@ class DirectApply:
         )
         if sent:
             return ""
-        return "the upload failed for" if sent is False else "not found in"
+        return UPLOAD_FAILED if sent is False else "not found in"
