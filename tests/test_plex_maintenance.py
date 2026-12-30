@@ -93,6 +93,21 @@ def test_photo_transcoder_failed_delete_not_counted(tmp_path, monkeypatch):
     assert stats == {"count": 2, "total_size": 20, "failed": 1}
 
 
+def test_photo_transcoder_files_that_stay_are_one_error(tmp_path, monkeypatch):
+    """An error each would use up the hour's failure alerts."""
+    _make_cache(tmp_path, n_files=3)
+    m = make_module(plex_path=str(tmp_path))
+
+    def refuse(path):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(os, "remove", refuse)
+    m._clean_photo_transcoder()
+    [error] = [msg for level, msg in m.logger.msgs if level == "error"]
+    assert error.startswith("Failed to remove 3 PhotoTranscoder files, the last one ")
+    assert error.endswith(".jpg: locked")
+
+
 def test_photo_transcoder_skips_synology_metadata_and_links(tmp_path):
     cache_dir = _make_cache(tmp_path, n_files=1, size=10)
     synology = cache_dir / "@eaDir" / "f0.jpg" / "SYNOPHOTO_THUMB_S.jpg"

@@ -215,7 +215,7 @@ class Labelarr(ChubModule):
     def _sync_item_or_skip(
         self, plex_client, plex_item, labels_lower, db, plex_mapping_index
     ) -> Optional[Dict[str, Any]]:
-        """sync_to_plex for one full-run item; a failed write is logged and skipped."""
+        """sync_to_plex for one full-run item; a failed write is logged and returned as failed."""
         try:
             return self.sync_to_plex(
                 plex_client=plex_client,
@@ -226,7 +226,7 @@ class Labelarr(ChubModule):
             )
         except Exception as e:
             self.logger.error(f"Label sync failed for '{plex_item.get('title')}': {e}")
-            return None
+            return {"add_remove": {}, "failed": True}
 
     def sync_to_plex(
         self,
@@ -936,7 +936,8 @@ class Labelarr(ChubModule):
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="labelarr"
                 )
-                manager.send_notification(output)
+                failed = [{"add_remove": {}, "failed": True}] * len(failures)
+                manager.send_notification(output + failed)
             except Exception as e:
                 log.debug(f"labelarr bulk notification failed: {e}")
 

@@ -590,7 +590,7 @@ class _AlertLimit:
 
 class ErrorNotifyHandler(logging.Handler):
     """Sends logged errors as "failure" alerts to the destinations of the failing
-    module (see _record_module) or of `__ALL__`, a repeated one only once (see _AlertLimit).
+    module (see _record_module) or of `__ALL__`, within the hour's limit (see _AlertLimit).
 
     A thread-local re-entry guard keeps log calls made by the notification
     machinery itself from triggering more notifications.
@@ -628,7 +628,9 @@ class ErrorNotifyHandler(logging.Handler):
             # The filter that redacts the log's traceback never sees this text.
             msg = redact(msg)
             module = _record_module(record)
-            count = self._limit.admit(module, msg)
+            # A failure someone waits for is told each time: see _report_deferred_failure.
+            every_time = getattr(record, "alert_every_time", False)
+            count = 1 if every_time else self._limit.admit(module, msg)
             if count:
                 sent = self.manager.send_notification(
                     {

@@ -7,7 +7,6 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from backend.util.constants import plural
 from backend.util.notification_embeds import (
-    GREEN,
     REASON_CHARS,
     RED,
     clip,
@@ -174,10 +173,18 @@ def _build_nohl(output: Any) -> Embeds:
         for key, one in (("total_resolved_movies", "movie"), ("total_resolved_series", "episode"))
         if (count := summary.get(key, 0))
     ]
+    refused, unread = summary.get("total_refused", 0), len(output.get("unread") or [])
     if searched:
         lines.append(f"Searched: {', '.join(searched)}")
+    elif (found := summary.get("total_found", 0)) > refused:
+        lines.append(f"{plural(found - refused, 'file')} not hardlinked, none searched")
+    if refused:
+        lines.append(f"{plural(refused, 'file')} could not be replaced: see the server log")
+    if unread:
+        lines.append(f"{plural(unread, 'folder')} could not be read: see the server log")
     return _message(
-        lines or ["All scanned files are hardlinked."], color=outcome_color(None, searched)
+        lines or ["All scanned files are hardlinked."],
+        color=outcome_color(refused or unread, searched),
     )
 
 
@@ -191,7 +198,9 @@ def _build_labelarr(output: Any) -> Embeds:
         (f"{label}: {'added to' if action == 'add' else 'removed from'} {plural(len(rows), 'item')}", rows)
         for (label, action), rows in changes.items()
     ]
-    return _message([], _sections(sections), GREEN)
+    failed = sum(bool(item.get("failed")) for item in output)
+    lines = [f"{plural(failed, 'item')} could not be changed: see the server log"] if failed else []
+    return _message(lines, _sections(sections), outcome_color(failed, changes))
 
 
 _NESTARR_ISSUES = {
@@ -208,12 +217,15 @@ _NESTARR_ISSUES = {
 
 def _build_nestarr(output: Any) -> Embeds:
     """Nestarr's issues, counted by kind: a finding of the scan, not a change it made."""
-    issues = output.get("issues", []) if isinstance(output, dict) else (output or [])
-    if not issues:
+    if not output:
         return _message(["No issues found."])
-    kinds = Counter(issue.get("type", "unknown") for issue in issues)
-    lines = [f"{plural(len(issues), 'issue')} found: see the server log"]
-    lines += [f"• {_NESTARR_ISSUES.get(kind, md(kind))}: {n}" for kind, n in kinds.most_common()]
+    kinds = Counter(issue["type"] for issue in output)
+    lines = [f"{plural(len(output), 'issue')} found: see the server log"]
+    lines += [
+        # The nested kinds read well as they are: "artist_in_movie".
+        f"• {_NESTARR_ISSUES.get(kind) or kind.replace('_', ' ').capitalize()}: {n}"
+        for kind, n in kinds.most_common()
+    ]
     return _message(lines)
 
 
@@ -289,7 +301,7 @@ def _build_border_replacerr(output: Any) -> Embeds:
     did = [
         f"{plural(output[key], 'border')} {key}" for key in ("replaced", "removed") if output.get(key)
     ]
-    lines = [", ".join(did) or "No borders changed."]
+    lines = [", ".join(did)]
     if output.get("active_holiday"):
         lines.append(f"Holiday: {md(output['active_holiday'])}")
     if failed := output.get("failed"):
@@ -320,7 +332,7 @@ def _build_error_notify(output: Any) -> Embeds:
     source = module.replace("_", " ").title() if module in MODULES else "CHUB"
     lines = [md(clip(output.get("error_message") or "Unknown error", 500))]
     if output.get("last"):
-        lines.append("More errors in the next hour are only in the server log.")
+        lines.append("Details: see the server log. More errors this hour may only be there.")
     else:
         lines.append("Details: see the server log")
     return embeds(f"{source}: error", "\n".join(lines), [], RED)

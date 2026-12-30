@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from backend.util.arr import create_arr_client
 from backend.util.base_module import ChubModule
-from backend.util.constants import episode_regex, season_number_regex
+from backend.util.constants import episode_regex, plural, season_number_regex
 from backend.util.database import ChubDB
 from backend.util.dovi import FEL
 from backend.util.helper import (
@@ -361,21 +361,27 @@ class Nohl(ChubModule):
         return scan_entries, resolve_entries
 
     @staticmethod
-    def scan_entries(scan_entries, logger: Logger):
+    def scan_entries(scan_entries, logger: Logger, unread: List[str]):
+        """What each scan folder holds; one that can't be listed goes in ``unread``."""
         scanned_results: Dict[str, Any] = {}
         for entry in scan_entries:
             path = entry["path"]
             results = Nohl.find_nohl_files(path, logger)
+            if results is None:
+                unread.append(path)
             scanned_results[path] = results or {"movies": [], "series": []}
         return scanned_results
 
     @staticmethod
-    def aggregate_nohl_results(resolve_entries, logger: Logger):
+    def aggregate_nohl_results(resolve_entries, logger: Logger, unread: List[str]):
+        """What the resolve folders hold together; one that can't be listed goes in ``unread``."""
         nohl_list: Dict[str, List[Dict[str, Any]]] = {"movies": [], "series": []}
         for entry in resolve_entries:
             path = entry["path"]
-            results = Nohl.find_nohl_files(path, logger) or {"movies": [], "series": []}
-            if results and (results["movies"] or results["series"]):
+            results = Nohl.find_nohl_files(path, logger)
+            if results is None:
+                unread.append(path)
+            elif results["movies"] or results["series"]:
                 nohl_list["movies"].extend(results["movies"])
                 nohl_list["series"].extend(results["series"])
             else:
@@ -435,7 +441,7 @@ class Nohl(ChubModule):
                     logger.debug(
                         f" Deleting file IDs: {item['file_ids']} for '{title}' ({year}) [media_id={item.get('media_id')}]"
                     )
-                    app.delete_movie_file(item["file_ids"])
+                    deleted = app.delete_movie_file(item["file_ids"])
                     logger.debug(
                         f" Refreshing movie: '{title}' ({year}) [media_id={item['media_id']}]"
                     )
@@ -449,7 +455,9 @@ class Nohl(ChubModule):
                     logger.debug(
                         f" Initiating search for movie: '{title}' ({year}), media_id: {item['media_id']}"
                     )
-                    app.search_media(item["media_id"])
+                    if app.search_media(item["media_id"]) is None or deleted is None:
+                        item["refused"] = 1
+                        continue
                     searched_for.append(item)
                     searches += 1
                     per_item_info_logs.append(
@@ -462,7 +470,7 @@ class Nohl(ChubModule):
                         f" No seasons found for '{title}' ({year}) - skipping."
                     )
                     continue
-                searched_this_item = False
+                searched_seasons = []
                 for season in seasons:
                     snum = season["season_number"]
                     season_pack = season.get("season_pack", False)
@@ -494,12 +502,12 @@ class Nohl(ChubModule):
                             per_item_info_logs.append(
                                 f"[Dry Run] Would search season pack: '{title}' ({year}) Season {snum} [media_id={item.get('media_id')}]"
                             )
-                            searched_this_item = True
+                            searched_seasons.append(season)
                         else:
                             logger.debug(
                                 f" Deleting episode file IDs: {file_ids} for Season {snum} of '{title}' ({year}) [media_id={item.get('media_id')}]"
                             )
-                            app.delete_episode_files(file_ids)
+                            deleted = app.delete_episode_files(file_ids)
                             logger.debug(
                                 f" Refreshing series: '{title}' ({year}) [media_id={item['media_id']}]"
                             )
@@ -511,11 +519,13 @@ class Nohl(ChubModule):
                             logger.debug(
                                 f" Initiating season pack search for: '{title}' ({year}) Season {snum} [media_id={item['media_id']}]"
                             )
-                            app.search_season(item["media_id"], snum)
+                            if app.search_season(item["media_id"], snum) is None or deleted is None:
+                                item["refused"] = item.get("refused", 0) + len(file_ids)
+                                continue
                             per_item_info_logs.append(
                                 f" Searched season pack: '{title}' ({year}) Season {snum} [media_id={item['media_id']}]"
                             )
-                            searched_this_item = True
+                            searched_seasons.append(season)
                     else:
                         if config.dry_run:
                             logger.debug(
@@ -524,7 +534,7 @@ class Nohl(ChubModule):
                             per_item_info_logs.append(
                                 f"[Dry Run] Would search episodes {episode_numbers} of '{title}' ({year}) Season {snum} [media_id={item.get('media_id')}]"
                             )
-                            searched_this_item = True
+                            searched_seasons.append(season)
                         else:
                             if not episode_ids:
                                 logger.warning(
@@ -534,7 +544,7 @@ class Nohl(ChubModule):
                             logger.debug(
                                 f" Deleting episode file IDs: {file_ids} for episodes {episode_numbers} in Season {snum} of '{title}' ({year}) [media_id={item.get('media_id')}]"
                             )
-                            app.delete_episode_files(file_ids)
+                            deleted = app.delete_episode_files(file_ids)
                             logger.debug(
                                 f" Refreshing series: '{title}' ({year}) [media_id={item['media_id']}]"
                             )
@@ -546,13 +556,15 @@ class Nohl(ChubModule):
                             logger.debug(
                                 f" Initiating episode search for: '{title}' ({year}) Episodes {episode_ids} in Season {snum} [media_id={item['media_id']}]"
                             )
-                            app.search_episodes(episode_ids)
+                            if app.search_episodes(episode_ids) is None or deleted is None:
+                                item["refused"] = item.get("refused", 0) + len(file_ids)
+                                continue
                             per_item_info_logs.append(
                                 f" Searched episodes {episode_numbers} of '{title}' ({year}) Season {snum} [media_id={item['media_id']}]"
                             )
-                            searched_this_item = True
-                if searched_this_item:
-                    searched_for.append(item)
+                            searched_seasons.append(season)
+                if searched_seasons:
+                    searched_for.append({**item, "seasons": searched_seasons})
                     searches += 1
 
         logger.debug(
@@ -992,6 +1004,7 @@ class Nohl(ChubModule):
                 create_table(
                     [
                         ["Metric", "Count"],
+                        ["Total Files Found to Resolve", summary.get("total_found", 0)],
                         [
                             "Total Non-Hardlinked Movies",
                             summary.get("total_scanned_movies", 0),
@@ -1015,17 +1028,17 @@ class Nohl(ChubModule):
             logger.info("\n\n\t\t✅ Congratulations, there is nothing to report.\n\n")
 
     @staticmethod
-    def build_summary(scanned_results, output_dict):
-        total_scanned_movies = sum(
-            len(movie.get("nohl", []))
-            for path, results in scanned_results.items()
-            for movie in results.get("movies", [])
+    def _file_counts(results):
+        """How many movie files and how many episode files ``results`` holds."""
+        seasons = [season for show in results["series"] for season in show.get("season_info", [])]
+        return (
+            sum(len(movie.get("nohl", [])) for movie in results["movies"]),
+            sum(len(season.get("nohl", [])) for season in seasons),
         )
-        total_scanned_series = sum(
-            sum(len(season.get("nohl", [])) for season in series.get("season_info", []))
-            for path, results in scanned_results.items()
-            for series in results.get("series", [])
-        )
+
+    @staticmethod
+    def build_summary(scanned_results, output_dict, found):
+        scanned = [Nohl._file_counts(results) for results in scanned_results.values()]
         resolved_movies = 0
         resolved_episodes = 0
         for instance, instance_data in output_dict.items():
@@ -1038,10 +1051,12 @@ class Nohl(ChubModule):
                         for season in search_item["seasons"]:
                             resolved_episodes += len(season.get("episode_data", []))
         summary = {
-            "total_scanned_movies": total_scanned_movies,
-            "total_scanned_series": total_scanned_series,
+            "total_scanned_movies": sum(movies for movies, _ in scanned),
+            "total_scanned_series": sum(episodes for _, episodes in scanned),
+            "total_found": sum(Nohl._file_counts(found)),
             "total_resolved_movies": resolved_movies,
             "total_resolved_series": resolved_episodes,
+            "total_refused": sum(i["data"].get("refused", 0) for i in output_dict.values()),
         }
         return summary
 
@@ -1156,10 +1171,16 @@ class Nohl(ChubModule):
                 )
                 search_list = data_list.get("search_media", [])
                 if search_list:
-                    search_list = cls.handle_searches(
+                    data_list["search_media"] = cls.handle_searches(
                         app, search_list, instance_type, logger, config, full_layer_ids
                     )
-                    data_list["search_media"] = search_list
+                    refused = [item for item in search_list if item.get("refused")]
+                    data_list["refused"] = sum(item["refused"] for item in refused)
+                    for item in refused:
+                        logger.warning(
+                            f"{server_name}: {plural(item['refused'], 'file')} of '{item['title']}' "
+                            f"({item['year']}) not replaced: the delete or the search failed"
+                        )
                 output_dict[instance_name] = {
                     "server_name": server_name,
                     "instance_type": instance_type,
@@ -1185,11 +1206,12 @@ class Nohl(ChubModule):
             if self.is_cancelled():
                 self.logger.info("Cancellation requested, stopping nohl.")
                 return
-            scanned_results = self.scan_entries(scan_entries_list, self.logger)
+            unread: List[str] = []
+            scanned_results = self.scan_entries(scan_entries_list, self.logger, unread)
             if self.is_cancelled():
                 self.logger.info("Cancellation requested after scan phase.")
                 return
-            nohl_list = self.aggregate_nohl_results(resolve_entries_list, self.logger)
+            nohl_list = self.aggregate_nohl_results(resolve_entries_list, self.logger, unread)
             if self.is_cancelled():
                 self.logger.info("Cancellation requested before ARR phase.")
                 return
@@ -1202,9 +1224,10 @@ class Nohl(ChubModule):
             )
             if self.config.log_level.lower() == "debug":
                 self.dump_debug_json(output_dict, self.logger)
-            summary = self.build_summary(scanned_results, output_dict)
+            summary = self.build_summary(scanned_results, output_dict, nohl_list)
             final_output = {
                 "scanned": scanned_results,
+                "unread": unread,
                 "resolved": output_dict,
                 "summary": summary,
             }

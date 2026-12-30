@@ -17,7 +17,10 @@ pytest.importorskip("wand.image")  # backend.api.cl2k_maker pulls in the rendere
 
 import backend.api.cl2k_maker as cl2k_api  # noqa: E402
 import backend.modules.cl2k_maker as maker  # noqa: E402
+from backend.util.logger import ChubLoggerAdapter  # noqa: E402
+from backend.util.notification import ALERTS_PER_MODULE, NotificationManager  # noqa: E402
 from tests.conftest import catch_alerts  # noqa: E402
+from tests.test_error_alerts import alerts  # noqa: E402, F401
 
 LOGGER = logging.getLogger("cl2k_maker")
 ARTWORK_ENDPOINTS = ("square_generate", "background_generate", "logo_asset_generate")
@@ -119,6 +122,22 @@ def test_a_deferred_upload_failure_notifies(monkeypatch, tmp_path):
     [(event, module, text)] = notes
     assert (event, module) == ("failure", "cl2k_maker")
     assert "FAILED" in text and "drive is down" in text
+
+
+def test_every_deferred_failure_alerts_within_the_hour(monkeypatch, tmp_path, alerts):  # noqa: F811
+    """Each one belongs to a save the user made, so the hourly limit must not hold it back."""
+    post = NotificationManager.send_notification
+    _notes, full, db = _persist(monkeypatch, tmp_path, upload_raises="drive is down")
+    monkeypatch.setattr(NotificationManager, "send_notification", post)
+    log = ChubLoggerAdapter(alerts.log("cl2k_maker"), {"source": "WEB"})  # what the API logs through
+
+    for _ in range(ALERTS_PER_MODULE + 1):
+        captured = []
+        _run(maker, db, full, log, captured)
+        captured[0]()
+
+    assert len(alerts.posted) == ALERTS_PER_MODULE + 1
+    assert {embed["description"].splitlines()[-1] for embed in alerts.posted} == {"Details: see the server log"}
 
 
 def test_a_deferred_success_does_not_notify(monkeypatch, tmp_path):

@@ -1269,6 +1269,16 @@ def test_nestarr_notification_counts_each_plex_kind_under_its_own_label():
     }
 
 
+def test_nestarr_notification_names_nested_items_in_words(stub_logger):
+    scanner = _NestScanner(None, stub_logger)
+    issues = scanner._detect_nesting(
+        [_media_item("/data/media/A", "A", 1), _media_item("/data/media/A/B", "B", 2)], "movie"
+    )
+    assert discord_text("nestarr", issues) == {
+        "": "1 issue found: see the server log\n• Movie in movie: 1"
+    }
+
+
 def _run_report(cfg, stub_logger, tmp_path, monkeypatch):
     """(summary rows, section headings, issue lines) a Nestarr run logs under ``cfg``, with its database at tmp_path."""
     monkeypatch.setattr("backend.util.base_module.load_config", lambda: cfg)

@@ -22,7 +22,7 @@ WEBHOOK = "https://discord.com/api/webhooks/1/tok"
 def alerts(monkeypatch):
     """log(module) is that module's logger; posted holds the embeds Discord took; status is its answer."""
     config = {"notifications": {"destinations": [
-        {"id": "d", "method": "discord", "enabled": True, "modules": ["tagarr", "main"],
+        {"id": "d", "method": "discord", "enabled": True, "modules": ["tagarr", "main", "cl2k_maker"],
          "events": {"success": False, "failure": True}, "config": {"webhook": WEBHOOK}},
     ]}}
     state = SimpleNamespace(posted=[], clock=1000.0, status=204)
@@ -119,4 +119,4 @@ def test_the_last_alert_of_the_hour_says_so(alerts):
     assert len(alerts.posted) == ALERTS_PER_MODULE
     hints = [embed["description"].splitlines()[-1] for embed in alerts.posted]
     assert hints[:-1] == ["Details: see the server log"] * (ALERTS_PER_MODULE - 1)
-    assert hints[-1] == "More errors in the next hour are only in the server log."
+    assert hints[-1] == "Details: see the server log. More errors this hour may only be there."

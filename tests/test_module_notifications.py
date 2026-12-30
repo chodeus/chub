@@ -33,7 +33,8 @@ def test_border_replacerr(output, text, color):
 def _nohl(movies=(), series=(), searched=()):
     scanned = {"/media": {"movies": list(movies), "series": list(series)}}
     resolved = {"radarr": {"instance_type": "radarr", "data": {"search_media": list(searched)}}}
-    return {"scanned": scanned, "resolved": resolved, "summary": Nohl.build_summary(scanned, resolved)}
+    summary = Nohl.build_summary(scanned, resolved, {"movies": [], "series": []})
+    return {"scanned": scanned, "resolved": resolved, "summary": summary}
 
 
 @pytest.mark.parametrize("found, text, color", [
@@ -115,6 +116,14 @@ def test_labels_are_listed_by_what_happened_to_them():
         "kids: added to 2 items": "• Dune (2021)\n• Cars (2006)",
         "new: removed from 1 item": "• Dune (2021)",
     }
+
+
+def test_the_label_writes_that_failed_are_counted():
+    rows = [{"title": "Dune", "year": 2021, "add_remove": {"kids": "add"}}, {"add_remove": {}, "failed": True}]
+    [part] = message_parts("labelarr", rows)
+    assert part["description"] == "1 item could not be changed: see the server log"
+    assert [field["name"] for field in part["fields"]] == ["kids: added to 1 item"]
+    assert part["color"] == RED
 
 
 def test_many_lists_are_told_by_their_headings_only():

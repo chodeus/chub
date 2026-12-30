@@ -961,7 +961,8 @@ def _persist_poster(
     def _report_deferred_failure(errors: List[str]) -> None:
         """Tell the user, by a failure alert, what the response can no longer carry."""
         logger.error(
-            f"CL2K deferred Drive upload FAILED for {filename}: {'; '.join(errors)}"
+            f"CL2K deferred Drive upload FAILED for {filename}: {'; '.join(errors)}",
+            extra={"alert_every_time": True},
         )
 
     def _run_uploads(reload_config: bool = False) -> None:

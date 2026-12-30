@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from backend.util.base_module import ChubModule
+from backend.util.constants import plural
 from backend.util.helper import create_table, format_bytes
 from backend.util.instance_names import turned_off
 from backend.util.logger import Logger
@@ -262,8 +263,11 @@ class PlexMaintenance(ChubModule):
                 continue  # Plex pruned it first
             except Exception as e:
                 failed += 1
-                self.logger.error(f"Failed to remove {filepath}: {e}")
+                example = f"{filepath}: {e}"
+                self.logger.debug(f"Failed to remove {example}")
 
+        if failed:
+            self.logger.error(f"Failed to remove {plural(failed, 'PhotoTranscoder file')}, the last one {example}")
         verb = "would remove" if dry_run else "removed"
         self.logger.info(
             f"PhotoTranscoder: {verb} {count} files ({format_bytes(total_size)})"
