@@ -323,7 +323,7 @@ def _import_fields(completed: List[Dict[str, Any]]) -> List[Dict[str, str]]:
 def _outcome_color(run: Dict[str, Any]) -> Optional[int]:
     """Red when a search failed, green when something was grabbed or imported, else None."""
     # None leaves the Discord destination's own colour in charge.
-    if run.get("searches_failed"):
+    if run.get("searches_failed") or (run.get("inflight_finished") or {}).get("state") == "failed":
         return RED
     grabbed = any(item.get("grabs") for item in run.get("data") or [])
     return GREEN if grabbed or run.get("completed") else None
@@ -369,7 +369,8 @@ def _instance_parts(
     description = "\n".join(lines) or None
     if not description and not fields:
         description = "Nothing to report this run."
-    return embeds(title, description, fields, _outcome_color(run))
+    color = _outcome_color(run)
+    return embeds(title, description, fields, color, quiet=color is None and not fields)
 
 
 def build_upgradinatorr_embeds(output: Any) -> List[Dict[str, Any]]:

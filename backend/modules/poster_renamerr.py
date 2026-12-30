@@ -1791,6 +1791,7 @@ class PosterRenamerr(ChubModule):
                 why = " (nothing changed)."
             else:
                 why = f" — {upload_skip_reason(upload_result)}"
+                output["skipped"] = True
             output["empty_text"] = f"No posters were uploaded{why}"
         output["failed"] = failed
         output["server_errors"] = errors

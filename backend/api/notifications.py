@@ -9,7 +9,7 @@ fanning out to the modules it should report on. A destination is:
         "method": "discord" | "notifiarr",
         "name": "My CHUB",
         "enabled": true,
-        "events": {"success": true, "failure": false},
+        "events": {"success": true, "nothing_to_report": true, "failure": false},
         "modules": ["poster_renamerr", ...]  | ["__ALL__"],
         "config": { ...method-specific credentials... }
     }
@@ -33,6 +33,7 @@ from backend.util.config import (
     ChubConfig,
     ConfigError,
     ConfigNotifications,
+    NotificationEvents,
     load_config,
     redact_secrets,
     save_config,
@@ -53,18 +54,13 @@ router = APIRouter(
 ALLOWED_METHODS = ("discord", "notifiarr")
 
 
-class NotificationEventsPayload(BaseModel):
-    success: bool = True
-    failure: bool = False
-
-
 class DestinationPayload(BaseModel):
     """Request schema for creating/updating a destination."""
 
     method: str
     name: str = ""
     enabled: bool = True
-    events: NotificationEventsPayload = Field(default_factory=NotificationEventsPayload)
+    events: NotificationEvents = Field(default_factory=NotificationEvents)
     modules: List[str] = Field(default_factory=list)
     config: dict = Field(default_factory=dict)
 

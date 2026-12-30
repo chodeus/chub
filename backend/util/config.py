@@ -952,12 +952,20 @@ class AudioDbConfig(BaseModel):
 # extensions (backend/extensions) — unknown module keys round-trip instead of
 # being dropped on parse.
 class NotificationEvents(BaseModel):
-    """Which run outcomes a destination reports on. `success` = run-completion
-    summaries (fired by the per-module dispatch calls); `failure` = error alerts
-    (fired by the global ERROR-log handler)."""
+    """The types of message a destination gets: a run with something to report,
+    a run without, and error alerts (fired by the global ERROR-log handler)."""
 
     success: bool = True
+    nothing_to_report: bool = True
     failure: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _split_saved_success(cls, data: Any) -> Any:
+        """Without `nothing_to_report`, as saved before it existed, `success` decides for both."""
+        if isinstance(data, dict) and "nothing_to_report" not in data:
+            return {**data, "nothing_to_report": data.get("success", True)}
+        return data
 
 
 # Sentinel stored in a destination's `modules` list meaning "every module".

@@ -33,7 +33,7 @@ def _posted(module, output, method="discord", config=DISCORD, **module_config):
         notifications={
             "destinations": [
                 {"id": "d", "method": method, "enabled": True, "modules": [module],
-                 "events": {"success": True}, "config": config}
+                 "events": {"success": True, "nothing_to_report": True}, "config": config}
             ]
         },
         **{module: SimpleNamespace(**module_config)},

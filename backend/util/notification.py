@@ -459,6 +459,16 @@ class NotificationManager:
             messages.append(msg)
         return success, "; ".join(messages)
 
+    def _nothing_to_report(self, output: Any) -> bool:
+        """Whether the run's whole message only says that nothing happened."""
+        from backend.util.notification_formatting import message_parts
+
+        try:
+            parts = message_parts(self.format_module_name, output)
+        except Exception:
+            return False  # the send builds it again, and logs the error
+        return bool(parts) and all(part.get("quiet") for part in parts)
+
     def send_notification(
         self, output: Any, event: str = "success", match_module: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -466,6 +476,8 @@ class NotificationManager:
         (defaults to this manager's module) for the given ``event``
         ("success" | "failure"). Returns a standardized result."""
         results = []
+        if event == "success" and self._nothing_to_report(output):
+            event = "nothing_to_report"
         module = match_module or self.module_name
         module_title = self.format_module_title(self.module_name)
         for method, data in self._resolve_targets(event, module):

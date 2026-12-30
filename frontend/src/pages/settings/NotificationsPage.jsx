@@ -52,6 +52,22 @@ const METHOD = {
     },
 };
 
+// The types of message a destination can get, by their key in its saved `events`.
+const TYPES = [
+    {
+        key: 'success',
+        label: 'Something to report',
+        tone: 'text-success bg-success/12 border-success/40',
+    },
+    {
+        key: 'nothing_to_report',
+        label: 'Nothing to report',
+        tone: 'text-fg bg-surface-inset border-border-strong',
+    },
+    { key: 'failure', label: 'Errors', tone: 'text-error bg-error/12 border-error/40' },
+];
+const NEW_EVENTS = { success: true, nothing_to_report: true, failure: false };
+
 const isAll = modules => Array.isArray(modules) && modules.includes(ALL_MODULES);
 
 const selectedModules = modules => (isAll(modules) ? MODULE_KEYS : modules || []);
@@ -62,7 +78,7 @@ const targetLine = d =>
         : `Notifiarr · channel ${d.config?.channel_id ?? '—'}`;
 
 /** Notifications settings: each destination fans out to chosen modules, with its own
- *  success/failure triggers and enable toggle. */
+ *  message types and enable toggle. */
 export const NotificationsPage = () => {
     const toast = useToast();
 
@@ -224,7 +240,7 @@ export const NotificationsPage = () => {
                     method: modal.method,
                     name: modal.name,
                     enabled: true,
-                    events: { success: true, failure: false },
+                    events: NEW_EVENTS,
                     modules: [],
                     config: modal.config,
                 });
@@ -238,7 +254,7 @@ export const NotificationsPage = () => {
                     method: modal.method,
                     name: modal.name,
                     enabled: d?.enabled ?? true,
-                    events: d?.events ?? { success: true, failure: false },
+                    events: d?.events ?? NEW_EVENTS,
                     modules: d?.modules ?? [],
                     config: modal.config,
                 });
@@ -490,13 +506,13 @@ const DestinationCard = ({
             style={{ opacity: d.enabled ? 1 : 0.62 }}
         >
             {/* header band */}
-            <div className="flex items-center gap-[14px] p-[15px_17px]">
+            <div className="flex flex-wrap items-center gap-[14px] p-[15px_17px]">
                 <div
                     className={`shrink-0 w-10 h-10 rounded-[10px] flex items-center justify-center ${meta.tintBg}`}
                 >
                     <ServiceIcon service={d.method} size="small" />
                 </div>
-                <div className="flex-1 min-w-0">
+                <div className="grow basis-44 min-w-0">
                     <div className="flex items-center gap-2.5">
                         <span className="font-display text-heading font-semibold text-fg truncate">
                             {d.name || meta.label}
@@ -511,7 +527,7 @@ const DestinationCard = ({
                         {targetLine(d)}
                     </div>
                 </div>
-                <div className="shrink-0 flex items-center gap-2.5">
+                <div className="shrink-0 ml-auto flex items-center gap-2.5">
                     <button
                         type="button"
                         onClick={onTest}
@@ -533,23 +549,20 @@ const DestinationCard = ({
 
             <div className="h-px bg-border-light mx-[17px]" />
 
-            {/* triggers + modules */}
+            {/* types + modules */}
             <div className="flex flex-col gap-[13px] p-[14px_17px_16px]">
-                <div className="flex items-center gap-[14px]">
-                    <span className="eyebrow w-16 shrink-0">TRIGGER</span>
-                    <div className="flex gap-2">
-                        <TriggerPill
-                            active={!!d.events?.success}
-                            label="On success"
-                            tone="success"
-                            onClick={() => onToggleEvent('success')}
-                        />
-                        <TriggerPill
-                            active={!!d.events?.failure}
-                            label="On failure"
-                            tone="failure"
-                            onClick={() => onToggleEvent('failure')}
-                        />
+                <div className="flex items-start gap-[14px]">
+                    <span className="eyebrow w-16 shrink-0 pt-1.5">TYPES</span>
+                    <div className="flex-1 min-w-0 flex flex-wrap gap-2">
+                        {TYPES.map(({ key, label, tone }) => (
+                            <TypePill
+                                key={key}
+                                active={!!d.events?.[key]}
+                                label={label}
+                                tone={tone}
+                                onClick={() => onToggleEvent(key)}
+                            />
+                        ))}
                     </div>
                 </div>
 
@@ -628,23 +641,17 @@ const IconBtn = ({ icon, label, onClick }) => (
     </button>
 );
 
-const TriggerPill = ({ active, label, tone, onClick }) => {
-    const toneClasses =
-        tone === 'success'
-            ? 'text-success bg-success/12 border-success/40'
-            : 'text-error bg-error/12 border-error/40';
-    return (
-        <button
-            type="button"
-            aria-pressed={active}
-            onClick={onClick}
-            className={`touch-expand flex items-center gap-1.5 px-[11px] py-[5px] rounded-full text-xs font-semibold transition-colors border ${active ? toneClasses : 'text-fg-subtle bg-transparent border-border'}`}
-        >
-            {active && <span className="material-symbols-outlined text-[14px]">check</span>}
-            {label}
-        </button>
-    );
-};
+const TypePill = ({ active, label, tone, onClick }) => (
+    <button
+        type="button"
+        aria-pressed={active}
+        onClick={onClick}
+        className={`touch-expand flex items-center gap-1.5 px-[11px] py-[5px] rounded-full text-xs font-semibold transition-colors border ${active ? tone : 'text-fg-subtle bg-transparent border-border'}`}
+    >
+        {active && <span className="material-symbols-outlined text-[14px]">check</span>}
+        {label}
+    </button>
+);
 
 // ── Module multiselect popover ───────────────────────────────────────────
 const ModulePicker = ({ selected, all, onToggle, onSelectAll, onClearAll, onDone }) => {

@@ -129,7 +129,8 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
         lines.append(f"{plural(failed, 'poster')} could not be placed: see the server log")
     down = _not_uploaded(output)
     color = outcome_color(failed or down, fields or output.get("redone"))
-    return embeds(None, "\n".join(lines) or None, fields + down, color)
+    quiet = color is None and not output.get("skipped")
+    return embeds(None, "\n".join(lines) or None, fields + down, color, quiet)
 
 
 def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
@@ -160,7 +161,7 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
         lines.append(f"Not applied: {', '.join(left)}{why}")
     down = _not_uploaded(output)
     color = outcome_color(failed or down, fields)
-    return embeds(None, "\n".join(lines) or None, fields + down, color)
+    return embeds(None, "\n".join(lines) or None, fields + down, color, quiet=color is None)
 
 
 def _moved(counters: Optional[Dict[str, int]]) -> str:
@@ -187,4 +188,5 @@ def build_sync_gdrive_embeds(output: Any) -> List[Dict[str, Any]]:
     fields = []
     if active:
         fields = line_fields(f"Folders with changes: {len(active)}", listed(active, bullets=True))
-    return embeds(None, "\n".join(lines), fields, outcome_color(failed, moved))
+    color = outcome_color(failed, moved)
+    return embeds(None, "\n".join(lines), fields, color, quiet=color is None)
