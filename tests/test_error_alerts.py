@@ -1,10 +1,16 @@
 """A logged error reaches the failing module's own channel once, in short, through the real handler and send."""
 
+import io
 import logging
+import zipfile
 from types import SimpleNamespace
 
 import pytest
+import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from backend.api import notifications as notifications_api, system as system_api
 from backend.util import notification
 from backend.util.notification import (
     ALERT_WINDOW_SECONDS,
@@ -20,16 +26,17 @@ WEBHOOK = "https://discord.com/api/webhooks/1/tok"
 
 @pytest.fixture
 def alerts(monkeypatch):
-    """log(module) is that module's logger; posted holds the embeds Discord took; status is its answer."""
+    """log(module) is that module's logger; posted holds the embeds Discord took, urls where; status is its answer."""
     config = {"notifications": {"destinations": [
         {"id": "d", "method": "discord", "enabled": True, "modules": ["tagarr", "main", "cl2k_maker"],
          "events": {"success": False, "failure": True}, "config": {"webhook": WEBHOOK}},
     ]}}
-    state = SimpleNamespace(posted=[], clock=1000.0, status=204)
+    state = SimpleNamespace(posted=[], urls=[], clock=1000.0, status=204)
 
-    def post(_manager, _url, payload, *_a, **_k):
+    def post(_manager, url, payload, *_a, **_k):
         if state.status == 204:
             state.posted += payload["embeds"]
+            state.urls.append(url)
         return SimpleNamespace(status_code=state.status, text="", json=dict)
 
     monkeypatch.setattr(NotificationManager, "safe_post", post)
@@ -120,3 +127,53 @@ def test_the_last_alert_of_the_hour_says_so(alerts):
     hints = [embed["description"].splitlines()[-1] for embed in alerts.posted]
     assert hints[:-1] == ["Details: see the server log"] * (ALERTS_PER_MODULE - 1)
     assert hints[-1] == "Details: see the server log. More errors this hour may only be there."
+
+
+@pytest.fixture
+def api(alerts, tmp_path, monkeypatch):
+    """CHUB's own settings API on an empty config, started before any destination was saved."""
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = FastAPI()
+    app.state.logger = SimpleNamespace(get_adapter=lambda _source: logging.getLogger("chub.notification"))
+    app.state.db = None
+    app.include_router(notifications_api.router)
+    app.include_router(system_api.router)
+    yield TestClient(app)
+    root = logging.getLogger()
+    for handler in [h for h in root.handlers if isinstance(h, ErrorNotifyHandler)]:
+        root.removeHandler(handler)
+
+
+def _destination(webhook):
+    return {"method": "discord", "modules": ["tagarr"], "config": {"webhook": webhook},
+            "events": {"success": False, "failure": True}}
+
+
+def test_a_saved_destination_gets_the_next_alert_without_a_restart(alerts, api):
+    log, other = logging.getLogger("tagarr"), WEBHOOK.replace("/1/", "/2/")
+    log.error("Before any destination")
+
+    saved = api.post("/api/notifications/destinations", json=_destination(WEBHOOK)).json()
+    log.error("After the first")
+    path = f"/api/notifications/destinations/{saved['data']['destination']['id']}"
+    assert api.put(path, json=_destination(other)).status_code == 200
+    log.error("After the change")
+    assert api.delete(path).status_code == 200
+    log.error("After the delete")
+
+    assert alerts.urls == [WEBHOOK, other]
+    assert [embed["description"].splitlines()[0] for embed in alerts.posted] == [
+        "After the first", "After the change"
+    ]
+
+
+def test_a_restored_destination_gets_the_next_alert_without_a_restart(alerts, api):
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as backup:
+        backup.writestr("config.yml", yaml.safe_dump(
+            {"notifications": {"destinations": [{"id": "d1", **_destination(WEBHOOK)}]}}
+        ))
+    assert api.post("/api/restore", files={"file": ("backup.zip", held.getvalue())}).status_code == 200
+
+    logging.getLogger("tagarr").error("After the restore")
+    assert alerts.urls == [WEBHOOK]

@@ -205,7 +205,7 @@ class HealthCheckarr(ChubModule):
                                     )
                                     deleted_count += 1
                                 else:
-                                    # None: out of retries, logged as an error there.
+                                    # None: the deletion was not confirmed; the client logged why.
                                     if app.delete_media(media_id) is None:
                                         item["failed"] = True
                                         continue

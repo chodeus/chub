@@ -482,14 +482,22 @@ def test_only_the_seasons_sonarr_took_count_as_searched(refused):
     assert item["refused"] == 2 - len(kept)
 
 
-def test_a_source_folder_that_cannot_be_read_is_not_told_as_hardlinked(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "scan, resolve, told", [("films", "shows", "2 folders"), ("films", "films", "1 folder")]
+)
+def test_a_source_folder_that_cannot_be_read_is_not_told_as_hardlinked(
+    monkeypatch, tmp_path, scan, resolve, told
+):
     sent = []
     _nohl_on_films(
         monkeypatch, tmp_path, [], {"Main": 1}, sent=sent,
-        source_dirs=[NohlSourceDir(path=str(tmp_path / f"gone {mode}"), mode=mode) for mode in ("scan", "resolve")],
+        source_dirs=[
+            NohlSourceDir(path=str(tmp_path / f"gone {name}"), mode=mode)
+            for name, mode in ((scan, "scan"), (resolve, "resolve"))
+        ],
     )
     [part] = message_parts("nohl", sent[0])
-    assert part["description"] == "2 folders could not be read: see the server log"
+    assert part["description"] == f"{told} could not be read: see the server log"
     assert part["color"] == RED
 
 

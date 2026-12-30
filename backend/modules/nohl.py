@@ -1227,7 +1227,7 @@ class Nohl(ChubModule):
             summary = self.build_summary(scanned_results, output_dict, nohl_list)
             final_output = {
                 "scanned": scanned_results,
-                "unread": unread,
+                "unread": list(dict.fromkeys(unread)),  # one folder can be in both lists
                 "resolved": output_dict,
                 "summary": summary,
             }
