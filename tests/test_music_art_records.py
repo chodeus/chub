@@ -54,7 +54,12 @@ def test_only_the_source_of_an_artists_picture_is_forgotten(db):
     db.music_art.record([{**SHOWN, "instance_name": "plex2"}, other])
     db.music_art.forget_source("ABC")
     unknown = {**SHOWN, "source": None}
-    assert _rows(db) == [unknown, {**unknown, "instance_name": "plex2"}, other]
+    rows = {(row["instance_name"], row["plex_id"]): row for row in _rows(db)}
+    assert rows == {
+        ("plex1", "11"): unknown,
+        ("plex2", "11"): {**unknown, "instance_name": "plex2"},
+        ("plex1", "12"): other,
+    }
 
 
 def test_records_follow_a_renamed_plex_and_go_with_a_removed_one(db):

@@ -348,7 +348,7 @@ describe('Unmatched tab — music', () => {
         const message = 'Picture saved and locked, but not in Plex yet: Plex did not answer';
         mockPostersAPI.applyOnlinePicture.mockResolvedValue({ message, data: { applied: false } });
         const { user, dialog } = await openPicker('Queen');
-        expect(mockPostersAPI.fetchOnlinePictures).toHaveBeenCalledWith(30);
+        expect(mockPostersAPI.fetchOnlinePictures.mock.calls[0][0]).toBe(30);
         expect(await dialog.findByAltText('From fanart.tv')).toHaveAttribute('src', FAN.url);
 
         await user.click(dialog.getByRole('button', { name: /TheAudioDB/ }));
@@ -390,6 +390,16 @@ describe('Unmatched tab — music', () => {
         mockPostersAPI.fetchOnlinePictures.mockRejectedValue(new Error('Request timeout'));
         const { dialog } = await openPicker('Queen');
         expect(await dialog.findByText(/online pictures: Request timeout/)).toBeInTheDocument();
+    });
+
+    it('stops asking for online pictures when the picker is closed', async () => {
+        mockPostersAPI.fetchOnlinePictures.mockReturnValue(new Promise(() => {}));
+        const { user } = await openPicker('Queen');
+        const [, signal] = mockPostersAPI.fetchOnlinePictures.mock.calls[0];
+        expect(signal.aborted).toBe(false);
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(signal.aborted).toBe(true);
     });
 
     it('has no online pictures for a film', async () => {

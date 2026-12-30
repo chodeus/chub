@@ -1313,6 +1313,28 @@ def test_the_notification_names_what_was_uploaded(lib, apply_method):
     ]
 
 
+def test_a_run_that_asks_for_artists_only_keeps_what_albums_show(lib):
+    lib.fanart()
+    lib.run()
+    assert lib.states()["21"] == ("none", None)
+    with lib.db() as db:  # an artist Plex no longer has, and an album it was not asked for
+        gone = {**db.music_art.of("plex1", "21"), "plex_id": "13", "musicbrainz_id": "x"}
+        db.music_art.record([gone])
+    lib.options.album_sources = ["local"]
+    lib.run()
+    assert lib.states()["21"] == ("none", None)
+    assert "13" not in lib.states()
+
+
+def test_the_log_calls_unmatched_music_what_it_is(lib):
+    lib.run()
+    told = [m for m in lib.logger.messages["debug"] if "No match" in str(m)]
+    assert sorted(told) == [
+        "✗ No match: [album] Nevermind (None)",
+        "✗ No match: [artist] Nirvana (None)",
+    ]
+
+
 def test_a_renamed_plex_keeps_its_records(lib):
     lib.fanart(artist=b"fan artist")
     lib.run()

@@ -926,10 +926,10 @@ class PosterRenamerr(ChubModule):
         else:
             if matched and candidate:
                 self.logger.debug(
-                    f"✓ Matched: [movie] {title} ({year}) <-> {candidate.get('title')} ({candidate.get('year')})"
+                    f"✓ Matched: [{asset_type}] {title} ({year}) <-> {candidate.get('title')} ({candidate.get('year')})"
                 )
             else:
-                self.logger.debug(f"✗ No match: [movie] {title} ({year})")
+                self.logger.debug(f"✗ No match: [{asset_type}] {title} ({year})")
 
         return {
             "matched": bool(matched),

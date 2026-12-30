@@ -11,14 +11,13 @@ const OnlinePictures = ({ mediaId, square, busy, onPick }) => {
     const [found, setFound] = useState(null);
 
     useEffect(() => {
-        let alive = true;
+        const controller = new AbortController();
+        const { signal } = controller;
         postersAPI
-            .fetchOnlinePictures(mediaId)
-            .then(res => alive && setFound(res.data))
-            .catch(e => alive && setFound({ error: e?.message || 'the request failed' }));
-        return () => {
-            alive = false;
-        };
+            .fetchOnlinePictures(mediaId, signal)
+            .then(res => signal.aborted || setFound(res.data))
+            .catch(e => signal.aborted || setFound({ error: e?.message || 'the request failed' }));
+        return () => controller.abort();
     }, [mediaId]);
 
     return (

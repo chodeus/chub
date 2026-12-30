@@ -552,19 +552,11 @@ export const postersAPI = {
         return res;
     },
 
-    /**
-     * The pictures online sources have of a Lidarr artist or album.
-     * @param {number} id - media row id
-     * @returns {Promise<Object>} { pictures: [{source, name, url}], silent: [...], without_key: [...] }
-     */
-    fetchOnlinePictures: id =>
-        apiCore.get(`/posters/match/${id}/online`, { useCache: false, timeout: 120000 }),
+    /** The pictures online sources have of a Lidarr artist or album. */
+    fetchOnlinePictures: (id, signal) =>
+        apiCore.get(`/posters/match/${id}/online`, { useCache: false, timeout: 120000, signal }),
 
-    /**
-     * Lock an artist or album to one of those pictures and upload it to Plex.
-     * @param {number} id - media row id
-     * @param {Object} picture - { source, url }
-     */
+    /** Lock an artist or album to one of those pictures and upload it to Plex. */
     applyOnlinePicture: async (id, { source, url }) => {
         const params = new URLSearchParams({ source, url });
         // The server lists Plex's albums first, which takes a while in a big library.

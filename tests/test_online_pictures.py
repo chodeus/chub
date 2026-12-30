@@ -309,7 +309,7 @@ def test_a_choice_made_during_a_run_stands(lib, picker, monkeypatch, then):  # n
     listing, visits = MusicUploader._read_copies, []
 
     def choose_first(self, client):
-        if not self._partial:
+        if len(visits) < 2:  # the later ones are the pick's own
             visits.append(client)
             if len(visits) == 2:
                 if then == "pick":

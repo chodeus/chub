@@ -99,7 +99,6 @@ class MusicUploader(PlexPass):
         self.unlisted: Set[str] = set()
         self._items: Dict[Key, _Item] = {}
         self._asked: Set[Key] = set()
-        self._partial = False  # asked for some items only
         self._copies: Optional[Dict[Key, List[dict]]] = None  # this server's
         self._has_music = False  # this server has a music library that CHUB may use
         self._records: Dict[str, dict] = {}  # this server's, by ratingKey
@@ -128,7 +127,7 @@ class MusicUploader(PlexPass):
         ]
         if not asked:
             return
-        self._asked, self._partial = set(asked), only is not None
+        self._asked = set(asked)
         servers = self._get_enabled_instances()
         if not servers:
             raise PosterUploadError("no Plex server is on for poster uploads")
@@ -344,15 +343,17 @@ class MusicUploader(PlexPass):
             for plex_id, record in seen.items()
             if now.get(plex_id, {}) == self._records.get(plex_id, {})
         )
-        if self._partial:
-            return  # not every kind was listed
         listed = {
             copy["plex_id"] for copies in self._copies.values() for copy in copies
         }
+        kinds = {kind for kind, _ in self._asked}  # Plex listed no others
+        unlisted = {mbid for kind, mbid in self._items if kind not in kinds}
         gone = {
             plex_id: was["state"]
             for plex_id, was in self._records.items()
-            if plex_id not in listed and was["state"] not in (_PLACED, _CHOSEN)
+            if plex_id not in listed
+            and was["musicbrainz_id"] not in unlisted
+            and was["state"] not in (_PLACED, _CHOSEN)
         }
         self.db.music_art.drop(server, gone)
 
