@@ -29,7 +29,7 @@ from backend.util.config import (  # noqa: E402
     NohlConfig,
 )
 from backend.util.notification import NotificationManager  # noqa: E402
-from backend.util.notification_formatting import format_for_discord  # noqa: E402
+from backend.util.notification_formatting import message_parts  # noqa: E402
 
 # Also moves the <repo>/config and <repo>/logs fallbacks and the legacy <repo>/config/chub.db.
 paths._REPO_ROOT = Path(_STATE_DIR)
@@ -247,8 +247,7 @@ def umask_022():
 
 def discord_text(module_name: str, output) -> dict:
     """A module's notification as Discord shows it: ``{heading: text}``, the description under ""."""
-    parts, ok = format_for_discord(SimpleNamespace(module_name=module_name), output)
-    assert ok
+    parts = message_parts(module_name, output)
     shown = {}
     for payload in NotificationManager.build_discord_payload(module_name, parts, "now"):
         for embed in payload["embeds"]:

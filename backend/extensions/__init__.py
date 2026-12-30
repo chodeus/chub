@@ -112,11 +112,9 @@ def extension_tables() -> List[Any]:
 
 
 def extension_notification_formatters() -> Dict[str, Any]:
-    """Per-module Discord formatters contributed by extensions, keyed by module
-    name. Each manifest's ``notification_formatters()`` returns
-    ``{module_key: {"formatter": fn, "type": "embedded"|"flat"}}``. Merged into
-    format_for_discord's registry so an extension module can format its own
-    notification. Empty on main (no extensions)."""
+    """Per-module message builders contributed by extensions: each manifest's
+    ``notification_formatters()`` returns ``{module_key: fn}``, where ``fn(output)``
+    gives the parts of ``notification_embeds.embeds``. Empty without extensions."""
     merged: Dict[str, Any] = {}
     for entry in _collect("notification_formatters"):
         merged.update(entry)

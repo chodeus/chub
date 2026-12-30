@@ -5,12 +5,11 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from backend.util.constants import plural
 from backend.util.notification_embeds import (
-    GREEN,
-    RED,
     embeds,
     line_fields,
     listed,
     md,
+    outcome_color,
     titled,
     took,
 )
@@ -37,11 +36,6 @@ def _not_uploaded(output: Dict[str, Any]) -> List[Dict[str, str]]:
     """The field that names each Plex server that failed as a whole, if any did."""
     errors = output.get("server_errors")
     return line_fields("Not uploaded", [md(e) for e in errors]) if errors else []
-
-
-def _color(failed: Any, changed: Any) -> Optional[int]:
-    """Red for a failure, green for a change, else None: the destination's own colour."""
-    return RED if failed else GREEN if changed else None
 
 
 def _source_line(sources: Iterable[Optional[str]]) -> str:
@@ -134,7 +128,7 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     if failed:
         lines.append(f"{plural(failed, 'poster')} could not be placed: see the server log")
     down = _not_uploaded(output)
-    color = _color(failed or down, fields or output.get("redone"))
+    color = outcome_color(failed or down, fields or output.get("redone"))
     return embeds(None, "\n".join(lines) or None, fields + down, color)
 
 
@@ -165,7 +159,8 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
         why = f" ({failed} failed, see the server log)" if failed else ""
         lines.append(f"Not applied: {', '.join(left)}{why}")
     down = _not_uploaded(output)
-    return embeds(None, "\n".join(lines) or None, fields + down, _color(failed or down, fields))
+    color = outcome_color(failed or down, fields)
+    return embeds(None, "\n".join(lines) or None, fields + down, color)
 
 
 def _moved(counters: Optional[Dict[str, int]]) -> str:
@@ -192,4 +187,4 @@ def build_sync_gdrive_embeds(output: Any) -> List[Dict[str, Any]]:
     fields = []
     if active:
         fields = line_fields(f"Folders with changes: {len(active)}", listed(active, bullets=True))
-    return embeds(None, "\n".join(lines), fields, _color(failed, moved))
+    return embeds(None, "\n".join(lines), fields, outcome_color(failed, moved))

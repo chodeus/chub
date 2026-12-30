@@ -17,11 +17,19 @@ BLANK = "\u200b"
 # Past this many, names without a detail of their own share rows instead of a bullet each.
 BULLET_LIMIT = 10
 
+# A reason or an error in a list: long enough to say what is wrong.
+REASON_CHARS = 200
+
 RED = 0xE74C3C
 GREEN = 0x2ECC71
 
 # Brackets too: an escaped [ can't open a masked link.
 _MARKDOWN = str.maketrans({char: f"\\{char}" for char in "\\*_~`|[]"})
+
+
+def outcome_color(failed: Any, changed: Any) -> Optional[int]:
+    """Red for a failure, green for a change, else None: the destination's own colour."""
+    return RED if failed else GREEN if changed else None
 
 
 def md(text: Any) -> str:
@@ -99,7 +107,7 @@ def embeds(
     color: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Fields split across embeds by Discord's limits; no title means the module's name, no colour the destination's."""
-    parts = [{"embed": True, "title": title, "description": description, "fields": []}]
+    parts = [{"title": title, "description": description, "fields": []}]
     size = len(title or "") + len(description or "")
     for field in fields:
         cost = len(field["name"]) + len(field["value"])
@@ -107,7 +115,7 @@ def embeds(
         if current and (
             len(current) >= EMBED_FIELD_LIMIT or size + cost > EMBED_CHAR_BUDGET
         ):
-            parts.append({"embed": True, "title": title, "description": None, "fields": []})
+            parts.append({"title": title, "description": None, "fields": []})
             size = len(title or "")
         parts[-1]["fields"].append(field)
         size += cost

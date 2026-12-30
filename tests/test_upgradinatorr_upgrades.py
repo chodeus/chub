@@ -641,13 +641,9 @@ def _run_log(module, completed):
 
 def _embed_body(completed):
     """Every description, field name and value the notification would send."""
-    from backend.util.notification_formatting import format_for_discord
+    from backend.util.notification_formatting import message_parts
 
-    parts, ok = format_for_discord(
-        SimpleNamespace(module_name="upgradinatorr"),
-        {"radarr": {"server_name": "Radarr", "data": [], "completed": completed}},
-    )
-    assert ok
+    parts = message_parts("upgradinatorr", {"radarr": {"server_name": "Radarr", "data": [], "completed": completed}})
     text = [part.get("description") or "" for part in parts]
     text += [f"{f['name']}\n{f['value']}" for part in parts for f in part["fields"]]
     return "\n".join(text)

@@ -89,7 +89,7 @@ def test_build_notifiarr_payload_shape():
 def test_build_discord_payload_handles_int_color():
     payloads = NotificationManager.build_discord_payload(
         "Mod",
-        [{"embed": True, "fields": [{"name": "f", "value": "v"}]}],
+        [{"fields": [{"name": "f", "value": "v"}]}],
         "2024-01-01T00:00:00Z",
     )
     assert len(payloads) == 1
@@ -100,23 +100,11 @@ def test_build_discord_payload_handles_int_color():
 def test_build_discord_payload_handles_str_color():
     payloads = NotificationManager.build_discord_payload(
         "Mod",
-        [{"embed": True, "fields": []}],
+        [{"fields": []}],
         "2024-01-01T00:00:00Z",
         color="FF0000",
     )
     assert payloads[0]["embeds"][0]["color"] == 0xFF0000
-
-
-def test_build_discord_payload_handles_dict_data():
-    """If data is a dict, it's converted to a list of embeds, here small enough for one message."""
-    payloads = NotificationManager.build_discord_payload(
-        "Mod",
-        {1: [{"name": "f1", "value": "v1"}], 2: [{"name": "f2", "value": "v2"}]},
-        "2024-01-01T00:00:00Z",
-    )
-    [payload] = payloads
-    titles = [embed["title"] for embed in payload["embeds"]]
-    assert titles == ["Mod (Part 1 of 2)", "Mod (Part 2 of 2)"]
 
 
 # --- destination resolution: _resolve_targets ---
@@ -169,26 +157,6 @@ def test_resolve_targets_empty_when_no_module_match():
     assert make_manager(cfg)._resolve_targets("success", "poster_renamerr") == []
 
 
-# --- resolve_color: output > config > default ---
-
-
-def test_resolve_color_output_wins():
-    assert NotificationManager.resolve_color({"color": "FF0000"}, "00FF00") == "FF0000"
-
-
-def test_resolve_color_falls_back_to_config():
-    assert NotificationManager.resolve_color({}, "FF7300") == "FF7300"
-
-
-def test_resolve_color_default_when_neither_set():
-    assert NotificationManager.resolve_color({}, None) == 0x00FF00
-
-
-def test_resolve_color_empty_output_color_does_not_override():
-    """An empty-string color in output (legacy default) shouldn't beat config."""
-    assert NotificationManager.resolve_color({"color": ""}, "FF7300") == "FF7300"
-
-
 # --- _validate_target: bot_name + color survive; channel_id coerced ---
 
 
@@ -236,7 +204,7 @@ def test_validate_target_invalid_returns_error_string():
 def test_build_discord_payload_uses_bot_name():
     payloads = NotificationManager.build_discord_payload(
         "Mod",
-        [{"embed": True, "fields": []}],
+        [{"fields": []}],
         "2024-01-01T00:00:00Z",
         bot_name="Cool Bot",
     )
@@ -246,7 +214,7 @@ def test_build_discord_payload_uses_bot_name():
 def test_build_discord_payload_falls_back_to_default_username():
     payloads = NotificationManager.build_discord_payload(
         "Mod",
-        [{"embed": True, "fields": []}],
+        [{"fields": []}],
         "2024-01-01T00:00:00Z",
     )
     assert payloads[0]["username"] == "Notification Bot"
@@ -295,7 +263,7 @@ def test_send_discord_prod_uses_config_color_then_output_override():
         patch.object(NotificationManager, "safe_post") as post,
         patch(
             "backend.util.notification_formatting.format_for_discord",
-            return_value=([{"embed": True, "fields": []}], True),
+            return_value=([{"fields": []}], True),
         ),
     ):
         post.return_value = SimpleNamespace(status_code=204, text="")
@@ -424,7 +392,7 @@ def test_send_notification_resolves_targets_from_chubconfig_root():
         patch.object(NotificationManager, "safe_post") as post,
         patch(
             "backend.util.notification_formatting.format_for_discord",
-            return_value=([{"embed": True, "fields": []}], True),
+            return_value=([{"fields": []}], True),
         ),
     ):
         post.return_value = SimpleNamespace(status_code=204, text="")
@@ -623,25 +591,6 @@ def test_webhook_throttle_starts_at_most_five_calls_in_any_five_seconds():
     assert all(times[i + 5] - times[i] >= 5 - 1e-9 for i in range(len(times) - 5))
 
 
-# --- summary collapse: huge runs don't fan out into dozens of Discord messages ---
-
-
-def test_format_for_discord_collapses_huge_run():
-    """The rate-limit backstop still fires for a formatter that emits many
-    sections, even though each section is individually capped."""
-    from backend.util.notification_formatting import format_for_discord
-
-    cfg = SimpleNamespace(module_name="labelarr")
-    payload = [
-        {"title": f"T{i}", "year": 2001, "add_remove": {f"label{i}": "add"}}
-        for i in range(400)
-    ]
-    data, ok = format_for_discord(cfg, payload)
-    assert ok
-    assert len(data) == 1  # collapsed to a single summary embed
-    assert "collapsed" in data[1][0]["value"].lower()
-
-
 # --- notifications carry summaries, not the run log's debug detail ---
 
 
@@ -686,10 +635,9 @@ def _upgradinatorr_output():
 
 
 def _upgradinatorr_text(output):
-    from backend.util.notification_formatting import format_for_discord
+    from backend.util.notification_formatting import message_parts
 
-    parts, ok = format_for_discord(SimpleNamespace(module_name="upgradinatorr"), output)
-    assert ok
+    parts = message_parts("upgradinatorr", output)
     return "\n".join(
         f"{f['name']}\n{f['value']}" for part in parts for f in part["fields"]
     )
@@ -801,7 +749,7 @@ def test_upgradinatorr_notifiarr_post_carries_the_instance_title_and_summary():
 def test_build_discord_payload_uses_the_modules_name_without_a_part_title():
     payloads = NotificationManager.build_discord_payload(
         "Mod",
-        [{"embed": True, "fields": [], "part": " (Part 1 of 2)"}],
+        [{"fields": [], "part": " (Part 1 of 2)"}],
         "2024-01-01T00:00:00Z",
     )
     embed = payloads[0]["embeds"][0]

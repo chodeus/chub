@@ -258,7 +258,8 @@ class Tagarr(ChubModule):
         tally = f"{counted(len(items), target.kind)} {outcome.format(label, target.app.instance_type)}"
         titles = [_title(item) for item in items]
         self.logger.info(f"{tally}: {', '.join(titles)}")
-        return {"tally": tally, "titles": titles}, outcome is not failed
+        went_well = outcome is not failed
+        return {"tally": tally, "titles": titles, "failed": not went_well}, went_well
 
     def _apply(
         self, target: _Target, rule: _Rule, items: List[Dict[str, Any]], tag_id: Optional[int]

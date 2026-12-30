@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from backend.modules.unmatched_assets import UnmatchedAssets, _coverage, _summary_table
-from backend.util.notification_formatting import format_for_discord
+from tests.conftest import discord_text
 
 SUMMARY = [
     ["Type", "Total", "Unmatched", "Percent Complete"],
@@ -13,40 +13,28 @@ SUMMARY = [
 ]
 
 
-def _fields(output):
-    module = SimpleNamespace(module_name="unmatched_assets")
-    parts, ok = format_for_discord(module, output)
-    assert ok is True
-    # split_fields code-fences every value; compare the text inside
-    return [
-        {**field, "value": field["value"].strip("`")}
-        for chunk in parts.values()
-        for field in chunk
-    ]
+def _told(output):
+    return discord_text("unmatched_assets", output)
 
 
 def test_sends_the_counts_and_names_poster_renamerr_as_the_source():
     last_run = "2026-10-09T10:00:00.123456+00:00"
-    fields = _fields({"summary": SUMMARY, "last_match": last_run})
+    text = _told({"summary": SUMMARY, "last_match": last_run})[""]
 
-    text = "\n".join(f"{f['name']}: {f['value']}" for f in fields)
-    assert "Movies: 2 of 10 unmatched (80.00% complete)" in text
+    assert text.startswith("Movies: 2 of 10 unmatched (80.00% complete)\nSeries: 0 of 4")
     assert "Grand Total: 2 of 14 unmatched (85.71% complete)" in text
-    assert "Based on: Poster Renamerr's last match (2026-10-09 " in text
+    assert "Based on Poster Renamerr's last match (2026-10-09 " in text
     assert "T10:00" not in text and ".123456" not in text
 
 
 def test_an_unparseable_time_is_shown_as_is():
-    fields = _fields({"summary": SUMMARY, "last_match": "yesterday"})
-
-    based_on = {"name": "Based on", "value": "Poster Renamerr's last match (yesterday)"}
-    assert based_on in fields
+    text = _told({"summary": SUMMARY, "last_match": "yesterday"})[""]
+    assert text.endswith("Based on Poster Renamerr's last match (yesterday)")
 
 
 def test_an_empty_summary_still_says_so():
-    fields = _fields({"summary": [SUMMARY[0]], "last_match": None})
-
-    assert fields == [{"name": "Summary", "value": "No media to check yet."}]
+    told = _told({"summary": [SUMMARY[0]], "last_match": None})
+    assert told == {"": "No media to check yet."}
 
 
 def test_build_output_carries_poster_renamerrs_last_run():
@@ -88,6 +76,6 @@ def test_an_empty_type_has_no_percentage_and_an_open_gap_never_reads_100():
         ("Collections", "n/a"),
         ("Grand Total", "99.99%"),
     ]
-    text = _fields({"summary": table, "last_match": None})[0]["value"]
+    text = _told({"summary": table, "last_match": None})[""]
     assert "Movies: 1 of 30000 unmatched (99.99% complete)" in text.splitlines()
     assert "Collections: 0 of 0 unmatched" in text.splitlines()

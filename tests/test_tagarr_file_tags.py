@@ -13,7 +13,6 @@ from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
 from backend.util.file_values import AUDIO_VALUES, DOLBY_VISION_VALUES, VIDEO_VALUES
-from backend.util.notification_formatting import format_for_discord
 from tests.conftest import StubLogger
 
 # Per kind: address, item list, its bulk editor's id field, file list and its filter
@@ -519,11 +518,11 @@ def test_a_big_run_is_told_as_counts_of_items_not_of_tag_changes(arrs, run):
             arrs.add(kind, f"The Fellowship of the Ring {number}", file(audio, video, ["DV HDR10", "HLG", ""][number % 3]))
 
     out = run("radarr", "sonarr", audio_tags=AUDIO_VALUES, video_tags=VIDEO_VALUES)
-    parts, _ok = format_for_discord(SimpleNamespace(module_name="tagarr"), out.sent[0])
 
-    text = "\n".join(field["value"] for part in parts.values() for field in part)
+    [(heading, text)] = discord_text("tagarr", out.sent[0]).items()
+    assert heading == "Titles: see the server log"
     assert "80 movies tagged dts-x" in text and "160 series tagged lossy" in text
-    assert "This run affected" not in text
+    assert "Fellowship" not in text
 
 
 def test_an_address_of_another_app_is_an_error(arrs, run):

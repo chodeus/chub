@@ -14,7 +14,6 @@ from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
 from backend.util.file_values import DOLBY_VISION_VALUES
-from backend.util.notification_formatting import format_for_discord
 from tests.conftest import StubLogger
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
@@ -501,12 +500,10 @@ def test_a_failed_run_is_one_job_attempt_with_one_alert(radarr, reads, run, tmp_
 def test_the_notification_lists_each_change():
     output = {"Films": {"changes": [{"tally": "2 movies tagged fel", "titles": ["A (2001)", "B (2002)"]}], "unread": 3}}
 
-    parts, ok = format_for_discord(SimpleNamespace(module_name="tagarr"), output)
-
-    assert ok
-    assert parts[1][0]["name"] == "Films"
-    assert "2 movies tagged fel\nA (2001)\nB (2002)" in parts[1][0]["value"]
-    assert "3 items could not be fully checked: see the server log" in parts[1][1]["value"]
+    assert discord_text("tagarr", output) == {
+        "": "3 items could not be fully checked: see the server log",
+        "Films: 2 movies tagged fel": "• A (2001)\n• B (2002)",
+    }
 
 
 def _replace_file(film, content):
@@ -529,7 +526,7 @@ def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, r
 
     assert _profiles(fel, mel, plain) == [2, 1, 1]
     assert out.sent[0][1]["Films (Radarr)"]["changes"][-1] == {
-        "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"]
+        "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"], "failed": False,
     }
     assert "allows upgrades" not in out.warning
     again = run(fel_profile="FEL")

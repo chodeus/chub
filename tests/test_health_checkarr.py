@@ -345,38 +345,6 @@ def test_run_propagates_delete_failure(monkeypatch):
         module.run()
 
 
-def test_health_checkarr_formatters_handle_module_output():
-    output = [
-        {
-            "title": "Movie",
-            "year": 2024,
-            "tmdb_id": 100,
-            "media_id": 1,
-            "instance_name": "main",
-            "instance_type": "radarr",
-            "dry_run": True,
-        }
-    ]
-
-    discord_fields, ok = format_for_discord(
-        SimpleNamespace(module_name="health_checkarr"), output
-    )
-
-    assert ok is True
-    assert discord_fields[1][0]["name"] == "Summary"
-
-
-def test_health_checkarr_formatters_fallback_when_instance_metadata_missing():
-    output = [{"title": "Movie", "year": 2024, "tmdb_id": 100, "media_id": 1}]
-
-    discord_fields, ok = format_for_discord(
-        SimpleNamespace(module_name="health_checkarr"), output
-    )
-
-    assert ok is True
-    assert discord_fields[1][1]["name"] == "Unknown Instance"
-
-
 def test_a_library_that_cannot_be_read_is_skipped_with_a_warning(monkeypatch):
     """An unreadable library deletes nothing and never reports "no matching" media."""
     from tests.conftest import StubLogger as RecordingLogger

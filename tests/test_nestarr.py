@@ -403,24 +403,6 @@ def test_get_arr_client_rejects_disabled_instances(monkeypatch, stub_logger):
     assert response.status_code == 400
 
 
-def test_nestarr_notification_formatter_returns_fields():
-    fields, success = format_for_discord(
-        SimpleNamespace(module_name="nestarr"),
-        [
-            {
-                "type": "movie_in_movie",
-                "name": "Child",
-                "year": 2024,
-                "instance": "radarr_main",
-                "path": "/data/movies/Parent/Child",
-            }
-        ],
-    )
-
-    assert success is True
-    assert fields
-
-
 def test_unmatched_scan_ignores_a_stale_stored_link(phase1, stub_logger):
     # The ARR row's stored link predates the item reaching Plex; the scan must not trust it.
     db = phase1.db
@@ -1281,19 +1263,9 @@ def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
 
 
 def test_nestarr_notification_counts_each_plex_kind_under_its_own_label():
-    fields, success = format_for_discord(
-        SimpleNamespace(module_name="nestarr"), [MOTU_ISSUE, BEARTOOTH_ISSUE]
-    )
-
-    assert success is True
-    assert fields == {
-        1: [
-            {
-                "name": "Summary",
-                "value": "```Total issues: 2\nMatch Incomplete in Plex: 1\n"
-                "Unmatched in Plex: 1```",
-            }
-        ]
+    assert discord_text("nestarr", [MOTU_ISSUE, BEARTOOTH_ISSUE]) == {
+        "": "2 issues found: see the server log\n"
+        "• Match incomplete in Plex: 1\n• Unmatched in Plex: 1"
     }
 
 

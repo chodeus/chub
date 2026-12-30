@@ -9,7 +9,7 @@ from backend.extensions.poster_self_heal.manifest import notification_formatters
 from backend.util.constants import NOTIFICATION_ITEM_CAP
 from backend.util.notification import NotificationManager
 from backend.util.notification_embeds import BLANK, GREEN, RED, took
-from backend.util.notification_formatting import format_for_discord
+from backend.util.notification_formatting import message_parts
 from tests.conftest import discord_text
 
 DISCORD = {"webhook": "https://discord.com/api/webhooks/1/tok", "color": "#112233"}
@@ -297,7 +297,7 @@ def test_upgradinatorrs_instances_share_a_message():
 def test_a_message_never_passes_discords_limits():
     bodies = _posted("upgradinatorr", _runs(12))
     assert [len(body["embeds"]) for body in bodies] == [10, 2]
-    parts = [{"embed": True, "fields": [{"name": "n", "value": "v" * 1000}] * 2}] * 5
+    parts = [{"fields": [{"name": "n", "value": "v" * 1000}] * 2}] * 5
     payloads = NotificationManager.build_discord_payload("Mod", parts, "now")
     assert [len(payload["embeds"]) for payload in payloads] == [2, 2, 1]
 
@@ -334,5 +334,5 @@ def test_no_poster_module_posts_a_code_block():
         ("asset_renamerr", {"logo": [{"title": "Dune", "year": 2021, "applied": True}]}),
         ("sync_gdrive", _sync(copied=1)),
     ):
-        parts, _ok = format_for_discord(SimpleNamespace(module_name=module), output)
+        parts = message_parts(module, output)
         assert "```" not in str(parts)

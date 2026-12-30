@@ -1,10 +1,9 @@
 import json
 import logging
+import re
 import threading
 import time
-import traceback
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import requests
@@ -16,6 +15,12 @@ from backend.util.rate_limiter import Throttle
 # Mirror of config.ALL_MODULES_SENTINEL — a destination whose `modules` list
 # contains this reports on every module.
 ALL_MODULES_SENTINEL = "__ALL__"
+
+DEFAULT_COLOR = 0x00FF00
+
+# A failing run logs one line at each retry, and a broken service logs many.
+ALERT_WINDOW_SECONDS = 3600
+ALERTS_PER_MODULE = 5
 
 # Discord takes 10 embeds and 6000 characters a message; the rest is a margin.
 MESSAGE_EMBED_LIMIT = 10
@@ -46,11 +51,9 @@ def _embed_size(embed: Dict[str, Any]) -> int:
     return sum(len(str(text)) for text in texts if text)
 
 
-def _joins(payload: Dict[str, Any], last: Optional[Dict[str, Any]]) -> bool:
+def _fits(sent: List[Dict[str, Any]], embed: Dict[str, Any]) -> bool:
     """Whether an embed fits in the message before it, which saves the user a ping."""
-    if not last or "embeds" not in payload or "embeds" not in last:
-        return False
-    together = last["embeds"] + payload["embeds"]
+    together = [*sent, embed]
     return len(together) <= MESSAGE_EMBED_LIMIT and (
         sum(map(_embed_size, together)) <= MESSAGE_CHAR_LIMIT
     )
@@ -74,9 +77,7 @@ class NotificationManager:
     def __init__(self, config, logger, module_name="main", format_module_name=None):
         self.config = config
         self.module_config = self._get_module_config(config, module_name)
-        self.format_config = SimpleNamespace(
-            module_name=format_module_name or module_name
-        )
+        self.format_module_name = format_module_name or module_name
         self.logger = logger
         self.module_name = module_name
         self.SEND_HANDLERS = {
@@ -205,21 +206,6 @@ class NotificationManager:
             return resp.text
 
     @staticmethod
-    def resolve_color(
-        output: Any,
-        config_color: Optional[str],
-        default: Union[int, str] = 0x00FF00,
-    ) -> Union[int, str]:
-        """Output-supplied color (e.g. red for errors) wins, then user's UI color, then default."""
-        if isinstance(output, dict):
-            out_color = output.get("color")
-            if out_color is not None and out_color != "":
-                return out_color
-        if config_color:
-            return config_color
-        return default
-
-    @staticmethod
     def build_notifiarr_payload(module_title: str, cid: int) -> Dict[str, Any]:
         # Notifiarr Passthrough has no documented field for overriding the
         # Discord bot username — the bot identity is controlled by the user's
@@ -249,50 +235,32 @@ class NotificationManager:
         data: Any,
         timestamp: str,
         dry_run: bool = False,
-        color: Union[int, str] = 0x00FF00,
+        color: Union[int, str] = DEFAULT_COLOR,
         bot_name: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         if isinstance(color, str):
             try:
                 color = int(color.lstrip("#"), 16)
             except ValueError:
-                color = 0x00FF00  # malformed colour must not drop the notification
+                color = DEFAULT_COLOR  # malformed colour must not drop the notification
         payloads: List[Dict[str, Any]] = []
-        if isinstance(data, dict):
-            data = [
-                {
-                    "embed": True,
-                    "fields": fields,
-                    "part": f" (Part {idx} of {len(data)})" if len(data) > 1 else "",
-                }
-                for idx, fields in data.items()
-            ]
         for part in data:
-            payload: Dict[str, Any] = {}
-            if "embed" in part:
-                payload["embeds"] = [
-                    {
-                        "title": _part_title(module_title, part),
-                        "description": part.get("description"),
-                        "color": _part_color(part, color),
-                        "timestamp": timestamp,
-                        "fields": part.get("fields", []),
-                        "footer": {"text": "Powered by: CHUB"},
-                    }
-                ]
-            if "content" in part:
-                payload["content"] = (
-                    f"__**Dry Run**__\n{part['content']}"
-                    if dry_run
-                    else part["content"]
-                )
-            elif dry_run:
+            embed = {
+                "title": _part_title(module_title, part),
+                "description": part.get("description"),
+                "color": _part_color(part, color),
+                "timestamp": timestamp,
+                "fields": part.get("fields", []),
+                "footer": {"text": "Powered by: CHUB"},
+            }
+            if payloads and _fits(payloads[-1]["embeds"], embed):
+                payloads[-1]["embeds"].append(embed)
+                continue
+            payload: Dict[str, Any] = {"embeds": [embed]}
+            if dry_run:
                 payload["content"] = "__**Dry Run**__"
             payload["username"] = bot_name or "Notification Bot"
-            if _joins(payload, payloads[-1] if payloads else None):
-                payloads[-1]["embeds"] += payload["embeds"]
-            else:
-                payloads.append(payload)
+            payloads.append(payload)
         return payloads
 
     @staticmethod
@@ -398,59 +366,34 @@ class NotificationManager:
             )
             return success, msg
 
-        from backend.util.notification_formatting import format_for_discord
+        from backend.util.notification_formatting import message_parts
 
         dry = " (dry run)" if getattr(self.module_config, "dry_run", False) else ""
-        data, _ = format_for_discord(self.format_config, output)
-        parts: List[Dict[str, Any]] = []
-        if isinstance(data, dict):
-            for idx, fields in data.items():
-                parts.append(
-                    {
-                        "embed": True,
-                        "fields": fields,
-                        "part": (
-                            f" (Part {idx} of {len(data)})" if len(data) > 1 else ""
-                        ),
-                    }
-                )
-        else:
-            parts = data
+        parts = message_parts(self.format_module_name, output)
         success = True
         messages: list = []
         for part in parts:
+            text = {
+                "title": _part_title(module_title, part) + dry,
+                "fields": [
+                    {"title": f["name"], "text": f["value"], "inline": False}
+                    for f in part["fields"]
+                ],
+            }
+            if part.get("description"):
+                text["description"] = part["description"]
             pt_payload = {
                 "notification": {"update": False, "name": module_title + dry, "event": ""},
                 "discord": {
                     "color": "",
                     "ping": {"pingUser": 0, "pingRole": 0},
                     "images": {"thumbnail": "", "image": ""},
+                    "text": text,
                     "ids": {"channel": cid},
                 },
             }
-            if part.get("embed"):
-                fields = [
-                    {
-                        "title": f.get("name", ""),
-                        "text": f.get("value", ""),
-                        "inline": bool(f.get("inline", False)),
-                    }
-                    for f in part.get("fields", [])
-                ]
-                pt_payload["discord"]["text"] = {
-                    "title": _part_title(module_title, part) + dry,
-                    "fields": fields,
-                }
-                if part.get("description"):
-                    pt_payload["discord"]["text"]["description"] = part["description"]
-            else:
-                content = part.get("content")
-                pt_payload["discord"]["text"] = {
-                    "description": " ",
-                    "content": content,
-                }
             color = _part_color(
-                part, self.resolve_color(output, auth_data.color, default="00FF00")
+                part, auth_data.color or DEFAULT_COLOR
             )
             if isinstance(color, int):
                 color = f"{color:06X}"
@@ -475,17 +418,16 @@ class NotificationManager:
     ) -> Tuple[bool, str]:
         from datetime import datetime, timezone
 
-        from backend.util.notification_formatting import format_for_discord
+        from backend.util.notification_formatting import message_parts
 
         hook = auth_data.webhook.rstrip("/")
         bot_name = auth_data.bot_name
         timestamp = datetime.now(timezone.utc).isoformat()
-        color = self.resolve_color(output, auth_data.color, default=0x00FF00)
+        color = auth_data.color or DEFAULT_COLOR
 
         if test:
             data = [
                 {
-                    "embed": True,
                     "fields": [
                         {
                             "name": "Test Notification",
@@ -496,7 +438,7 @@ class NotificationManager:
             ]
             dry_run = False
         else:
-            data, _ = format_for_discord(self.format_config, output)
+            data = message_parts(self.format_module_name, output)
             dry_run = getattr(self.module_config, "dry_run", False)
 
         success = True
@@ -607,14 +549,42 @@ class NotificationManager:
         return f"{label} unknown error"
 
 
-class ErrorNotifyHandler(logging.Handler):
-    """Custom logging handler to send errors to Discord/Notifiarr via notifications.
+def _record_module(record: logging.LogRecord) -> str:
+    """The CHUB module an error belongs to: its file's, else its log's (a helper file logs there)."""
+    from backend.modules import MODULES
 
-    Dispatches the "failure" event to destinations that report on the failing
-    module (matched by the record's `source_module`, or `__ALL__`), rendering via
-    the `error_notify` formatter. Uses a thread-local re-entry guard so log calls
-    made by the notification machinery itself don't recursively trigger more
-    notifications.
+    return next((name for name in (record.module, record.name) if name in MODULES), record.module)
+
+
+class _AlertLimit:
+    """Lets each error text of a module through once per window, ALERTS_PER_MODULE texts in all."""
+
+    def __init__(self) -> None:
+        self._sent: Dict[str, Dict[str, float]] = {}
+
+    def admit(self, module: str, text: str) -> int:
+        """0 to stay silent, else which of the window's alerts of ``module`` this one is."""
+        now = time.monotonic()
+        # A repeat differs in the object addresses a library error carries.
+        text = re.sub(r"0x[0-9a-f]+", "", text)
+        recent = {
+            seen: at
+            for seen, at in self._sent.get(module, {}).items()
+            if now - at < ALERT_WINDOW_SECONDS
+        }
+        self._sent[module] = recent
+        if text in recent or len(recent) >= ALERTS_PER_MODULE:
+            return 0
+        recent[text] = now
+        return len(recent)
+
+
+class ErrorNotifyHandler(logging.Handler):
+    """Sends logged errors as "failure" alerts to the destinations of the failing
+    module (see _record_module) or of `__ALL__`, a repeated one only once (see _AlertLimit).
+
+    A thread-local re-entry guard keeps log calls made by the notification
+    machinery itself from triggering more notifications.
     """
 
     _reentry = threading.local()
@@ -624,6 +594,7 @@ class ErrorNotifyHandler(logging.Handler):
         self.manager = NotificationManager(
             config, logger, module_name, format_module_name="error_notify"
         )
+        self._limit = _AlertLimit()
 
     def emit(self, record):
         """Send an ERROR record to the configured failure destinations."""
@@ -638,36 +609,25 @@ class ErrorNotifyHandler(logging.Handler):
             return
         ErrorNotifyHandler._reentry.active = True
         try:
-            msg = record.getMessage()
-            tb = None
-            error_type_msg = ""
-            if record.exc_info:
-                tb_lines = traceback.format_exception(*record.exc_info)
-                tb = "".join(tb_lines)
-                if tb_lines:
-                    error_type_msg = tb_lines[-1].strip()
-            elif record.stack_info:
-                tb = record.stack_info
-
-            error_msg = f"{msg}\n{error_type_msg}" if error_type_msg else msg
-
-            # This handler re-formats record.exc_info itself, so the filter's
-            # redacted exc_text never reaches it — scrub before it leaves the process.
-            error_msg = redact(error_msg)
-            if tb:
-                tb = redact(tb)
-
-            source_module = getattr(record, "module", None) or self.manager.module_name
-            output = {
-                "error_message": error_msg,
-                "traceback": tb,
-                "color": "FF0000",
-                "source_module": source_module,
-            }
-
-            self.manager.send_notification(
-                output, event="failure", match_module=source_module
-            )
+            msg = record.getMessage().strip()
+            if record.exc_info and record.exc_info[1]:
+                error = record.exc_info[1]
+                if not str(error) or str(error) not in msg:
+                    msg += f"\n{type(error).__name__}: {error}"
+            # The filter that redacts the log's traceback never sees this text.
+            msg = redact(msg)
+            module = _record_module(record)
+            count = self._limit.admit(module, msg)
+            if count:
+                self.manager.send_notification(
+                    {
+                        "error_message": msg,
+                        "source_module": module,
+                        "last": count == ALERTS_PER_MODULE,
+                    },
+                    event="failure",
+                    match_module=module,
+                )
         except Exception as e:
             if self.manager.logger:
                 self.manager.logger.error(

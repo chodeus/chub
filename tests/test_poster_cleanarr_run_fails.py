@@ -753,22 +753,18 @@ def test_a_run_warns_of_folders_it_could_not_list_and_still_succeeds(
 
 
 def _notified(m, monkeypatch):
-    """Runs ``m``; the notification's fields as (name, text), Duration left out."""
-    from backend.util.notification_formatting import format_for_discord
-
+    """Runs ``m``; its notification's lines, the run time left out."""
     sent = []
     monkeypatch.setattr(
         "backend.modules.poster_cleanarr.NotificationManager",
         lambda *a, **k: SimpleNamespace(send_notification=sent.append),
     )
     m.run()
-    module = SimpleNamespace(module_name="poster_cleanarr")
     return [
-        (field["name"], field["value"].strip("`"))
+        line
         for output in sent
-        for chunk in format_for_discord(module, output)[0].values()
-        for field in chunk
-        if field["name"] != "Duration"
+        for line in discord_text("poster_cleanarr", output)[""].splitlines()
+        if not line.startswith("Finished in")
     ]
 
 
