@@ -10,7 +10,7 @@ import requests
 from backend.modules import queue_cleanarr as module_file
 from backend.modules.queue_cleanarr import QueueCleanarr, QueueUnread
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, QueueCleanarrConfig
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
 MOVE_FLAGS = {

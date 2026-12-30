@@ -37,6 +37,7 @@ from wand.image import Image  # noqa: E402
 import backend.api.cl2k_maker as api  # noqa: E402
 import backend.modules.cl2k_maker as maker  # noqa: E402
 from backend.util.cl2k import geometry as geo, renderer  # noqa: E402
+from tests.conftest import catch_alerts  # noqa: E402
 
 _SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"></svg>'
 # Stands in for what a real exception leaks: a path, a credential, a provider reply.
@@ -465,24 +466,7 @@ def test_retext_can_defer_its_upload():
 
 
 def _drive_only(monkeypatch, uploaded):
-    """Route a Drive folder and NO local folder; returns (config, notifications)."""
-    notes = []
-
-    class FakeNotifier:
-        """Captures what a deferred failure would have told the user."""
-
-        def __init__(self, *a, **k):
-            """Accept whatever the real NotificationManager takes."""
-            pass
-
-        def send_notification(self, output, event="success"):
-            """Record the event instead of sending it."""
-            notes.append((event, output))
-            return {}
-
-    monkeypatch.setattr(
-        "backend.util.notification.NotificationManager", FakeNotifier, raising=False
-    )
+    """Route a Drive folder and NO local folder; returns (config, logger, alerts)."""
     monkeypatch.setattr(maker, "_drive_targets", lambda cfg, image_type: ["folder-A"])
     monkeypatch.setattr(maker, "_local_targets", lambda cfg, image_type: [])
     monkeypatch.setattr(
@@ -502,7 +486,7 @@ def _drive_only(monkeypatch, uploaded):
     )
     full = types.SimpleNamespace(cl2k_maker=cfg, sync_gdrive=object())
     monkeypatch.setattr("backend.util.config.load_config", lambda: full, raising=False)
-    return full, notes
+    return full, *catch_alerts(monkeypatch, "cl2k_maker", full)
 
 
 def _persist_drive_only(full, queued, logger):
@@ -531,9 +515,9 @@ def test_a_drive_only_save_defers_instead_of_uploading_inline(monkeypatch):
     """rclone ran in the request thread whenever no local folder was configured,
     so a slow link 504'd a save that in fact succeeded."""
     uploaded, queued = [], []
-    full, notes = _drive_only(monkeypatch, uploaded)
+    full, logger, notes = _drive_only(monkeypatch, uploaded)
 
-    result = _persist_drive_only(full, queued, _logger())
+    result = _persist_drive_only(full, queued, logger)
 
     assert not uploaded, "the upload must not run before the response"
     assert queued, "it must be queued instead"
@@ -549,8 +533,8 @@ def test_a_drive_only_save_defers_instead_of_uploading_inline(monkeypatch):
 def test_a_deferred_run_that_crashes_before_the_upload_still_reports(monkeypatch):
     """Staging runs BEFORE the per-folder guard, so a mkdtemp/write failure escaped
     into the background task — the caller kept "uploading to Drive" for good."""
-    uploaded, queued, errors = [], [], []
-    full, notes = _drive_only(monkeypatch, uploaded)
+    uploaded, queued = [], []
+    full, logger, notes = _drive_only(monkeypatch, uploaded)
 
     def _no_tmpdir(*a, **k):
         """Break staging the way a full disk would."""
@@ -558,8 +542,6 @@ def test_a_deferred_run_that_crashes_before_the_upload_still_reports(monkeypatch
 
     # Module-scoped swap, so no other test inherits a broken tempfile.
     monkeypatch.setattr(maker, "tempfile", types.SimpleNamespace(mkdtemp=_no_tmpdir))
-    logger = _logger()
-    logger.error = errors.append
 
     result = _persist_drive_only(full, queued, logger)
     assert result["upload_pending"] is True
@@ -568,15 +550,16 @@ def test_a_deferred_run_that_crashes_before_the_upload_still_reports(monkeypatch
     queued[0]()  # BackgroundTasks runs it after the response — must not raise
 
     assert not uploaded, "staging failed, so nothing was uploaded"
-    assert any(e == "failure" for e, _ in notes), "the crash has to reach the user"
-    assert any("FAILED" in m for m in errors), "and must log at error level"
+    [(event, module, text)] = notes
+    assert (event, module) == ("failure", "cl2k_maker")
+    assert "FAILED" in text and "no space left on device" in text
 
 
 def test_a_retext_save_defers_its_drive_upload(monkeypatch):
     """End to end through the endpoint: /retext held rclone in the request thread
     because nothing threaded a deferral down to _persist_poster at all."""
     uploaded = []
-    full, notes = _drive_only(monkeypatch, uploaded)
+    full, logger, notes = _drive_only(monkeypatch, uploaded)
     monkeypatch.setattr(api, "load_config", lambda: full)
     tasks = BackgroundTasks()
 
@@ -590,7 +573,7 @@ def test_a_retext_save_defers_its_drive_upload(monkeypatch):
         ),
         background_tasks=tasks,
         db=types.SimpleNamespace(poster=types.SimpleNamespace(bulk_upsert=lambda r: None)),
-        logger=_logger(),
+        logger=logger,
     )
 
     body = _body(resp)

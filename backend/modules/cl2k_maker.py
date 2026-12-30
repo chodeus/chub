@@ -969,7 +969,6 @@ def _persist_poster(
         from backend.util.cl2k.gdrive_upload import upload_file
 
         targets, upload_cfg = folder_ids, sync_cfg
-        fresh = None
         if reload_config:
             # Deferred runs use current routing/credentials.
             try:

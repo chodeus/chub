@@ -15,7 +15,6 @@ from backend.util.constants import (
 )
 from backend.util.notification_embeds import (
     BLANK,
-    DESCRIPTION_LIMIT,
     FIELD_NAME_LIMIT,
     GREEN,
     REASON_CHARS,
@@ -367,7 +366,7 @@ def _instance_parts(
         + _not_imported_fields(run.get("not_imported") or [])
         + (_import_fields(completed) if diffs else _import_count_field(completed))
     )
-    description = clip("\n".join(lines), DESCRIPTION_LIMIT) or None
+    description = "\n".join(lines) or None
     if not description and not fields:
         description = "Nothing to report this run."
     return embeds(title, description, fields, _outcome_color(run))

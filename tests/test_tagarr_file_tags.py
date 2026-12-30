@@ -13,7 +13,7 @@ from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
 from backend.util.file_values import AUDIO_VALUES, DOLBY_VISION_VALUES, VIDEO_VALUES
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 
 # Per kind: address, item list, its bulk editor's id field, file list and its filter
 APPS = {
@@ -226,8 +226,8 @@ def test_an_artist_is_lossless_or_lossy_and_gets_no_other_kind_of_tag(arrs, run)
 
     assert [arrs.tags_of("lidarr", a) for a in (lossless, lossy)] == [["lossless"], ["lossy"]]
     assert out.sent == [{"Main (Lidarr)": {"changes": [
-        {"tally": "1 artist tagged lossless", "titles": ["Clean"]},
-        {"tally": "1 artist tagged lossy", "titles": ["Mixed"]},
+        {"tally": "1 artist tagged lossless", "titles": ["Clean"], "failed": False},
+        {"tally": "1 artist tagged lossy", "titles": ["Mixed"], "failed": False},
     ], "unread": 0}}]
 
 
@@ -275,7 +275,7 @@ def test_only_a_tag_chub_added_is_taken_off(arrs, run):
 
     assert [arrs.tags_of("radarr", m) for m in (ours, by_hand)] == [[], ["atmos", "keep"]]
     assert out.sent[0]["Main (Radarr)"]["changes"] == [
-        {"tally": "1 movie no longer tagged atmos", "titles": ["Ours (2020)"]}
+        {"tally": "1 movie no longer tagged atmos", "titles": ["Ours (2020)"], "failed": False}
     ]
 
 
@@ -519,8 +519,9 @@ def test_a_big_run_is_told_as_counts_of_items_not_of_tag_changes(arrs, run):
 
     out = run("radarr", "sonarr", audio_tags=AUDIO_VALUES, video_tags=VIDEO_VALUES)
 
-    [(heading, text)] = discord_text("tagarr", out.sent[0]).items()
-    assert heading == "Titles: see the server log"
+    shown = discord_text("tagarr", out.sent[0])
+    text = "\n".join(shown.values())
+    assert next(iter(shown)) == "Titles: see the server log"
     assert "80 movies tagged dts-x" in text and "160 series tagged lossy" in text
     assert "Fellowship" not in text
 

@@ -25,7 +25,7 @@ from backend.util import job_processor as jp
 from backend.util.config import ChubConfig
 from backend.util.database import ChubDB
 from backend.util.database.run_state import RunState
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 
 _EMPTY = {"count": 0, "total_size": 0}
 
@@ -780,12 +780,7 @@ def test_a_run_that_could_not_list_folders_notifies_even_with_nothing_found(
     monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"live"})
 
-    fields = _notified(m, monkeypatch)
-
-    assert fields == [
-        ("Mode", "Report"),
-        ("Skipped Folders", "1 could not be listed; check the log"),
-    ]
+    assert _notified(m, monkeypatch) == ["1 folder could not be read: see the server log"]
 
 
 def test_a_run_notifies_the_orphan_and_stale_files_it_found(tmp_path, monkeypatch):
@@ -795,10 +790,7 @@ def test_a_run_notifies_the_orphan_and_stale_files_it_found(tmp_path, monkeypatc
     stale = {"count": 1, "total_size": 1, "mode": "report"}
     monkeypatch.setattr(m, "_run_asset_passes", lambda: (orphan, stale))
 
-    fields = _notified(m, monkeypatch)
-
-    assert fields == [
-        ("Mode", "Report"),
-        ("Orphan Assets", "2 files (2.0 KB)"),
-        ("Stale Duplicates", "1 files (1.0 B)"),
+    assert _notified(m, monkeypatch) == [
+        "Orphan assets: 2 files found (2.0 KB)",
+        "Stale duplicates: 1 file found (1.0 B)",
     ]

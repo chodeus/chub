@@ -103,6 +103,7 @@ class PlexMaintenance(ChubModule):
                 },
                 "maintenance": maintenance_results,
                 "elapsed": f"{elapsed:.1f}s",
+                "dry_run": bool(getattr(self.config, "dry_run", False)),
             }
             self._print_report(output)
 

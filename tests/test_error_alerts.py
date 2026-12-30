@@ -1,0 +1,98 @@
+"""A logged error reaches the failing module's own channel once, in short, through the real handler and send."""
+
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+from backend.util import notification
+from backend.util.notification import (
+    ALERT_WINDOW_SECONDS,
+    ALERTS_PER_MODULE,
+    ErrorNotifyHandler,
+    NotificationManager,
+)
+from backend.util.notification_embeds import RED
+from backend.util.public_error import log_failure
+
+WEBHOOK = "https://discord.com/api/webhooks/1/tok"
+
+
+@pytest.fixture
+def alerts(monkeypatch):
+    """log(module) is that module's logger; posted holds each alert's embed; clock moves the time."""
+    config = {"notifications": {"destinations": [
+        {"id": "d", "method": "discord", "enabled": True, "modules": ["tagarr", "main"],
+         "events": {"success": False, "failure": True}, "config": {"webhook": WEBHOOK}},
+    ]}}
+    state = SimpleNamespace(posted=[], clock=1000.0)
+
+    def post(_manager, _url, payload, *_a, **_k):
+        state.posted += payload["embeds"]
+        return SimpleNamespace(status_code=204, text="")
+
+    monkeypatch.setattr(NotificationManager, "safe_post", post)
+    monkeypatch.setattr(notification.time, "monotonic", lambda: state.clock)
+    handler = ErrorNotifyHandler(config, logger=logging.getLogger("chub.notification"))
+
+    def log(module):
+        logger = logging.getLogger(module)
+        monkeypatch.setattr(logger, "handlers", [handler])
+        monkeypatch.setattr(logger, "propagate", False)
+        return logger
+
+    state.log = log
+    return state
+
+
+def test_an_error_a_helper_file_logs_alerts_as_its_module(alerts):
+    log_failure(alerts.log("tagarr"), "Tagarr failed: Radarr did not answer", OSError())
+
+    [embed] = alerts.posted
+    assert (embed["title"], embed["color"]) == ("Tagarr: error", RED)
+    assert embed["description"] == (
+        "Tagarr failed: Radarr did not answer\nDetails: see the server log"
+    )
+
+
+def test_another_modules_error_stays_out_of_this_channel(alerts):
+    log_failure(alerts.log("nohl"), "Nohl failed", OSError())
+    assert alerts.posted == []
+
+
+def test_an_alert_names_the_error_and_leaves_its_traceback_in_the_log(alerts):
+    try:
+        raise ValueError("no such profile")
+    except ValueError:
+        alerts.log("tagarr").error("Sync stopped", exc_info=True)
+
+    [embed] = alerts.posted
+    text, _, hint = embed["description"].rpartition("\n")
+    assert (text, hint) == ("Sync stopped\nValueError: no such profile", "Details: see the server log")
+
+
+def test_a_key_in_an_error_is_not_sent(alerts):
+    alerts.log("tagarr").error("GET http://radarr/api?apikey=0123456789abcdef0123456789abcdef failed")
+    assert "0123456789abcdef" not in alerts.posted[0]["description"]
+
+
+def test_a_repeated_error_alerts_once_an_hour(alerts):
+    log = alerts.log("tagarr")
+    for address in ("0x10a4f", "0x20b5e"):
+        log.error("Cannot reach <Connection object at %s>", address)
+    assert len(alerts.posted) == 1
+
+    alerts.clock += ALERT_WINDOW_SECONDS
+    log.error("Cannot reach <Connection object at 0x30c6d>")
+    assert len(alerts.posted) == 2
+
+
+def test_the_last_alert_of_the_hour_says_so(alerts):
+    log = alerts.log("tagarr")
+    for number in range(ALERTS_PER_MODULE + 3):
+        log.error("File %s could not be written", number)
+
+    assert len(alerts.posted) == ALERTS_PER_MODULE
+    hints = [embed["description"].splitlines()[-1] for embed in alerts.posted]
+    assert hints[:-1] == ["Details: see the server log"] * (ALERTS_PER_MODULE - 1)
+    assert hints[-1] == "More errors in the next hour are only in the server log."

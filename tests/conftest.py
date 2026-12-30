@@ -1,5 +1,6 @@
 """Shared pytest fixtures for CHUB test suite."""
 
+import logging
 import os
 import shutil
 import stat
@@ -28,7 +29,7 @@ from backend.util.config import (  # noqa: E402
     JduparrConfig,
     NohlConfig,
 )
-from backend.util.notification import NotificationManager  # noqa: E402
+from backend.util.notification import ErrorNotifyHandler, NotificationManager  # noqa: E402
 from backend.util.notification_formatting import message_parts  # noqa: E402
 
 # Also moves the <repo>/config and <repo>/logs fallbacks and the legacy <repo>/config/chub.db.
@@ -243,6 +244,19 @@ def umask_022():
         yield
     finally:
         os.umask(old)
+
+
+def catch_alerts(monkeypatch, module_name: str, config) -> tuple:
+    """``(module_logger, alerts)``: each failure alert its errors send, as ``(event, module, text)``."""
+    alerts, logger = [], logging.getLogger(module_name)
+
+    def send(_manager, output, event="success", match_module=None):
+        alerts.append((event, match_module, output["error_message"]))
+        return {}
+
+    monkeypatch.setattr(NotificationManager, "send_notification", send)
+    monkeypatch.setattr(logger, "handlers", [ErrorNotifyHandler(config)])
+    return logger, alerts
 
 
 def discord_text(module_name: str, output) -> dict:

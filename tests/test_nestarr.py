@@ -21,7 +21,7 @@ from backend.api.nestarr import (
 from backend.modules.nestarr import Nestarr, _NestScanner, nestarr_config_fingerprint
 from backend.util.config import ChubConfig, InstanceDetail, NestarrConfig
 from backend.util.database import ChubDB
-from backend.util.notification_formatting import format_for_discord
+from tests.conftest import discord_text
 
 
 class FakeCache:
@@ -1265,7 +1265,7 @@ def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
 def test_nestarr_notification_counts_each_plex_kind_under_its_own_label():
     assert discord_text("nestarr", [MOTU_ISSUE, BEARTOOTH_ISSUE]) == {
         "": "2 issues found: see the server log\n"
-        "• Match incomplete in Plex: 1\n• Unmatched in Plex: 1"
+        "• Unmatched in Plex: 1\n• Match incomplete in Plex: 1"
     }
 
 

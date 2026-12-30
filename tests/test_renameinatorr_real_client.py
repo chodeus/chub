@@ -11,6 +11,7 @@ from backend.modules.renameinatorr import Renameinatorr
 from backend.util import arr as arr_mod
 from backend.util.arr import RetryHandler, SonarrClient
 from tests.test_rename_checks import _episode
+from tests.conftest import discord_text
 
 ROOT = "/tv"
 

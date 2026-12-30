@@ -14,7 +14,7 @@ from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
 from backend.util.file_values import DOLBY_VISION_VALUES
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
 API = "http://r:7878/api/v3"
@@ -194,8 +194,8 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
     assert [radarr.tags_of(f) for f in (fel, mel, plain, hdr)] == [["fel", "keep"], ["mel"], ["keep"], []]
     assert reads() == ["Fel", "Mel", "Web"]
     assert out.sent == [("tagarr", {"Films (Radarr)": {"changes": [
-        {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"]},
-        {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"]},
+        {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"], "failed": False},
+        {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"], "failed": False},
     ], "unread": 0}})]
 
 
@@ -453,7 +453,7 @@ def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, 
 
     out = run(error=TagarrIncomplete)
 
-    assert out.sent[0][1]["Films (Radarr)"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"]}]
+    assert out.sent[0][1]["Films (Radarr)"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"], "failed": True}]
 
 
 def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run, monkeypatch):

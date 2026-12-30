@@ -252,8 +252,7 @@ def test_send_discord_test_uses_raw_post_with_bot_name_and_color():
     assert sent_payload["embeds"][0]["color"] == 0x123456
 
 
-def test_send_discord_prod_uses_config_color_then_output_override():
-    """Output color (e.g. red for errors) must beat config color."""
+def test_send_discord_a_messages_own_colour_beats_the_destinations():
     m = make_manager()
     cfg = DiscordConfig(
         webhook="https://discord.com/api/webhooks/1/tok",
@@ -262,12 +261,12 @@ def test_send_discord_prod_uses_config_color_then_output_override():
     with (
         patch.object(NotificationManager, "safe_post") as post,
         patch(
-            "backend.util.notification_formatting.format_for_discord",
-            return_value=([{"fields": []}], True),
+            "backend.util.notification_formatting.message_parts",
+            return_value=[{"title": None, "description": None, "fields": [], "color": 0xFF0000}],
         ),
     ):
         post.return_value = SimpleNamespace(status_code=204, text="")
-        m.send_discord_notification(cfg, "Mod", {"color": "FF0000"})
+        m.send_discord_notification(cfg, "Mod", {"anything": "here"})
     assert post.call_args.args[1]["embeds"][0]["color"] == 0xFF0000
 
 
@@ -391,8 +390,8 @@ def test_send_notification_resolves_targets_from_chubconfig_root():
     with (
         patch.object(NotificationManager, "safe_post") as post,
         patch(
-            "backend.util.notification_formatting.format_for_discord",
-            return_value=([{"fields": []}], True),
+            "backend.util.notification_formatting.message_parts",
+            return_value=[{"title": None, "description": None, "fields": []}],
         ),
     ):
         post.return_value = SimpleNamespace(status_code=204, text="")

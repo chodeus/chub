@@ -261,19 +261,19 @@ def _build_poster_cleanarr(output: Any) -> Embeds:
 
 def _build_plex_maintenance(output: Any) -> Embeds:
     """The transcoder files cleared and how each Plex task ended."""
-    lines = []
+    lines, dry_run = [], output.get("dry_run")
     cleared = output.get("photo_transcoder") or {}
     if count := cleared.get("count", 0):
-        lines.append(f"PhotoTranscoder: {plural(count, 'file')} ({cleared.get('size_human', '0 B')})")
+        did = "would be cleared" if dry_run else "cleared"
+        size = cleared.get("size_human", "0 B")
+        lines.append(f"PhotoTranscoder: {plural(count, 'file')} {did} ({size})")
     tasks = output.get("maintenance") or {}
     words = {"success": "done", "dry run": "would run"}
     lines += [
-        f"{task}: {words.get(status) or md(clip(str(status), REASON_CHARS))}"
-        for task, status in tasks.items()
+        f"{task}: {words.get(status, 'failed, see the server log')}" for task, status in tasks.items()
     ]
     failed = [status for status in tasks.values() if status not in words]
-    changed = [status for status in tasks.values() if status == "success"]
-    return _message(lines, color=outcome_color(failed, changed))
+    return _message(lines, color=outcome_color(failed, not dry_run))
 
 
 def _build_border_replacerr(output: Any) -> Embeds:

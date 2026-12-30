@@ -107,6 +107,7 @@ def embeds(
     color: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Fields split across embeds by Discord's limits; no title means the module's name, no colour the destination's."""
+    description = clip(description, DESCRIPTION_LIMIT) if description else None
     parts = [{"title": title, "description": description, "fields": []}]
     size = len(title or "") + len(description or "")
     for field in fields:

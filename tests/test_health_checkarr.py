@@ -8,7 +8,6 @@ import pytest
 from backend.modules.health_checkarr import HealthCheckarr
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig
 from backend.util.constants import tmdb_id_regex, tvdb_id_regex
-from backend.util.notification_formatting import format_for_discord
 
 
 class StubLogger:
