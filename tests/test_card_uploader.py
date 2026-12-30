@@ -1001,6 +1001,7 @@ def test_a_webhook_that_only_placed_cards_still_tells(lib):
     lib.plex.broken["POST", f"/library/metadata/{AGENCY}/posters"] = 500
     lib.rig.webhook()
     assert lib.told() == {
+        "": "1 poster could not be placed: see the server log",
         "Shows: 1 got new episode cards in Plex": "• The Agency (2024): 2 episode cards"
     }
 

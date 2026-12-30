@@ -714,6 +714,8 @@ def _handle_post_rename_actions(
     force_upload: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Border, upload, notify. Returns the upload's result, a POST_RENAME_FAILED one, or None when no upload ran."""
+    from backend.modules.run_pass import add_placed, written_posters
+
     log = logger.get_adapter("POST_RENAME")
 
     upload_result: Optional[Dict[str, Any]] = None
@@ -732,7 +734,7 @@ def _handle_post_rename_actions(
         apply_method = getattr(renamer.config, "apply_method", "kometa")
         if apply_method != "plex":
             log.info(f"[JOB:{job_id}] apply_method=kometa - no poster files go to Plex")
-            for kind, rows in rename_result.get("output", {}).items():
+            for kind, rows in written_posters(rename_result.get("output", {}), bordered).items():
                 told[kind] = [row for row in rows if row.get("new", True)]
         elif _check_plex_upload_enabled(renamer.config) and manifest:
             from backend.util.upload_posters import PosterUploader
@@ -762,15 +764,14 @@ def _handle_post_rename_actions(
             "error_code": "POST_RENAME_FAILED",
         }
 
-    # The one notification, after the last step: none without a new poster or something the side passes placed.
+    # The one notification, after the last step. A failed upload alone fails the job, which tells it.
     placed = rename_result.get("placed") or []
-    if placed or any(told.values()):
-        from backend.modules.run_pass import add_placed
-
+    unwritten = 0 if upload_result else bordered.get("failed", 0)
+    if placed or unwritten or any(told.values()):
         shown = add_placed(told, placed)
         shown["server_errors"] = server_errors(upload_result)
-        if upload_result is None:  # kometa; an upload has its own result
-            shown["failed"] = bordered.get("failed", 0)
+        unsent = ((upload_result or {}).get("payload") or {}).get("unsent", 0)
+        shown["failed"] = unwritten or unsent
         _notify(renamer.full_config, logger, "poster_renamerr", shown, log, job_id)
     return upload_result
 

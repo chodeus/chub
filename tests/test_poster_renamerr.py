@@ -3628,8 +3628,9 @@ def test_a_cancelled_run_is_summed_up_as_cancelled(tmp_path, monkeypatch):
 
 def test_a_show_counts_once_however_many_season_posters_it_got(tmp_path, monkeypatch):
     m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
-    show = {"title": "Andor", "year": 2022, "folder": "Andor (2022)"}
-    output = {"show": [show, {**show, "season_number": 1}, {**show, "season_number": 2}]}
+    show = {"title": "Andor", "year": 2022, "folder": "Andor (2022)", "messages": ["renamed"]}
+    kept = {"title": "Dune", "messages": []}  # placed under its own name: in no rename table
+    output = {"movie": [kept], "show": [show, {**show, "season_number": 1}, {**show, "season_number": 2}]}
     assert m._rename_counts(output) == {"collection": 0, "movie": 0, "show": 1}
 
 

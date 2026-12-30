@@ -129,7 +129,7 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     if failed:
         lines.append(f"{plural(failed, 'poster')} could not be placed: see the server log")
     down = _not_uploaded(output)
-    color = _color(failed or down, fields)
+    color = _color(failed or down, fields or output.get("redone"))
     return embeds(None, "\n".join(lines) or None, fields + down, color)
 
 

@@ -332,6 +332,7 @@ def test_with_borders_a_rewritten_source_is_bordered_not_listed(tmp_path, monkey
     m.run()
 
     shown = _centre(staged)
+    assert sent[0]["redone"] == 1
     assert discord_text("poster_renamerr", sent[0]) == {
         "": "No new posters this run; Border Replacerr updated 1."
     }
@@ -411,7 +412,9 @@ def test_a_poster_the_border_pass_could_not_write_is_told(tmp_path, monkeypatch,
     told = (_told_by_a_webhook if webhook else _told_by_a_run)(m, monkeypatch)
 
     assert not staged.exists()
-    assert told[""] == "1 poster could not be placed: see the server log"
+    assert told == {
+        "": "No new posters this run.\n1 poster could not be placed: see the server log"
+    }
 
 
 def test_a_poster_that_could_not_be_written_is_told(tmp_path, monkeypatch):

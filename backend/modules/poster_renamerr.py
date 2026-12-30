@@ -28,7 +28,7 @@ from backend.modules.poster_staging import (
     warn_pick_gone,
     with_picks,
 )
-from backend.modules.run_pass import add_placed
+from backend.modules.run_pass import add_placed, written_posters
 from backend.util.asset_candidates import with_film_files_of_shows
 from backend.util.base_module import ChubModule
 from backend.util.config import MUSIC_SOURCES
@@ -1468,6 +1468,7 @@ class PosterRenamerr(ChubModule):
                 "artist": item.get("parent_title"),
                 "asset_type": asset_type,
                 "id": item.get("id"),
+                "file": new_file_path,
             }
         return None
 
@@ -1799,10 +1800,12 @@ class PosterRenamerr(ChubModule):
     def _kometa_notification(output: dict, border_counts: Optional[dict]) -> dict:
         """The placed posters, or one line that names the ones only Border Replacerr touched, and its failures."""
         counts = border_counts or {}
-        told = {**output, "failed": counts.get("failed", 0)}
+        written = written_posters(output, counts)
+        told = {**written, "failed": counts.get("failed", 0)}
         redone = counts.get("replaced", 0) + counts.get("removed", 0)
-        if redone and not any(output.values()):
+        if redone and not any(written.values()):
             told["empty_text"] = f"No new posters this run; Border Replacerr updated {redone}."
+            told["redone"] = redone
         return told
 
     def _music_in_scope(self) -> bool:
@@ -1824,13 +1827,12 @@ class PosterRenamerr(ChubModule):
         ]
 
     def _rename_counts(self, output: Dict[str, List[Dict[str, Any]]]) -> Dict[str, int]:
-        """Renamed items per section; a show counts once however many posters it got."""
-        return {
-            kind: len({_show_key(a) for a in output.get(kind, [])})
-            if kind == "show"
-            else len(output.get(kind, []))
-            for kind in self._output_sections(output)
-        }
+        """Items per section with a line in the rename tables; a show counts once however many posters it got."""
+        counts = {}
+        for kind in self._output_sections(output):
+            listed = [a for a in output.get(kind, []) if a.get("messages")]
+            counts[kind] = len({_show_key(a) for a in listed}) if kind == "show" else len(listed)
+        return counts
 
     def handle_output(self, output: Dict[str, List[Dict[str, Any]]]):
         headers = {

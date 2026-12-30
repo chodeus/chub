@@ -23,6 +23,14 @@ def add_placed(
     return output
 
 
+def written_posters(
+    output: Dict[str, List[dict]], border_counts: Optional[Dict[str, Any]]
+) -> Dict[str, List[dict]]:
+    """``output`` without the posters the border pass could not write."""
+    failed = set((border_counts or {}).get("failed_files") or [])
+    return {kind: [row for row in rows if row.get("file") not in failed] for kind, rows in output.items()}
+
+
 class RunPass:
     """What a run's pass did: its counts, and the items that got something."""
 

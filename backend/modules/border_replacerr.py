@@ -739,11 +739,12 @@ class BorderReplacerr(ChubModule):
 
     def _stage_excluded(
         self, excluded: List[dict], refusals: List[PosterWriteRefused]
-    ) -> Tuple[int, int, int]:
-        """Stage each excluded asset: (copies tried, failed, already in place)."""
-        staged = Counter(self._stage_unbordered(a, refusals) for a in excluded)
-        failed = staged["failed"]
-        return staged["copied"] + failed, failed, staged["in place"]
+    ) -> Tuple[int, List[str], int]:
+        """Stage each excluded asset: (copies tried, the files not written, already in place)."""
+        outcomes = [self._stage_unbordered(a, refusals) for a in excluded]
+        failed = [a["renamed_file"] for a, how in zip(excluded, outcomes) if how == "failed"]
+        staged = Counter(outcomes)
+        return staged["copied"] + staged["failed"], failed, staged["in place"]
 
     @staticmethod
     def _in_place(src: str, dest: str) -> bool:
@@ -872,7 +873,7 @@ class BorderReplacerr(ChubModule):
             replaced = 0
             removed = 0
             skipped = 0
-            failed = 0
+            failed_files: List[str] = []  # the posters this run could not write
             gate_skipped = 0
             if not manifest_only and self._should_process_all(
                 manifest, process_all, reset_all
@@ -997,9 +998,11 @@ class BorderReplacerr(ChubModule):
             attempted = len(work) + stage_tried
             refused, refusal = 0, None
             # Dry run writes nothing, so a read-only destination is fine there.
+            planned = [item[0]["renamed_file"] for item in work]
             if not dry_run:
                 work, refused, refusal = self._split_unwritable(work)
-            failed += refused + stage_failed
+            writable = {item[0]["renamed_file"] for item in work}
+            failed_files += [f for f in planned if f not in writable] + stage_failed
             processed += refused + stage_tried
 
             def _process(item: Tuple[dict, BorderStyle, Variant, str]):
@@ -1105,7 +1108,7 @@ class BorderReplacerr(ChubModule):
                                     }
                                 )
                         elif result is None:
-                            failed += 1
+                            failed_files.append(renamed_file)
                         if gate_enabled and result is not None:
                             state = self._gate_state(
                                 source_stats[renamed_file],
@@ -1123,6 +1126,7 @@ class BorderReplacerr(ChubModule):
                         if total_work and (done % 25 == 0 or done == total_work):
                             self._report_progress(int(done / total_work * 100))
 
+            failed = len(failed_files)
             log_refusals(self.logger, write_refusals, "poster")
             if new_states:
                 db.border.bulk_record(new_states)
@@ -1206,4 +1210,4 @@ class BorderReplacerr(ChubModule):
                     )
                 except Exception as e:
                     self.logger.warning(f"border_replacerr notification failed: {e}")
-            return {**counts, "dry_run": bool(dry_run)}
+            return {**counts, "dry_run": bool(dry_run), "failed_files": failed_files}

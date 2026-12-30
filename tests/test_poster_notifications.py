@@ -144,6 +144,8 @@ def test_a_name_that_opens_a_row_is_no_heading_quote_or_list(first):
         ({}, "No new posters this run.", 0x112233),
         ({"empty_text": "No posters were uploaded (nothing changed)."},
          "No posters were uploaded (nothing changed).", 0x112233),
+        ({"empty_text": "No new posters this run; Border Replacerr updated 3.", "redone": 3},
+         "No new posters this run; Border Replacerr updated 3.", GREEN),
         ({"empty_text": "No posters were uploaded.", "failed": 1},
          "No posters were uploaded.\n1 poster could not be placed: see the server log", RED),
         ({"movie": [_row("Dune", 2021)], "failed": 2},
@@ -176,13 +178,15 @@ def test_artwork_is_listed_when_applied_and_counted_when_not():
         "": "Not applied: 1 logo, 1 square art, 2 banners",
         "Logos: 2 applied": "1 from your files, 1 from fanart.tv\n• Dune (2021)\n• Tenet (2021)",
     }
-    assert _color("asset_renamerr", output) == GREEN
+    color = _color("asset_renamerr", output)
+    assert color == GREEN
 
 
 def test_a_run_without_new_artwork_says_so():
     output = {"logo": [], "server_errors": []}
     assert discord_text("asset_renamerr", output) == {"": "No new artwork this run."}
-    assert _color("asset_renamerr", output) == 0x112233
+    color = _color("asset_renamerr", output)
+    assert color == 0x112233
 
 
 # --- Sync Gdrive ---
@@ -200,12 +204,14 @@ def test_a_sync_tells_what_moved_and_where():
         "": "54 of 54 folders synced in 6m 52s: 190 copied, 2 deleted",
         "Folders with changes: 1": "• MM2K/Solen\\_Collection: 190 copied, 2 deleted",
     }
-    assert _color("sync_gdrive", output) == GREEN
+    color = _color("sync_gdrive", output)
+    assert color == GREEN
 
 
 def test_a_sync_that_moved_nothing_is_one_line():
     assert discord_text("sync_gdrive", _sync()) == {"": "54 of 54 folders synced in 6m 52s: nothing new"}
-    assert _color("sync_gdrive", _sync()) == 0x112233
+    color = _color("sync_gdrive", _sync())
+    assert color == 0x112233
 
 
 def test_a_sync_with_a_failed_folder_is_red():
@@ -213,7 +219,8 @@ def test_a_sync_with_a_failed_folder_is_red():
     assert discord_text("sync_gdrive", output)[""] == (
         "53 of 54 folders synced in 6m 52s: 3 copied\n1 folder failed: see the server log"
     )
-    assert _color("sync_gdrive", output) == RED
+    color = _color("sync_gdrive", output)
+    assert color == RED
 
 
 @pytest.mark.parametrize("seconds, told", [(5.4, "5s"), (59.6, "1m 0s"), (412.3, "6m 52s"), (3725, "1h 2m")])
