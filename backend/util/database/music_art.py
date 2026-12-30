@@ -31,10 +31,10 @@ class MusicArtRecords(DatabaseBase):
         """
         self._write_in_chunks((sql, row) for row in shown)
 
-    def drop(self, instance_name: str, plex_ids: Iterable[str]) -> None:
-        """Drop the records of these items of one server."""
-        sql = "DELETE FROM music_art WHERE instance_name=? AND plex_id=?"
-        self._write_in_chunks((sql, (instance_name, plex_id)) for plex_id in plex_ids)
+    def drop(self, instance_name: str, states: Dict[str, str]) -> None:
+        """Drop the records of one server's items in ``states``, {plex_id: state}, but one that has another state by now."""
+        sql = "DELETE FROM music_art WHERE instance_name=? AND plex_id=? AND state=?"
+        self._write_in_chunks((sql, (instance_name, *item)) for item in states.items())
 
     def forget(self, musicbrainz_id: str) -> None:
         """Drop an artist's or album's records on every server."""

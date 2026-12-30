@@ -42,6 +42,13 @@ def test_an_artist_is_forgotten_on_every_server(db):
     assert [row["plex_id"] for row in _rows(db)] == ["12"]
 
 
+def test_only_a_record_still_in_the_state_it_was_read_in_is_dropped(db):
+    other = {**SHOWN, "plex_id": "12", "state": "none"}
+    db.music_art.record([other, {**other, "instance_name": "plex2"}])
+    db.music_art.drop("plex1", {"11": "none", "12": "none"})
+    assert _rows(db) == [SHOWN, {**other, "instance_name": "plex2"}]
+
+
 def test_records_follow_a_renamed_plex_and_go_with_a_removed_one(db):
     rename_instance(db, "plex1", "home", "plex")
     assert _rows(db) == [{**SHOWN, "instance_name": "home"}]
