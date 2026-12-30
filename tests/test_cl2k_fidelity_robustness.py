@@ -486,7 +486,8 @@ def _drive_only(monkeypatch, uploaded):
     )
     full = types.SimpleNamespace(cl2k_maker=cfg, sync_gdrive=object())
     monkeypatch.setattr("backend.util.config.load_config", lambda: full, raising=False)
-    return full, *catch_alerts(monkeypatch, "cl2k_maker", full)
+    logger, alerts = catch_alerts(monkeypatch, "cl2k_maker", full)
+    return full, logger, alerts
 
 
 def _persist_drive_only(full, queued, logger):
