@@ -63,7 +63,7 @@ def completed(cmd, returncode=0, stdout="", stderr=""):
 
 
 def _told():
-    """What Discord shows of the run's message, and its colour."""
+    """The text Discord shows of the run's message, and the colour the message asks for (None: no own)."""
     output = CapturingNotificationManager.sent[0]
     [part] = message_parts("jduparr", output)
     return discord_text("jduparr", output)[""], part.get("color")

@@ -13,7 +13,8 @@ from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
 from backend.util.file_values import AUDIO_VALUES, DOLBY_VISION_VALUES, VIDEO_VALUES
-from tests.conftest import StubLogger, discord_text
+from backend.util.notification_embeds import RED
+from tests.conftest import StubLogger, discord_text, message_parts
 
 # Per kind: address, item list, its bulk editor's id field, file list and its filter
 APPS = {
@@ -226,9 +227,9 @@ def test_an_artist_is_lossless_or_lossy_and_gets_no_other_kind_of_tag(arrs, run)
 
     assert [arrs.tags_of("lidarr", a) for a in (lossless, lossy)] == [["lossless"], ["lossy"]]
     assert out.sent == [{"Main (Lidarr)": {"changes": [
-        {"tally": "1 artist tagged lossless", "titles": ["Clean"], "failed": False},
-        {"tally": "1 artist tagged lossy", "titles": ["Mixed"], "failed": False},
-    ], "unread": 0}}]
+        {"tally": "1 artist tagged lossless", "titles": ["Clean"]},
+        {"tally": "1 artist tagged lossy", "titles": ["Mixed"]},
+    ], "unread": 0, "incomplete": False}}]
 
 
 def test_video_tags_alone_give_an_artist_nothing(arrs, run):
@@ -275,7 +276,7 @@ def test_only_a_tag_chub_added_is_taken_off(arrs, run):
 
     assert [arrs.tags_of("radarr", m) for m in (ours, by_hand)] == [[], ["atmos", "keep"]]
     assert out.sent[0]["Main (Radarr)"]["changes"] == [
-        {"tally": "1 movie no longer tagged atmos", "titles": ["Ours (2020)"], "failed": False}
+        {"tally": "1 movie no longer tagged atmos", "titles": ["Ours (2020)"]}
     ]
 
 
@@ -524,6 +525,26 @@ def test_a_big_run_is_told_as_counts_of_items_not_of_tag_changes(arrs, run):
     assert next(iter(shown)) == "Titles: see the server log"
     assert "80 movies tagged dts-x" in text and "160 series tagged lossy" in text
     assert "Fellowship" not in text
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_an_instance_tagarr_could_not_finish_is_named_in_red(arrs, run, monkeypatch, tmp_path, raises):
+    film = tmp_path / "film.mkv"
+    film.touch()
+    arrs.add("radarr", "Movie", {**file("FLAC", dynamic_range="DV"), "path": str(film)})
+    arrs.add("sonarr", "Show", file("FLAC"))
+    if raises:
+        monkeypatch.setenv("PATH", str(tmp_path))  # hdrprobe is not there to start
+    else:
+        arrs.down.add(("GET", "movie"))
+
+    out = run("radarr", "sonarr", error=TagarrIncomplete, dolby_vision=raises, audio_tags=["lossless"])
+
+    assert ("was not tagged: hdrprobe did not start" in out.error) is raises
+    [part] = message_parts("tagarr", out.sent[0])
+    assert part["description"] == "Could not finish Main (Radarr): see the server log"
+    assert [field["name"] for field in part["fields"]] == ["Main (Sonarr): 1 series tagged lossless"]
+    assert part["color"] == RED
 
 
 def test_an_address_of_another_app_is_an_error(arrs, run):

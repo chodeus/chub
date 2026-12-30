@@ -139,8 +139,9 @@ def test_a_text_over_discords_limit_is_cut():
     assert len(part["description"]) == DESCRIPTION_LIMIT
 
 
-def _tags(failed=False, unread=0):
-    return {"Films": {"changes": [{"tally": "1 movie", "titles": ["Dune"], "failed": failed}], "unread": unread}}
+def _tags(incomplete=False, unread=0):
+    change = {"tally": "1 movie", "titles": ["Dune"]}
+    return {"Films": {"changes": [change], "unread": unread, "incomplete": incomplete}}
 
 
 def _rename(**item):
@@ -153,7 +154,7 @@ def _cleaned(mode, unlisted=0):
 
 @pytest.mark.parametrize("module, output, color", [
     ("tagarr", _tags(), GREEN),
-    ("tagarr", _tags(failed=True), RED),
+    ("tagarr", _tags(incomplete=True), RED),
     ("tagarr", _tags(unread=1), RED),
     ("renameinatorr", _rename(new_path_name="Dune (2021)"), GREEN),
     ("renameinatorr", _rename(problems=["Radarr did not answer"]), RED),
@@ -206,7 +207,7 @@ def test_a_dry_run_is_marked_and_never_green(monkeypatch, method, settings, dry_
 
 @pytest.mark.parametrize("module, output", [
     ("renameinatorr", {"radarr": {"server_name": "Films", "data": [{"title": "Dune", "year": 2021}]}}),
-    ("tagarr", {"Films": {"changes": [], "unread": 0}}),
+    ("tagarr", {"Films": {"changes": [], "unread": 0, "incomplete": False}}),
     ("queue_cleanarr", {"Films": []}),
     ("health_checkarr", []),
 ])

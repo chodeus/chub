@@ -141,7 +141,7 @@ class QueueCleanarr(ChubModule):
             if any(r["status"] in acted for found in results.values() for r in found):
                 NotificationManager(
                     self.full_config, self.logger, module_name="queue_cleanarr"
-                ).send_notification(results)
+                ).send_notification({**results, **dict.fromkeys(unread)})
             if unread:
                 raise QueueUnread(f"Queue not read: {', '.join(unread)}")
         except KeyboardInterrupt:

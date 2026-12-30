@@ -599,7 +599,8 @@ class ErrorNotifyHandler(logging.Handler):
         self.manager = NotificationManager(
             config, logger, module_name, format_module_name="error_notify"
         )
-        self._limit = _AlertLimit()
+        self.destinations = self.manager._iter_destinations()
+        self.limit = _AlertLimit()
 
     def emit(self, record):
         """Send an ERROR record to the configured failure destinations."""
@@ -626,7 +627,7 @@ class ErrorNotifyHandler(logging.Handler):
             module = _record_module(record)
             # A failure someone waits for is told each time: see _report_deferred_failure.
             every_time = getattr(record, "alert_every_time", False)
-            count = 1 if every_time else self._limit.admit(module, msg)
+            count = 1 if every_time else self.limit.admit(module, msg)
             if count:
                 sent = self.manager.send_notification(
                     {
@@ -638,7 +639,7 @@ class ErrorNotifyHandler(logging.Handler):
                     match_module=module,
                 )
                 if not sent.get("success"):
-                    self._limit.forget(module, msg)
+                    self.limit.forget(module, msg)
         except Exception as e:
             if self.manager.logger:
                 self.manager.logger.error(
@@ -694,8 +695,12 @@ def refresh_error_notify_handler(config, logger=None) -> Optional["ErrorNotifyHa
     """Re-evaluate the handler against current config on reload: drop the old one
     (stale snapshot) and re-install if a failure destination is now configured —
     so changes take effect without a restart."""
-    root = logging.getLogger()
+    root, old = logging.getLogger(), None
     for existing in list(root.handlers):
         if isinstance(existing, ErrorNotifyHandler):
             root.removeHandler(existing)
-    return install_error_notify_handler(config, logger=logger)
+            old = existing
+    new = install_error_notify_handler(config, logger=logger)
+    if old and new and new.destinations == old.destinations:
+        new.limit = old.limit  # a changed destination has not had the hour's alerts
+    return new

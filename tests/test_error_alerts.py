@@ -169,6 +169,21 @@ def test_a_saved_destination_gets_the_next_alert_without_a_restart(alerts, api):
     ]
 
 
+def test_a_save_repeats_an_alert_only_for_a_changed_destination(alerts, api):
+    log, other = logging.getLogger("tagarr"), WEBHOOK.replace("/1/", "/2/")
+    saved = api.post("/api/notifications/destinations", json=_destination(WEBHOOK)).json()
+    log.error("Radarr is down")
+
+    unrelated = api.post("/api/config", json={"general": {"max_logs": 5}})
+    log.error("Radarr is down")
+    assert (unrelated.status_code, alerts.urls) == (200, [WEBHOOK])
+
+    path = f"/api/notifications/destinations/{saved['data']['destination']['id']}"
+    changed = api.put(path, json=_destination(other))
+    log.error("Radarr is down")
+    assert (changed.status_code, alerts.urls) == (200, [WEBHOOK, other])
+
+
 def _restore(api, settings):
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w") as backup:

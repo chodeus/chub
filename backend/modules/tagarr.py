@@ -258,8 +258,7 @@ class Tagarr(ChubModule):
         tally = f"{counted(len(items), target.kind)} {outcome.format(label, target.app.instance_type)}"
         titles = [_title(item) for item in items]
         self.logger.info(f"{tally}: {', '.join(titles)}")
-        went_well = outcome is not failed
-        return {"tally": tally, "titles": titles, "failed": not went_well}, went_well
+        return {"tally": tally, "titles": titles}, outcome is not failed
 
     def _apply(
         self, target: _Target, rule: _Rule, items: List[Dict[str, Any]], tag_id: Optional[int]
@@ -481,7 +480,6 @@ class Tagarr(ChubModule):
                 return
 
             results: Dict[str, Dict[str, Any]] = {}
-            incomplete: List[str] = []
             selected = self._selected()
             with ChubDB(logger=self.logger) as db:
                 for index, (kind, name, info) in enumerate(selected):
@@ -492,13 +490,13 @@ class Tagarr(ChubModule):
                         100 * index // len(selected), 100 * (index + 1) // len(selected)
                     )
                     try:
-                        results[label], complete = self._tag_instance(db, kind, name, info)
+                        result, complete = self._tag_instance(db, kind, name, info)
                     except Exception as e:  # one broken instance must not stop the rest
                         log_failure(self.logger, f"{label} was not tagged: {e}", e)
-                        complete = False
-                    if not complete:
-                        incomplete.append(label)
+                        result, complete = {"changes": [], "unread": 0}, False
+                    results[label] = {**result, "incomplete": not complete}
 
+            incomplete = [label for label, result in results.items() if result["incomplete"]]
             if any(r["changes"] for r in results.values()):
                 NotificationManager(
                     self.full_config, self.logger, module_name="tagarr"

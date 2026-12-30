@@ -124,35 +124,36 @@ _QUEUE_OUTCOMES = {
 
 
 def _build_queue_cleanarr(output: Any) -> Embeds:
-    """Queue Cleanarr's moves and failures per instance; downloads that need the user are a count."""
-    found = Counter(row["status"] for rows in output.values() for row in rows)
+    """Queue Cleanarr's moves and failures per instance (None: unread); what needs the user is a count."""
+    found = Counter(row["status"] for rows in output.values() for row in rows or [])
+    unread = [md(instance) for instance, rows in output.items() if rows is None]
     sections = []
     for instance, rows in output.items():
         for status, outcome in _QUEUE_OUTCOMES.items():
-            titles = [md(row["title"]) for row in rows if row["status"] == status]
+            titles = [md(row["title"]) for row in rows or [] if row["status"] == status]
             if titles:
                 tally = f"{plural(len(titles), 'stuck torrent')} {outcome}"
                 sections.append((f"{instance}: {tally}", titles))
-    lines = []
+    lines = [f"The queue of {instance} could not be read: see the server log" for instance in unread]
     if left := found["needs_you"]:
         verb = "needs" if left == 1 else "need"
         lines.append(f"{plural(left, 'stuck download')} {verb} you: see the server log")
-    return _message(lines, _sections(sections), outcome_color(found["failed"], found["moved"]))
+    return _message(lines, _sections(sections), outcome_color(unread or found["failed"], found["moved"]))
 
 
 def _build_tagarr(output: Any) -> Embeds:
     """Tagarr's tag changes, listed per instance."""
     changes = [(name, change) for name, result in output.items() for change in result["changes"]]
     unread = sum(result["unread"] for result in output.values())
-    lines = []
+    unfinished = [md(name) for name, result in output.items() if result["incomplete"]]
+    lines = [f"Could not finish {name}: see the server log" for name in unfinished]
     if unread:
         lines.append(f"{plural(unread, 'item')} could not be fully checked: see the server log")
     sections = [
         (f"{name}: {change['tally']}", [md(title) for title in change["titles"]])
         for name, change in changes
     ]
-    failed = unread or any(change.get("failed") for _, change in changes)
-    return _message(lines, _sections(sections), outcome_color(failed, changes))
+    return _message(lines, _sections(sections), outcome_color(unfinished or unread, changes))
 
 
 def _build_nohl(output: Any) -> Embeds:

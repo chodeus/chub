@@ -194,9 +194,9 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
     assert [radarr.tags_of(f) for f in (fel, mel, plain, hdr)] == [["fel", "keep"], ["mel"], ["keep"], []]
     assert reads() == ["Fel", "Mel", "Web"]
     assert out.sent == [("tagarr", {"Films (Radarr)": {"changes": [
-        {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"], "failed": False},
-        {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"], "failed": False},
-    ], "unread": 0}})]
+        {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"]},
+        {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"]},
+    ], "unread": 0, "incomplete": False}})]
 
 
 def test_dry_run_is_the_default_and_changes_no_tag(radarr, reads, run):
@@ -453,7 +453,8 @@ def test_a_refused_tag_change_is_reported_and_fails_the_run(radarr, reads, run, 
 
     out = run(error=TagarrIncomplete)
 
-    assert out.sent[0][1]["Films (Radarr)"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"], "failed": True}]
+    assert out.sent[0][1]["Films (Radarr)"]["changes"] == [{"tally": "1 movie may not be tagged fel: Radarr didn't confirm it", "titles": ["Film (2001)"]}]
+    assert out.sent[0][1]["Films (Radarr)"]["incomplete"] is True
 
 
 def test_a_cancelled_run_keeps_what_it_read_and_tags_nothing(radarr, reads, run, monkeypatch):
@@ -498,7 +499,8 @@ def test_a_failed_run_is_one_job_attempt_with_one_alert(radarr, reads, run, tmp_
 
 
 def test_the_notification_lists_each_change():
-    output = {"Films": {"changes": [{"tally": "2 movies tagged fel", "titles": ["A (2001)", "B (2002)"]}], "unread": 3}}
+    output = {"Films": {"changes": [{"tally": "2 movies tagged fel", "titles": ["A (2001)", "B (2002)"]}],
+                        "unread": 3, "incomplete": False}}
 
     assert discord_text("tagarr", output) == {
         "": "3 items could not be fully checked: see the server log",
@@ -526,7 +528,7 @@ def test_only_movies_with_a_full_layer_go_to_the_chosen_profile(radarr, reads, r
 
     assert _profiles(fel, mel, plain) == [2, 1, 1]
     assert out.sent[0][1]["Films (Radarr)"]["changes"][-1] == {
-        "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"], "failed": False,
+        "tally": "1 movie moved to quality profile FEL", "titles": ["Fel (2001)"],
     }
     assert "allows upgrades" not in out.warning
     again = run(fel_profile="FEL")

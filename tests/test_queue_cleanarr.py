@@ -10,7 +10,8 @@ import requests
 from backend.modules import queue_cleanarr as module_file
 from backend.modules.queue_cleanarr import QueueCleanarr, QueueUnread
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, QueueCleanarrConfig
-from tests.conftest import StubLogger, discord_text
+from backend.util.notification_embeds import RED
+from tests.conftest import StubLogger, discord_text, message_parts
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
 MOVE_FLAGS = {
@@ -550,7 +551,13 @@ def test_an_unread_queue_fails_the_run_after_the_other_instances(arr, run):
     out = run("sonarr", "radarr", error=QueueUnread)
 
     assert arr.writes == _moved(arr, "radarr", 850431386)
-    assert len(out.sent) == 1
+    [(name, output)] = out.sent
+    [part] = message_parts(name, output)
+    assert part["description"] == "The queue of My sonarr (Sonarr) could not be read: see the server log"
+    assert [field["name"] for field in part["fields"]] == [
+        "My radarr (Radarr): 1 stuck torrent moved to the post-import category"
+    ]
+    assert part["color"] == RED
 
 
 def test_an_unreachable_instance_fails_the_run(arr, run):
