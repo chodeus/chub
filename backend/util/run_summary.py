@@ -196,14 +196,22 @@ def _kometa_parts(counts: Dict[str, int]) -> List[str]:
     return parts
 
 
-def _assets_text(output: Dict[str, List[dict]]) -> Line:
-    """``output`` is match_and_apply_assets': one entry per apply tried, ``applied`` False when it failed."""
+def _assets_text(result: Tuple[Dict[str, List[dict]], Optional[str]]) -> Line:
+    """``result`` is match_and_apply_assets' entries by type, and why no Plex server could take them."""
+    output, no_server = result
     if not output:
         return "no asset types run", False
     done = [plural(sum(1 for e in entries if e.get("applied")), kind) for kind, entries in output.items()]
-    failed = sum(1 for entries in output.values() for e in entries if not e.get("applied"))
+    missed = [e for entries in output.values() for e in entries if not e.get("applied")]
+    failed = sum(bool(e.get("failed")) for e in missed)
     text = f"{', '.join(done)} applied"
-    line = (f"{text}, {failed} failed", True) if failed else (text, False)
+    if no_server:
+        text += f" ({no_server})"
+    elif absent := len(missed) - failed:
+        text += f", {absent} not found in a Plex library"
+    if failed:
+        text += f", {failed} failed"
+    line = text, bool(failed or no_server)
     return _dry(line, any(e.get("dry_run") for entries in output.values() for e in entries))
 
 
@@ -256,8 +264,8 @@ class RunSummary:
     def upload(self, result: Dict[str, Any]) -> None:
         self._add(_UPLOAD, _upload_text, result)
 
-    def assets(self, output: Dict[str, List[dict]]) -> None:
-        self._add("Asset renamerr", _assets_text, output)
+    def assets(self, output: Dict[str, List[dict]], no_server: Optional[str] = None) -> None:
+        self._add("Asset renamerr", _assets_text, (output, no_server))
 
     def _told(self) -> Iterator[Tuple[str, str, bool]]:
         """Each step's label, its line and whether it failed; a result it cannot read costs only that step's line."""

@@ -2621,12 +2621,13 @@ class PosterRenamerr(ChubModule):
                         # chained path emits nothing above DEBUG.
                         asset_module.handle_output(asset_output)
                         self.logger.info("Finished running asset_renamerr")
-                    self._run_summary.assets(asset_output)
+                    asset_told = asset_module.notification(asset_output)
+                    self._run_summary.assets(asset_output, asset_told.get("skipped"))
                     # Notify under asset_renamerr so its own notification config
                     # governs (mirrors how each chained module owns its policy).
                     NotificationManager(
                         asset_module.full_config, self.logger, module_name="asset_renamerr"
-                    ).send_notification(asset_module.notification(asset_output))
+                    ).send_notification(asset_told)
 
                 # Last, so a first fill of every poster never delays the apply.
                 from backend.util.poster_dimensions import refresh_poster_dimensions

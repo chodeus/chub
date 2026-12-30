@@ -3593,6 +3593,44 @@ def test_a_chained_module_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("add_posters", "found", "line", "result"),
+    [
+        (True, [], "0 logos applied, 1 not found in a Plex library", "✅ finished"),
+        (True, [{"title": "Dune", "year": 2021, "library_name": "Movies", "plex_id": "501"}], "❌ 0 logos applied, 1 failed", "⚠ finished, with failures above"),
+        (
+            False,
+            [],
+            "❌ 0 logos applied (No Plex instances enabled for poster upload)",
+            "⚠ finished, with failures above",
+        ),
+    ],
+    ids=["title-not-in-plex", "upload-refused", "no-server-to-upload-to"],
+)
+def test_chained_artwork_plex_lacks_the_title_for_is_no_failure(
+    tmp_path, monkeypatch, add_posters, found, line, result
+):
+    from backend.modules import asset_direct_apply
+    from backend.util.config import PlexScope
+
+    plex = SimpleNamespace(
+        is_connected=lambda: True,
+        section_type=lambda _library: "movie",
+        find_live=lambda *_media: (found, []),
+        upload_logo=lambda *_a, **_k: False,
+    )
+    monkeypatch.setattr(asset_direct_apply, "PlexClient", lambda *_address: plex)
+    monkeypatch.setattr("backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *_a, **_k: None)
+    m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    m.full_config.instances.plex["plex1"] = InstanceDetail(url="http://plex1", api="x")
+    m.full_config.asset_renamerr.apply_method = "plex"
+    m.full_config.asset_renamerr.plex_scope = [
+        PlexScope(instance="plex1", library_names=["Movies"], add_posters=add_posters)
+    ]
+    m.run()
+    assert _run_summary(m)[-2:] == [f"Asset renamerr   : {line}", f"Result           : {result}"]
+
+
 def test_a_drive_sync_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     m = _syncing(tmp_path, monkeypatch, "drive1")
     m.full_config.sync_gdrive.dry_run = True
