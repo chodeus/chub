@@ -19,8 +19,8 @@ from backend.util.connector import (
 )
 from backend.util.constants import (
     ASSET_IMAGE_EXTENSIONS,
-    asset_type_regex,
     before_episode,
+    split_type_tag,
     tmdb_id_regex,
     tvdb_id_regex,
 )
@@ -150,7 +150,7 @@ def _id_in_library(
 def _asset_title(fname: str) -> str:
     """A file's title without its "_logo" or "_S01E01" tag; a bare "S01E01" stays."""
     # The tag goes, so a flat "Title (Year)_logo.png" keys on the title, not "titlelogo"
-    title = asset_type_regex.sub("", parse_asset_filename(fname)).strip(" -_")
+    title = split_type_tag(parse_asset_filename(fname))[1].strip(" -_")
     return before_episode(title) or title
 
 

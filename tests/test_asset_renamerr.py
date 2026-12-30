@@ -226,6 +226,47 @@ def test_negative_title_not_eaten():
     assert bare["image_type"] == "poster"
 
 
+@pytest.mark.parametrize(
+    ("fname", "image_type", "title"),
+    [
+        ("Muse - Background Noise.png", "poster", "Muse - Background Noise"),
+        ("Crest - Banner of the Stars (2000) {tvdb-1}.png", "poster", "Crest - Banner of the Stars"),
+        ("Muse - Logo Land - Background.png", "background", "Muse - Logo Land"),
+        ("Muse - Square One (2010) - SquareArt.png", "squareart", "Muse - Square One"),
+        # A word after a real tag leaves it one.
+        ("Dune (2021) - Logo white.png", "logo", "Dune"),
+        ("Dune - Logo white {tmdb-1}.png", "logo", "Dune white"),
+        ("Dune {imdb-tt1} - Logo white.png", "logo", "Dune white"),
+        ("Andor - Season 1 - Background clean.png", "background", "Andor clean"),
+        # No word follows.
+        ("Dune - Logo (2021) {tmdb-1} white.png", "logo", "Dune"),
+        ("Dune - Logo - (2021).png", "logo", "Dune"),
+        ("The Office - Background (US).png", "background", "The Office (US)"),
+        ("Dune (2021) - Background - Logo.png", "background", "Dune"),
+    ],
+)
+def test_an_image_type_word_in_a_title_is_no_tag(fname, image_type, title):
+    rec = build_asset_record(fname, "/x")
+    assert (rec["image_type"], rec["title"]) == (image_type, title)
+
+
+def test_an_image_type_word_is_a_tag_in_a_folder_with_an_id():
+    rec = build_asset_record("Dune - Logo white (2021).png", "/x/Dune (2021) {tmdb-1}")
+    assert (rec["image_type"], rec["tmdb_id"]) == ("logo", 1)
+
+
+@pytest.mark.parametrize(
+    ("fname", "kind", "title", "image_type"),
+    [
+        (f"Muse - Background Noise {{mbid-{'a' * 8}-1111-2222-3333-{'b' * 12}}}.jpg", "album", "Background Noise", "poster"),
+        (f"Muse {{mbid-{'a' * 8}-1111-2222-3333-{'b' * 12}}} - Logo white.png", "artist", "Muse  white", "logo"),
+    ],
+)
+def test_a_musicbrainz_id_before_the_word_ends_the_title(fname, kind, title, image_type):
+    rec = build_asset_record(fname, "/x")
+    assert (rec["music_kind"], rec["title"], rec["image_type"]) == (kind, title, image_type)
+
+
 def test_asset_and_poster_share_match_key():
     """The logo and the poster for the same film must normalize to one key."""
     poster = build_asset_record("8 A.M. Metro (2023) {tmdb-1121330}.png", "/x")

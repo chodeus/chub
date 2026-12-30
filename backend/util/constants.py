@@ -55,6 +55,9 @@ asset_type_regex = re.compile(
     r"(?:\s{0,8}-\s{0,8}|_)(Logo|SquareArt|Square|Background|Banner)\b", re.IGNORECASE
 )
 
+# Another word right after an image type's, as in "Background Noise".
+_next_word_regex = re.compile(r"\s+[^\s()\[\]{}_\d-]")
+
 # An episode title card, never a poster: "S01E01" with no letter or digit beside it, or
 # a season's "S01E01E02", "S01E01-E02", "S01E01-S01E02".
 episode_card_regex = re.compile(
@@ -124,6 +127,27 @@ def card_episodes(name: str) -> Optional[Tuple[int, Tuple[int, ...]]]:
     return int(tag.group(1)), tuple(range(min(episodes), max(episodes) + 1))
 
 
+def _in_title(name: str, word: "re.Match[str]", folder: str) -> bool:
+    """True when an image type's ``word`` is part of the title, as in "Muse - Background Noise"."""
+    if not _next_word_regex.match(name, word.end()):
+        return False
+    ends = (year_regex, id_content_regex, season_number_regex)
+    ids = (tmdb_id_regex, tvdb_id_regex, imdb_id_regex)
+    if any(end.search(name, 0, word.start()) for end in ends) or any(i.search(folder) for i in ids):
+        return False
+    # With an id, only "Title (Year) {id}" says the word is the title's: art matches on its id alone.
+    return bool(year_regex.search(name, word.end())) or not any(i.search(name) for i in ids)
+
+
+def split_type_tag(name: str, folder: str = "") -> Tuple[Optional[str], str]:
+    """(image type, name without its tag); (None, name) when it has none."""
+    for tag in asset_type_regex.finditer(name):
+        if not _in_title(name, tag, folder):
+            rest = name[: tag.start()] + asset_type_regex.sub("", name[tag.start() :])
+            return tag.group(1).lower(), rest.strip(" -_")
+    return None, name
+
+
 def parse_asset_type(filename: str, folder: str = "") -> Tuple[str, str]:
     """(kind, name minus its type tag); untagged: its folder's kind or poster."""
     foldered = FOLDERED_ASSET_STEMS.get(filename.strip().lower())
@@ -133,14 +157,10 @@ def parse_asset_type(filename: str, folder: str = "") -> Tuple[str, str]:
     # Before the asset tags: an episode's title can be "Background Check".
     if episode_card_regex.search(filename):
         return "card", before_episode(filename)
-    match = asset_type_regex.search(filename)
-    if not match:
+    image_type, base = split_type_tag(filename, folder)
+    if image_type is None:
         return KIND_FOLDERS.get(folder.strip().lower(), "poster"), filename
-    image_type = match.group(1).lower()
-    return (
-        _ASSET_TYPE_ALIASES.get(image_type, image_type),
-        asset_type_regex.sub("", filename).strip(" -_"),
-    )
+    return _ASSET_TYPE_ALIASES.get(image_type, image_type), base
 
 # Matches the literal "Season " followed by 1–4 digits (e.g. "Season 1", "Season 12", up to "Season 9999"), capturing those digits as group 1
 season_regex: str = r"Season (\d{1,4})"
