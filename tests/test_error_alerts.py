@@ -10,7 +10,7 @@ import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.api import notifications as notifications_api, system as system_api
+from backend.api import config as config_api, notifications as notifications_api, system as system_api
 from backend.util import notification
 from backend.util.notification import (
     ALERT_WINDOW_SECONDS,
@@ -134,10 +134,10 @@ def api(alerts, tmp_path, monkeypatch):
     """CHUB's own settings API on an empty config, started before any destination was saved."""
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     app = FastAPI()
-    app.state.logger = SimpleNamespace(get_adapter=lambda _source: logging.getLogger("chub.notification"))
-    app.state.db = None
-    app.include_router(notifications_api.router)
-    app.include_router(system_api.router)
+    app.state.logger, app.state.db = logging.getLogger("chub.notification"), None
+    monkeypatch.setattr(app.state.logger, "get_adapter", lambda _source: app.state.logger, raising=False)
+    for router in (config_api.router, notifications_api.router, system_api.router):
+        app.include_router(router)
     yield TestClient(app)
     root = logging.getLogger()
     for handler in [h for h in root.handlers if isinstance(h, ErrorNotifyHandler)]:
@@ -156,10 +156,12 @@ def test_a_saved_destination_gets_the_next_alert_without_a_restart(alerts, api):
     saved = api.post("/api/notifications/destinations", json=_destination(WEBHOOK)).json()
     log.error("After the first")
     path = f"/api/notifications/destinations/{saved['data']['destination']['id']}"
-    assert api.put(path, json=_destination(other)).status_code == 200
+    changed = api.put(path, json=_destination(other))
     log.error("After the change")
-    assert api.delete(path).status_code == 200
+    deleted = api.delete(path)
     log.error("After the delete")
+
+    assert (changed.status_code, deleted.status_code) == (200, 200)
 
     assert alerts.urls == [WEBHOOK, other]
     assert [embed["description"].splitlines()[0] for embed in alerts.posted] == [
@@ -167,13 +169,21 @@ def test_a_saved_destination_gets_the_next_alert_without_a_restart(alerts, api):
     ]
 
 
-def test_a_restored_destination_gets_the_next_alert_without_a_restart(alerts, api):
+def _restore(api, settings):
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w") as backup:
-        backup.writestr("config.yml", yaml.safe_dump(
-            {"notifications": {"destinations": [{"id": "d1", **_destination(WEBHOOK)}]}}
-        ))
-    assert api.post("/api/restore", files={"file": ("backup.zip", held.getvalue())}).status_code == 200
+        backup.writestr("config.yml", yaml.safe_dump(settings))
+    return api.post("/api/restore", files={"file": ("backup.zip", held.getvalue())})
 
-    logging.getLogger("tagarr").error("After the restore")
+
+def _post_settings(api, settings):
+    return api.post("/api/config", json=settings)
+
+
+@pytest.mark.parametrize("send", [_restore, _post_settings])
+def test_a_destination_in_whole_settings_gets_the_next_alert_without_a_restart(alerts, api, send):
+    done = send(api, {"notifications": {"destinations": [{"id": "d1", **_destination(WEBHOOK)}]}})
+    logging.getLogger("tagarr").error("After the settings arrived")
+
+    assert done.status_code == 200
     assert alerts.urls == [WEBHOOK]

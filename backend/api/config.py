@@ -33,6 +33,7 @@ from backend.util.config import (
 )
 from backend.util.helper import dict_diff
 from backend.util.instance_names import new_shared_name
+from backend.util.notification import refresh_error_notify_handler
 from backend.util.scheduler import new_invalid_schedule
 
 
@@ -252,6 +253,7 @@ async def update_config(
                     config_logger.debug(f"Updated: {path} | old={old!r} | new={new!r}")
 
             save_config(updated_config)
+            refresh_error_notify_handler(updated_config, logger)
 
         logger.info("Configuration updated successfully")
         return ok(
