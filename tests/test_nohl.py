@@ -15,6 +15,9 @@ from backend.util.config import (
 from backend.util.database import ChubDB
 from backend.util.dovi import DolbyVision
 from backend.util.helper import normalize_titles
+from backend.util.notification_embeds import RED
+from backend.util.notification_formatting import message_parts
+from tests.conftest import discord_text
 
 
 class CapturingLogger:
@@ -309,9 +312,11 @@ class _SearchingRadarr(RadarrClient):
 
     def delete_movie_file(self, file_ids):
         self.calls.append(("delete", file_ids))
+        return True
 
     def search_media(self, media_ids):
         self.calls.append(("search", media_ids))
+        return True
 
 
 def _searching_radarr(refresh_status):
@@ -374,7 +379,7 @@ def test_an_arr_whose_library_cannot_be_read_is_skipped_and_said_so(monkeypatch)
 
 def _nohl_on_films(
     monkeypatch, tmp_path, films, profiles, moved=(), layers=None, fel_profile="FEL", radarr=None, logger=None,
-    tv=None, disabled=(), **settings
+    tv=None, disabled=(), sent=None, **settings
 ):
     """What a run (dry by default) on ``films``, none hardlinked, replaces, and its log; ``tv`` adds a Sonarr, "down" or by its profiles."""
     monkeypatch.setattr("backend.util.database.get_db_path", lambda: str(tmp_path / "chub.db"))
@@ -406,8 +411,7 @@ def _nohl_on_films(
         instances=InstancesConfig(radarr=details("films"), sonarr=details("tv")),
         nohl=NohlConfig(
             instances=["films"] + ["tv"] * (tv is not None),
-            source_dirs=[NohlSourceDir(path=str(root), mode="resolve")],
-            **{"dry_run": True, **settings},
+            **{"dry_run": True, "source_dirs": [NohlSourceDir(path=str(root), mode="resolve")], **settings},
         ),
         tagarr=TagarrConfig(fel_profile=fel_profile),
     )
@@ -416,11 +420,85 @@ def _nohl_on_films(
     monkeypatch.setattr(Nohl, "handle_messages", lambda _self, output, *_a, **_k: results.append(output["resolved"]))
     monkeypatch.setattr(
         "backend.modules.nohl.NotificationManager",
-        lambda *_a, **_k: SimpleNamespace(send_notification=lambda _output: None),
+        lambda *_a, **_k: SimpleNamespace(send_notification=[].append if sent is None else sent.append),
     )
     Nohl(logger=logger).run()
     deleted = [item["title"] for result in results[0].values() for item in result["data"]["search_media"]]
     return deleted, logger.records
+
+
+@pytest.mark.parametrize(
+    "settings, text",
+    [
+        ({}, "Searched: 1 movie"),
+        ({"exclude_movies": ["Film"]}, "1 file not hardlinked, none searched"),
+        ({"exclude_profiles": ["Main"]}, "1 file not hardlinked, none searched"),
+        ({"disabled": ["films"]}, "1 file not hardlinked, none searched"),
+    ],
+    ids=["searched", "title excluded", "profile excluded", "instance off"],
+)
+def test_the_message_counts_a_found_file_that_was_not_searched(monkeypatch, tmp_path, settings, text):
+    sent = []
+    _nohl_on_films(monkeypatch, tmp_path, ["Film"], {"Main": 1}, sent=sent, **settings)
+    assert discord_text("nohl", sent[0]) == {"": text}
+
+
+@pytest.mark.parametrize("refused", ["delete_movie_file", "search_media"])
+def test_a_movie_radarr_refused_is_not_told_as_searched(monkeypatch, tmp_path, refused):
+    """The client answers None once its retries run out."""
+    calls = {"delete_movie_file": True, "refresh_and_wait": True, "search_media": True, refused: None}
+    radarr = {name: lambda _ids, answer=answer: answer for name, answer in calls.items()}
+    sent = []
+    searched, log = _nohl_on_films(
+        monkeypatch, tmp_path, ["Film"], {"Main": 1}, radarr=radarr, dry_run=False, sent=sent
+    )
+    assert searched == []
+    assert ("warning", "Films: 1 file of 'Film' (2024) not replaced: the delete or the search failed") in log
+    [part] = message_parts("nohl", sent[0])
+    assert part["description"] == "1 file could not be replaced: see the server log"
+    assert part["color"] == RED
+
+
+@pytest.mark.parametrize("refused", ["delete_episode_files", "search_season", "search_episodes"])
+def test_only_the_seasons_sonarr_took_count_as_searched(refused):
+    calls = {"delete_episode_files": True, "search_season": True, "search_episodes": True, refused: None}
+    app = SimpleNamespace(
+        refresh_and_wait=lambda _ids: True,
+        **{name: lambda *_ids, answer=answer: answer for name, answer in calls.items()},
+    )
+    seasons = [
+        {"season_number": n, "season_pack": n == 1,
+         "episode_data": [{"episode_id": n, "episode_number": 1, "episode_file_id": 10 + n}]}
+        for n in (1, 2)
+    ]
+    item = {"title": "Lost", "year": 2004, "media_id": 7, "seasons": seasons}
+
+    searched = Nohl.handle_searches(
+        app, [item], "sonarr", CapturingLogger(), SimpleNamespace(dry_run=False)
+    )
+
+    kept = {"delete_episode_files": [], "search_season": [2], "search_episodes": [1]}[refused]
+    assert [season["season_number"] for show in searched for season in show["seasons"]] == kept
+    assert item["refused"] == 2 - len(kept)
+
+
+@pytest.mark.parametrize(
+    "scan, resolve, told", [("films", "shows", "2 folders"), ("films", "films", "1 folder")]
+)
+def test_a_source_folder_that_cannot_be_read_is_not_told_as_hardlinked(
+    monkeypatch, tmp_path, scan, resolve, told
+):
+    sent = []
+    _nohl_on_films(
+        monkeypatch, tmp_path, [], {"Main": 1}, sent=sent,
+        source_dirs=[
+            NohlSourceDir(path=str(tmp_path / f"gone {name}"), mode=mode)
+            for name, mode in ((scan, "scan"), (resolve, "resolve"))
+        ],
+    )
+    [part] = message_parts("nohl", sent[0])
+    assert part["description"] == f"{told} could not be read: see the server log"
+    assert part["color"] == RED
 
 
 FILMS = ["Moved", "Read Not Moved", "New File Since", "Web"]
@@ -451,9 +529,9 @@ def test_a_full_layer_read_while_nohl_runs_keeps_the_file(monkeypatch, tmp_path)
         return True
 
     radarr = {
-        "delete_movie_file": deleted.append,
+        "delete_movie_file": lambda file_id: deleted.append(file_id) or True,
         "refresh_and_wait": refresh,
-        "search_media": lambda _media_id: None,
+        "search_media": lambda _media_id: True,
     }
 
     replaced, log = _nohl_on_films(

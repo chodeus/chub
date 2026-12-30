@@ -8,6 +8,7 @@ existed only as a log line. Aligning the paths without also reporting failures
 would have spread that silence to artwork.
 """
 
+import logging
 import types
 
 import pytest
@@ -16,7 +17,12 @@ pytest.importorskip("wand.image")  # backend.api.cl2k_maker pulls in the rendere
 
 import backend.api.cl2k_maker as cl2k_api  # noqa: E402
 import backend.modules.cl2k_maker as maker  # noqa: E402
+from backend.util.logger import ChubLoggerAdapter  # noqa: E402
+from backend.util.notification import ALERTS_PER_MODULE, NotificationManager  # noqa: E402
+from tests.conftest import catch_alerts  # noqa: E402
+from tests.test_error_alerts import alerts  # noqa: E402, F401
 
+LOGGER = logging.getLogger("cl2k_maker")
 ARTWORK_ENDPOINTS = ("square_generate", "background_generate", "logo_asset_generate")
 
 
@@ -42,13 +48,6 @@ def test_every_generator_accepts_defer_upload():
         assert "defer_upload" in params, f"{name} cannot defer"
 
 
-def _logger():
-    noop = lambda *a, **k: None  # noqa: E731
-    return types.SimpleNamespace(
-        debug=noop, info=noop, warning=noop, error=noop, exception=noop
-    )
-
-
 def _persist(monkeypatch, tmp_path, *, upload_raises=None):
     """Route one local folder and one Drive folder, stubbing the rest.
 
@@ -56,7 +55,6 @@ def _persist(monkeypatch, tmp_path, *, upload_raises=None):
     stages a temp file and deletes it in `finally`, so a background task would
     find nothing to upload. Returns (notifications, full_config, db).
     """
-    notes = []
     monkeypatch.setattr(maker, "_drive_targets", lambda cfg, image_type: ["folder-A"])
     monkeypatch.setattr(maker, "_local_targets", lambda cfg, image_type: [str(tmp_path)])
 
@@ -77,15 +75,7 @@ def _persist(monkeypatch, tmp_path, *, upload_raises=None):
     full = types.SimpleNamespace(cl2k_maker=cfg, sync_gdrive=object())
     monkeypatch.setattr("backend.util.config.load_config", lambda: full)
 
-    class FakeNotifier:
-        def __init__(self, *a, **k):
-            pass
-
-        def send_notification(self, output, event="success"):
-            notes.append((event, output))
-            return {}
-
-    monkeypatch.setattr("backend.util.notification.NotificationManager", FakeNotifier)
+    _, notes = catch_alerts(monkeypatch, "cl2k_maker", full)
     db = types.SimpleNamespace(
         poster=types.SimpleNamespace(bulk_upsert=lambda rows: None)
     )
@@ -121,33 +111,41 @@ def test_a_deferred_upload_failure_notifies(monkeypatch, tmp_path):
     """The caller already got "queued", so a failure has to reach the user some
     other way or it is lost entirely."""
     notes, full, db = _persist(monkeypatch, tmp_path, upload_raises="drive is down")
-    errors = []
-    logger = _logger()
-    logger.error = errors.append
 
     captured = []
-    result = _run(maker, db, full, logger, captured)
+    result = _run(maker, db, full, LOGGER, captured)
     assert result.get("upload_pending") is True
     assert not notes, "nothing should be reported before the deferred task runs"
     assert captured, "the upload should have been deferred"
 
     captured[0]()  # BackgroundTasks would call this after the response
-    assert any(e == "failure" for e, _ in notes), "a failed deferred upload must notify"
-    # The notice goes to the user's own channel, so it keeps the reason.
-    assert "drive is down" in str(notes)
-    assert any("FAILED" in m for m in errors), "and must log at error level"
+    [(event, module, text)] = notes
+    assert (event, module) == ("failure", "cl2k_maker")
+    assert "FAILED" in text and "drive is down" in text
+
+
+def test_every_deferred_failure_alerts_within_the_hour(monkeypatch, tmp_path, alerts):  # noqa: F811
+    """Each one belongs to a save the user made, so the hourly limit must not hold it back."""
+    post = NotificationManager.send_notification
+    _notes, full, db = _persist(monkeypatch, tmp_path, upload_raises="drive is down")
+    monkeypatch.setattr(NotificationManager, "send_notification", post)
+    log = ChubLoggerAdapter(alerts.log("cl2k_maker"), {"source": "WEB"})  # what the API logs through
+
+    for _ in range(ALERTS_PER_MODULE + 1):
+        captured = []
+        _run(maker, db, full, log, captured)
+        captured[0]()
+
+    assert len(alerts.posted) == ALERTS_PER_MODULE + 1
+    assert {embed["description"].splitlines()[-1] for embed in alerts.posted} == {"Details: see the server log"}
 
 
 def test_a_deferred_success_does_not_notify(monkeypatch, tmp_path):
     notes, full, db = _persist(monkeypatch, tmp_path)
-    errors = []
-    logger = _logger()
-    logger.error = errors.append
     captured = []
-    _run(maker, db, full, logger, captured)
+    _run(maker, db, full, LOGGER, captured)
     captured[0]()
     assert not notes, "a clean upload must stay quiet"
-    assert not errors, "and must not log a failure either"
 
 
 def test_a_failed_config_reload_is_reported_not_swallowed(monkeypatch, tmp_path):
@@ -156,12 +154,9 @@ def test_a_failed_config_reload_is_reported_not_swallowed(monkeypatch, tmp_path)
     kept its "queued" success and heard nothing. .coderabbit.yaml names
     config-load explicitly: such a guard must never pass through silently."""
     notes, full, db = _persist(monkeypatch, tmp_path)
-    errors = []
-    logger = _logger()
-    logger.error = errors.append
 
     captured = []
-    _run(maker, db, full, logger, captured)
+    _run(maker, db, full, LOGGER, captured)
     assert captured, "the upload should have been deferred"
 
     # Config becomes unreadable between the response and the background task.
@@ -171,10 +166,8 @@ def test_a_failed_config_reload_is_reported_not_swallowed(monkeypatch, tmp_path)
     monkeypatch.setattr("backend.util.config.load_config", boom, raising=False)
     captured[0]()
 
-    assert any(e == "failure" for e, _ in notes), "a failed reload must notify"
-    assert any("FAILED" in m for m in errors), "and must log at error level"
-    assert any("could not re-read config" in str(o) for _, o in notes), \
-        "the notice must say what actually failed"
+    [(event, _module, text)] = notes
+    assert event == "failure" and "could not re-read config" in text
 
 
 def test_losing_the_route_before_the_task_runs_is_reported(monkeypatch, tmp_path):
@@ -182,15 +175,11 @@ def test_losing_the_route_before_the_task_runs_is_reported(monkeypatch, tmp_path
     if routing changes between the response and the background task, nothing
     uploads. It was an INFO log while the toast said "uploading to Drive"."""
     notes, full, db = _persist(monkeypatch, tmp_path)
-    errors = []
-    logger = _logger()
-    logger.error = errors.append
 
     captured = []
-    _run(maker, db, full, logger, captured)
+    _run(maker, db, full, LOGGER, captured)
     monkeypatch.setattr(maker, "_drive_targets", lambda cfg, image_type: [])
     captured[0]()
 
-    assert any(e == "failure" for e, _ in notes), "losing the route must be reported"
-    assert any("FAILED" in m for m in errors), "and must log at error level"
-    assert any("no Drive folder is routed" in str(o) for _, o in notes)
+    [(event, _module, text)] = notes
+    assert event == "failure" and "no Drive folder is routed" in text

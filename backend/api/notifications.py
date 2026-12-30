@@ -38,7 +38,7 @@ from backend.util.config import (
     save_config,
     strip_redacted_placeholders,
 )
-from backend.util.notification import NotificationManager
+from backend.util.notification import NotificationManager, refresh_error_notify_handler
 
 router = APIRouter(
     prefix="/api",
@@ -94,8 +94,8 @@ def _destinations_as_dicts(config: ChubConfig) -> List[dict]:
     return list(dests) if isinstance(dests, list) else []
 
 
-def _save_destinations(config: ChubConfig, destinations: List[dict]) -> None:
-    """Persist a new destinations list, preserving any extra notification keys."""
+def _save_destinations(config: ChubConfig, destinations: List[dict], logger: Any) -> None:
+    """Persist a new destinations list, keeping extra notification keys; failure alerts use it at once."""
     notif = getattr(config, "notifications", None)
     data = notif.model_dump(mode="python") if hasattr(notif, "model_dump") else {}
     if not isinstance(data, dict):
@@ -103,6 +103,7 @@ def _save_destinations(config: ChubConfig, destinations: List[dict]) -> None:
     data["destinations"] = destinations
     config.notifications = ConfigNotifications.model_validate(data)
     save_config(config)
+    refresh_error_notify_handler(config, logger)
 
 
 def _new_id(method: str, existing_ids: set) -> str:
@@ -204,7 +205,7 @@ def create_destination(
             "config": payload.config,
         }
         destinations.append(new_dest)
-        _save_destinations(config, destinations)
+        _save_destinations(config, destinations, logger)
 
         logger.info(
             f"Created {payload.method} notification destination {new_dest['id']}"
@@ -276,7 +277,7 @@ def update_destination(
             "config": merged_config,
         }
         destinations[idx] = updated
-        _save_destinations(config, destinations)
+        _save_destinations(config, destinations, logger)
 
         logger.info(f"Updated notification destination {destination_id}")
         return ok(
@@ -318,7 +319,7 @@ def delete_destination(
                 code="NOTIFICATION_NOT_FOUND",
                 status_code=404,
             )
-        _save_destinations(config, remaining)
+        _save_destinations(config, remaining, logger)
 
         logger.info(f"Deleted notification destination {destination_id}")
         return ok(

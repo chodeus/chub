@@ -10,8 +10,8 @@ import requests
 from backend.modules import queue_cleanarr as module_file
 from backend.modules.queue_cleanarr import QueueCleanarr, QueueUnread
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, QueueCleanarrConfig
-from backend.util.notification_formatting import format_for_discord
-from tests.conftest import StubLogger
+from backend.util.notification_embeds import RED
+from tests.conftest import StubLogger, discord_text, message_parts
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
 MOVE_FLAGS = {
@@ -551,7 +551,13 @@ def test_an_unread_queue_fails_the_run_after_the_other_instances(arr, run):
     out = run("sonarr", "radarr", error=QueueUnread)
 
     assert arr.writes == _moved(arr, "radarr", 850431386)
-    assert len(out.sent) == 1
+    [(name, output)] = out.sent
+    [part] = message_parts(name, output)
+    assert part["description"] == "The queue of My sonarr (Sonarr) could not be read: see the server log"
+    assert [field["name"] for field in part["fields"]] == [
+        "My radarr (Radarr): 1 stuck torrent moved to the post-import category"
+    ]
+    assert part["color"] == RED
 
 
 def test_an_unreachable_instance_fails_the_run(arr, run):
@@ -593,8 +599,7 @@ def test_a_disabled_or_unselected_instance_is_left_alone(arr, run):
 
 
 def _message(output):
-    message, _ok = format_for_discord(SimpleNamespace(module_name="queue_cleanarr"), output)
-    return "\n".join(f"{f['name']}\n{f['value']}" for fields in message.values() for f in fields)
+    return "\n".join(f"{name}\n{text}" for name, text in discord_text("queue_cleanarr", output).items())
 
 
 def test_the_notification_lists_moves_and_counts_the_rest(arr, run):
@@ -607,10 +612,9 @@ def test_the_notification_lists_moves_and_counts_the_rest(arr, run):
     [(name, output)] = live.sent
     assert name == "queue_cleanarr"
     text = _message(output)
-    assert "My radarr (Radarr)" in text
-    assert "1 stuck torrent moved to the post-import category" in text
+    assert "My radarr (Radarr): 1 stuck torrent moved to the post-import category" in text
     assert "Some Movie 1990" in text
-    assert "1 stuck download left in the queue: see the server log" in text
+    assert "1 stuck download needs you: see the server log" in text
     assert "Show S05" not in text
     assert "1 stuck torrent would be moved to the post-import category" in _message(dry.sent[0][1])
 

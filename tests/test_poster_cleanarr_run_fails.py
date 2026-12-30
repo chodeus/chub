@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 from types import SimpleNamespace
@@ -25,7 +26,9 @@ from backend.util import job_processor as jp
 from backend.util.config import ChubConfig
 from backend.util.database import ChubDB
 from backend.util.database.run_state import RunState
-from tests.conftest import StubLogger
+from backend.util.notification_embeds import RED
+from backend.util.notification_formatting import message_parts
+from tests.conftest import StubLogger, discord_text
 
 _EMPTY = {"count": 0, "total_size": 0}
 
@@ -753,22 +756,18 @@ def test_a_run_warns_of_folders_it_could_not_list_and_still_succeeds(
 
 
 def _notified(m, monkeypatch):
-    """Runs ``m``; the notification's fields as (name, text), Duration left out."""
-    from backend.util.notification_formatting import format_for_discord
-
+    """Runs ``m``; its notification's lines, the run time left out."""
     sent = []
     monkeypatch.setattr(
         "backend.modules.poster_cleanarr.NotificationManager",
         lambda *a, **k: SimpleNamespace(send_notification=sent.append),
     )
     m.run()
-    module = SimpleNamespace(module_name="poster_cleanarr")
     return [
-        (field["name"], field["value"].strip("`"))
+        line
         for output in sent
-        for chunk in format_for_discord(module, output)[0].values()
-        for field in chunk
-        if field["name"] != "Duration"
+        for line in discord_text("poster_cleanarr", output)[""].splitlines()
+        if not line.startswith("Finished in")
     ]
 
 
@@ -784,12 +783,39 @@ def test_a_run_that_could_not_list_folders_notifies_even_with_nothing_found(
     monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"live"})
 
-    fields = _notified(m, monkeypatch)
+    told = _notified(m, monkeypatch)
+    assert told == ["1 folder could not be read: see the server log"]
 
-    assert fields == [
-        ("Mode", "Report"),
-        ("Skipped Folders", "1 could not be listed; check the log"),
+
+def test_a_run_that_could_not_move_every_file_says_so_in_red(tmp_path, monkeypatch):
+    m, _ = _module(tmp_path, monkeypatch, "move")
+    folder = tmp_path / "plex" / "Metadata" / "Movies" / "a"
+    folder.mkdir(parents=True)
+    for name in ("done", "stuck"):
+        (folder / name).write_bytes(b"x")
+    _bloat(m, monkeypatch, {"live"}, [folder / "done", folder / "stuck"])
+    move, sent = shutil.move, []
+
+    def refuse_stuck(src, dest):
+        if src.endswith("stuck"):
+            raise PermissionError(13, "Permission denied", src)
+        return move(src, dest)
+
+    monkeypatch.setattr("backend.modules.poster_cleanarr.shutil.move", refuse_stuck)
+    monkeypatch.setattr(
+        "backend.modules.poster_cleanarr.NotificationManager",
+        lambda *a, **k: SimpleNamespace(send_notification=sent.append),
+    )
+
+    with pytest.raises(FilesLeft):
+        m.run()
+
+    [part] = message_parts("poster_cleanarr", sent[0])
+    assert part["description"].splitlines()[:-1] == [
+        "Bloat images: 1 file moved (1.0 B)",
+        "Some files could not be moved, restored or removed: see the server log",
     ]
+    assert part["color"] == RED
 
 
 def test_a_run_notifies_the_orphan_and_stale_files_it_found(tmp_path, monkeypatch):
@@ -799,10 +825,8 @@ def test_a_run_notifies_the_orphan_and_stale_files_it_found(tmp_path, monkeypatc
     stale = {"count": 1, "total_size": 1, "mode": "report"}
     monkeypatch.setattr(m, "_run_asset_passes", lambda: (orphan, stale))
 
-    fields = _notified(m, monkeypatch)
-
-    assert fields == [
-        ("Mode", "Report"),
-        ("Orphan Assets", "2 files (2.0 KB)"),
-        ("Stale Duplicates", "1 files (1.0 B)"),
+    told = _notified(m, monkeypatch)
+    assert told == [
+        "Orphan assets: 2 files found (2.0 KB)",
+        "Stale duplicates: 1 file found (1.0 B)",
     ]

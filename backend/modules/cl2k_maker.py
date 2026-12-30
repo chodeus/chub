@@ -958,39 +958,18 @@ def _persist_poster(
     uploaded_folders: List[str] = []
     upload_errors: List[str] = []
 
-    def _report_deferred_failure(errors: List[str], notify_cfg) -> None:
-        """Tell the user about a failure the response can no longer carry.
-
-        The caller was told "queued", so silence here reads as success.
-        """
-        detail = "; ".join(errors)
-        logger.error(f"CL2K deferred Drive upload FAILED for {filename}: {detail}")
-        if notify_cfg is None:
-            logger.error("CL2K could not notify: no usable config")
-            return
-        try:
-            from backend.util.notification import NotificationManager
-
-            NotificationManager(
-                notify_cfg, logger, module_name="cl2k_maker"
-            ).send_notification(
-                {
-                    "file": filename,
-                    "image_type": image_type,
-                    "uploaded": len(uploaded_folders),
-                    "failed": errors,
-                },
-                event="failure",
-            )
-        except Exception as exc:
-            logger.error(f"CL2K could not send the upload-failure notice: {exc}")
+    def _report_deferred_failure(errors: List[str]) -> None:
+        """Tell the user, by a failure alert, what the response can no longer carry."""
+        logger.error(
+            f"CL2K deferred Drive upload FAILED for {filename}: {'; '.join(errors)}",
+            extra={"alert_every_time": True},
+        )
 
     def _run_uploads(reload_config: bool = False) -> None:
         """Upload to every routed Drive folder; deferred runs reload live config."""
         from backend.util.cl2k.gdrive_upload import upload_file
 
         targets, upload_cfg = folder_ids, sync_cfg
-        fresh = None
         if reload_config:
             # Deferred runs use current routing/credentials.
             try:
@@ -1002,16 +981,13 @@ def _persist_poster(
             except Exception as exc:
                 # Nothing gets uploaded, and the response is long gone — report
                 # it rather than returning on a warning.
-                _report_deferred_failure(
-                    [f"could not re-read config: {exc}"], full_config
-                )
+                _report_deferred_failure([f"could not re-read config: {exc}"])
                 return
             if not targets:
                 # Also a false success: the response promised an upload and none
                 # happens. Different cause, same silence.
                 _report_deferred_failure(
-                    [f"no Drive folder is routed for {image_type} any more"],
-                    fresh or full_config,
+                    [f"no Drive folder is routed for {image_type} any more"]
                 )
                 return
 
@@ -1048,7 +1024,7 @@ def _persist_poster(
         # told "queued" and would otherwise read silence as success. Inline runs
         # need none of this: their errors are returned to the caller below.
         if reload_config and upload_errors:
-            _report_deferred_failure(upload_errors, fresh or full_config)
+            _report_deferred_failure(upload_errors)
         if not uploaded_folders:
             return
         # Provenance is bookkeeping; the poster is already on Drive. Never let it
@@ -1087,7 +1063,7 @@ def _persist_poster(
         except Exception as exc:
             # Staging (mkdtemp/write) happens before the per-folder guard, so a
             # raise here would leave the caller on "uploading to Drive" forever.
-            _report_deferred_failure([f"the upload task crashed: {exc}"], full_config)
+            _report_deferred_failure([f"the upload task crashed: {exc}"])
 
     # Every caller that supplies a deferral gets one, Drive-only included: rclone
     # outruns the UI timeout, and _run_uploads stages its own temp copy from `blob`.

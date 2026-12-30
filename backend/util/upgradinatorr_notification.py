@@ -15,9 +15,9 @@ from backend.util.constants import (
 )
 from backend.util.notification_embeds import (
     BLANK,
-    DESCRIPTION_LIMIT,
     FIELD_NAME_LIMIT,
     GREEN,
+    REASON_CHARS,
     RED,
     TITLE_CHARS,
     clip,
@@ -28,7 +28,6 @@ from backend.util.notification_embeds import (
 )
 
 QUEUE_LINE_CAP = 10
-REASON_CHARS = 200
 RELEASE_CHARS = 200
 QUALITY_CHARS = 60
 # Columns a phone shows in a code block before Discord wraps the line itself.
@@ -367,7 +366,7 @@ def _instance_parts(
         + _not_imported_fields(run.get("not_imported") or [])
         + (_import_fields(completed) if diffs else _import_count_field(completed))
     )
-    description = clip("\n".join(lines), DESCRIPTION_LIMIT) or None
+    description = "\n".join(lines) or None
     if not description and not fields:
         description = "Nothing to report this run."
     return embeds(title, description, fields, _outcome_color(run))
@@ -379,5 +378,5 @@ def build_upgradinatorr_embeds(output: Any) -> List[Dict[str, Any]]:
     parts = [part for name, run in runs for part in _instance_parts(name, run, True)]
     if len(parts) <= SUMMARY_PART_THRESHOLD:
         return parts
-    # Past the message budget every other module collapses at, the diffs become counts.
+    # Past this many embeds the diffs become counts.
     return [part for name, run in runs for part in _instance_parts(name, run, False)]

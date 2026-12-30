@@ -279,6 +279,10 @@ class Logger:
 class ChubLoggerAdapter(logging.LoggerAdapter):
     """Enhanced logger adapter with better context management."""
 
+    def process(self, msg, kwargs):
+        """Keep a call's own ``extra`` beside the adapter's; the standard adapter drops it."""
+        return msg, {**kwargs, "extra": {**(self.extra or {}), **(kwargs.get("extra") or {})}}
+
     def log_outro(self) -> None:
         """Delegate log_outro to the underlying Logger if available."""
         # Walk up the chain: self.logger may be a stdlib Logger that was

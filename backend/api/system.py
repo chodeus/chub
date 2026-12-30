@@ -30,6 +30,7 @@ from backend.util.config import (
     save_config,
 )
 from backend.util.database import ChubDB
+from backend.util.notification import refresh_error_notify_handler
 from backend.util.path_safety import get_browse_roots, is_path_allowed
 from backend.util.public_error import public_reason
 from backend.util.shared_names import rename_shared_names
@@ -811,6 +812,7 @@ async def restore_backup(
                     # Restore config.yml (atomic write)
                     restored_config = ChubConfig.model_validate(parsed)
                     save_config(restored_config)
+                    refresh_error_notify_handler(restored_config, logger)
                 rename_shared_names(db, logger)
                 restored_items = ["config.yml"]
 

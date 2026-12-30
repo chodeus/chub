@@ -41,9 +41,4 @@ def tables():
 def notification_formatters():
     from backend.util.poster_self_heal.notify import build_poster_self_heal_embeds
 
-    return {
-        "poster_self_heal": {
-            "formatter": build_poster_self_heal_embeds,
-            "type": "embeds",
-        },
-    }
+    return {"poster_self_heal": build_poster_self_heal_embeds}

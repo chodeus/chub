@@ -11,6 +11,7 @@ from backend.modules.renameinatorr import Renameinatorr
 from backend.util import arr as arr_mod
 from backend.util.arr import RetryHandler, SonarrClient
 from tests.test_rename_checks import _episode
+from tests.conftest import discord_text
 
 ROOT = "/tv"
 
@@ -472,8 +473,6 @@ def test_a_refresh_that_reverts_a_move_stops_the_run(sonarr):
 
 
 def test_held_summary_matches_why_a_folder_was_held(sonarr):
-    from backend.util.notification_formatting import format_for_discord
-
     fake, client = sonarr
     fake.add(1, "Show (2011)", "Show (2011) {tvdb-}")
 
@@ -485,11 +484,9 @@ def test_held_summary_matches_why_a_folder_was_held(sonarr):
             "stopped": None,
         }
     }
-    embeds, _ = format_for_discord(SimpleNamespace(module_name="renameinatorr"), output)
-    summary = [f["value"] for e in embeds.values() for f in e if f["name"] == "Summary"]
 
     assert report["Show 1"]["held"] == "the new name has an empty tvdb id"
-    assert "lose" not in summary[0], summary[0]
+    assert "or leave an id empty" in discord_text("renameinatorr", output)[""]
 
 
 def test_ignore_tags_keep_an_item_out_of_renames_and_moves(sonarr):

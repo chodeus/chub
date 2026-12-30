@@ -194,6 +194,7 @@ class HealthCheckarr(ChubModule):
                                         f"Skipping {item.get('title', 'Untitled')}: "
                                         "missing ARR media id."
                                     )
+                                    item["failed"] = True
                                     continue
                                 title = item.get("title", "Untitled")
                                 if self.config.dry_run:
@@ -204,7 +205,10 @@ class HealthCheckarr(ChubModule):
                                     )
                                     deleted_count += 1
                                 else:
-                                    app.delete_media(media_id)
+                                    # None: the deletion was not confirmed; the client logged why.
+                                    if app.delete_media(media_id) is None:
+                                        item["failed"] = True
+                                        continue
                                     self.logger.info(
                                         f"[DELETED] {instance_type} "
                                         f"'{title}' (id={media_id}) from "

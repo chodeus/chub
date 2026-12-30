@@ -4,7 +4,7 @@
 from typing import Any, Dict, List
 
 from backend.util.constants import plural
-from backend.util.notification_embeds import GREEN, RED, embeds
+from backend.util.notification_embeds import embeds, outcome_color
 
 _OUTCOMES = (
     ("applied", "applied"),
@@ -21,5 +21,4 @@ def build_poster_self_heal_embeds(output: Any) -> List[Dict[str, Any]]:
     lines = [f"{plural(o.get('scanned') or 0, 'poster')} scanned: {did or 'nothing to fix'}"]
     if o.get("open"):
         lines.append(f"{o['open']} open for review")
-    color = RED if o.get("failed") else GREEN if o.get("applied") else None
-    return embeds(None, "\n".join(lines), [], color)
+    return embeds(None, "\n".join(lines), [], outcome_color(o.get("failed"), o.get("applied")))

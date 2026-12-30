@@ -13,6 +13,7 @@ from backend.util.config import (
     LabelarrMapping,
     LabelarrPlexInstance,
 )
+from tests.conftest import discord_text
 
 
 def make_module(config=None, full_config=None):
@@ -344,7 +345,10 @@ def test_run_skips_an_item_whose_label_write_fails(monkeypatch):
 
     m.run()
 
-    assert sent == [[{"title": "Second", "year": None, "add_remove": {"kids": "add"}}]]
+    assert sent == [[
+        {"add_remove": {}, "failed": True},
+        {"title": "Second", "year": None, "add_remove": {"kids": "add"}},
+    ]]
     assert any("First" in e for e in m.logger.errors)
 
 
@@ -535,7 +539,7 @@ def _bulk_module(monkeypatch, resynced):
     )
     monkeypatch.setattr(labelarr_mod, "ChubDB", db)
     monkeypatch.setattr(labelarr_mod, "Connector", _FakeConnector)
-    calls = SimpleNamespace(events=[], failing=set())
+    calls = SimpleNamespace(events=[], failing=set(), changes={})
 
     def fake_resync(_db, _logger, names, **kwargs):
         calls.events.append(("resync", names))
@@ -548,7 +552,7 @@ def _bulk_module(monkeypatch, resynced):
         calls.events.append(("item", mid))
         if mid in calls.failing:
             return {"success": False, "message": f"no Plex item for {mid}"}
-        return {"success": True, "data": {}}
+        return {"success": True, "data": {"title": f"Film {mid}", "changes": calls.changes}}
 
     m.labelarr_sync_adhoc = fake_item
     return m, calls
@@ -603,6 +607,28 @@ def test_bulk_sync_fails_when_any_item_fails(monkeypatch):
 
     assert (result["success"], result["error_code"]) == (False, "LABELARR_ITEMS_FAILED")
     assert (result["data"]["succeeded"], result["data"]["failed"]) == (2, 1)
+
+
+def test_a_bulk_sync_tells_how_many_items_failed(monkeypatch):
+    m, calls = _bulk_module(monkeypatch, resynced=True)
+    calls.failing, calls.changes = {2}, {"new-tag": "add"}
+    sent = []
+    monkeypatch.setattr(
+        labelarr_mod, "NotificationManager",
+        lambda *_a, **_k: SimpleNamespace(send_notification=sent.append),
+    )
+
+    m.labelarr_bulk_sync_adhoc(
+        source_instance="radarr_main",
+        media_cache_ids=[1, 2, 3],
+        tag_actions={"add": ["new-tag"], "remove": []},
+        plex_instance="plex_main",
+    )
+
+    assert discord_text("labelarr", sent[0]) == {
+        "": "1 item could not be changed: see the server log",
+        "new-tag: added to 2 items": "• Film 1\n• Film 3",
+    }
 
 
 @pytest.mark.parametrize(

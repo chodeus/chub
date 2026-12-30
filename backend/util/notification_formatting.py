@@ -1,32 +1,49 @@
+"""Every module's Discord/Notifiarr message: its run's output as the embeds a reader sees."""
+
 import datetime
 import os
-from typing import Any, Dict, List, Tuple, Union
+from collections import Counter
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from backend.util.constants import (
-    NOTIFICATION_ITEM_CAP,
-    SUMMARY_PART_THRESHOLD,
-    plural,
+from backend.util.constants import plural
+from backend.util.notification_embeds import (
+    REASON_CHARS,
+    RED,
+    clip,
+    embeds,
+    line_fields,
+    listed,
+    md,
+    outcome_color,
+    titled,
+    took,
 )
-from backend.util.notification_embeds import more_line
 from backend.util.poster_notifications import (
     build_asset_renamerr_embeds,
     build_poster_renamerr_embeds,
     build_sync_gdrive_embeds,
 )
-from backend.util.rename_checks import HELD_FILES_HINT, shown_path
+from backend.util.rename_checks import HELD_FILES_HINT
 from backend.util.upgradinatorr_notification import build_upgradinatorr_embeds
 
+Embeds = List[Dict[str, Any]]
+# Past this many lists a message carries their headings only.
+SECTION_LIMIT = 8
 
-def capped_lines(entries: list, tally: str) -> list:
-    """The caller's tally line, then the first NOTIFICATION_ITEM_CAP item blocks.
-    Each entry is one item's lines, so the cap counts items and never splits one."""
-    lines = [tally]
-    for block in entries[:NOTIFICATION_ITEM_CAP]:
-        lines.extend(block)
-    remainder = len(entries) - NOTIFICATION_ITEM_CAP
-    if remainder > 0:
-        lines.append(more_line(remainder))
-    return lines
+
+def _message(
+    lines: Iterable[str], fields: Iterable[Dict[str, str]] = (), color: Optional[int] = None
+) -> Embeds:
+    text, fields = "\n".join(lines), list(fields)
+    return embeds(None, text or None, fields, color) if text or fields else []
+
+
+def _sections(sections: List[Tuple[str, List[str]]]) -> List[Dict[str, str]]:
+    """A field per ``(heading, entries)``, or the headings alone when there are too many lists."""
+    if len(sections) > SECTION_LIMIT:
+        headings = [md(heading) for heading, _ in sections]
+        return line_fields("Titles: see the server log", listed(headings, bullets=True))
+    return [f for heading, entries in sections for f in line_fields(md(heading), listed(entries))]
 
 
 def _local_time(iso: Any) -> str:
@@ -38,669 +55,315 @@ def _local_time(iso: Any) -> str:
     return when.strftime("%Y-%m-%d %H:%M %Z")
 
 
-def _collapse_large_notification(
-    parts: Dict[int, List[Dict[str, Any]]],
-    fields: List[Dict[str, Any]],
-) -> Dict[int, List[Dict[str, Any]]]:
-    """Replace a many-part embed set with a single summary embed once it exceeds
-    ``SUMMARY_PART_THRESHOLD`` messages. Each ``fields`` entry with a non-empty
-    ``name`` is one titled item, so that count is the run size. Returns ``parts``
-    unchanged for normal-sized runs.
-    """
-    if len(parts) <= SUMMARY_PART_THRESHOLD:
-        return parts
-    entry_count = sum(1 for f in fields if f.get("name"))
-    summary = [
-        {
-            "name": f"{entry_count} items processed",
-            "value": (
-                f"```This run affected {entry_count} items across {len(parts)} "
-                "Discord messages. Per-item detail was collapsed into this "
-                "summary to stay within Discord's rate limits.```"
-            ),
-        }
+def _renamed(item: Dict[str, Any]) -> str:
+    """``folder and 2 files``: what one item had renamed; "" for nothing."""
+    parts = ["folder"] if item.get("new_path_name") else []
+    if files := len(item.get("file_info") or {}):
+        parts.append(plural(files, "file"))
+    return " and ".join(parts)
+
+
+def _build_renameinatorr(output: Any) -> Embeds:
+    """Renameinatorr's renames and problems by title; held and blocked ones only counted."""
+    items = [item for run in output.values() for item in run.get("data", [])]
+    stopped = [
+        f"Stopped on {md(run.get('server_name'))}: {md(run['stopped'])}"
+        for run in output.values()
+        if run.get("stopped")
     ]
-    return {1: summary}
-
-
-def format_for_discord(
-    config: Any, output: Any
-) -> Tuple[Union[Dict[int, List[Dict[str, Any]]], List[Dict[str, Any]]], bool]:
-    """Format notification output for Discord embeds and chunking.
-
-    Args:
-        config: Module config object (must have 'module_name').
-        output: Output from the module to be formatted.
-
-    Returns:
-        Tuple of (embed fields per part number, or a list of ready message
-        parts for "flat" and "embeds" formatters; success bool).
-    """
-    DISCORD_FIELD_CHAR_LIMIT = 1000
-    DISCORD_EMBED_CHAR_LIMIT = 5000
-    DISCORD_FIELD_COUNT_LIMIT = 25
-
-    def chunk_code_fields(
-        name: str, text: str, inline: bool = False
-    ) -> List[Dict[str, Any]]:
-        """Chunk a string into Discord embed fields by char limit.
-
-        Args:
-          name: Name of the field (used for the first chunk).
-          text: The code/text to chunk.
-          inline: Whether this field should be inline.
-
-        Returns:
-          List of Discord embed field dicts.
-        """
-        fields: List[Dict[str, Any]] = []
-        lines = text.split("\n")
-        buffer = ""
-        first = True
-        for line in lines:
-            candidate = buffer + line + "\n"
-            if len(candidate) > DISCORD_FIELD_CHAR_LIMIT:
-                field = {
-                    "name": name if first else "",
-                    "value": f"```{buffer.rstrip()}```",
-                }
-                if inline:
-                    field["inline"] = True
-                fields.append(field)
-                buffer = line + "\n"
-                first = False
-            else:
-                buffer = candidate
-        if buffer:
-            field = {"name": name if first else "", "value": f"```{buffer.rstrip()}```"}
-            if inline:
-                field["inline"] = True
-            fields.append(field)
-        return fields
-
-    def split_fields(fields: List[Dict[str, Any]]) -> Dict[int, List[Dict[str, Any]]]:
-        """Split embed fields into multiple Discord embeds by char and field limits.
-
-        Args:
-          fields: List of Discord embed field dicts.
-
-        Returns:
-          Dict mapping embed index to list of fields for that embed.
-        """
-        expanded: List[Dict[str, Any]] = []
-        for f in fields:
-            name = f.get("name", "")
-            inline = f.get("inline", False)
-            val = f.get("value", "")
-            if val == "":
-                chunk = {"name": name, "value": ""}
-                if inline:
-                    chunk["inline"] = True
-                expanded.append(chunk)
-                continue
-
-            content = (
-                val[3:-3] if val.startswith("```") and val.endswith("```") else val
-            )
-            # Hard-split any single line longer than the field budget (leave room
-            # for the ``` fence + newline) so one long unbroken line can't produce
-            # a chunk over Discord's 1024 value limit.
-            max_line = DISCORD_FIELD_CHAR_LIMIT - 10
-            lines = []
-            for ln in content.split("\n"):
-                if len(ln) > max_line:
-                    lines.extend(
-                        ln[i : i + max_line] for i in range(0, len(ln), max_line)
-                    )
-                else:
-                    lines.append(ln)
-            buffer = ""
-            first = True
-            for line in lines:
-                candidate = buffer + line + "\n"
-                if len(candidate) > DISCORD_FIELD_CHAR_LIMIT:
-                    chunk = {
-                        "name": name if first else "",
-                        "value": f"```{buffer.strip()}```",
-                    }
-                    if inline:
-                        chunk["inline"] = True
-                    expanded.append(chunk)
-                    buffer = line + "\n"
-                    first = False
-                else:
-                    buffer = candidate
-            if buffer:
-                chunk = {
-                    "name": name if first else "",
-                    "value": f"```{buffer.strip()}```",
-                }
-                if inline:
-                    chunk["inline"] = True
-                expanded.append(chunk)
-
-        result: Dict[int, List[Dict[str, Any]]] = {}
-        batch: List[Dict[str, Any]] = []
-        size_acc = 0
-        idx = 1
-        limit = DISCORD_EMBED_CHAR_LIMIT + 500
-        for f in expanded:
-            est = len(f.get("name", "")) + len(f.get("value", "")) + 30
-            if len(batch) >= DISCORD_FIELD_COUNT_LIMIT or size_acc + est > limit:
-                result[idx] = batch
-                idx += 1
-                batch = []
-                size_acc = 0
-            batch.append(f)
-            size_acc += est
-        if batch:
-            result[idx] = batch
-        return result
-
-    def chunk_flat_content(
-        header: str, content: str, footer: str = ""
-    ) -> List[Dict[str, Any]]:
-        """Chunk plain content into Discord message blocks under 1900 chars.
-
-        Args:
-          header: Header to prepend to the first chunk.
-          content: The content to chunk.
-          footer: Footer to append to the last chunk.
-
-        Returns:
-          List of Discord message dicts (with 'content' key).
-        """
-        CHUNK_LIMIT = 1900
-        lines = content.split("\n")
-        results = []
-        buffer_lines: List[str] = []
-        first_chunk = True
-
-        def flush_chunk(buf_lines: List[str], is_last: bool) -> None:
-            chunk_text = "\n".join(buf_lines)
-            parts: List[str] = []
-            if first_chunk and header:
-                parts.append(header)
-            parts.append(f"```{chunk_text}```")
-            if is_last and footer:
-                parts.append(footer)
-            results.append({"content": "\n".join(parts)})
-
-        for line in lines:
-            buffer_lines.append(line)
-            total_len = sum(len(line) for line in buffer_lines) + len(buffer_lines) - 1
-            if total_len > CHUNK_LIMIT:
-                overflow_line = buffer_lines.pop()
-                flush_chunk(buffer_lines, is_last=False)
-                first_chunk = False
-                buffer_lines = [overflow_line]
-        if buffer_lines:
-            flush_chunk(buffer_lines, is_last=True)
-        return results
-
-    def renameinatorr_summary(o: Any) -> List[str]:
-        """Each instance's stop reason, then the held and blocked renames, counted."""
-        summary = [
-            f"Stopped on {inst.get('server_name')}: {inst['stopped']}"
-            for inst in o.values()
-            if inst.get("stopped")
-        ]
-        items = [item for inst in o.values() for item in inst.get("data", [])]
-        held = sum(bool(item.get("held")) for item in items)
-        held_files = sum(len(item.get("held_files") or {}) for item in items)
-        blocked = sum(bool(item.get("blocked")) for item in items)
-        if held:
-            summary.append(
-                f"{held} folder rename(s) held: the new name would drop a year, "
-                "an id or the title, or leave an id empty, or a file rename would "
-                "change more than the title — see the server log"
-            )
-        if held_files:
-            summary.append(
-                f"{held_files} file rename(s) held: they change more than the title "
-                f"— see the server log. {HELD_FILES_HINT}"
-            )
-        if blocked:
-            summary.append(
-                f"{blocked} folder(s) not renamed — see the server log for why"
-            )
-        return summary
-
-    def fmt_renameinatorr(o: Any) -> List[Dict[str, Any]]:
-        """Renameinatorr's Discord embeds: renames and problems listed, grouped and capped; held and blocked only counted."""
-        blocks: List[List[str]] = []
-        problems: List[List[str]] = []
-        summary = renameinatorr_summary(o)
-        for inst in o.values():
-            for item in inst.get("data", []):
-                title = item.get("title", "Unknown")
-                year = item.get("year")
-                name = f"{title}{f' ({year})' if year else ''}"
-                lst: List[str] = []
-                if np := item.get("new_path_name"):
-                    lst.append("Folder:")
-                    lst.append(
-                        f"{item.get('path_name', '').lstrip('/')} -> {np.lstrip('/')}"
-                    )
-                for old, new in item.get("file_info", {}).items():
-                    lst.append(shown_path(old))
-                    lst.append(shown_path(new))
-                # One block per item, as Problems has: one show in two instances is two items
-                if lst:
-                    blocks.append([name] + [f"    {entry}" for entry in lst])
-                if item.get("problems"):
-                    problems.append([name] + [f"    {p}" for p in item["problems"]])
-        fields: List[Dict[str, Any]] = []
-        if summary:
-            fields.append(
-                {"name": "Summary", "value": "```" + "\n".join(summary) + "```"}
-            )
-        if blocks:
-            fields += chunk_code_fields(
-                "Renamed",
-                "\n".join(capped_lines(blocks, f"{len(blocks)} items renamed")),
-            )
-        if problems:
-            fields += chunk_code_fields(
-                "Problems",
-                "\n".join(
-                    capped_lines(problems, f"{len(problems)} items had problems")
-                ),
-            )
-        return fields
-
-    def fmt_health_checkarr(o: Any) -> List[Dict[str, Any]]:
-        """Format health_checkarr output for Discord embeds.
-
-        Args:
-          o: Output data for health_checkarr.
-
-        Returns:
-          List of Discord embed field dicts.
-        """
-        fields: List[Dict[str, Any]] = []
-        grouped: Dict[str, List[str]] = {}
-        for item in o:
-            title = item.get("title", "Untitled")
-            year = f" ({item.get('year')})" if item.get("year") else ""
-            instance_type = item.get("instance_type", "")
-            db_id = (
-                item.get("tvdb_id")
-                if instance_type == "sonarr"
-                else item.get("tmdb_id")
-            )
-            db_id = db_id or item.get("db_id", "")
-            instance = (
-                item.get("instance_name")
-                or item.get("config_instance_name")
-                or "Unknown Instance"
-            )
-            grouped.setdefault(instance, []).append(f"{title}{year}\t{db_id}")
-        for instance, lines in grouped.items():
-            blocks = [[line] for line in lines]
-            fields.extend(
-                chunk_code_fields(
-                    instance, "\n".join(capped_lines(blocks, f"{len(blocks)} items"))
-                )
-            )
-        if fields:
-            dry_run = any(item.get("dry_run") for item in o)
-            if dry_run:
-                summary = "🔍 The following items were flagged as removed from TMDB/TVDB and would be deleted."
-            else:
-                summary = "🧹 The following items were deleted as they were removed from TMDB/TVDB."
-            fields.insert(0, {"name": "Summary", "value": f"```{summary}```"})
-        return fields
-
-    def fmt_queue_cleanarr(o: Any) -> List[Dict[str, Any]]:
-        """Queue Cleanarr's moves and failures per instance; downloads that need the user are a count."""
-        verbs = {
-            "moved": "moved to the post-import category",
-            "would_move": "would be moved to the post-import category",
-            "failed": "could not be checked or moved",
-        }
-        fields: List[Dict[str, Any]] = []
-        for instance, results in o.items():
-            for status, verb in verbs.items():
-                blocks = [[r["title"]] for r in results if r["status"] == status]
-                if blocks:
-                    tally = f"{plural(len(blocks), 'stuck torrent')} {verb}"
-                    fields += chunk_code_fields(
-                        instance, "\n".join(capped_lines(blocks, tally))
-                    )
-        needs_you = sum(r["status"] == "needs_you" for f in o.values() for r in f)
-        if needs_you:
-            left = f"{plural(needs_you, 'stuck download')} left in the queue: see the server log"
-            fields.append({"name": "Needs you", "value": f"```{left}```"})
-        return fields
-
-    def fmt_tagarr(o: Any) -> List[Dict[str, Any]]:
-        """Tagarr's tag changes, listed per instance."""
-        fields: List[Dict[str, Any]] = []
-        # More with titles could pass SUMMARY_PART_THRESHOLD, whose summary would count tags as items
-        counts_only = sum(len(result["changes"]) for result in o.values()) > 8
-        for instance, result in o.items():
-            if counts_only and result["changes"]:
-                lines = [*(c["tally"] for c in result["changes"]), "Titles: see the server log"]
-                fields += chunk_code_fields(instance, "\n".join(lines))
-                continue
-            for change in result["changes"]:
-                lines = capped_lines([[title] for title in change["titles"]], change["tally"])
-                fields += chunk_code_fields(instance, "\n".join(lines))
-        unread = sum(result["unread"] for result in o.values())
-        if unread:
-            left = f"{plural(unread, 'item')} could not be fully checked: see the server log"
-            fields.append({"name": "Not checked", "value": f"```{left}```"})
-        return fields
-
-    def fmt_nohl(o: Any) -> List[Dict[str, Any]]:
-        """Format nohl output for Discord embeds — counts only.
-
-        The per-title/season/episode listing is a scan finding, not a change
-        this run made; it stays in the run log.
-        """
-        scanned = o.get("scanned", {}) or {}
-        movie_titles = 0
-        series_titles = 0
-        for results in scanned.values():
-            movie_titles += len(results.get("movies", []) or [])
-            series_titles += len(results.get("series", []) or [])
-        summary = o.get("summary", {}) or {}
-        # These four are FILE counts, not title counts — see nohl.build_summary.
-        movie_files = summary.get("total_scanned_movies", 0)
-        episode_files = summary.get("total_scanned_series", 0)
-        searched_movies = summary.get("total_resolved_movies", 0)
-        searched_episodes = summary.get("total_resolved_series", 0)
-
-        if not any((movie_titles, series_titles, searched_movies, searched_episodes)):
-            return [{"name": "✅ All scanned files are hardlinked!", "value": ""}]
-
-        lines = [
-            f"Movies: {movie_titles} titles, {movie_files} non-hardlinked files",
-            f"Series: {series_titles} titles, {episode_files} non-hardlinked "
-            "episode files",
-            f"Searched: {searched_movies} movies, {searched_episodes} episodes",
-        ]
-        return [{"name": "Summary", "value": "```" + "\n".join(lines) + "```"}]
-
-    def fmt_labelarr(o: Any) -> List[Dict[str, Any]]:
-        """Format labelarr output for Discord embeds.
-
-        Label changes stay listed; chunked so a long list can't blow the
-        1024-char embed field limit.
-        """
-        fields: List[Dict[str, Any]] = []
-        summary = f"Synced {len(o)} items across configured Plex libraries."
-        fields.append({"name": "Summary", "value": f"```{summary}```"})
-        label_changes: Dict[Tuple[str, str], List[str]] = {}
-        for item in o:
-            for label, action in item["add_remove"].items():
-                label_changes.setdefault((label, action), []).append(
-                    f"{item['title']} ({item['year']})"
-                )
-        for (label, action), items in label_changes.items():
-            verb = "added to" if action == "add" else "removed from"
-            blocks = [[line] for line in items]
-            fields.extend(
-                chunk_code_fields(
-                    f"Label: `{label}` has been {verb}:",
-                    "\n".join(capped_lines(blocks, f"{len(blocks)} items")),
-                )
-            )
-        return fields
-
-    def fmt_nestarr(o: Any) -> List[Dict[str, Any]]:
-        """Format Nestarr scan issues for Discord embeds — counts only.
-
-        The per-issue listing is a scan finding, not a change this run made.
-        """
-        issues = o.get("issues", []) if isinstance(o, dict) else (o or [])
-        if not issues:
-            return [
-                {
-                    "name": "Summary",
-                    "value": "No unmatched, nested, or stray media issues found.",
-                }
-            ]
-
-        type_labels = {
-            "arr_not_in_plex": "In ARR, Not in Plex",
-            "plex_not_in_arr": "In Plex, Not in ARR",
-            "unmatched_in_plex": "Unmatched in Plex",
-            "plex_match_incomplete": "Match Incomplete in Plex",
-            "stray_folder": "Stray Folder",
-            "stray_file": "Stray File",
-            "extra_video_in_folder": "Extra Video Files",
-            "missing_file": "Missing Files",
-        }
-        grouped: Dict[str, List[Dict[str, Any]]] = {}
-        for issue in issues:
-            grouped.setdefault(issue.get("type", "unknown"), []).append(issue)
-
-        lines = [f"Total issues: {len(issues)}"]
-        lines.extend(
-            f"{type_labels.get(t, t.replace('_', ' ').title())}: {len(items)}"
-            for t, items in sorted(grouped.items())
+    lines = list(stopped)
+    if held := sum(bool(item.get("held")) for item in items):
+        lines.append(
+            f"{plural(held, 'folder rename')} held: the new name would drop a year, an id or the "
+            "title, or leave an id empty, or a file rename would change more than the title. "
+            "See the server log"
         )
-        return [{"name": "Summary", "value": "```" + "\n".join(lines) + "```"}]
-
-    def fmt_jduparr(o: Any) -> List[Dict[str, Any]]:
-        """Format jduparr output for Discord flat messages — counts only.
-
-        The per-file jdupes output is log detail; the relink counts are what
-        the run changed.
-        """
-        results: List[Dict[str, Any]] = []
-        for item in o:
-            source_dirs = item.get("source_dirs")
-            source_dir = item.get("source_dir", "Unknown")
-            field_message = item.get("field_message", "")
-            sub_count = item.get("sub_count", 0)
-            linked_count = item.get("linked_count", 0)
-            if isinstance(source_dirs, list) and source_dirs:
-                dir_label = ", ".join(
-                    os.path.basename(os.path.normpath(path)) or path
-                    for path in source_dirs
-                )
-            else:
-                dir_label = os.path.basename(os.path.normpath(source_dir)).capitalize()
-            header = f"_\nSource Directory: '__**{dir_label}**__'\n{field_message}"
-            footer = "\nPowered by: CHUB"
-            lines = [f"\tRelink candidates in '{dir_label}': {sub_count}"]
-            if linked_count:
-                lines.append(f"\tItems re-linked in '{dir_label}': {linked_count}")
-            failed = item.get("failed") or []
-            if failed:
-                lines.append(f"\tStill unlinked in '{dir_label}': {len(failed)}")
-            if item.get("error"):
-                lines.append(f"\tError: {item['error']}")
-            results.extend(chunk_flat_content(header, "\n".join(lines), footer))
-        return results
-
-    def fmt_poster_cleanarr(o: Any) -> List[Dict[str, Any]]:
-        """Format poster_cleanarr output for Discord embeds."""
-        fields: List[Dict[str, Any]] = []
-        mode = o.get("mode", "unknown").capitalize()
-        fields.append({"name": "Mode", "value": mode, "inline": True})
-
-        unlisted = o.get("bloat", {}).get("unlisted", 0)
-        if unlisted > 0:
-            fields.append(
-                {
-                    "name": "Skipped Folders",
-                    "value": f"{unlisted} could not be listed; check the log",
-                }
-            )
-        # named as in PosterCleanarr._print_report; only passes that found files
-        for name, key in (
-            ("Bloat Images", "bloat"),
-            ("Orphan Assets", "orphan"),
-            ("Stale Duplicates", "stale"),
-        ):
-            part = o.get(key, {})
-            if part.get("count", 0) > 0:
-                size = part.get("size_human", "0 B")
-                fields.append(
-                    {
-                        "name": name,
-                        "value": f"{part['count']} files ({size})",
-                        "inline": True,
-                    }
-                )
-
-        elapsed = o.get("elapsed", 0)
-        fields.append({"name": "Duration", "value": f"{elapsed}s", "inline": True})
-        return fields
-
-    def fmt_plex_maintenance(o: Any) -> List[Dict[str, Any]]:
-        """Format plex_maintenance output for Discord embeds."""
-        fields: List[Dict[str, Any]] = []
-
-        pt = o.get("photo_transcoder", {})
-        if pt.get("count", 0) > 0:
-            fields.append(
-                {
-                    "name": "PhotoTranscoder",
-                    "value": f"{pt['count']} files ({pt.get('size_human', '0 B')})",
-                    "inline": True,
-                }
-            )
-
-        maintenance = o.get("maintenance", {})
-        if maintenance:
-            lines = []
-            for task, status in maintenance.items():
-                icon = "✅" if status == "success" else "❌"
-                lines.append(f"{icon} {task}: {status}")
-            fields.append(
-                {
-                    "name": "Plex Maintenance",
-                    "value": "\n".join(lines),
-                }
-            )
-
-        elapsed = o.get("elapsed", "")
-        if elapsed:
-            fields.append({"name": "Duration", "value": str(elapsed), "inline": True})
-        return fields
-
-    def fmt_version_check(o: dict) -> list:
-
-        fields = [
-            {"name": "Update Available", "value": "🚨 A new update is available!"},
-            {"name": "Your Version", "value": o.get("local_version", "")},
-            {"name": "Latest Version", "value": o.get("remote_version", "")},
-        ]
-        return fields
-
-    def fmt_error_notify(o: dict) -> list:
-        fields = [
-            {"name": "Error", "value": o.get("error_message", "")},
-            {"name": "Module", "value": o.get("source_module", "")},
-        ]
-        tb = o.get("traceback")
-        if tb:
-            if len(tb) > 1800:
-                tb = tb[:1800] + "\n...truncated..."
-            fields.append({"name": "Traceback", "value": f"```{tb}```"})
-        return fields
-
-    def fmt_border_replacerr(o: Any) -> List[Dict[str, Any]]:
-        """Format border_replacerr output for Discord embeds."""
-        fields: List[Dict[str, Any]] = []
-        fields.append(
-            {
-                "name": "Processed",
-                "value": str(o.get("processed", 0)),
-                "inline": True,
-            }
+    if held_files := sum(len(item.get("held_files") or {}) for item in items):
+        lines.append(
+            f"{plural(held_files, 'file rename')} held: more than the title would change. "
+            f"See the server log. {HELD_FILES_HINT}"
         )
-        fields.append(
-            {
-                "name": "Skipped",
-                "value": str(o.get("skipped", 0)),
-                "inline": True,
-            }
-        )
-        if o.get("replaced"):
-            fields.append(
-                {
-                    "name": "Borders replaced",
-                    "value": str(o["replaced"]),
-                    "inline": True,
-                }
-            )
-        if o.get("removed"):
-            fields.append(
-                {
-                    "name": "Borders removed",
-                    "value": str(o["removed"]),
-                    "inline": True,
-                }
-            )
-        if o.get("active_holiday"):
-            fields.append(
-                {
-                    "name": "Holiday",
-                    "value": str(o["active_holiday"]),
-                    "inline": False,
-                }
-            )
-        return fields
+    if blocked := sum(bool(item.get("blocked")) for item in items):
+        lines.append(f"{plural(blocked, 'folder')} not renamed: see the server log for why")
+    renamed = [f"{titled(item)}: {what}" for item in items if (what := _renamed(item))]
+    problems = [
+        f"{titled(item)}: {md(clip('; '.join(item['problems']), REASON_CHARS))}"
+        for item in items
+        if item.get("problems")
+    ]
+    fields: List[Dict[str, str]] = []
+    if renamed:
+        fields += line_fields(f"Renamed: {len(renamed)}", listed(renamed, bullets=True))
+    if problems:
+        fields += line_fields(f"Problems: {len(problems)}", listed(problems, bullets=True))
+    return _message(lines, fields, outcome_color(stopped or problems, renamed))
 
-    def fmt_unmatched_assets(o: Any) -> List[Dict[str, Any]]:
-        """Discord fields for unmatched_assets: counts only, it changes nothing."""
-        rows = (o.get("summary") if isinstance(o, dict) else None) or []
-        lines = [
-            f"{row[0]}: {row[2]} of {row[1]} unmatched"
-            + (f" ({row[3]} complete)" if row[1] else "")
-            for row in rows[1:]
-            if isinstance(row, (list, tuple)) and len(row) >= 4
-        ]
-        if not lines:
-            return [{"name": "Summary", "value": "No media to check yet."}]
-        source = "Poster Renamerr's last match"
-        last = o.get("last_match")
-        if last:
-            source += f" ({_local_time(last)})"
-        return [
-            {"name": "Summary", "value": "```" + "\n".join(lines) + "```"},
-            {"name": "Based on", "value": source},
-        ]
 
-    registry: Dict[str, Dict[str, Any]] = {
-        "poster_renamerr": {"formatter": build_poster_renamerr_embeds, "type": "embeds"},
-        "asset_renamerr": {"formatter": build_asset_renamerr_embeds, "type": "embeds"},
-        "renameinatorr": {"formatter": fmt_renameinatorr, "type": "embedded"},
-        "health_checkarr": {"formatter": fmt_health_checkarr, "type": "embedded"},
-        "queue_cleanarr": {"formatter": fmt_queue_cleanarr, "type": "embedded"},
-        "tagarr": {"formatter": fmt_tagarr, "type": "embedded"},
-        "nohl": {"formatter": fmt_nohl, "type": "embedded"},
-        "upgradinatorr": {"formatter": build_upgradinatorr_embeds, "type": "embeds"},
-        "labelarr": {"formatter": fmt_labelarr, "type": "embedded"},
-        "nestarr": {"formatter": fmt_nestarr, "type": "embedded"},
-        "jduparr": {"formatter": fmt_jduparr, "type": "flat"},
-        "poster_cleanarr": {"formatter": fmt_poster_cleanarr, "type": "embedded"},
-        "plex_maintenance": {"formatter": fmt_plex_maintenance, "type": "embedded"},
-        "border_replacerr": {"formatter": fmt_border_replacerr, "type": "embedded"},
-        "sync_gdrive": {"formatter": build_sync_gdrive_embeds, "type": "embeds"},
-        "version_check": {"formatter": fmt_version_check, "type": "embedded"},
-        "error_notify": {"formatter": fmt_error_notify, "type": "embedded"},
-        "unmatched_assets": {"formatter": fmt_unmatched_assets, "type": "embedded"},
-    }
-    # Extension modules contribute their own formatters (empty on main). Lazy
-    # import: this module loads during core init, before extensions are ready.
+def _build_health_checkarr(output: Any) -> Embeds:
+    """What Health Checkarr deleted, or would delete, per instance; no message for none."""
+    if not output:
+        return []
+    verb = "would be deleted" if any(item.get("dry_run") for item in output) else "deleted"
+    grouped: Dict[str, List[str]] = {}
+    left = [titled(item) for item in output if item.get("failed")]
+    for item in (item for item in output if not item.get("failed")):
+        name = item.get("instance_name") or item.get("config_instance_name") or "Unknown Instance"
+        grouped.setdefault(name, []).append(titled(item))
+    sections = [(f"{name}: {len(rows)} {verb}", rows) for name, rows in grouped.items()]
+    if left:
+        sections.append((f"{len(left)} could not be deleted: see the server log", left))
+    lines = ["No longer listed on TMDB or TVDB."]
+    return _message(lines, _sections(sections), outcome_color(left, grouped))
+
+
+_QUEUE_OUTCOMES = {
+    "moved": "moved to the post-import category",
+    "would_move": "would be moved to the post-import category",
+    "failed": "could not be checked or moved",
+}
+
+
+def _build_queue_cleanarr(output: Any) -> Embeds:
+    """Queue Cleanarr's moves and failures per instance (None: unread); what needs the user is a count."""
+    found = Counter(row["status"] for rows in output.values() for row in rows or [])
+    unread = [md(instance) for instance, rows in output.items() if rows is None]
+    sections = []
+    for instance, rows in output.items():
+        for status, outcome in _QUEUE_OUTCOMES.items():
+            titles = [md(row["title"]) for row in rows or [] if row["status"] == status]
+            if titles:
+                tally = f"{plural(len(titles), 'stuck torrent')} {outcome}"
+                sections.append((f"{instance}: {tally}", titles))
+    lines = [f"The queue of {instance} could not be read: see the server log" for instance in unread]
+    if left := found["needs_you"]:
+        verb = "needs" if left == 1 else "need"
+        lines.append(f"{plural(left, 'stuck download')} {verb} you: see the server log")
+    return _message(lines, _sections(sections), outcome_color(unread or found["failed"], found["moved"]))
+
+
+def _build_tagarr(output: Any) -> Embeds:
+    """Tagarr's tag changes, listed per instance."""
+    changes = [(name, change) for name, result in output.items() for change in result["changes"]]
+    unread = sum(result["unread"] for result in output.values())
+    unfinished = [md(name) for name, result in output.items() if result["incomplete"]]
+    lines = [f"Could not finish {name}: see the server log" for name in unfinished]
+    if unread:
+        lines.append(f"{plural(unread, 'item')} could not be fully checked: see the server log")
+    sections = [
+        (f"{name}: {change['tally']}", [md(title) for title in change["titles"]])
+        for name, change in changes
+    ]
+    return _message(lines, _sections(sections), outcome_color(unfinished or unread, changes))
+
+
+def _build_nohl(output: Any) -> Embeds:
+    """Nohl's counts; the titles are a finding of the scan, not a change it made."""
+    scanned = (output.get("scanned") or {}).values()
+    summary = output.get("summary") or {}
+    lines = []
+    for key, name, one, files in (
+        ("movies", "Movies", "title", "total_scanned_movies"),
+        ("series", "Shows", "title", "total_scanned_series"),
+    ):
+        titles = sum(len(results.get(key) or []) for results in scanned)
+        if titles:
+            count = plural(summary.get(files, 0), "file")
+            lines.append(f"{name}: {plural(titles, one)} with {count} not hardlinked")
+    searched = [
+        plural(count, one)
+        for key, one in (("total_resolved_movies", "movie"), ("total_resolved_series", "episode"))
+        if (count := summary.get(key, 0))
+    ]
+    refused, unread = summary.get("total_refused", 0), len(output.get("unread") or [])
+    if searched:
+        lines.append(f"Searched: {', '.join(searched)}")
+    elif (found := summary.get("total_found", 0)) > refused:
+        lines.append(f"{plural(found - refused, 'file')} not hardlinked, none searched")
+    if refused:
+        lines.append(f"{plural(refused, 'file')} could not be replaced: see the server log")
+    if unread:
+        lines.append(f"{plural(unread, 'folder')} could not be read: see the server log")
+    return _message(
+        lines or ["All scanned files are hardlinked."],
+        color=outcome_color(refused or unread, searched),
+    )
+
+
+def _build_labelarr(output: Any) -> Embeds:
+    """The titles each label was added to or removed from."""
+    changes: Dict[Tuple[str, str], List[str]] = {}
+    for item in output:
+        for label, action in item["add_remove"].items():
+            changes.setdefault((label, action), []).append(titled(item))
+    sections = [
+        (f"{label}: {'added to' if action == 'add' else 'removed from'} {plural(len(rows), 'item')}", rows)
+        for (label, action), rows in changes.items()
+    ]
+    failed = sum(bool(item.get("failed")) for item in output)
+    lines = [f"{plural(failed, 'item')} could not be changed: see the server log"] if failed else []
+    return _message(lines, _sections(sections), outcome_color(failed, changes))
+
+
+_NESTARR_ISSUES = {
+    "arr_not_in_plex": "In the ARR, not in Plex",
+    "plex_not_in_arr": "In Plex, not in the ARR",
+    "unmatched_in_plex": "Unmatched in Plex",
+    "plex_match_incomplete": "Match incomplete in Plex",
+    "stray_folder": "Stray folders",
+    "stray_file": "Stray files",
+    "extra_video_in_folder": "Extra video files",
+    "missing_file": "Missing files",
+}
+
+
+def _build_nestarr(output: Any) -> Embeds:
+    """Nestarr's issues, counted by kind: a finding of the scan, not a change it made."""
+    if not output:
+        return _message(["No issues found."])
+    kinds = Counter(issue["type"] for issue in output)
+    lines = [f"{plural(len(output), 'issue')} found: see the server log"]
+    lines += [
+        # The nested kinds read well as they are: "artist_in_movie".
+        f"• {_NESTARR_ISSUES.get(kind) or kind.replace('_', ' ').capitalize()}: {n}"
+        for kind, n in kinds.most_common()
+    ]
+    return _message(lines)
+
+
+def _build_jduparr(output: Any) -> Embeds:
+    """A line per folder: how many files were linked again, and what went wrong."""
+    lines, failed, linked = [], False, False
+    for item in output:
+        dirs = item.get("source_dirs") or [item.get("source_dir", "Unknown")]
+        label = ", ".join(os.path.basename(os.path.normpath(path)) or path for path in dirs)
+        did = []
+        if item.get("linked_count"):
+            did.append(f"{plural(item['linked_count'], 'file')} relinked")
+        elif item.get("sub_count") and not item.get("failed"):
+            did.append(f"{plural(item['sub_count'], 'file')} to relink")
+        if item.get("failed"):
+            did.append(f"{plural(len(item['failed']), 'file')} still not linked")
+        if item.get("error"):
+            did.append(md(clip(item["error"], REASON_CHARS)))
+        lines.append(f"{md(label)}: {', '.join(did) or 'nothing to relink'}")
+        failed = failed or bool(item.get("failed") or item.get("error"))
+        linked = linked or bool(item.get("linked_count"))
+    return _message(listed(lines, bullets=True), color=outcome_color(failed, linked))
+
+
+_CLEANED = {"move": "moved", "remove": "removed", "restore": "restored", "clear": "cleared"}
+
+
+def _build_poster_cleanarr(output: Any) -> Embeds:
+    """What each pass that found files did with them, by count and size."""
+    lines, changed = [], False
+    for name, key in (
+        ("Bloat images", "bloat"),
+        ("Orphan assets", "orphan"),
+        ("Stale duplicates", "stale"),
+    ):
+        part = output.get(key) or {}
+        if part.get("count", 0) > 0:
+            did = _CLEANED.get(part.get("mode") or output.get("mode"))
+            changed = changed or bool(did)
+            size = part.get("size_human", "0 B")
+            lines.append(f"{name}: {plural(part['count'], 'file')} {did or 'found'} ({size})")
+    if unlisted := (output.get("bloat") or {}).get("unlisted", 0):
+        lines.append(f"{plural(unlisted, 'folder')} could not be read: see the server log")
+    if shortfall := output.get("shortfall"):
+        lines.append(f"{shortfall[:1].upper()}{shortfall[1:]}: see the server log")
+    lines.append(f"Finished in {took(output.get('elapsed') or 0)}")
+    return _message(lines, color=outcome_color(unlisted or shortfall, changed))
+
+
+def _build_plex_maintenance(output: Any) -> Embeds:
+    """The transcoder files cleared and how each Plex task ended."""
+    lines, dry_run = [], output.get("dry_run")
+    cleared = output.get("photo_transcoder") or {}
+    if count := cleared.get("count", 0):
+        did = "would be cleared" if dry_run else "cleared"
+        size = cleared.get("size_human", "0 B")
+        lines.append(f"PhotoTranscoder: {plural(count, 'file')} {did} ({size})")
+    tasks = output.get("maintenance") or {}
+    words = {"success": "done", "dry run": "would run"}
+    lines += [
+        f"{task}: {words.get(status, 'failed, see the server log')}" for task, status in tasks.items()
+    ]
+    failed = [status for status in tasks.values() if status not in words]
+    if kept := cleared.get("failed", 0):
+        lines.append(f"PhotoTranscoder: {plural(kept, 'file')} could not be cleared, see the server log")
+    if not_run := output.get("not_run"):
+        lines.append(f"Not run: {', '.join(not_run)}, see the server log")
+    return _message(lines, color=outcome_color(failed or kept or not_run, True))
+
+
+def _build_border_replacerr(output: Any) -> Embeds:
+    """The borders replaced and removed, and the posters that failed."""
+    did = [
+        f"{plural(output[key], 'border')} {key}" for key in ("replaced", "removed") if output.get(key)
+    ]
+    lines = [", ".join(did)]
+    if output.get("active_holiday"):
+        lines.append(f"Holiday: {md(output['active_holiday'])}")
+    if failed := output.get("failed"):
+        lines.append(f"{plural(failed, 'poster')} failed: see the server log")
+    return _message(lines, color=outcome_color(failed, did))
+
+
+def _build_unmatched_assets(output: Any) -> Embeds:
+    """Counts only: it changes nothing."""
+    rows = (output.get("summary") if isinstance(output, dict) else None) or []
+    lines = [
+        f"{md(row[0])}: {row[2]} of {row[1]} unmatched" + (f" ({row[3]} complete)" if row[1] else "")
+        for row in rows[1:]
+        if isinstance(row, (list, tuple)) and len(row) >= 4
+    ]
+    if not lines:
+        return _message(["No media to check yet."])
+    last = output.get("last_match")
+    when = f" ({_local_time(last)})" if last else ""
+    return _message([*lines, f"Based on Poster Renamerr's last match{when}"])
+
+
+def _build_error_notify(output: Any) -> Embeds:
+    """A logged error in short; its traceback stays in the log."""
+    from backend.modules import MODULES
+
+    module = output.get("source_module")
+    source = module.replace("_", " ").title() if module in MODULES else "CHUB"
+    lines = [md(clip(output.get("error_message") or "Unknown error", 500))]
+    if output.get("last"):
+        lines.append("Details: see the server log. More errors this hour may only be there.")
+    else:
+        lines.append("Details: see the server log")
+    return embeds(f"{source}: error", "\n".join(lines), [], RED)
+
+
+_BUILDERS: Dict[str, Callable[[Any], Embeds]] = {
+    "poster_renamerr": build_poster_renamerr_embeds,
+    "asset_renamerr": build_asset_renamerr_embeds,
+    "sync_gdrive": build_sync_gdrive_embeds,
+    "upgradinatorr": build_upgradinatorr_embeds,
+    "renameinatorr": _build_renameinatorr,
+    "health_checkarr": _build_health_checkarr,
+    "queue_cleanarr": _build_queue_cleanarr,
+    "tagarr": _build_tagarr,
+    "nohl": _build_nohl,
+    "labelarr": _build_labelarr,
+    "nestarr": _build_nestarr,
+    "jduparr": _build_jduparr,
+    "poster_cleanarr": _build_poster_cleanarr,
+    "plex_maintenance": _build_plex_maintenance,
+    "border_replacerr": _build_border_replacerr,
+    "unmatched_assets": _build_unmatched_assets,
+    "error_notify": _build_error_notify,
+}
+
+
+def message_parts(module_name: str, output: Any) -> Embeds:
+    """The embeds ``module_name``'s run is told in; [] when there is nothing to send."""
+    # Lazy import: this module loads during core init, before extensions are ready.
     from backend.extensions import extension_notification_formatters
 
-    registry.update(extension_notification_formatters())
-    formatter_entry = registry.get(config.module_name)
-    if not formatter_entry:
-        return {}, True
-    formatter = formatter_entry["formatter"]
-    output_type = formatter_entry["type"]
-    formatted_output = formatter(output)
-    # "embeds" formatters size and cap their own parts; "flat" ones are plain messages.
-    if output_type in ("flat", "embeds"):
-        return formatted_output, True
-    parts = split_fields(formatted_output)
-    return _collapse_large_notification(parts, formatted_output), True
+    builder = {**_BUILDERS, **extension_notification_formatters()}.get(module_name)
+    return builder(output) if builder else []

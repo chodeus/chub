@@ -9,7 +9,7 @@ import backend.modules.labelarr as labelarr_mod
 from backend.util.config import ChubConfig, InstanceDetail
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 
 
 def _config():
@@ -26,7 +26,7 @@ def _config():
 @pytest.fixture
 def labelarr(tmp_path, monkeypatch):
     """run(kind, library) runs one mapping; written: (title, type, added, removed)."""
-    state = SimpleNamespace(written=[], logger=StubLogger())
+    state = SimpleNamespace(written=[], sent=[], logger=StubLogger())
 
     class _Plex:
         def __init__(self, *_args):
@@ -46,7 +46,7 @@ def labelarr(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         labelarr_mod, "NotificationManager",
-        lambda *_a, **_k: SimpleNamespace(send_notification=lambda _output: None),
+        lambda *_a, **_k: SimpleNamespace(send_notification=state.sent.append),
     )
     with ChubDB(state.logger, db_path=str(tmp_path / "chub.db"), quiet=True) as db:
         monkeypatch.setattr(
@@ -112,6 +112,8 @@ def test_an_artists_tag_labels_the_artist_and_not_the_albums(labelarr):
     labelarr.run("lidarr", "Music")
 
     assert labelarr.written == [("Raffi", "artist", ["kids"], [])]
+    [output] = labelarr.sent
+    assert discord_text("labelarr", output) == {"kids: added to 1 item": "• Raffi"}
 
 
 def test_the_label_goes_when_the_last_artist_loses_the_tag(labelarr):

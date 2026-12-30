@@ -8,6 +8,9 @@ from backend.modules import jduparr as jduparr_module
 from backend.modules.jduparr import Jduparr
 from backend.util.config import ChubConfig, ConfigNotifications, JduparrConfig
 from backend.util.notification import NotificationManager
+from backend.util.notification_embeds import RED
+from backend.util.notification_formatting import message_parts
+from tests.conftest import discord_text
 
 
 class CapturingLogger:
@@ -57,6 +60,13 @@ def make_module(monkeypatch, config):
 
 def completed(cmd, returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stderr)
+
+
+def _told():
+    """The text Discord shows of the run's message, and the colour the message asks for (None: no own)."""
+    output = CapturingNotificationManager.sent[0]
+    [part] = message_parts("jduparr", output)
+    return discord_text("jduparr", output)[""], part.get("color")
 
 
 def json_stdout(*match_sets):
@@ -182,6 +192,7 @@ def test_dry_run_scans_all_source_dirs_once_and_does_not_link(tmp_path, monkeypa
     assert scan_item["linked_count"] == 0
     assert scan_item["output"] == [str(duplicate_a), str(duplicate_b)]
     assert "would be relinked" in scan_item["field_message"]
+    assert _told() == ("• movies-a, movies-b: 1 file to relink", None)
 
 
 def test_non_dry_run_links_only_after_successful_scan(tmp_path, monkeypatch):
@@ -330,6 +341,7 @@ def test_link_that_silently_skips_a_file_is_reported_not_hidden(tmp_path, monkey
     assert scan_item["failed"] == [str(c)]
     assert "1 still unlinked" in scan_item["field_message"]
     assert has_record(logger, f"[NOT RELINKED] {c}")
+    assert _told() == ("• movies: 1 file relinked, 1 file still not linked", RED)
 
 
 def test_partial_link_failure_still_counts_the_files_that_linked(tmp_path, monkeypatch):
@@ -411,6 +423,8 @@ def test_scan_failure_reports_error_and_does_not_link(tmp_path, monkeypatch):
     assert scan_item["sub_count"] == 0
     assert "permission denied" in scan_item["error"]
     assert has_record(logger, "jdupes scan failed")
+    text, color = _told()
+    assert text.startswith("• movies: ") and "permission denied" in text and color == RED
 
 
 def test_link_failure_reports_error_and_preserves_scan_results(tmp_path, monkeypatch):

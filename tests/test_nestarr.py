@@ -21,7 +21,7 @@ from backend.api.nestarr import (
 from backend.modules.nestarr import Nestarr, _NestScanner, nestarr_config_fingerprint
 from backend.util.config import ChubConfig, InstanceDetail, NestarrConfig
 from backend.util.database import ChubDB
-from backend.util.notification_formatting import format_for_discord
+from tests.conftest import discord_text
 
 
 class FakeCache:
@@ -401,24 +401,6 @@ def test_get_arr_client_rejects_disabled_instances(monkeypatch, stub_logger):
 
     assert app is None
     assert response.status_code == 400
-
-
-def test_nestarr_notification_formatter_returns_fields():
-    fields, success = format_for_discord(
-        SimpleNamespace(module_name="nestarr"),
-        [
-            {
-                "type": "movie_in_movie",
-                "name": "Child",
-                "year": 2024,
-                "instance": "radarr_main",
-                "path": "/data/movies/Parent/Child",
-            }
-        ],
-    )
-
-    assert success is True
-    assert fields
 
 
 def test_unmatched_scan_ignores_a_stale_stored_link(phase1, stub_logger):
@@ -1281,19 +1263,19 @@ def test_a_scan_cancelled_during_the_last_arr_pull_asks_plex_nothing(
 
 
 def test_nestarr_notification_counts_each_plex_kind_under_its_own_label():
-    fields, success = format_for_discord(
-        SimpleNamespace(module_name="nestarr"), [MOTU_ISSUE, BEARTOOTH_ISSUE]
-    )
+    assert discord_text("nestarr", [MOTU_ISSUE, BEARTOOTH_ISSUE]) == {
+        "": "2 issues found: see the server log\n"
+        "• Unmatched in Plex: 1\n• Match incomplete in Plex: 1"
+    }
 
-    assert success is True
-    assert fields == {
-        1: [
-            {
-                "name": "Summary",
-                "value": "```Total issues: 2\nMatch Incomplete in Plex: 1\n"
-                "Unmatched in Plex: 1```",
-            }
-        ]
+
+def test_nestarr_notification_names_nested_items_in_words(stub_logger):
+    scanner = _NestScanner(None, stub_logger)
+    issues = scanner._detect_nesting(
+        [_media_item("/data/media/A", "A", 1), _media_item("/data/media/A/B", "B", 2)], "movie"
+    )
+    assert discord_text("nestarr", issues) == {
+        "": "1 issue found: see the server log\n• Movie in movie: 1"
     }
 
 

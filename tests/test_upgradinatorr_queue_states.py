@@ -20,7 +20,7 @@ from backend.util.arr_queue import (
     queue_status_messages,
     read_queue,
 )
-from backend.util.notification_formatting import format_for_discord
+from backend.util.notification_formatting import message_parts
 
 from tests.conftest import StubLogger
 from tests.test_config import FakeARR, make_upgradinatorr, upgradinatorr_media_item
@@ -327,10 +327,7 @@ def test_notification_splits_upgraded_and_acquired_from_stuck():
         }
     }
 
-    parts, ok = format_for_discord(
-        SimpleNamespace(module_name="upgradinatorr"), output
-    )
-    assert ok is True
+    parts = message_parts("upgradinatorr", output)
     rendered = [(f["name"], f["value"]) for part in parts for f in part["fields"]]
     names = [name for name, _ in rendered]
     body = "\n".join(value for _, value in rendered)
