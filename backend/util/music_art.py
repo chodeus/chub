@@ -19,9 +19,10 @@ SOURCE_NAMES = {
 
 # The hosts the sources keep their pictures on, subdomains included.
 _IMAGE_HOSTS = ("fanart.tv", "theaudiodb.com", "coverartarchive.org", "archive.org")
-_GAP = {"audiodb": 2.0}  # seconds between requests: a free key has 30 a minute
+_GAP = {"audiodb": 2.1}  # seconds between requests: a free key has 30 a minute
 _KEEP_DAYS = 14
 _WAITS = (2, 5)  # seconds before the second and third try
+_LIMITED = 60  # seconds instead, after "too many requests"
 _SILENT = 3  # requests in a row without an answer, then the source is left alone
 _BUDGET = 30 * 60  # seconds a run may ask for; CHUB's other jobs wait behind it
 
@@ -188,6 +189,7 @@ class MusicArt:
     def _get(self, source: str, url: str, **kwargs: Any) -> Optional[requests.Response]:
         """The answer to a GET, tried again after each wait; None when there was none to use."""
         for wait in (*self._waits, None):
+            limited = False
             self._pace(source)
             try:
                 resp = self._session.get(url, timeout=15, **kwargs)
@@ -197,8 +199,9 @@ class MusicArt:
                 if resp.status_code != 429 and resp.status_code < 500:
                     return resp
                 self.logger.debug(f"{SOURCE_NAMES[source]} answered {resp.status_code}")
+                limited = resp.status_code == 429
             if wait:
-                time.sleep(wait)
+                time.sleep(_LIMITED if limited else wait)
         return None
 
     def _pace(self, source: str) -> None:
