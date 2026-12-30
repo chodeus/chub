@@ -1,12 +1,15 @@
 """The Run Summary block poster renamerr prints last, so the end of its log says how the run went."""
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from backend.util.constants import plural
 from backend.util.helper import create_table
 from backend.util.upload_posters import server_errors, upload_skip_reason
 
 _ORPHAN_VERBS = {"report": "found (report only)", "move": "moved", "remove": "removed"}
+
+_RENAMES, _BORDER, _UPLOAD = "Posters renamed", "Border replacerr", "Plex upload"
+_COUNTED = (_RENAMES, _BORDER, _UPLOAD)
 
 # A step's line and whether the step failed at its job.
 Line = Tuple[str, bool]
@@ -226,7 +229,7 @@ class RunSummary:
         self._add("Matching", _matching_text, counts)
 
     def renames(self, counts: Dict[str, int], failed: int) -> None:
-        self._add("Posters renamed", _renames_text, (counts, failed))
+        self._add(_RENAMES, _renames_text, (counts, failed))
 
     def cards(self, counts: Dict[str, Any]) -> None:
         """Only in a run that found episode cards left staged."""
@@ -248,13 +251,26 @@ class RunSummary:
         self._add("Orphan cleanup", _orphans_text, result)
 
     def border(self, counts: Optional[Dict[str, int]]) -> None:
-        self._add("Border replacerr", _border_text, counts)
+        self._add(_BORDER, _border_text, counts)
 
     def upload(self, result: Dict[str, Any]) -> None:
-        self._add("Plex upload", _upload_text, result)
+        self._add(_UPLOAD, _upload_text, result)
 
     def assets(self, output: Dict[str, List[dict]]) -> None:
         self._add("Asset renamerr", _assets_text, output)
+
+    def _told(self) -> Iterator[Tuple[str, str, bool]]:
+        """Each step's label, its line and whether it failed; a result it cannot read costs only that step's line."""
+        for label, text, step_result in self.lines:
+            try:
+                line, failed = text(step_result)
+            except Exception as e:
+                line, failed = f"could not summarise this step ({type(e).__name__}: {e})", True
+            yield label, line, failed
+
+    def failed_steps(self) -> List[str]:
+        """The steps so far that failed at their job, but for those whose failed posters the notification counts."""
+        return [label for label, _, failed in self._told() if failed and label not in _COUNTED]
 
     def log(
         self,
@@ -264,16 +280,12 @@ class RunSummary:
         cancelled: bool,
         dry_run: bool,
     ) -> None:
-        """Log the block; a step result it cannot read costs only that step's line."""
+        """Log the block."""
         logger.info(create_table([["Run Summary"]]))
         if dry_run:
             logger.info("Poster renamerr ran as a dry run.")
         any_failed = False
-        for label, text, step_result in self.lines:
-            try:
-                line, failed = text(step_result)
-            except Exception as e:
-                line, failed = f"could not summarise this step ({type(e).__name__}: {e})", True
+        for label, line, failed in self._told():
             any_failed = any_failed or failed
             logger.info(f"{label:<17}: {'❌ ' if failed else ''}{line}")
         result = result_text(failure, phase_failure, cancelled, any_failed)

@@ -2588,8 +2588,8 @@ class PosterRenamerr(ChubModule):
                     self._run_summary.upload(upload_result)
 
                 # Posters are reported before the chained asset step, so its failure can't drop them.
-                # Always notify on a successful run, even when nothing
-                # happened — gives the user a heartbeat that the module fired.
+                # Every successful run notifies; one where nothing happened goes
+                # out as "Nothing to report".
                 # kometa: the rename output IS the outcome (files written for
                 # Kometa), notify from it as before. plex: notify ONLY the
                 # posters the uploader genuinely pushed — staged-but-skipped
@@ -2603,7 +2603,8 @@ class PosterRenamerr(ChubModule):
                     # A border that failed left no staged file, so the uploader counts it.
                     notify_output = self._plex_notification(upload_result, placed)
                 failed = notify_output.get("failed", 0) + self._rename_failures
-                notify_output = {**notify_output, "failed": failed}
+                steps = self._run_summary.failed_steps()
+                notify_output = {**notify_output, "failed": failed, "failed_steps": steps}
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )

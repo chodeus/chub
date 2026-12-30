@@ -53,6 +53,8 @@ def _search_line(run: Dict[str, Any]) -> Optional[str]:
     if "budget" not in run:
         return None
     mode = str(run.get("search_mode") or "upgrade").capitalize()
+    if run.get("not_searched"):
+        return f"{mode} search skipped: {run['not_searched']}"
     if not run.get("searches_attempted"):
         return f"{mode} search: nothing searched this run"
     grabbed = sum(len(item.get("grabs") or []) for item in run.get("data") or [])
@@ -370,7 +372,8 @@ def _instance_parts(
     if not description and not fields:
         description = "Nothing to report this run."
     color = _outcome_color(run)
-    return embeds(title, description, fields, color, quiet=color is None and not fields)
+    told = fields or run.get("not_searched") or run.get("rotation_done")
+    return embeds(title, description, fields, color, quiet=color is None and not told)
 
 
 def build_upgradinatorr_embeds(output: Any) -> List[Dict[str, Any]]:

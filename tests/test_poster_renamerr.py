@@ -3600,10 +3600,21 @@ def test_a_drive_sync_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     assert _run_summary(m)[0] == "GDrive sync      : [DRY RUN] 1/1 folders, already in sync, no changes"
 
 
+def _notified(monkeypatch):
+    """What the run hands the notification, in the order sent."""
+    outputs = []
+    monkeypatch.setattr(
+        "backend.modules.poster_renamerr.NotificationManager",
+        lambda *_a, **_k: SimpleNamespace(send_notification=outputs.append),
+    )
+    return outputs
+
+
 def test_an_arr_instance_it_could_not_reach_fails_the_line(tmp_path, monkeypatch):
     from backend.util.connector import Connector
 
     m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    told = _notified(monkeypatch)
     m.full_config.instances.radarr = {"radarr1": InstanceDetail(url="http://127.0.0.1:9", api="0" * 32)}
     monkeypatch.setattr("backend.util.connector.load_config", lambda *a, **k: m.full_config)
     monkeypatch.setattr("backend.modules.poster_renamerr.Connector", Connector)
@@ -3616,6 +3627,7 @@ def test_an_arr_instance_it_could_not_reach_fails_the_line(tmp_path, monkeypatch
         f"Arr sync         : ❌ 0/1 instances synced, radarr1: {error}",
         "Result           : ⚠ finished, with failures above",
     )
+    assert told[0]["failed_steps"] == ["Arr sync"]
 
 
 def test_a_cancelled_run_is_summed_up_as_cancelled(tmp_path, monkeypatch):
@@ -3637,7 +3649,9 @@ def test_a_show_counts_once_however_many_season_posters_it_got(tmp_path, monkeyp
 def test_a_plex_upload_that_did_not_run_says_why(tmp_path, monkeypatch):
     m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
     m.config.apply_method = "plex"
+    told = _notified(monkeypatch)
     m.run()
+    assert (told[0]["skipped"], told[0]["failed_steps"]) == (True, [])  # its own text says why
     [upload] = [line for line in _run_summary(m) if line.startswith("Plex upload")]
     assert upload == (
         "Plex upload      : ❌ 0 uploaded, 0 failed (No Plex instances enabled for poster upload)"

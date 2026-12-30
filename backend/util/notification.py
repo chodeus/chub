@@ -474,7 +474,8 @@ class NotificationManager:
     ) -> Dict[str, Any]:
         """Dispatch to every enabled destination that reports on ``match_module``
         (defaults to this manager's module) for the given ``event``
-        ("success" | "failure"). Returns a standardized result."""
+        ("success" | "failure"); a "success" that only says nothing happened goes
+        out as "nothing_to_report". Returns a standardized result."""
         results = []
         if event == "success" and self._nothing_to_report(output):
             event = "nothing_to_report"

@@ -65,6 +65,13 @@ def upload_skip_reason(result: Optional[Dict[str, Any]]) -> str:
     return (result or {}).get("message") or "upload did not run"
 
 
+def no_server_text(plex_scope) -> str:
+    """Why there is no server to upload to: all turned off, or none selected."""
+    if upload_scopes(plex_scope):
+        return "Every Plex server to upload to is turned off in Settings → Instances"
+    return "No Plex instances enabled for poster upload"
+
+
 def upload_scopes(plex_scope) -> Dict[str, List[str]]:
     """add_posters scopes merged per instance; [] (all libraries) wins over a list."""
     enabled: Dict[str, List[str]] = {}
@@ -245,11 +252,7 @@ class PosterUploader:
             enabled_instances = self._get_enabled_instances()
 
             if not enabled_instances:
-                message = (
-                    "Every Plex server to upload to is turned off in Settings → Instances"
-                    if upload_scopes(self.config.plex_scope)
-                    else "No Plex instances enabled for poster upload"
-                )
+                message = no_server_text(self.config.plex_scope)
                 self.logger.info(message)
                 return self._create_result(
                     success=False,

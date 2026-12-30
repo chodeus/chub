@@ -392,7 +392,7 @@ def test_a_run_that_searched_nothing_still_logs_the_summary(isolated_db):
 
     assert result["data"] == []
     assert missing == [], log
-    assert "Upgrade search: nothing searched this run" in log
+    assert "Upgrade search skipped: its command queue could not be read" in log
 
 
 def test_a_search_still_running_logs_the_waiting_line(isolated_db):

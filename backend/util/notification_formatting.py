@@ -223,7 +223,7 @@ _NESTARR_ISSUES = {
 def _build_nestarr(output: Any) -> Embeds:
     """Nestarr's issues, counted by kind: a finding of the scan, not a change it made."""
     if not output:
-        return _message(["No issues found."], quiet=True)
+        return _message(["No issues found."])
     kinds = Counter(issue["type"] for issue in output)
     lines = [f"{plural(len(output), 'issue')} found: see the server log"]
     lines += [

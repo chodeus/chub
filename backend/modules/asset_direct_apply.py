@@ -20,6 +20,7 @@ from backend.util.plex_identity import (
 from backend.util.public_error import failure_text
 from backend.util.upload_posters import (
     PlexConnectionError,
+    no_server_text,
     only_on_servers_off,
     upload_enabled_instances,
     upload_servers_off,
@@ -35,9 +36,14 @@ IMAGE_TYPE_TO_PLEX_METHOD = {
     "squareart": "upload_square_art",
     "background": "upload_art",
 }
-# What the reason of art Plex failed to take begins with, unlike a title it lacks.
 SEARCH_FAILED = "could not search"
 UPLOAD_FAILED = "the upload failed for"
+NOT_FOUND = "not found in"
+
+
+def absent_from_plex(why: str) -> bool:
+    """Whether art did not land only because Plex lacks its title."""
+    return all(part.startswith(NOT_FOUND) for part in why.split("; "))
 
 
 class DirectApply:
@@ -267,8 +273,11 @@ class DirectApply:
         return [failure_text(f"Instance {name}", PlexConnectionError()) for name in self._plex_down]
 
     def notification(self, output: Dict[str, List[dict]]) -> Dict[str, Any]:
-        """``output`` as its notification shows it: with the Plex servers that did not answer."""
-        return {**output, "server_errors": self.servers_down()}
+        """``output`` as its notification shows it: with the Plex servers that did not answer, or why there is none."""
+        told: Dict[str, Any] = {**output, "server_errors": self.servers_down()}
+        if self.config.apply_method == "plex" and not self._enabled_plex_instances():
+            told["skipped"] = no_server_text(self.config.plex_scope)
+        return told
 
     def _plex_client_for(self, instance_name: str) -> Optional[PlexClient]:
         """Build (and cache) a connected PlexClient for an instance, or None."""
@@ -380,7 +389,7 @@ class DirectApply:
             owed = {key for keys in missed.values() for key in keys}
             return True, ", ".join(landed), [k for k in landed if k not in owed]
         reasons = [f"{why} {', '.join(dict.fromkeys(keys))}" for why, keys in missed.items()]
-        return False, "; ".join(reasons) or "not found in any configured Plex library", []
+        return False, "; ".join(reasons) or f"{NOT_FOUND} any configured Plex library", []
 
     @staticmethod
     def _send(
@@ -400,4 +409,4 @@ class DirectApply:
         )
         if sent:
             return ""
-        return UPLOAD_FAILED if sent is False else "not found in"
+        return UPLOAD_FAILED if sent is False else NOT_FOUND

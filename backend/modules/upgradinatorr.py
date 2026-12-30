@@ -2078,6 +2078,7 @@ class Upgradinatorr(ChubModule):
                         f"Skipping {app.instance_name}: {reason}. Nothing is lost — "
                         "the next run picks this up."
                     )
+                    output_dict["not_searched"] = reason
                     filtered_media_dict = []
 
                 for item in filtered_media_dict:

@@ -21,5 +21,4 @@ def build_poster_self_heal_embeds(output: Any) -> List[Dict[str, Any]]:
     lines = [f"{plural(o.get('scanned') or 0, 'poster')} scanned: {did or 'nothing to fix'}"]
     if o.get("open"):
         lines.append(f"{o['open']} open for review")
-    color = outcome_color(o.get("failed"), o.get("applied"))
-    return embeds(None, "\n".join(lines), [], color, quiet=not did)
+    return embeds(None, "\n".join(lines), [], outcome_color(o.get("failed"), o.get("applied")))
