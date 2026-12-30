@@ -103,13 +103,16 @@ STUCK = {"title": "Nirvana", "queue_imports": [{"state": "stuck", "messages": ["
     ("sync_gdrive", _synced(copied=0)),
     ("upgradinatorr", {"lidarr": _searched()}),
     ("upgradinatorr", {"lidarr": _searched(inflight_finished={"label": "Nirvana", "state": "completed"})}),
+    ("upgradinatorr", {"lidarr": _searched(searches_deferred=1)}),
+    ("upgradinatorr", {"lidarr": _searched(release_holds={"days": 7, "too_new": 2})}),
     ("nohl", _nohl()),
     ("jduparr", _relinked({}, {})),
     ("unmatched_assets", _unmatched(0)),
     ("unmatched_assets", {"summary": []}),
 ])
 def test_a_run_where_nothing_happened_reaches_only_the_channel_that_wants_it(told, module, output):
-    assert told(module, output) == ["quiet"]
+    reached = told(module, output)
+    assert reached == ["quiet"]
 
 
 @pytest.mark.parametrize("module, output", [
@@ -131,6 +134,7 @@ def test_a_run_where_nothing_happened_reaches_only_the_channel_that_wants_it(tol
     ("upgradinatorr", {"lidarr": _searched(searches_failed=1)}),
     ("upgradinatorr", {"lidarr": _searched(inflight_finished={"label": "Nirvana", "state": "failed"})}),
     ("upgradinatorr", {"lidarr": _searched(rotation_done=True, tag_name="checked")}),
+    ("upgradinatorr", {"lidarr": _searched(searches_attempted=0, inflight_running="Nirvana")}),
     ("nohl", _nohl({"title": "Dune", "year": 2021, "nohl": ["a.mkv"]})),
     ("nestarr", [{"type": "stray_folder"}]),
     ("jduparr", _relinked({}, {"sub_count": 2})),
@@ -138,11 +142,13 @@ def test_a_run_where_nothing_happened_reaches_only_the_channel_that_wants_it(tol
     ("unmatched_assets", _unmatched(1)),
 ])
 def test_a_run_with_something_to_say_reaches_only_the_channel_that_wants_that(told, module, output):
-    assert told(module, output) == ["news"]
+    reached = told(module, output)
+    assert reached == ["news"]
 
 
 def test_one_instance_with_news_makes_it_the_whole_runs_type(told):
-    assert told("upgradinatorr", {"a": _searched(), "b": _grabbed(), "c": _searched()}) == ["news"]
+    reached = told("upgradinatorr", {"a": _searched(), "b": _grabbed(), "c": _searched()})
+    assert reached == ["news"]
 
 
 @pytest.mark.parametrize("queued, why", [
@@ -154,7 +160,8 @@ def test_searches_the_arr_held_back_are_something_to_report(told, tmp_path, monk
     app = _SlowARR([_movie(1)])
     app.count_queued_commands = lambda _names: queued
     run = make_upgradinatorr(dry_run=False).process_instance("radarr", _settings(), app)
-    assert told("upgradinatorr", {"radarr": run}) == ["news"]
+    reached = told("upgradinatorr", {"radarr": run})
+    assert reached == ["news"]
     assert f"Upgrade search skipped: {why}" in told.said
 
 
@@ -219,19 +226,20 @@ def test_artwork_that_could_not_go_to_plex_is_something_to_report(
         if server is not None:
             module.full_config.instances.plex["plex1"] = InstanceDetail(url="http://plex1", api="x", **server)
         output = module.match_and_apply_assets(db)
-    assert (told("asset_renamerr", module.notification(output)), told.said) == ([reached], said)
+    sent = told("asset_renamerr", module.notification(output))
+    assert (sent, told.said) == ([reached], said)
 
 
 def test_artwork_for_kometa_needs_no_plex_server(told):
     module = make_module(apply_method="kometa")
     module.full_config = ChubConfig()
-    assert (told("asset_renamerr", module.notification({"logo": []})), told.said) == (
-        ["quiet"], "No new artwork this run."
-    )
+    reached = told("asset_renamerr", module.notification({"logo": []}))
+    assert (reached, told.said) == (["quiet"], "No new artwork this run.")
 
 
 def test_a_message_that_cannot_be_built_is_logged_and_never_stops_the_run(told, caplog):
-    assert told("sync_gdrive", {"total": 1}) == []
+    reached = told("sync_gdrive", {"total": 1})
+    assert reached == []
     assert "Exception for discord" in caplog.text
 
 

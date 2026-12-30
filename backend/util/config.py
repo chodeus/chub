@@ -952,8 +952,7 @@ class AudioDbConfig(BaseModel):
 # extensions (backend/extensions) — unknown module keys round-trip instead of
 # being dropped on parse.
 class NotificationEvents(BaseModel):
-    """The types of message a destination gets: a run with something to report,
-    a run without, and error alerts (fired by the global ERROR-log handler)."""
+    """The types of message a destination gets: a run with something to report, a run without, and error alerts."""
 
     success: bool = True
     nothing_to_report: bool = True

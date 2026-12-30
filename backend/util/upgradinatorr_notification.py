@@ -372,8 +372,8 @@ def _instance_parts(
     if not description and not fields:
         description = "Nothing to report this run."
     color = _outcome_color(run)
-    told = fields or run.get("not_searched") or run.get("rotation_done")
-    return embeds(title, description, fields, color, quiet=color is None and not told)
+    held = run.get("not_searched") or run.get("inflight_running") or run.get("rotation_done")
+    return embeds(title, description, fields, color, quiet=color is None and not (fields or held))
 
 
 def build_upgradinatorr_embeds(output: Any) -> List[Dict[str, Any]]:
