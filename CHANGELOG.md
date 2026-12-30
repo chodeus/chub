@@ -2,6 +2,30 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.63.0](https://github.com/chodeus/chub/compare/v2.62.1...v2.63.0) (2026-12-30)
+
+
+### Features
+
+* **posters:** count episode cards in Unmatched Assets, and choose what it counts ([#965](https://github.com/chodeus/chub/issues/965)) ([533b864](https://github.com/chodeus/chub/commit/533b86428c3c7304c21962faceacc201d7fdc8e1))
+* **posters:** episode title cards on the Plex path ([#966](https://github.com/chodeus/chub/issues/966)) ([3c7face](https://github.com/chodeus/chub/commit/3c7facea036e8d3267fac41d61b493720e641993))
+* **posters:** hand-pick an online picture for a Lidarr artist or album ([#971](https://github.com/chodeus/chub/issues/971)) ([1d33bde](https://github.com/chodeus/chub/commit/1d33bde97605ee88853c9217b3bc8cab749358a5))
+* **posters:** online pictures for Lidarr artists and albums, straight to Plex ([#968](https://github.com/chodeus/chub/issues/968)) ([628f876](https://github.com/chodeus/chub/commit/628f876749c08d5f6a624195e6dfc0bc9d8d4241))
+* **posters:** place episode title cards in Kometa's asset folder ([#964](https://github.com/chodeus/chub/issues/964)) ([1a3a134](https://github.com/chodeus/chub/commit/1a3a1348ec90103ffa4c48f04f3630ad0fa2d351))
+* **unmatched:** music with an online picture source counts by what Plex shows ([#970](https://github.com/chodeus/chub/issues/970)) ([9647ab1](https://github.com/chodeus/chub/commit/9647ab168b902c5f944944cfb3576c2107956b29))
+* **webhooks:** pictures of artists and albums as Lidarr imports them ([#969](https://github.com/chodeus/chub/issues/969)) ([ec1fc25](https://github.com/chodeus/chub/commit/ec1fc251277dcdb72426dfcef0aa2f39ebb0099d))
+
+
+### Bug Fixes
+
+* **dashboard:** the Run buttons stay in view at every window width ([#961](https://github.com/chodeus/chub/issues/961)) ([85567f5](https://github.com/chodeus/chub/commit/85567f5bf8c1520ab1a194cee585fdc22c75e72e))
+* **posters:** a card for two episodes (S01E01E02) no longer passes for a poster ([#963](https://github.com/chodeus/chub/issues/963)) ([dc2fd56](https://github.com/chodeus/chub/commit/dc2fd565f11d6895c3b4c57e1bf6aaa95045a886))
+
+
+### Refactoring
+
+* **posters:** groundwork for online pictures of Lidarr artists and albums ([#967](https://github.com/chodeus/chub/issues/967)) ([5059d19](https://github.com/chodeus/chub/commit/5059d19a1f7753075bd3e3aa31ec59194546d305))
+
 ## [2.62.1](https://github.com/chodeus/chub/compare/v2.62.0...v2.62.1) (2026-12-28)
 
 
