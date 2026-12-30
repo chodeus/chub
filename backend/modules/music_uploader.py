@@ -321,7 +321,7 @@ class MusicUploader(PlexPass):
         return state
 
     def _save_seen(self, server: str) -> None:
-        """Store what this server's listing told, but over nothing written since, and forget the items it no longer has."""
+        """Store what this server's listing told and forget the items it no longer has, but touch nothing written since."""
         seen, self._seen = self._seen, {}
         if self._copies is None or self.config.dry_run:
             return
@@ -338,7 +338,9 @@ class MusicUploader(PlexPass):
         gone = [
             plex_id
             for plex_id, was in self._records.items()
-            if plex_id not in listed and was["state"] not in (_PLACED, _CHOSEN)
+            if plex_id not in listed
+            and now.get(plex_id) == was
+            and was["state"] not in (_PLACED, _CHOSEN)
         ]
         self.db.music_art.drop(server, gone)
 

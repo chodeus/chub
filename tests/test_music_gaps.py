@@ -125,7 +125,17 @@ def test_a_copy_without_a_picture_counts_until_its_server_is_left_out(
     assert "Nirvana" not in report()[0]
 
 
-@pytest.mark.parametrize("off", ["for uploads", "in the settings"])
+def _turn_off(server, how):
+    if how == "in the settings":
+        server.enabled = False
+    else:
+        server.enabled_libraries = []
+
+
+OFF = ["in the settings", "library by library"]
+
+
+@pytest.mark.parametrize("off", ["for uploads", *OFF])
 def test_without_a_server_for_them_the_users_files_count(lib, report, off):  # noqa: F811
     lib.file(ARTIST_FILE, b"my file")
     lib.options.artist_sources = ["fanart"]
@@ -134,11 +144,12 @@ def test_without_a_server_for_them_the_users_files_count(lib, report, off):  # n
     if off == "for uploads":
         lib.options.plex_scope[0].add_posters = False
     else:
-        lib.cfg.instances.plex["plex1"].enabled = False
+        _turn_off(lib.cfg.instances.plex["plex1"], off)
     assert list(report()[0]) == ["Nevermind"]
 
 
-def test_a_server_that_was_turned_off_counts_no_more(lib, report):  # noqa: F811
+@pytest.mark.parametrize("off", OFF)
+def test_a_server_that_was_turned_off_counts_no_more(lib, report, off):  # noqa: F811
     lib.plex.add("11", "Nirvana", mbid=NIRVANA, provider="fanarttv")
     second = lib.servers["127.0.0.2"] = MusicPlex()
     second.add("7", "Nirvana", mbid=NIRVANA, provider=None)
@@ -150,7 +161,7 @@ def test_a_server_that_was_turned_off_counts_no_more(lib, report):  # noqa: F811
     )
     lib.run()
     assert report()[0]["Nirvana"] == NONE
-    lib.cfg.instances.plex["plex2"].enabled = False
+    _turn_off(lib.cfg.instances.plex["plex2"], off)
     assert "Nirvana" not in report()[0]
 
 
@@ -176,9 +187,17 @@ def test_sources_without_their_key_leave_the_users_files_to_count(
     assert report()[0]["Nevermind"] == (NO_FILE if by_file else NONE)
 
 
-def test_a_pass_writes_nothing_over_what_another_job_stored(lib, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_pass_writes_nothing_over_what_another_job_stored(lib, monkeypatch, listed):  # noqa: F811
     lib.fanart(artist=b"fan artist", album=b"fan album")
-    lib.plex.add("21", "Nevermind", "Nirvana", year=1991)
+    if listed:
+        lib.plex.add("21", "Nevermind", "Nirvana", year=1991)
+    else:  # it is on record, but back in Plex only after this pass read the list
+        lib.options.album_sources = ["coverart"]
+        lib.run()
+        assert lib.states()["21"][0] == "none"
+        del lib.plex.items["21"]
+        lib.options.album_sources = ["fanart"]
     read, others = MusicUploader._read_copies, []
 
     def read_before_the_other(self, client):

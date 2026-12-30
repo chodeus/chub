@@ -20,9 +20,13 @@ _LACKS = {
 
 
 def _servers(config: ChubConfig) -> Set[str]:
-    """The Plex servers that get online pictures."""
-    scope = config.poster_renamerr.plex_scope
-    return set(upload_enabled_instances(scope, config.instances.plex))
+    """The Plex servers that get online pictures; not one with every library off."""
+    scope, plex = config.poster_renamerr.plex_scope, config.instances.plex
+    return {
+        name
+        for name in upload_enabled_instances(scope, plex)
+        if getattr(plex.get(name), "enabled_libraries", None) != []
+    }
 
 
 def _online_kinds(config: ChubConfig) -> Set[str]:
