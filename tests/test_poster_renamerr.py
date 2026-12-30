@@ -3478,16 +3478,30 @@ def _orphan_run(tmp_path, monkeypatch, mode):
     return m, posters
 
 
-def test_orphans_in_the_destination_are_summed_up(tmp_path, monkeypatch):
-    m, _posters = _orphan_run(tmp_path, monkeypatch, "report")
+@pytest.mark.parametrize(
+    ("mode", "text", "work"),
+    [
+        ("report", "1 orphan found (report only)", []),
+        ("move", "1 orphan moved", ["Orphan cleanup: 1 orphan moved"]),
+        ("remove", "1 orphan removed", ["Orphan cleanup: 1 orphan removed"]),
+    ],
+)
+def test_orphans_in_the_destination_are_summed_up(tmp_path, monkeypatch, mode, text, work):
+    m, posters = _orphan_run(tmp_path, monkeypatch, mode)
+    told = _notified(monkeypatch)
     m.run()
-    assert "Orphan cleanup   : 1 orphan found (report only)" in _run_summary(m)
+    assert f"Orphan cleanup   : {text}" in _run_summary(m)
+    assert (told[0]["other_work"], (posters / "Gone Movie (1999).jpg").exists()) == (work, not work)
+    m.run()
+    assert told[2]["other_work"] == []  # nothing left to move or remove
 
 
 def test_an_orphan_it_could_not_move_fails_the_line(tmp_path, monkeypatch):
     m, posters = _orphan_run(tmp_path, monkeypatch, "move")
     (posters / ".chub_orphan_restore").write_text("a file where the restore folder goes")
+    told = _notified(monkeypatch)
     m.run()
+    assert (told[0]["other_work"], told[0]["failed_steps"]) == ([], ["Orphan cleanup"])
     assert _run_summary(m)[-3:] == [
         "Orphan cleanup   : ❌ 0 orphans moved, 1 not moved, see the cleanarr log",
         "Asset renamerr   : 1 logo applied",

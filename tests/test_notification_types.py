@@ -122,6 +122,7 @@ def test_a_run_where_nothing_happened_reaches_only_the_channel_that_wants_it(tol
     ("poster_renamerr", _uploaded(success=False, message="No Plex instances enabled for poster upload")),
     ("poster_renamerr", {"redone": 4, "empty_text": "Border Replacerr updated 4."}),
     ("poster_renamerr", {"failed_steps": ["Online music art"]}),
+    ("poster_renamerr", {"other_work": ["Orphan cleanup: 1 orphan removed"]}),
     ("asset_renamerr", _artwork(applied=True)),
     ("asset_renamerr", _artwork(failed=True)),
     ("asset_renamerr", {"server_errors": ["Plex did not answer"]}),

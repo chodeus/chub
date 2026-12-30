@@ -130,6 +130,12 @@ def test_an_asset_line_tells_a_title_plex_lacks_from_a_failure(missed, no_server
     assert logger.messages["info"][1:] == [f"Asset renamerr   : {line}", f"Result           : {result}"]
 
 
+def test_a_step_that_did_part_of_its_work_is_told_only_as_not_completed():
+    summary = RunSummary()
+    summary.orphans({"count": 1, "found": 2, "total_size": 9, "mode": "move", "incomplete": True})
+    assert (summary.untold_work(), summary.failed_steps()) == ([], ["Orphan cleanup"])
+
+
 def test_a_step_result_it_cannot_read_costs_only_that_line():
     summary, logger = RunSummary(), StubLogger()
     summary.upload(None)

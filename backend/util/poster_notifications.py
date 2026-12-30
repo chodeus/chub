@@ -125,13 +125,15 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
             fields += _poster_fields(heading, word, output[kind])
     failed = output.get("failed") or 0
     lines = [] if fields else [md(output.get("empty_text") or "No new posters this run.")]
+    work = output.get("other_work") or []
+    lines += map(md, work)
     if failed:
         lines.append(f"{plural(failed, 'poster')} could not be placed: see the server log")
     steps = output.get("failed_steps") or []
     if steps:
         lines.append(f"Not completed: {', '.join(steps)} (see the server log)")
     down = _not_uploaded(output)
-    color = outcome_color(failed or down or steps, fields or output.get("redone"))
+    color = outcome_color(failed or down or steps, fields or work or output.get("redone"))
     quiet = color is None and not output.get("skipped")
     return embeds(None, "\n".join(lines) or None, fields + down, color, quiet)
 

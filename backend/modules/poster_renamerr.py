@@ -2596,8 +2596,12 @@ class PosterRenamerr(ChubModule):
                     # A border that failed left no staged file, so the uploader counts it.
                     notify_output = self._plex_notification(upload_result, placed)
                 failed = notify_output.get("failed", 0) + self._rename_failures
-                steps = self._run_summary.failed_steps()
-                notify_output = {**notify_output, "failed": failed, "failed_steps": steps}
+                notify_output = {
+                    **notify_output,
+                    "failed": failed,
+                    "failed_steps": self._run_summary.failed_steps(),
+                    "other_work": self._run_summary.untold_work(),
+                }
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )

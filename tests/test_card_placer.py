@@ -224,6 +224,7 @@ def test_a_dry_run_places_and_removes_nothing(rig):
     assert (rig.placed(), len(rig.recorded())) == (BOTH, 2)
     assert would_place == "[DRY RUN] 2 placed, 0 already in place"
     assert would_remove == "[DRY RUN] 0 placed, 0 already in place, 2 removed"
+    assert rig.sent[-1]["other_work"] == []
 
 
 def _sonarr_down(rig):
@@ -271,6 +272,7 @@ def test_turning_the_option_off_removes_only_the_placed_cards(rig):
     assert rig.placed() == {f"{FOLDER}/S09E09.jpg": b"mine"}
     assert (rig.assets / FOLDER / "poster.jpg").read_bytes() == b"poster"
     assert (rig.recorded(), line) == ([], "0 placed, 0 already in place, 2 removed")
+    assert rig.sent[-1]["other_work"] == [f"Cards for Kometa: {line}"]
     after = rig.run()
     assert after is None  # nothing left to say
 

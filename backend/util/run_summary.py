@@ -1,6 +1,6 @@
 """The Run Summary block poster renamerr prints last, so the end of its log says how the run went."""
 
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.util.constants import plural
 from backend.util.helper import create_table
@@ -220,9 +220,13 @@ class RunSummary:
 
     def __init__(self) -> None:
         self.lines: List[Tuple[str, Callable[[Any], Line], Any]] = []
+        self._untold: Set[str] = set()
 
-    def _add(self, label: str, text: Callable[[Any], Line], result: Any) -> None:
+    def _add(self, label: str, text: Callable[[Any], Line], result: Any, untold: Any = False) -> None:
+        """``untold`` marks work of the step that the notification's list of posters leaves out."""
         self.lines.append((label, text, result))
+        if untold:
+            self._untold.add(label)
 
     def gdrive_not_run(self, reason: str, failed: bool) -> None:
         self._add("GDrive sync", _as_is, (reason, failed))
@@ -242,7 +246,7 @@ class RunSummary:
     def cards(self, counts: Dict[str, Any]) -> None:
         """Only in a run that found episode cards left staged."""
         if any(v for k, v in counts.items() if k != "dry_run"):
-            self._add("Episode cards", _cards_text, counts)
+            self._add("Episode cards", _cards_text, counts, untold=not counts.get("dry_run"))
 
     def cards_skipped(self, error: Exception) -> None:
         self._add("Episode cards", _as_is, (f"skipped ({error}), see the log", True))
@@ -250,13 +254,15 @@ class RunSummary:
     def cards_placed(self, cards: Any, wanted: bool, dry_run: bool) -> None:
         """Only where a run places cards (``wanted``), or takes the placed ones out."""
         if wanted or cards.error or any(cards.counts.values()):
-            self._add(f"Cards for {cards.goes_to}", _placed_cards_text, (cards, dry_run))
+            untold = cards.counts["cleared"] and not dry_run
+            self._add(f"Cards for {cards.goes_to}", _placed_cards_text, (cards, dry_run), untold)
 
     def music_art(self, music: Any, dry_run: bool) -> None:
         self._add("Online music art", _music_text, (music, dry_run))
 
     def orphans(self, result: Dict[str, Any]) -> None:
-        self._add("Orphan cleanup", _orphans_text, result)
+        # Orphans only listed (report) are the same ones run after run: no news.
+        self._add("Orphan cleanup", _orphans_text, result, result.get("mode") != "report" and result.get("count"))
 
     def border(self, counts: Optional[Dict[str, int]]) -> None:
         self._add(_BORDER, _border_text, counts)
@@ -279,6 +285,10 @@ class RunSummary:
     def failed_steps(self) -> List[str]:
         """The steps so far that failed at their job, but for those whose failed posters the notification counts."""
         return [label for label, _, failed in self._told() if failed and label not in _COUNTED]
+
+    def untold_work(self) -> List[str]:
+        """What the steps so far did that the notification's list of posters leaves out, but for the failed ones."""
+        return [f"{label}: {line}" for label, line, failed in self._told() if label in self._untold and not failed]
 
     def log(
         self,
