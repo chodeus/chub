@@ -2599,6 +2599,7 @@ class PosterRenamerr(ChubModule):
                     self.handle_output(output)
                 notify_output: Dict[str, Any] = self._kometa_notification(output, border_counts)
                 if apply_method == "plex":
+                    # A border that failed left no staged file, so the uploader counts it.
                     notify_output = self._plex_notification(upload_result, placed)
                 failed = notify_output.get("failed", 0) + self._rename_failures
                 notify_output = {**notify_output, "failed": failed}

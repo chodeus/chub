@@ -766,6 +766,7 @@ def _handle_post_rename_actions(
 
     # The one notification, after the last step. A failed upload alone fails the job, which tells it.
     placed = rename_result.get("placed") or []
+    # An upload counts these itself: a border that failed leaves no staged file.
     unwritten = 0 if upload_result else bordered.get("failed", 0)
     if placed or unwritten or any(told.values()):
         shown = add_placed(told, placed)

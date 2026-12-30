@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from backend.util.config import ChubConfig, InstanceDetail, PlexScope
 from backend.util.database import ChubDB
@@ -12,6 +13,12 @@ from tests.test_poster_renamerr import _apply_dune_pick, _poster_run_with_chaine
 
 SILENT = "Instance plex2 failed: could not connect to Plex — see the server log"
 NEW_POSTER = "Movies: 1 got a new poster in Plex"
+
+
+def _plex_movie(server, plex_id, title, year, tmdb):
+    return {"instance_name": server, "plex_id": plex_id, "library_name": "Movies", "asset_type": "movie",
+            "title": title, "normalized_title": title.lower(), "year": year, "season_number": None,
+            "labels": [], "guids": {"tmdb": tmdb}}
 
 
 @pytest.fixture
@@ -58,11 +65,7 @@ def two_servers(tmp_path, monkeypatch):
         )
     with open_db() as db:
         for name in ("plex1", "plex2"):
-            db.plex.upsert(
-                {"instance_name": name, "plex_id": "501", "library_name": "Movies",
-                 "asset_type": "movie", "title": "Dune", "normalized_title": "dune", "year": 2021,
-                 "season_number": None, "labels": [], "guids": {"tmdb": "438631"}}
-            )
+            db.plex.upsert(_plex_movie(name, "501", "Dune", 2021, "438631"))
         dune = dict(db.media.get_by_id(1))
 
     def manager(_cfg, _log, module_name):
@@ -79,7 +82,7 @@ def two_servers(tmp_path, monkeypatch):
     monkeypatch.setattr("backend.util.poster_jobs.ChubDB", open_db)
     monkeypatch.setattr("backend.modules.poster_renamerr.NotificationManager", manager)
     monkeypatch.setattr("backend.util.notification.NotificationManager", manager)
-    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune, db=open_db)
+    return SimpleNamespace(run=m.run, down=down, sent=sent, dune=dune, db=open_db, cfg=cfg)
 
 
 def test_a_run_names_the_silent_server_beside_what_the_other_one_got(two_servers):
@@ -117,6 +120,33 @@ def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
     assert two_servers.sent == [
         {"": "No posters were uploaded.\n1 poster could not be placed: see the server log"}
     ]
+
+
+@pytest.mark.parametrize("webhook", [False, True])
+def test_a_poster_whose_border_failed_is_told_once_beside_the_one_that_went_up(two_servers, tmp_path, webhook):
+    """No border, no staged file: the uploader's own count already holds it."""
+    two_servers.down.clear()
+    two_servers.cfg.poster_renamerr.run_border_replacerr = True
+    two_servers.cfg.border_replacerr.border_workers = 1
+    two_servers.cfg.border_replacerr.border_colors = ["#00FF00"]
+    Image.new("RGB", (1000, 1500)).save(tmp_path / "src" / "Arrival (2016) {tmdb-329865}.jpg")
+    with two_servers.db() as db:
+        arrival = {"title": "Arrival", "normalized_title": "arrival", "alternate_titles": "[]", "year": 2016,
+                   "tmdb_id": 329865, "folder": "Arrival (2016)", "status": "released", "has_content": 1}
+        db.media.upsert(arrival, "movie", "radarr", "radarr1")
+        for name in ("plex1", "plex2"):
+            db.plex.upsert(_plex_movie(name, "502", "Arrival", 2016, "329865"))
+        rows = [dict(db.media.get_by_id(n)) for n in (1, 2)]
+
+    if webhook:
+        _process_poster_rename_job({"media_items": rows}, StubLogger(), 1)
+    else:
+        two_servers.run()
+
+    [note] = [n for n in two_servers.sent if NEW_POSTER in n]
+    assert note == {
+        "": "1 poster could not be placed: see the server log", NEW_POSTER: "• Arrival (2016)",
+    }
 
 
 def test_a_title_plex_does_not_have_is_no_failed_upload(two_servers, monkeypatch):
