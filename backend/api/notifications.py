@@ -1,22 +1,4 @@
-"""
-Notification configuration API endpoints for CHUB.
-
-Notifications are stored as a list of **destinations** (per-channel), each
-fanning out to the modules it should report on. A destination is:
-
-    {
-        "id": "d1a2b3c4",
-        "method": "discord" | "notifiarr",
-        "name": "My CHUB",
-        "enabled": true,
-        "events": {"success": true, "nothing_to_report": true, "failure": false},
-        "modules": ["poster_renamerr", ...]  | ["__ALL__"],
-        "config": { ...method-specific credentials... }
-    }
-
-Endpoints: list destinations, create/update/delete a destination, and send a
-test message for one method+config.
-"""
+"""API for the notification destinations (shape: config.NotificationDestination): list, create, update, delete, test."""
 
 import uuid
 from typing import Any, List, Optional

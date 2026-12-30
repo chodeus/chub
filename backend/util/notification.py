@@ -472,10 +472,7 @@ class NotificationManager:
     def send_notification(
         self, output: Any, event: str = "success", match_module: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Dispatch to every enabled destination that reports on ``match_module``
-        (defaults to this manager's module) for the given ``event``
-        ("success" | "failure"); a "success" that only says nothing happened goes
-        out as "nothing_to_report". Returns a standardized result."""
+        """Send ``output`` to each destination of ``match_module`` (default: this module) that takes its type, ``event`` or "nothing_to_report"."""
         results = []
         if event == "success" and self._nothing_to_report(output):
             event = "nothing_to_report"
