@@ -1,0 +1,170 @@
+"""Backgrounds of Lidarr's artists and albums from the user's own files, through real runs and plexapi; Plex answers at requests' transport."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from backend.api.posters.matching import apply_artwork, get_artwork_candidates
+from backend.modules.asset_renamerr import AssetRenamerr
+from backend.modules.unmatched_assets import UnmatchedAssets
+from backend.util.config import InstanceDetail
+from tests.conftest import StubLogger
+from tests.test_music_uploader import NIRVANA, MusicPlex, lib  # noqa: F401
+from tests.test_webhook_music import lidarr  # noqa: F401
+
+ARTIST, ALBUM = "11", "21"
+
+
+@pytest.fixture
+def art(lib, tmp_path, monkeypatch):  # noqa: F811
+    """``lib`` with Asset Renamerr on for its Lidarr, and a folder of music art."""
+    options = lib.cfg.asset_renamerr
+    options.instances = ["lidarr1"]
+    options.sources = ["local"]
+    options.asset_types = ["logo", "background", "squareart"]
+    options.apply_method = "plex"
+    options.plex_scope = lib.options.plex_scope
+    options.music_source_dirs = [str(tmp_path / "music")]
+    lib.art = tmp_path / "music"
+    lib.art.mkdir()
+    synced = SimpleNamespace(update_arr_database=lambda: None, update_collections_database=lambda: None)
+    told = SimpleNamespace(send_notification=lib.sent.append)
+    monkeypatch.setattr("backend.modules.asset_renamerr.ChubDB", lambda *a, **k: lib.db())
+    monkeypatch.setattr("backend.modules.asset_renamerr.Connector", lambda **k: synced)
+    monkeypatch.setattr("backend.modules.asset_renamerr.NotificationManager", lambda *a, **k: told)
+    return lib
+
+
+def _save(rig, path, data=b"mine"):
+    file = rig.art / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(data)
+
+
+def _run(rig):
+    logger = StubLogger()
+    AssetRenamerr(logger=logger).run()
+    return logger
+
+
+def _rows(rig):
+    """(title, image type) -> its state, of every row Asset Renamerr recorded."""
+    with rig.db() as db:
+        titles = {row["id"]: row["title"] for row in db.media.get_all()}
+        return {
+            (titles[r["target_id"]], r["image_type"]): r["match_status"]
+            for r in db.media_asset_matches.get_all()
+        }
+
+
+def _coverage(rig):
+    """What Unmatched Assets shows: the artists that lack a background, and the background totals."""
+    with rig.db() as db:
+        stats = UnmatchedAssets(logger=StubLogger()).get_artwork_stats(db)
+    background = stats["types"]["background"]
+    lacking = [(row["title"], row["asset_type"], row["missing"]) for row in stats["media"]["unmatched"]]
+    return lacking, background["applied"], background["missing"]
+
+
+@pytest.mark.parametrize("path", ["Nirvana/background.jpg", "Nirvana_background.jpg", "Nirvana - Background.png"])
+def test_an_artists_own_background_goes_to_plex(art, path):
+    _save(art, path)
+    _run(art)
+    assert art.plex.items[ARTIST].art == b"mine"
+    assert art.plex.items[ALBUM].art is None
+    assert _rows(art) == {("Nirvana", "background"): "applied"}
+    assert _coverage(art) == ([], 1, 0)
+
+
+def test_an_albums_own_background_goes_to_that_album(art):
+    art.plex.items[ARTIST].art = "agent"
+    _save(art, "Nirvana - Nevermind - Background.jpg")
+    _run(art)
+    assert (art.plex.items[ARTIST].art, art.plex.items[ALBUM].art) == ("agent", b"mine")
+    assert _rows(art) == {("Nevermind", "background"): "applied"}
+    assert _coverage(art) == ([], 1, 0)
+
+
+def test_an_artist_that_shows_no_background_is_missing_one_until_plex_has_it(art):
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+    assert _coverage(art) == ([("Nirvana", "artist", ["background"])], 0, 1)
+    art.plex.items[ARTIST].art = "agent"
+    _run(art)
+    assert (_rows(art), _coverage(art)) == ({}, ([], 0, 0))
+
+
+def test_one_copy_without_a_background_is_enough_to_miss_it(art):
+    art.plex.items[ARTIST].art = "agent"
+    second = art.servers["127.0.0.2"] = MusicPlex()
+    second.add("91", "Nirvana", mbid=NIRVANA)
+    art.cfg.instances.plex["plex2"] = InstanceDetail(url="http://127.0.0.2:32400", api="x")
+    scope = art.options.plex_scope[0]
+    art.cfg.asset_renamerr.plex_scope = [scope, scope.model_copy(update={"instance": "plex2"})]
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+
+
+def test_a_listing_that_fails_changes_no_count(art):
+    _run(art)
+    art.plex.items[ARTIST].art = "agent"
+    art.plex.broken["GET", "/library/sections/5/all"] = 500
+    logger = _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+    assert any("did not list its artists" in str(m) for m in logger.messages["warning"])
+
+
+def test_an_artist_plex_does_not_have_is_not_missing_a_background(art):
+    del art.plex.items[ARTIST]
+    _run(art)
+    assert _rows(art) == {}
+
+
+def test_a_kometa_run_counts_the_artist_without_a_file(art, tmp_path):
+    options = art.cfg.asset_renamerr
+    options.apply_method, options.destination_dir = "kometa", str(tmp_path / "out")
+    options.asset_folders = True
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+    _save(art, "Nirvana/background.jpg")
+    _run(art)
+    assert (tmp_path / "out/Nirvana/background.jpg").read_bytes() == b"mine"
+    assert _rows(art) == {("Nirvana", "background"): "applied"}
+
+
+def test_missing_rows_of_an_older_version_go(art):
+    with art.db() as db:
+        ids = {row["title"]: row["id"] for row in db.media.get_all()}
+        for title, kind in (("Nevermind", "background"), ("Nirvana", "squareart"), ("Nirvana", "background")):
+            db.media_asset_matches.upsert(
+                target_kind="media", target_id=ids[title], image_type=kind, match_status="missing"
+            )
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+
+
+def test_a_picked_background_reaches_plex_and_stays(art):
+    _save(art, "Nirvana/background.jpg", b"first")
+    _run(art)
+    _save(art, "Nirvana - Live - Background.jpg", b"picked")
+    _run(art)
+    with art.db() as db:
+        [row] = [r for r in db.media.get_all() if r["title"] == "Nirvana"]
+        listed = get_artwork_candidates(row["id"], "background", kind="media", limit=24, logger=StubLogger(), db=db)
+        offered = json.loads(listed.body)["data"]["candidates"]
+        [live] = [r for r in db.poster.get_all() if r["file"].endswith("Live - Background.jpg")]
+        assert row["title"] in {c["title"] for c in offered}
+        apply_artwork(row["id"], "background", poster_id=live["id"], kind="media", logger=StubLogger(), db=db)
+    assert art.plex.items[ARTIST].art == b"picked"
+    _run(art)
+    assert art.plex.items[ARTIST].art == b"picked"
+
+
+def test_an_import_gets_the_artists_own_background(art, lidarr):  # noqa: F811
+    art.options.run_asset_renamerr = True
+    (art.drive / "Nirvana").mkdir()
+    (art.drive / "Nirvana/background.jpg").write_bytes(b"mine")
+    art.options.music_source_dirs = [str(art.drive)]
+    assert lidarr.handle()["success"]
+    assert art.plex.items[ARTIST].art == b"mine"

@@ -10,7 +10,7 @@ from backend.modules.music_gaps import music_gaps
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
-from backend.util.lidarr_cache_scope import poster_matched_lidarr
+from backend.util.lidarr_cache_scope import art_matched_lidarr, poster_matched_lidarr
 from backend.util.logger import Logger
 from backend.util.music_art import SOURCE_NAMES
 from backend.util.normalization import title_listed
@@ -557,6 +557,7 @@ class UnmatchedAssets(ChubModule):
         """
         self.fetch_data(db)
         self.compute_instance_filters()
+        self.music_instances = art_matched_lidarr(self.full_config)
         if not self.allowed_instances:
             self.allowed_instances = {
                 a.get("instance_name") for a in self.all_media + self.all_collections
@@ -564,14 +565,10 @@ class UnmatchedAssets(ChubModule):
         self.filter_by_instance()
         self.filter_by_config()
 
-        # Eligible media universe: only released/has-content movies+shows that
-        # pass the ignore gates (same predicate the poster unmatched list uses).
-        # squareart is movie/show-capable too; banner is excluded entirely.
-        eligible = [
-            a
-            for a in self.all_media
-            if a.get("asset_type") in ("movie", "show") and self.should_include(a)
-        ]
+        # Eligible media universe: only released/has-content items that pass the
+        # ignore gates (same predicate the poster unmatched list uses). Banner is
+        # excluded entirely.
+        eligible = [a for a in self.all_media if self.should_include(a)]
 
         # Only surface the configured artwork types — a deselected type has no
         # rows written by asset_renamerr, so it must not appear here either.

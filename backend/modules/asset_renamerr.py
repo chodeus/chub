@@ -565,6 +565,13 @@ class AssetRenamerr(DirectApply, ChubModule):
             return season or media.get("asset_type") == "album"
         return image_type == "squareart" and apply_method == "kometa" and season
 
+    def _is_gap(self, media: dict, image_type: str, shown: Dict[int, bool]) -> bool:
+        """Whether an item with no source art counts as missing it; an album never does, it shows its artist's background."""
+        kind = media.get("asset_type")
+        if kind == "artist" and image_type == "background":
+            return self.config.apply_method != "plex" or shown.get(media["id"]) is False
+        return kind not in ("artist", "album")
+
     def _lands_on_pick(
         self, db: ChubDB, media: dict, image_type: str, file: Optional[str]
     ) -> bool:
@@ -666,6 +673,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                     f"Removed {purged} season+logo rows from artwork coverage "
                     "(clear logos are show-level only)"
                 )
+            db.media_asset_matches.purge_music_gaps()
 
         # On the plex path, resolve upload targets from the plex_media_cache via
         # PlexMediaIndex (guid-first). Refresh that snapshot once up front (TTL-
@@ -737,6 +745,11 @@ class AssetRenamerr(DirectApply, ChubModule):
             held = picked_art(db, applied_map.values())
             work = art_for_plex(targets, held, applicable, self.logger)
         total = len(work)
+        shown = self._backgrounds_shown(
+            [m for m, types in work if m.get("asset_type") == "artist" and "background" in types]
+        )
+        if not self.config.dry_run:
+            db.media_asset_matches.drop_missing([i for i, has in shown.items() if has], "background")
         # One reused read-only connection for the loop's poster_cache lookups
         # (find_asset_candidate fires several per item). This replaces the
         # per-query connect/PRAGMA/close churn with a single connect for the
@@ -836,6 +849,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                     # (media_asset_matches drives idempotency — see below).
                     if (
                         target_id is not None
+                        and self._is_gap(media, image_type, shown)
                         and not self.config.dry_run
                         and not self._picked_since(
                             db, poster_conn, target_kind, target_id, image_type, locked

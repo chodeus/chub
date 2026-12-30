@@ -64,6 +64,7 @@ class MusicPlex:
             pictures=own,
             shown=next(iter(own), None),
             changed=1,
+            art=None,  # its background: the agent's, or what was uploaded
             locked=set(),
             labels=[],
         )
@@ -131,6 +132,9 @@ class MusicPlex:
         if part == ["children"]:
             found = [i for i in self.items.values() if i.artist == item.title]
             return self._list(found, request.headers)
+        if (method, part) == ("POST", ["arts"]):
+            item.art = request.body
+            return ""
         assert part == ["posters"], (method, path)
         if method == "POST":
             self.show(item, _key(request.body))
@@ -174,6 +178,8 @@ class MusicPlex:
         }
         if item.shown:
             about["thumb"] = f"/library/metadata/{item.key}/thumb/{item.changed}"
+        if item.art:
+            about["art"] = f"/library/metadata/{item.key}/art/1"
         if item.artist:
             about["parentTitle"] = item.artist
         if item.year:

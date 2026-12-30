@@ -716,6 +716,23 @@ const CORE_SETTINGS_SCHEMA = [
                     'Folders scanned for asset files named like "Title (Year) {tmdb-123} - Logo.png". Drag to set priority — later directories win when multiple sources have the same asset (bottom takes precedence). Used by the "local" source. With File Action "move" on the Kometa path, CHUB deletes each asset from here once it is placed; one it cannot delete is still placed, stays here, and is logged as a warning.',
             },
             {
+                key: 'music_source_dirs',
+                label: 'Music Art Source Directories',
+                type: 'dirlist_dragdrop',
+                checkWritable: [KOMETA_ONLY, MOVE_ONLY],
+                section: 'source',
+                conditional: {
+                    field: 'instances',
+                    condition: 'instance_type_selected',
+                    value: 'lidarr',
+                    api_lookup: 'instances',
+                    show_when_set: true,
+                },
+                description: 'Folders holding your own backgrounds for artists.',
+                helpText:
+                    'Folders holding your own backgrounds for Lidarr\'s artists, named <Artist>/background.jpg or "Artist - Background.jpg". A run started by Poster Renamerr reads Poster Renamerr\'s folders instead of these. File names and albums: Modules page of the CHUB wiki.',
+            },
+            {
                 key: 'sync_assets',
                 label: 'Sync from Google Drive first',
                 type: 'check_box',
@@ -816,10 +833,10 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'instances',
                 section: 'targets',
                 required: true,
-                instance_types: ['radarr', 'sonarr'],
+                instance_types: ['radarr', 'sonarr', 'lidarr'],
                 valueFormat: 'string',
                 description:
-                    'Radarr/Sonarr instances supply the media list to match assets against.',
+                    'Radarr, Sonarr and Lidarr instances supply the media list to match assets against. Lidarr: artists get backgrounds from your own files.',
             },
             {
                 key: 'plex_scope',

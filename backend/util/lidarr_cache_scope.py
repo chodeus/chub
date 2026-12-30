@@ -15,8 +15,8 @@ _CACHE_READER_LISTS = _ART_PLACER_LISTS + (
 # Names the cache readers whose picker offers a Lidarr.
 _NOT_READ = (
     "No module reads its music from the media cache, which Media > Search and Media > Statistics "
-    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr, "
-    "under Library Instances in Poster Cleanarr, or in an enabled Labelarr mapping or a Nestarr "
+    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr or "
+    "Asset Renamerr, under Library Instances in Poster Cleanarr, or in an enabled Labelarr mapping or a Nestarr "
     "mapping."
 )
 
@@ -90,6 +90,11 @@ def art_placing_lidarr(config: Any) -> List[str]:
 def poster_matched_lidarr(config: Any) -> List[str]:
     """Each configured Lidarr instance whose posters Poster Renamerr matches."""
     return _listed_lidarr(config, (("poster_renamerr", "instances"),))
+
+
+def art_matched_lidarr(config: Any) -> List[str]:
+    """Each configured Lidarr instance whose backgrounds Asset Renamerr matches."""
+    return _listed_lidarr(config, (("asset_renamerr", "instances"),))
 
 
 def drop_uncached_lidarr(db: Any, config: Any, logger: Any) -> None:

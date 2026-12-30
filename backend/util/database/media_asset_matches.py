@@ -2,7 +2,7 @@
 
 import sqlite3
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 from .db_base import DatabaseBase
 
@@ -224,6 +224,25 @@ class MediaAssetMatches(DatabaseBase):
             "WHERE asset_type = 'show' AND season_number IS NOT NULL)"
         )
         return int(deleted or 0)
+
+    def purge_music_gaps(self) -> None:
+        """Delete the "missing" rows of albums, and of artists for all but a background: neither counts as missing."""
+        self.execute_query(
+            "DELETE FROM media_asset_matches "
+            "WHERE match_status = 'missing' AND target_kind = 'media' "
+            "AND COALESCE(ignored, 0) = 0 AND COALESCE(user_confirmed, 0) = 0 "
+            "AND target_id IN (SELECT id FROM media_cache WHERE asset_type = 'album' "
+            "OR (asset_type = 'artist' AND media_asset_matches.image_type != 'background'))"
+        )
+
+    def drop_missing(self, target_ids: Iterable[int], image_type: str) -> None:
+        """Delete these media rows' "missing" records, but one the user ignored or locked."""
+        sql = (
+            "DELETE FROM media_asset_matches "
+            "WHERE target_kind = 'media' AND target_id = ? AND image_type = ? AND match_status = 'missing' "
+            "AND COALESCE(ignored, 0) = 0 AND COALESCE(user_confirmed, 0) = 0"
+        )
+        self._write_in_chunks((sql, (target_id, image_type)) for target_id in target_ids)
 
     def clear(self, keep_ignored: bool = False) -> int:
         """Delete artwork-match rows; returns rows deleted."""

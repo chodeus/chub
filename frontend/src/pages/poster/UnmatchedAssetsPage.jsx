@@ -56,6 +56,7 @@ const TYPE_LABELS = {
     collection: 'Collection',
     cards: 'Episode cards',
 };
+const MUSIC_TYPES = ['artist', 'album'];
 const TYPE_TABS = [
     { key: 'all', label: 'All' },
     { key: 'movie', label: 'Movies' },
@@ -1276,6 +1277,11 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
             tabs.push({ key: 'movie', label: 'Movies' });
         if (baseRows.some(r => r.asset_type === 'show'))
             tabs.push({ key: 'show', label: 'Series' });
+        tabs.push(
+            ...TYPE_TABS.filter(
+                t => MUSIC_TYPES.includes(t.key) && baseRows.some(r => r.asset_type === t.key)
+            )
+        );
         return tabs;
     }, [baseRows]);
 
@@ -1647,14 +1653,16 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
                                                         }
                                                     />
                                                 )}
-                                                <IconButton
-                                                    icon="content_copy"
-                                                    size="small"
-                                                    variant="ghost"
-                                                    aria-label="Copy request"
-                                                    title="Copy a request for this artwork"
-                                                    onClick={() => copyRequest(item)}
-                                                />
+                                                {!MUSIC_TYPES.includes(item.asset_type) && (
+                                                    <IconButton
+                                                        icon="content_copy"
+                                                        size="small"
+                                                        variant="ghost"
+                                                        aria-label="Copy request"
+                                                        title="Copy a request for this artwork"
+                                                        onClick={() => copyRequest(item)}
+                                                    />
+                                                )}
                                                 {isIgnoredTab ? (
                                                     <IconButton
                                                         icon="undo"
@@ -1852,7 +1860,7 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
                         ))}
                     </div>
                 )}
-                {['artist', 'album'].includes(item.asset_type) && targetId != null && (
+                {MUSIC_TYPES.includes(item.asset_type) && targetId != null && (
                     <OnlinePictures
                         key={targetId}
                         mediaId={targetId}

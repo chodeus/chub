@@ -42,8 +42,8 @@ LISTS = ("poster_renamerr", "asset_renamerr", "poster_cleanarr")
 MAPPINGS = ("labelarr", "nestarr")
 NOT_READ = (
     "No module reads its music from the media cache, which Media > Search and Media > Statistics "
-    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr, "
-    "under Library Instances in Poster Cleanarr, or in an enabled Labelarr mapping or a Nestarr "
+    "show, so CHUB does not sync it. To sync it, select it under Instances in Poster Renamerr or "
+    "Asset Renamerr, under Library Instances in Poster Cleanarr, or in an enabled Labelarr mapping or a Nestarr "
     "mapping."
 )
 
