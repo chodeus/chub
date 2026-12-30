@@ -252,7 +252,7 @@ def catch_alerts(monkeypatch, module_name: str, config) -> tuple:
 
     def send(_manager, output, event="success", match_module=None):
         alerts.append((event, match_module, output["error_message"]))
-        return {}
+        return {"success": True}
 
     monkeypatch.setattr(NotificationManager, "send_notification", send)
     monkeypatch.setattr(logger, "handlers", [ErrorNotifyHandler(config)])

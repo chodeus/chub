@@ -1,8 +1,14 @@
 """Pins the other modules' Discord messages: what a reader sees, and the bar's colour."""
 
+import logging
+import os
+from types import SimpleNamespace
+
 import pytest
 
 from backend.modules.nohl import Nohl
+from backend.modules.plex_maintenance import PlexMaintenance
+from backend.util.notification import DEFAULT_COLOR, NotificationManager
 from backend.util.notification_embeds import DESCRIPTION_LIMIT, GREEN, RED
 from backend.util.notification_formatting import message_parts
 from tests.conftest import discord_text
@@ -43,10 +49,11 @@ def test_nohl(found, text, color):
     assert (part["description"], part.get("color")) == (text, color)
 
 
-@pytest.mark.parametrize("dry_run, did, color", [(False, "cleared", GREEN), (True, "would be cleared", None)])
-def test_plex_maintenance(tmp_path, monkeypatch, dry_run, did, color):
+def _maintained(monkeypatch, tmp_path, **settings):
+    """The message part of a Plex Maintenance run that finds two cached files."""
     _make_cache(tmp_path, n_files=2, size=512)
-    module = make_module(plex_path=str(tmp_path), dry_run=dry_run)
+    module = make_module(plex_path=str(tmp_path))
+    vars(module.config).update(settings)
     module.full_config, module.logger.log_outro = None, lambda: None
     sent = []
     monkeypatch.setattr(
@@ -55,9 +62,41 @@ def test_plex_maintenance(tmp_path, monkeypatch, dry_run, did, color):
     )
 
     module.run()
-
     [part] = message_parts("plex_maintenance", sent[0])
-    assert (part["description"], part.get("color")) == (f"PhotoTranscoder: 2 files {did} (1.0 KB)", color)
+    return part
+
+
+@pytest.mark.parametrize("dry_run, did", [(False, "cleared"), (True, "would be cleared")])
+def test_plex_maintenance(tmp_path, monkeypatch, dry_run, did):
+    part = _maintained(monkeypatch, tmp_path, dry_run=dry_run)
+    assert (part["description"], part["color"]) == (f"PhotoTranscoder: 2 files {did} (1.0 KB)", GREEN)
+
+
+def test_plex_maintenance_says_which_tasks_plex_did_not_answer_for(tmp_path, monkeypatch):
+    monkeypatch.setattr(PlexMaintenance, "_server_turned_off", lambda _self: False)
+    monkeypatch.setattr(PlexMaintenance, "_get_plex_server", lambda _self: None)
+    part = _maintained(monkeypatch, tmp_path, empty_trash=True, optimize_db=True)
+    assert part["description"].splitlines() == [
+        "PhotoTranscoder: 2 files cleared (1.0 KB)", "Not run: Empty Trash, Optimize DB, see the server log",
+    ]
+    assert part["color"] == RED
+
+
+def test_plex_maintenance_counts_the_files_it_could_not_clear(tmp_path, monkeypatch):
+    remove = os.remove
+
+    def refuse_one(path):
+        if path.endswith("0.jpg"):
+            raise PermissionError(path)
+        remove(path)
+
+    monkeypatch.setattr("backend.modules.plex_maintenance.os.remove", refuse_one)
+    part = _maintained(monkeypatch, tmp_path)
+    assert part["description"].splitlines() == [
+        "PhotoTranscoder: 1 file cleared (512.0 B)",
+        "PhotoTranscoder: 1 file could not be cleared, see the server log",
+    ]
+    assert part["color"] == RED
 
 
 def test_a_failed_plex_task_is_named_and_its_reason_stays_in_the_log():
@@ -118,13 +157,42 @@ def test_the_bar_is_green_for_a_change_and_red_only_for_a_failure(module, output
     assert [part.get("color") for part in message_parts(module, output)] == [color]
 
 
-@pytest.mark.parametrize("dry_run, verb, color", [(False, "deleted", GREEN), (True, "would be deleted", None)])
-def test_health_checkarr_says_whether_it_deleted(dry_run, verb, color):
+@pytest.mark.parametrize("dry_run, verb", [(False, "deleted"), (True, "would be deleted")])
+def test_health_checkarr_says_whether_it_deleted(dry_run, verb):
     row = {"title": "Dune", "year": 2021, "instance_name": "Films", "dry_run": dry_run}
     [part] = message_parts("health_checkarr", [row])
     assert part["description"] == "No longer listed on TMDB or TVDB."
     assert part["fields"] == [{"name": f"Films: 1 {verb}", "value": "• Dune (2021)"}]
-    assert part.get("color") == color
+
+
+@pytest.mark.parametrize("method, settings", [("discord", {}), ("notifiarr", {"channel_id": 1})])
+@pytest.mark.parametrize("dry_run, unread, color", [
+    (False, 0, GREEN), (True, 0, DEFAULT_COLOR), (True, 1, RED),
+])
+def test_a_dry_run_is_marked_and_never_green(monkeypatch, method, settings, dry_run, unread, color):
+    destination = {
+        "id": "d", "method": method, "enabled": True, "modules": ["tagarr"],
+        "events": {"success": True}, "config": {"webhook": "https://example.com/hook", **settings},
+    }
+    config = SimpleNamespace(
+        tagarr=SimpleNamespace(dry_run=dry_run), notifications={"destinations": [destination]}
+    )
+    posted = []
+    monkeypatch.setattr(
+        NotificationManager, "safe_post",
+        lambda _self, _url, payload: posted.append(payload) or SimpleNamespace(status_code=204),
+    )
+
+    logger = logging.getLogger("chub.notification")
+    NotificationManager(config, logger, "tagarr").send_notification(_tags(unread=unread))
+
+    [payload] = posted
+    if method == "discord":
+        marked, shown = "Dry Run" in payload.get("content", ""), payload["embeds"][0]["color"]
+    else:
+        marked = "(dry run)" in payload["discord"]["text"]["title"]
+        shown = int(payload["discord"]["color"], 16)
+    assert (marked, shown) == (dry_run, color)
 
 
 @pytest.mark.parametrize("module, output", [

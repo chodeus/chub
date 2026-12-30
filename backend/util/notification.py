@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import requests
 
 from backend.util.log_redaction import redact
+from backend.util.notification_embeds import GREEN
 from backend.util.public_error import PublicError, failure_text
 from backend.util.rate_limiter import Throttle
 
@@ -16,7 +17,8 @@ from backend.util.rate_limiter import Throttle
 # contains this reports on every module.
 ALL_MODULES_SENTINEL = "__ALL__"
 
-DEFAULT_COLOR = 0x00FF00
+# The colour Settings offers a new destination: notifications_schema.js.
+DEFAULT_COLOR = 0xFF7300
 
 # A failing run logs one line at each retry, and a broken service logs many.
 ALERT_WINDOW_SECONDS = 3600
@@ -34,9 +36,10 @@ class NotificationURLBlocked(ValueError, PublicError):
     public = "the URL was refused (private or unresolvable host)"
 
 
-def _part_color(part: Dict[str, Any], default: Any) -> Any:
-    """The formatter's own colour for this part, else the destination's."""
-    return default if part.get("color") is None else part["color"]
+def _part_color(part: Dict[str, Any], default: Any, dry_run: bool) -> Any:
+    """The formatter's own colour for this part, else the destination's; a dry run changed nothing."""
+    color = part.get("color")
+    return default if color is None or (dry_run and color == GREEN) else color
 
 
 def _part_title(module_title: str, part: Dict[str, Any]) -> str:
@@ -248,7 +251,7 @@ class NotificationManager:
             embed = {
                 "title": _part_title(module_title, part),
                 "description": part.get("description"),
-                "color": _part_color(part, color),
+                "color": _part_color(part, color, dry_run),
                 "timestamp": timestamp,
                 "fields": part.get("fields", []),
                 "footer": {"text": "Powered by: CHUB"},
@@ -368,7 +371,8 @@ class NotificationManager:
 
         from backend.util.notification_formatting import message_parts
 
-        dry = " (dry run)" if getattr(self.module_config, "dry_run", False) else ""
+        dry_run = getattr(self.module_config, "dry_run", False)
+        dry = " (dry run)" if dry_run else ""
         parts = message_parts(self.format_module_name, output)
         success = True
         messages: list = []
@@ -392,9 +396,7 @@ class NotificationManager:
                     "ids": {"channel": cid},
                 },
             }
-            color = _part_color(
-                part, auth_data.color or DEFAULT_COLOR
-            )
+            color = _part_color(part, auth_data.color or DEFAULT_COLOR, dry_run)
             if isinstance(color, int):
                 color = f"{color:06X}"
             elif isinstance(color, str):
@@ -562,11 +564,18 @@ class _AlertLimit:
     def __init__(self) -> None:
         self._sent: Dict[str, Dict[str, float]] = {}
 
+    @staticmethod
+    def _key(text: str) -> str:
+        """The text without the object addresses, which differ in a repeat of a library error."""
+        return re.sub(r"0x[0-9a-f]+", "", text)
+
+    def forget(self, module: str, text: str) -> None:
+        """Take back an admitted alert that reached nobody, so its next repeat is tried."""
+        self._sent.get(module, {}).pop(self._key(text), None)
+
     def admit(self, module: str, text: str) -> int:
         """0 to stay silent, else which of the window's alerts of ``module`` this one is."""
-        now = time.monotonic()
-        # A repeat differs in the object addresses a library error carries.
-        text = re.sub(r"0x[0-9a-f]+", "", text)
+        now, text = time.monotonic(), self._key(text)
         recent = {
             seen: at
             for seen, at in self._sent.get(module, {}).items()
@@ -614,12 +623,14 @@ class ErrorNotifyHandler(logging.Handler):
                 error = record.exc_info[1]
                 if not str(error) or str(error) not in msg:
                     msg += f"\n{type(error).__name__}: {error}"
+            if not msg:
+                return  # a blank line some modules log after an error
             # The filter that redacts the log's traceback never sees this text.
             msg = redact(msg)
             module = _record_module(record)
             count = self._limit.admit(module, msg)
             if count:
-                self.manager.send_notification(
+                sent = self.manager.send_notification(
                     {
                         "error_message": msg,
                         "source_module": module,
@@ -628,6 +639,8 @@ class ErrorNotifyHandler(logging.Handler):
                     event="failure",
                     match_module=module,
                 )
+                if not sent.get("success"):
+                    self._limit.forget(module, msg)
         except Exception as e:
             if self.manager.logger:
                 self.manager.logger.error(

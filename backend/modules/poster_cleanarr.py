@@ -364,6 +364,7 @@ class PosterCleanarr(ChubModule):
                 stale_stats,
                 empty_dirs,
                 elapsed,
+                shortfall,
             )
             self._print_report(output)
 
@@ -1016,6 +1017,7 @@ class PosterCleanarr(ChubModule):
         stale_stats: Dict[str, Any],
         empty_dirs: int,
         elapsed: float,
+        shortfall: Optional[CleanupFailed],
     ) -> Dict[str, Any]:
         """Build structured output for logging and notifications."""
         return {
@@ -1043,6 +1045,7 @@ class PosterCleanarr(ChubModule):
             },
             "empty_dirs": empty_dirs,
             "elapsed": round(elapsed, 1),
+            "shortfall": shortfall.public if shortfall else None,
         }
 
     @staticmethod

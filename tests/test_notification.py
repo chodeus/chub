@@ -93,7 +93,7 @@ def test_build_discord_payload_handles_int_color():
         "2024-01-01T00:00:00Z",
     )
     assert len(payloads) == 1
-    assert payloads[0]["embeds"][0]["color"] == 0x00FF00
+    assert payloads[0]["embeds"][0]["color"] == 0xFF7300
     assert payloads[0]["embeds"][0]["title"].startswith("Mod")
 
 

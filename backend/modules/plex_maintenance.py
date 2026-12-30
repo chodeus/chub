@@ -2,7 +2,7 @@
 
 import os
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from backend.util.base_module import ChubModule
 from backend.util.helper import create_table, format_bytes
@@ -71,7 +71,7 @@ class PlexMaintenance(ChubModule):
 
             # PhotoTranscoder clears a filesystem cache and doesn't need a
             # Plex API connection — run it even if Plex is unreachable.
-            transcoder_stats = {"count": 0, "total_size": 0}
+            transcoder_stats = {"count": 0, "total_size": 0, "failed": 0}
             if self.config.photo_transcoder and self.plex_path:
                 transcoder_stats = self._clean_photo_transcoder()
             elif self.config.photo_transcoder:
@@ -83,6 +83,7 @@ class PlexMaintenance(ChubModule):
             # The other three tasks all call Plex's REST API, so we need a
             # PlexServer connection.
             maintenance_results: Dict[str, Any] = {}
+            not_run: List[str] = []
             server_tasks = [t for t in tasks_selected if t != "PhotoTranscoder"]
             if server_tasks and self._server_turned_off():
                 self.logger.info(
@@ -92,6 +93,7 @@ class PlexMaintenance(ChubModule):
                 plex_server = self._get_plex_server()
                 if plex_server is None:
                     self.logger.error("Failed to connect to Plex server. Aborting.")
+                    not_run = server_tasks
                 else:
                     maintenance_results = self._run_plex_maintenance(plex_server)
 
@@ -100,8 +102,10 @@ class PlexMaintenance(ChubModule):
                 "photo_transcoder": {
                     "count": transcoder_stats["count"],
                     "size_human": format_bytes(transcoder_stats["total_size"]),
+                    "failed": transcoder_stats["failed"],
                 },
                 "maintenance": maintenance_results,
+                "not_run": not_run,
                 "elapsed": f"{elapsed:.1f}s",
                 "dry_run": bool(getattr(self.config, "dry_run", False)),
             }
@@ -230,9 +234,10 @@ class PlexMaintenance(ChubModule):
                 "PhotoTranscoder directory not found, or reached through a symlink: "
                 f"{os.path.join(self.plex_path, 'Cache', 'PhotoTranscoder')}"
             )
-            return {"count": 0, "total_size": 0}
+            return {"count": 0, "total_size": 0, "failed": 0}
 
         count = 0
+        failed = 0
         total_size = 0
         dry_run = getattr(self.config, "dry_run", False)
 
@@ -256,13 +261,14 @@ class PlexMaintenance(ChubModule):
             except FileNotFoundError:
                 continue  # Plex pruned it first
             except Exception as e:
+                failed += 1
                 self.logger.error(f"Failed to remove {filepath}: {e}")
 
         verb = "would remove" if dry_run else "removed"
         self.logger.info(
             f"PhotoTranscoder: {verb} {count} files ({format_bytes(total_size)})"
         )
-        return {"count": count, "total_size": total_size}
+        return {"count": count, "total_size": total_size, "failed": failed}
 
     # ------------------------------------------------------------------
     # Report

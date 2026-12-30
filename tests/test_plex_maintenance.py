@@ -60,7 +60,7 @@ def test_photo_transcoder_deletes_files(tmp_path):
     cache_dir = _make_cache(tmp_path, n_files=3, size=10)
     m = make_module(plex_path=str(tmp_path))
     stats = m._clean_photo_transcoder()
-    assert stats == {"count": 3, "total_size": 30}
+    assert stats == {"count": 3, "total_size": 30, "failed": 0}
     assert list(cache_dir.iterdir()) == []
 
 
@@ -69,7 +69,7 @@ def test_photo_transcoder_dry_run_keeps_files(tmp_path):
     m = make_module(plex_path=str(tmp_path), dry_run=True)
     stats = m._clean_photo_transcoder()
     # Counts what it would delete, deletes nothing.
-    assert stats == {"count": 3, "total_size": 30}
+    assert stats == {"count": 3, "total_size": 30, "failed": 0}
     assert len(list(cache_dir.iterdir())) == 3
 
 
@@ -90,7 +90,7 @@ def test_photo_transcoder_failed_delete_not_counted(tmp_path, monkeypatch):
     stats = m._clean_photo_transcoder()
     # The failed file must not be in the count or the byte total.
     assert failed
-    assert stats == {"count": 2, "total_size": 20}
+    assert stats == {"count": 2, "total_size": 20, "failed": 1}
 
 
 def test_photo_transcoder_skips_synology_metadata_and_links(tmp_path):
@@ -109,7 +109,7 @@ def test_photo_transcoder_skips_synology_metadata_and_links(tmp_path):
     stats = m._clean_photo_transcoder()
 
     assert (scan["count"], scan["size_bytes"]) == (1, 10)
-    assert stats == {"count": 1, "total_size": 10}
+    assert stats == {"count": 1, "total_size": 10, "failed": 0}
     assert synology.exists()
     assert link.is_symlink()
     assert outside.exists()
@@ -126,7 +126,7 @@ def test_photo_transcoder_refuses_a_linked_cache_folder(tmp_path):
     scan = scan_transcoder_cache(str(tmp_path), force=True)
     stats = m._clean_photo_transcoder()
 
-    assert (scan["count"], stats) == (0, {"count": 0, "total_size": 0})
+    assert (scan["count"], stats) == (0, {"count": 0, "total_size": 0, "failed": 0})
     assert (elsewhere / "keep.jpg").exists()
     assert any(msg[0] == "warning" and "symlink" in msg[1] for msg in m.logger.msgs)
 
@@ -147,7 +147,7 @@ def test_photo_transcoder_rechecks_each_file_before_removing(tmp_path, monkeypat
     monkeypatch.setattr(plex_metadata, "transcoder_files", folder_swapped_after_listing)
     stats = make_module(plex_path=str(tmp_path))._clean_photo_transcoder()
 
-    assert stats == {"count": 0, "total_size": 0}
+    assert stats == {"count": 0, "total_size": 0, "failed": 0}
     assert (outside / "f0.jpg").read_bytes() == b"keep"
 
 
@@ -178,7 +178,7 @@ def test_photo_transcoder_stops_mid_folder_when_cancelled(tmp_path, monkeypatch)
     monkeypatch.setattr(os, "remove", remove_then_cancel)
     stats = m._clean_photo_transcoder()
 
-    assert stats == {"count": 1, "total_size": 10}
+    assert stats == {"count": 1, "total_size": 10, "failed": 0}
     assert len(list(cache_dir.iterdir())) == 2
 
 
@@ -195,7 +195,7 @@ def test_photo_transcoder_file_plex_removed_first_is_not_an_error(tmp_path, monk
     monkeypatch.setattr(os, "remove", plex_got_there_first)
     stats = m._clean_photo_transcoder()
 
-    assert stats == {"count": 2, "total_size": 20}
+    assert stats == {"count": 2, "total_size": 20, "failed": 0}
     assert [msg for msg in m.logger.msgs if msg[0] == "error"] == []
     assert not any("f1.jpg" in msg[1] for msg in m.logger.msgs if msg[0] == "debug")
 

@@ -20,16 +20,17 @@ WEBHOOK = "https://discord.com/api/webhooks/1/tok"
 
 @pytest.fixture
 def alerts(monkeypatch):
-    """log(module) is that module's logger; posted holds each alert's embed; clock moves the time."""
+    """log(module) is that module's logger; posted holds the embeds Discord took; status is its answer."""
     config = {"notifications": {"destinations": [
         {"id": "d", "method": "discord", "enabled": True, "modules": ["tagarr", "main"],
          "events": {"success": False, "failure": True}, "config": {"webhook": WEBHOOK}},
     ]}}
-    state = SimpleNamespace(posted=[], clock=1000.0)
+    state = SimpleNamespace(posted=[], clock=1000.0, status=204)
 
     def post(_manager, _url, payload, *_a, **_k):
-        state.posted += payload["embeds"]
-        return SimpleNamespace(status_code=204, text="")
+        if state.status == 204:
+            state.posted += payload["embeds"]
+        return SimpleNamespace(status_code=state.status, text="", json=dict)
 
     monkeypatch.setattr(NotificationManager, "safe_post", post)
     monkeypatch.setattr(notification.time, "monotonic", lambda: state.clock)
@@ -85,6 +86,29 @@ def test_a_repeated_error_alerts_once_an_hour(alerts):
     alerts.clock += ALERT_WINDOW_SECONDS
     log.error("Cannot reach <Connection object at 0x30c6d>")
     assert len(alerts.posted) == 2
+
+
+def test_the_blank_line_after_an_error_is_no_alert(alerts):
+    log = alerts.log("tagarr")
+    log.error("\n\nAn error occurred:\n")
+    log.error("\n\n")
+
+    [embed] = alerts.posted
+    assert embed["description"].startswith("An error occurred:")
+
+
+def test_an_alert_discord_refused_is_tried_again_and_costs_none_of_the_hours_five(alerts):
+    log = alerts.log("tagarr")
+    alerts.status = 500
+    for number in range(ALERTS_PER_MODULE):
+        log.error("File %s could not be written", number)
+    assert alerts.posted == []
+
+    alerts.status = 204
+    log.error("File 0 could not be written")
+    log.error("File 0 could not be written")
+    [embed] = alerts.posted
+    assert embed["description"].splitlines() == ["File 0 could not be written", "Details: see the server log"]
 
 
 def test_the_last_alert_of_the_hour_says_so(alerts):

@@ -104,15 +104,17 @@ def _build_health_checkarr(output: Any) -> Embeds:
     """What Health Checkarr deleted, or would delete, per instance; no message for none."""
     if not output:
         return []
-    dry_run = any(item.get("dry_run") for item in output)
+    verb = "would be deleted" if any(item.get("dry_run") for item in output) else "deleted"
     grouped: Dict[str, List[str]] = {}
-    for item in output:
+    left = [titled(item) for item in output if item.get("failed")]
+    for item in (item for item in output if not item.get("failed")):
         name = item.get("instance_name") or item.get("config_instance_name") or "Unknown Instance"
         grouped.setdefault(name, []).append(titled(item))
-    verb = "would be deleted" if dry_run else "deleted"
     sections = [(f"{name}: {len(rows)} {verb}", rows) for name, rows in grouped.items()]
+    if left:
+        sections.append((f"{len(left)} could not be deleted: see the server log", left))
     lines = ["No longer listed on TMDB or TVDB."]
-    return _message(lines, _sections(sections), None if dry_run else GREEN)
+    return _message(lines, _sections(sections), outcome_color(left, grouped))
 
 
 _QUEUE_OUTCOMES = {
@@ -255,8 +257,10 @@ def _build_poster_cleanarr(output: Any) -> Embeds:
             lines.append(f"{name}: {plural(part['count'], 'file')} {did or 'found'} ({size})")
     if unlisted := (output.get("bloat") or {}).get("unlisted", 0):
         lines.append(f"{plural(unlisted, 'folder')} could not be read: see the server log")
+    if shortfall := output.get("shortfall"):
+        lines.append(f"{shortfall[:1].upper()}{shortfall[1:]}: see the server log")
     lines.append(f"Finished in {took(output.get('elapsed') or 0)}")
-    return _message(lines, color=outcome_color(unlisted, changed))
+    return _message(lines, color=outcome_color(unlisted or shortfall, changed))
 
 
 def _build_plex_maintenance(output: Any) -> Embeds:
@@ -273,7 +277,11 @@ def _build_plex_maintenance(output: Any) -> Embeds:
         f"{task}: {words.get(status, 'failed, see the server log')}" for task, status in tasks.items()
     ]
     failed = [status for status in tasks.values() if status not in words]
-    return _message(lines, color=outcome_color(failed, not dry_run))
+    if kept := cleared.get("failed", 0):
+        lines.append(f"PhotoTranscoder: {plural(kept, 'file')} could not be cleared, see the server log")
+    if not_run := output.get("not_run"):
+        lines.append(f"Not run: {', '.join(not_run)}, see the server log")
+    return _message(lines, color=outcome_color(failed or kept or not_run, True))
 
 
 def _build_border_replacerr(output: Any) -> Embeds:

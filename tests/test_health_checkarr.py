@@ -8,6 +8,8 @@ import pytest
 from backend.modules.health_checkarr import HealthCheckarr
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig
 from backend.util.constants import tmdb_id_regex, tvdb_id_regex
+from backend.util.notification_embeds import RED
+from backend.util.notification_formatting import message_parts
 
 
 class StubLogger:
@@ -79,6 +81,7 @@ class FakeARR:
 
     def delete_media(self, media_id):
         self.deleted.append(media_id)
+        return object()  # the client answers a confirmed delete with its response
 
 
 def make_module(dry_run=False, instances=None):
@@ -326,6 +329,36 @@ def test_run_enriches_notification_payload(monkeypatch):
     assert captured["output"][0]["instance_type"] == "radarr"
     assert captured["output"][0]["db_id"] == 100
     assert captured["output"][0]["dry_run"] is True
+
+
+def test_a_delete_radarr_did_not_confirm_is_not_told_as_deleted(monkeypatch):
+    class TimingOutARR(FakeARR):
+        def delete_media(self, media_id):
+            return None if media_id == 2 else super().delete_media(media_id)
+
+    fake = TimingOutARR(
+        health=[{"source": "RemovedMovieCheck", "message": f"tmdb {n}"} for n in (100, 200)],
+        media=[
+            {"tmdb_id": 100, "title": "Gone", "media_id": 1, "year": 2001},
+            {"tmdb_id": 200, "title": "Stuck", "media_id": 2, "year": 2002},
+        ],
+    )
+    module, sent = make_module(), []
+    _patch_arr(monkeypatch, fake)
+    monkeypatch.setattr(
+        "backend.modules.health_checkarr.NotificationManager",
+        lambda *_a, **_k: SimpleNamespace(send_notification=sent.append),
+    )
+
+    module.run()
+
+    [part] = message_parts("health_checkarr", sent[0])
+    assert {field["name"]: field["value"] for field in part["fields"]} == {
+        "main: 1 deleted": "• Gone (2001)",
+        "1 could not be deleted: see the server log": "• Stuck (2002)",
+    }
+    assert part["color"] == RED
+    assert not [line for line in module.logger.info_lines if "[DELETED]" in line and "Stuck" in line]
 
 
 def test_run_propagates_delete_failure(monkeypatch):
