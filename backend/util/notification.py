@@ -589,13 +589,9 @@ class _AlertLimit:
 
 
 class ErrorNotifyHandler(logging.Handler):
-    """Sends logged errors as "failure" alerts to the destinations of the failing
-    module (see _record_module) or of `__ALL__`, within the hour's limit (see _AlertLimit).
+    """Sends logged errors as "failure" alerts to the failing module's destinations, within _AlertLimit."""
 
-    A thread-local re-entry guard keeps log calls made by the notification
-    machinery itself from triggering more notifications.
-    """
-
+    # Keeps the log calls of the notification code itself from sending more alerts.
     _reentry = threading.local()
 
     def __init__(self, config, module_name="main", logger=None):

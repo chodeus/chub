@@ -783,7 +783,8 @@ def test_a_run_that_could_not_list_folders_notifies_even_with_nothing_found(
     monkeypatch.setattr(m, "_plex_db_path", lambda: "plex.db")
     monkeypatch.setattr(m, "_query_in_use_images", lambda db_path: {"live"})
 
-    assert _notified(m, monkeypatch) == ["1 folder could not be read: see the server log"]
+    told = _notified(m, monkeypatch)
+    assert told == ["1 folder could not be read: see the server log"]
 
 
 def test_a_run_that_could_not_move_every_file_says_so_in_red(tmp_path, monkeypatch):
@@ -824,7 +825,8 @@ def test_a_run_notifies_the_orphan_and_stale_files_it_found(tmp_path, monkeypatc
     stale = {"count": 1, "total_size": 1, "mode": "report"}
     monkeypatch.setattr(m, "_run_asset_passes", lambda: (orphan, stale))
 
-    assert _notified(m, monkeypatch) == [
+    told = _notified(m, monkeypatch)
+    assert told == [
         "Orphan assets: 2 files found (2.0 KB)",
         "Stale duplicates: 1 file found (1.0 B)",
     ]
