@@ -9,7 +9,14 @@
  * `readFileAsDataURL` is the page's one FileReader wrapper: every upload/import
  * awaits it, so a read that neither resolves nor rejects hangs that flow's spinner.
  */
-import { aiUnavailableReason, lamaDetectReady, readFileAsDataURL } from './Cl2kMakerPage.jsx';
+import { useState } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import {
+    aiUnavailableReason,
+    IdEditor,
+    lamaDetectReady,
+    readFileAsDataURL,
+} from './Cl2kMakerPage.jsx';
 
 const LAMA = { ai_provider: 'lama_sidecar', ai_endpoint: 'http://lama-sidecar:8418' };
 const OPENAI = { ai_provider: 'openai', api_key: 'sk-proj-xxx' };
@@ -84,5 +91,30 @@ describe('readFileAsDataURL', () => {
         } finally {
             globalThis.FileReader = RealFileReader;
         }
+    });
+});
+
+describe('IdEditor', () => {
+    const Editor = () => {
+        const [item, setItem] = useState({ title: 'The Matrix', tmdb_id: 603, imdb_id: null });
+        return <IdEditor item={item} onItemChange={part => setItem(i => ({ ...i, ...part }))} />;
+    };
+    const type = value => fireEvent.change(screen.getByLabelText('IMDB'), { target: { value } });
+
+    it('turns a pasted IMDb link into its id', () => {
+        render(<Editor />);
+        type('https://www.imdb.com/title/tt0133093/?ref_=nv');
+        expect(screen.getByLabelText('IMDB')).toHaveValue('tt0133093');
+        expect(screen.queryByText(/Not an IMDb id/)).toBeNull();
+    });
+
+    it('says that text without an id stays out of the filename, until it is one', () => {
+        render(<Editor />);
+        type('0133093');
+        expect(screen.getByText(/Not an IMDb id/)).toBeInTheDocument();
+        type('tt0133093');
+        expect(screen.queryByText(/Not an IMDb id/)).toBeNull();
+        type('');
+        expect(screen.queryByText(/Not an IMDb id/)).toBeNull();
     });
 });

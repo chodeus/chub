@@ -306,3 +306,29 @@ def test_circuit_breaker_resets_on_success(tmp_path, monkeypatch):
         assert client.breaker_tripped is False  # reset means it takes a full run to trip
     finally:
         db.__exit__(None, None, None)
+
+
+def test_find_asks_tmdb_only_for_an_id(tmp_path, monkeypatch):
+    """Any other text would go into the request's path and into the log as it is."""
+    asked = []
+
+    class _Refused:
+        status_code, ok, headers = 404, False, {}
+
+    monkeypatch.setattr(
+        tmdb.requests.Session, "get", lambda _s, url, **_k: asked.append(url) or _Refused()
+    )
+    db = _db(tmp_path)
+    logger = StubLogger()
+    try:
+        client = tmdb.TMDBClient(TMDBConfig(apikey="key"), db, logger)
+        junk = ("tt1\nCL2K saved fake.jpg", "../movie/603", "tt1?x=1", "foo")
+        found = [client.find_tmdb_id(text, "imdb_id", "movie") for text in junk]
+        assert found == [None] * 4 and asked == [] and not logger.messages["warning"]
+
+        client.find_tmdb_id("TT0133093", "imdb_id", "movie")
+        client.find_tmdb_id("81189", "tvdb_id", "tv")
+    finally:
+        db.__exit__(None, None, None)
+    ids = [url.rpartition("/")[2] for url in asked]
+    assert ids == ["TT0133093", "81189"]

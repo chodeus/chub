@@ -3,6 +3,7 @@ Doubles as a layer-presence guard: every expected layer must survive the export.
 """
 
 import builtins
+import importlib
 import io
 import sys
 
@@ -11,14 +12,17 @@ from PIL import Image, ImageDraw
 from psd_tools import PSDImage
 from psd_tools.constants import Tag
 
+import backend.util.cl2k as cl2k_package
+
+PSD_EXPORT = "backend.util.cl2k.psd_export"
+
 # scipy / scikit-image (+ their deps) arrive only with psd-tools[composite] and back
 # PSDImage.composite(); psd_live builds its own preview instead. See requirements-cl2k.txt.
 COMPOSITE_EXTRAS = {"scipy", "skimage", "aggdraw", "networkx", "tifffile", "imageio"}
 
 
-@pytest.fixture
-def no_composite_extras(monkeypatch):
-    """Make every [composite]-only package unimportable for the duration of a test."""
+def _block_composite_extras(patcher):
+    """Make every [composite]-only package unimportable until patcher is undone."""
     real_import = builtins.__import__
 
     def guard(name, *args, **kwargs):
@@ -28,8 +32,16 @@ def no_composite_extras(monkeypatch):
 
     # Earlier cl2k tests import psd_export first, and a cached module skips its
     # own import statements — so without this the guard is never exercised.
-    monkeypatch.delitem(sys.modules, "backend.util.cl2k.psd_export", raising=False)
-    monkeypatch.setattr(builtins, "__import__", guard)
+    patcher.delitem(sys.modules, PSD_EXPORT, raising=False)
+    # Must go with it, or the undo leaves the package holding the re-imported copy.
+    patcher.delattr(cl2k_package, "psd_export", raising=False)
+    patcher.setattr(builtins, "__import__", guard)
+
+
+@pytest.fixture
+def no_composite_extras(monkeypatch):
+    """The composite extras blocked for one test."""
+    _block_composite_extras(monkeypatch)
 
 
 def _png(width, height, fill, band=False):
@@ -116,3 +128,15 @@ def test_the_extras_guard_actually_bites(no_composite_extras):
     """Known-answer control: without this failing, the tests above prove nothing."""
     with pytest.raises(ImportError):
         __import__("scipy")
+
+
+def test_undoing_the_guard_puts_the_same_module_back_in_both_places():
+    """A later monkeypatch by dotted path must reach the module the app imports."""
+    before = importlib.import_module(PSD_EXPORT)
+    with pytest.MonkeyPatch.context() as patcher:
+        _block_composite_extras(patcher)
+        again = importlib.import_module(PSD_EXPORT)
+    assert again is not before
+
+    assert sys.modules[PSD_EXPORT] is before
+    assert cl2k_package.psd_export is before

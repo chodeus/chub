@@ -19,11 +19,11 @@ Module settings are read/saved through the generic /api/config endpoints.
 import base64
 import io
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from backend.api.utils import error, get_database, get_module_logger, ok
 from backend.modules.cl2k_maker import (
@@ -57,7 +57,12 @@ from backend.util.cl2k.renderer import (
 from backend.util.config import load_config
 from backend.util.database import ChubDB
 from backend.util.database.cl2k_generated import cl2k_generated_for
+from backend.util.helper import imdb_id_in
 from backend.util.tmdb import TMDBClient
+
+# Typed by hand in "Edit IDs", and it ends up in filenames, log lines and URLs.
+# In a query it needs a plain "= None": FastAPI drops the check beside "= Query(None)".
+ImdbId = Annotated[Optional[str], AfterValidator(imdb_id_in)]
 
 router = APIRouter(
     prefix="/api/cl2k-maker",
@@ -89,7 +94,7 @@ class GenerateRequest(BaseModel):
     tmdb_id: Optional[int] = None
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     season_number: Optional[int] = None
     backdrop_path: Optional[str] = None
     backdrop_b64: Optional[str] = None  # custom-uploaded backdrop (wins over path)
@@ -336,7 +341,7 @@ def search(
 @router.get("/resolve", summary="Resolve an external id (tvdb/imdb) to a tmdb id")
 def resolve(
     external_id: str = Query(...),
-    source: str = Query(..., description="tvdb_id | imdb_id"),
+    source: Literal["tvdb_id", "imdb_id"] = Query(...),
     media_type: str = Query("movie", alias="type"),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
@@ -369,7 +374,7 @@ def _resolve_tmdb_id(
 def images(
     tmdb_id: Optional[int] = Query(None),
     tvdb_id: Optional[int] = Query(None),
-    imdb_id: Optional[str] = Query(None),
+    imdb_id: ImdbId = None,
     media_type: str = Query("movie", alias="type"),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
@@ -410,7 +415,7 @@ def images(
 def season_images(
     tmdb_id: Optional[int] = Query(None),
     tvdb_id: Optional[int] = Query(None),
-    imdb_id: Optional[str] = Query(None),
+    imdb_id: ImdbId = None,
     season_number: int = Query(...),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
@@ -542,7 +547,7 @@ def gdrive_type_subfolders(
 def external_ids(
     tmdb_id: Optional[int] = Query(None),
     tvdb_id: Optional[int] = Query(None),
-    imdb_id: Optional[str] = Query(None),
+    imdb_id: ImdbId = None,
     media_type: str = Query("movie", alias="type"),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
@@ -559,7 +564,7 @@ def external_ids(
 def details(
     tmdb_id: Optional[int] = Query(None),
     tvdb_id: Optional[int] = Query(None),
-    imdb_id: Optional[str] = Query(None),
+    imdb_id: ImdbId = None,
     media_type: str = Query("movie", alias="type"),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
@@ -763,7 +768,7 @@ def generate(
 def _require_any_id(req) -> Optional[JSONResponse]:
     """Reject art with no id at all — the filename would carry nothing to match
     on, so asset_renamerr could never bind it to a library item."""
-    if req.tmdb_id or req.tvdb_id or (req.imdb_id or "").strip():
+    if req.tmdb_id or req.tvdb_id or req.imdb_id:
         return None
     return error(
         "Needs at least one of TMDB, TVDB or IMDB id — without one the filename "
@@ -779,7 +784,7 @@ class SquareArtRequest(BaseModel):
     tmdb_id: Optional[int] = None
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     # File the art for ONE season of a show (` - Season NN` name; plexapi seasons
     # accept square art) instead of the show itself. None = show/movie-level.
     season_number: Optional[int] = None
@@ -801,7 +806,7 @@ class LogoAssetRequest(BaseModel):
     tmdb_id: Optional[int] = None
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     logo_path: Optional[str] = None
     logo_b64: Optional[str] = None
     whiten: bool = False  # True = CL2K-whitened; False = original (colored) clear logo
@@ -922,7 +927,7 @@ class BackgroundArtRequest(BaseModel):
     tmdb_id: Optional[int] = None
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     # File the art for ONE season of a show (` - Season NN` name; Plex seasons take
     # background art, Kometa reads Season##_background). None = show/movie-level.
     season_number: Optional[int] = None
@@ -1197,7 +1202,7 @@ class SeasonsRequest(BaseModel):
     seasons: List[int]
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     # Art carried over from the show poster the user built in the preview, so every
     # season reuses the SAME backdrop + logo instead of the backend re-resolving a
     # fresh auto-pick (which produced "a random poster"). Mirrors GenerateRequest:
@@ -1473,7 +1478,7 @@ class RetextSeasonsRequest(BaseModel):
     tmdb_id: int = 0
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     text_y: Optional[float] = None  # band vertical position, 0..1 (None = CL2K band)
     border: bool = True
     save_local: bool = True
@@ -1589,7 +1594,7 @@ def fanart_images_endpoint(
     tmdb_id: Optional[int] = Query(None),
     media_type: str = Query("movie", alias="type"),
     tvdb_id: Optional[int] = Query(None),
-    imdb_id: Optional[str] = Query(None),
+    imdb_id: ImdbId = None,
     season_number: Optional[int] = Query(None),
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
@@ -1621,7 +1626,7 @@ def plex_images_endpoint(
     tmdb_id: Optional[int] = Query(None),
     media_type: str = Query("movie", alias="type"),
     tvdb_id: Optional[int] = Query(None),
-    imdb_id: Optional[str] = Query(None),
+    imdb_id: ImdbId = None,
     db: ChubDB = Depends(get_database),
     logger: Any = Depends(get_cl2k_logger),
 ) -> JSONResponse:
@@ -1709,7 +1714,7 @@ class RetextRequest(BaseModel):
     tmdb_id: int = 0
     year: Optional[int] = None
     tvdb_id: Optional[int] = None
-    imdb_id: Optional[str] = None
+    imdb_id: ImdbId = None
     season_number: Optional[int] = None
     border: bool = True  # composite the default 26px white CL2K border
     preview: bool = False
