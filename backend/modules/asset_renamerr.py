@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.util.base_module import ChubModule
 from backend.modules.asset_direct_apply import (
     IMAGE_TYPE_TO_PLEX_METHOD,
+    SEARCH_FAILED,
     UPLOAD_FAILED,
     DirectApply,
 )
@@ -982,11 +983,15 @@ class AssetRenamerr(DirectApply, ChubModule):
 
                 landed = applied and not nothing_new
                 # A title Plex lacks is no failure; a file that could not be written is.
-                failed = UPLOAD_FAILED in nothing_new if apply_method == "plex" else not applied
+                failed = not applied
+                if apply_method == "plex":
+                    failed = any(why in nothing_new for why in (SEARCH_FAILED, UPLOAD_FAILED))
                 output[image_type].append(
                     {
                         "title": media.get("title"),
                         "year": self._media_year(media),
+                        "season_number": media.get("season_number"),
+                        "artist": media.get("parent_title"),
                         "source": source,
                         "applied": landed,
                         "failed": failed,

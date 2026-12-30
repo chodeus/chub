@@ -116,6 +116,12 @@ def test_a_long_list_shares_rows_and_counts_the_rest():
     assert rest == f"…and {277 - NOTIFICATION_ITEM_CAP} more — see the server log"
 
 
+def test_a_long_list_with_seasons_keeps_a_line_a_title():
+    rows = [{"title": f"Show {n}", "season_number": season} for n in range(30) for season in (1, 3)]
+    [(_heading, text)] = discord_text("poster_renamerr", {"show": rows}).items()
+    assert text.splitlines() == [f"• Show {n}: Seasons 1, 3" for n in range(30)]
+
+
 def test_names_too_long_for_one_field_go_on_in_the_next():
     rows = [_row(f"{i:02d} {'x' * 60}") for i in range(40)]
     [body] = _posted("poster_renamerr", {"album": rows})
@@ -180,6 +186,30 @@ def test_artwork_is_listed_when_applied_and_counted_when_not():
     }
     color = _color("asset_renamerr", output)
     assert color == GREEN
+
+
+def test_artwork_names_the_seasons_that_got_it_and_the_album_artists():
+    def entry(title, season=None, artist=None):
+        return {"title": title, "year": 2020, "season_number": season, "artist": artist, "applied": True}
+
+    output = {
+        "background": [entry("Dark", 2), entry("Dark"), entry("Dark", 1), entry("Lost", 0)],
+        "logo": [entry("Greatest Hits", artist="Queen"), entry("Greatest Hits", artist="Abba")],
+    }
+    assert discord_text("asset_renamerr", output) == {
+        "Backgrounds: 4 applied": "• Dark (2020): main background, Seasons 1-2\n• Lost (2020): Specials",
+        "Logos: 2 applied": "• Queen - Greatest Hits\n• Abba - Greatest Hits",
+    }
+
+
+def test_artwork_that_failed_is_told_apart_from_artwork_plex_has_no_title_for():
+    rows = [{"title": title, "applied": False, "failed": title == "Dune"} for title in ("Dune", "Tenet")]
+    output = {"logo": rows}
+    assert discord_text("asset_renamerr", output) == {
+        "": "No new artwork this run.\nNot applied: 2 logos (1 failed, see the server log)"
+    }
+    color = _color("asset_renamerr", output)
+    assert color == RED
 
 
 def test_a_run_without_new_artwork_says_so():

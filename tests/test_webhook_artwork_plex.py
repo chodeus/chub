@@ -166,8 +166,8 @@ def test_a_scheduled_run_names_the_silent_server_in_its_artwork_notification(hoo
     assert discord_text("asset_renamerr", hook.notes["asset_renamerr"])["Not uploaded"] == SILENT
 
 
-@pytest.mark.parametrize("why, color", [("refused", RED), ("absent", None)])
-def test_only_artwork_plex_refused_turns_the_message_red(hook, plex, monkeypatch, why, color):  # noqa: F811
+@pytest.mark.parametrize("why, color", [("refused", RED), ("search failed", RED), ("absent", None)])
+def test_only_artwork_plex_failed_to_take_turns_the_message_red(hook, plex, monkeypatch, why, color):  # noqa: F811
     plex.add("plex1")
     if why == "refused":
         _snapshot(hook, "plex1")
@@ -175,6 +175,10 @@ def test_only_artwork_plex_refused_turns_the_message_red(hook, plex, monkeypatch
     else:
         _snapshot(hook, "plex1", "Other", "1")
         plex.items.clear()
+    if why == "search failed":
+        monkeypatch.setattr(
+            asset_direct_apply.PlexClient, "find_live", lambda _self, libs, *_a, **_k: ([], list(libs))
+        )
 
     hook.whole_run()
 

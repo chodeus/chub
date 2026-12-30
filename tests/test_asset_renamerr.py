@@ -30,6 +30,7 @@ from backend.modules.poster_renamerr import (
 )
 from backend.util.constants import asset_type_regex
 from backend.util.database import ChubDB
+from tests.conftest import discord_text
 
 
 # --------------------------------------------------------------------------
@@ -1483,6 +1484,25 @@ def test_a_failed_fanart_upload_records_its_failure(db, monkeypatch):
         "failed",
         "http://x/logo.png",
     )
+
+
+def test_a_runs_message_names_the_season_and_the_albums_artist(db, monkeypatch, tmp_path):
+    source = tmp_path / "art.jpg"
+    source.write_bytes(b"art")
+    m = make_module(
+        sources=["local"], apply_method="kometa", asset_types=["background"], destination_dir=str(tmp_path / "out"),
+    )
+    media = [
+        _media(id=3, asset_type="show", title="Dark", year="2017", folder="Dark (2017)", season_number=2),
+        _media(id=4, asset_type="album", title="Greatest Hits", year="1981", folder="Queen", parent_title="Queen"),
+    ]
+    monkeypatch.setattr(m, "_gather_media", lambda _db: media)
+    monkeypatch.setattr(m, "_resolve_source", lambda *_a, **_k: ("local", str(source), None))
+
+    out = m.match_and_apply_assets(db)
+
+    [told] = [text for name, text in discord_text("asset_renamerr", out).items() if name.startswith("Backgrounds")]
+    assert told == "• Dark (2017): Season 2\n• Queen - Greatest Hits"
 
 
 def test_apply_direct_uploads_to_all_matching_libraries():

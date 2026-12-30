@@ -75,15 +75,15 @@ def _named(row: Dict[str, Any]) -> str:
     return titled({"title": f"{artist} - {row.get('title')}"} if artist else row)
 
 
-def _details(rows: List[Dict[str, Any]]) -> str:
-    """What one item got: ``main poster, Season 2, 3 episode cards``; "" for its own poster alone."""
+def _details(rows: List[Dict[str, Any]], word: str) -> str:
+    """What one item got: ``main poster, Season 2, 3 episode cards``; "" for its own ``word`` alone."""
     posters = [row.get("season_number") for row in rows if not row.get("cards")]
     names = _season_names({n for n in posters if n is not None})
     cards = sum(row.get("cards") or 0 for row in rows)
     if cards:
         names.append(plural(cards, "episode card"))
     if names and None in posters:
-        names.insert(0, "main poster")
+        names.insert(0, f"main {word}")
     return ", ".join(names)
 
 
@@ -97,24 +97,29 @@ def _new_images(rows: List[Dict[str, Any]], one_each: bool, word: str) -> str:
     return f"{what} in Plex" if all(row.get("in_plex") for row in rows) else what
 
 
-def _poster_fields(heading: str, word: str, rows: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+def _by_item(rows: List[Dict[str, Any]], word: str) -> Tuple[List[int], List[str]]:
+    """How many images each item got, and the lines that list the items."""
     items: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
     for row in rows:
         key = (row.get("title"), row.get("year"), row.get("artist"))
         items.setdefault(key, []).append(row)
-    entries, detailed = [], False
-    for got in items.values():
-        details = _details(got)
-        detailed = detailed or bool(details)
-        entries.append(_named(got[0]) + (f": {details}" if details else ""))
-    # One poster can have a row per Plex server and library.
-    one_each = all(len({row.get("season_number") for row in got}) == 1 for got in items.values())
-    name = f"{heading}: {len(items)} got {_new_images(rows, one_each, word)}"
+    details = [_details(got, word) for got in items.values()]
+    entries = [
+        _named(got[0]) + (f": {detail}" if detail else "") for got, detail in zip(items.values(), details)
+    ]
+    # One image can have a row per Plex server and library.
     images = dict.fromkeys(
         (key, row.get("season_number"), row.get("source")) for key, got in items.items() for row in got
     )
     lead = _source_line(source for _, _, source in images)
-    return line_fields(name, listed(entries, lead, bullets=detailed))
+    counts = [len({row.get("season_number") for row in got}) for got in items.values()]
+    return counts, listed(entries, lead, bullets=any(details))
+
+
+def _poster_fields(heading: str, word: str, rows: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    counts, lines = _by_item(rows, word)
+    one_each = all(count == 1 for count in counts)
+    return line_fields(f"{heading}: {len(counts)} got {_new_images(rows, one_each, word)}", lines)
 
 
 def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
@@ -137,25 +142,28 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     """Asset Renamerr's applied artwork by type; what it did not apply is only counted."""
     output = output or {}
     fields: List[Dict[str, str]] = []
-    left, failed = [], False
+    left, failed = [], 0
     for image_type, entries in output.items():
         if image_type == "server_errors":
             continue
-        failed = failed or any(entry.get("failed") for entry in entries)
-        applied = [entry for entry in entries if entry.get("applied")]
+        failed += sum(bool(entry.get("failed")) for entry in entries)
+        applied = [
+            {**entry, "source": "fanart.tv" if entry.get("source") == "fanart" else None}
+            for entry in entries
+            if entry.get("applied")
+        ]
         heading = _ARTWORK_HEADINGS.get(image_type, image_type)
+        kind = heading.lower()
+        one = kind.removesuffix("s")
         if applied:
-            lead = _source_line(
-                "fanart.tv" if entry.get("source") == "fanart" else None for entry in applied
-            )
-            lines = listed([titled(entry) for entry in applied], lead)
-            fields += line_fields(f"{heading}: {len(applied)} applied", lines)
+            counts, lines = _by_item(applied, one)
+            fields += line_fields(f"{heading}: {sum(counts)} applied", lines)
         if missed := len(entries) - len(applied):
-            kind = heading.lower()
-            left.append(f"{missed} {kind.removesuffix('s') if missed == 1 else kind}")
+            left.append(f"{missed} {one if missed == 1 else kind}")
     lines = [] if fields else ["No new artwork this run."]
     if left:
-        lines.append(f"Not applied: {', '.join(left)}")
+        why = f" ({failed} failed, see the server log)" if failed else ""
+        lines.append(f"Not applied: {', '.join(left)}{why}")
     down = _not_uploaded(output)
     return embeds(None, "\n".join(lines) or None, fields + down, _color(failed or down, fields))
 
