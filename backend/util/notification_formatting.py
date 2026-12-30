@@ -32,10 +32,13 @@ SECTION_LIMIT = 8
 
 
 def _message(
-    lines: Iterable[str], fields: Iterable[Dict[str, str]] = (), color: Optional[int] = None
+    lines: Iterable[str],
+    fields: Iterable[Dict[str, str]] = (),
+    color: Optional[int] = None,
+    quiet: bool = False,
 ) -> Embeds:
     text, fields = "\n".join(lines), list(fields)
-    return embeds(None, text or None, fields, color) if text or fields else []
+    return embeds(None, text or None, fields, color, quiet) if text or fields else []
 
 
 def _sections(sections: List[Tuple[str, List[str]]]) -> List[Dict[str, str]]:
@@ -186,6 +189,7 @@ def _build_nohl(output: Any) -> Embeds:
     return _message(
         lines or ["All scanned files are hardlinked."],
         color=outcome_color(refused or unread, searched),
+        quiet=not lines,
     )
 
 
@@ -232,7 +236,7 @@ def _build_nestarr(output: Any) -> Embeds:
 
 def _build_jduparr(output: Any) -> Embeds:
     """A line per folder: how many files were linked again, and what went wrong."""
-    lines, failed, linked = [], False, False
+    lines, failed, linked, quiet = [], False, False, True
     for item in output:
         dirs = item.get("source_dirs") or [item.get("source_dir", "Unknown")]
         label = ", ".join(os.path.basename(os.path.normpath(path)) or path for path in dirs)
@@ -248,7 +252,8 @@ def _build_jduparr(output: Any) -> Embeds:
         lines.append(f"{md(label)}: {', '.join(did) or 'nothing to relink'}")
         failed = failed or bool(item.get("failed") or item.get("error"))
         linked = linked or bool(item.get("linked_count"))
-    return _message(listed(lines, bullets=True), color=outcome_color(failed, linked))
+        quiet = quiet and not did
+    return _message(listed(lines, bullets=True), color=outcome_color(failed, linked), quiet=quiet)
 
 
 _CLEANED = {"move": "moved", "remove": "removed", "restore": "restored", "clear": "cleared"}
@@ -312,17 +317,18 @@ def _build_border_replacerr(output: Any) -> Embeds:
 
 def _build_unmatched_assets(output: Any) -> Embeds:
     """Counts only: it changes nothing."""
-    rows = (output.get("summary") if isinstance(output, dict) else None) or []
+    table = (output.get("summary") if isinstance(output, dict) else None) or []
+    rows = [row for row in table[1:] if isinstance(row, (list, tuple)) and len(row) >= 4]
+    if not rows:
+        return _message(["No media to check yet."], quiet=True)
     lines = [
         f"{md(row[0])}: {row[2]} of {row[1]} unmatched" + (f" ({row[3]} complete)" if row[1] else "")
-        for row in rows[1:]
-        if isinstance(row, (list, tuple)) and len(row) >= 4
+        for row in rows
     ]
-    if not lines:
-        return _message(["No media to check yet."])
     last = output.get("last_match")
     when = f" ({_local_time(last)})" if last else ""
-    return _message([*lines, f"Based on Poster Renamerr's last match{when}"])
+    lines.append(f"Based on Poster Renamerr's last match{when}")
+    return _message(lines, quiet=not any(row[2] for row in rows))
 
 
 def _build_error_notify(output: Any) -> Embeds:

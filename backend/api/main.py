@@ -297,7 +297,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 log.debug(
                     "ErrorNotifyHandler attached to root logger — ERROR-level logs "
                     "will be forwarded to notification destinations with the "
-                    "'On failure' trigger enabled."
+                    "'Errors' type enabled."
                 )
         except ConfigError as exc:
             if log:

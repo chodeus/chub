@@ -1,12 +1,15 @@
 """The Run Summary block poster renamerr prints last, so the end of its log says how the run went."""
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from backend.util.constants import plural
 from backend.util.helper import create_table
 from backend.util.upload_posters import server_errors, upload_skip_reason
 
 _ORPHAN_VERBS = {"report": "found (report only)", "move": "moved", "remove": "removed"}
+
+_RENAMES, _BORDER, _UPLOAD = "Posters renamed", "Border replacerr", "Plex upload"
+_COUNTED = (_RENAMES, _BORDER, _UPLOAD)
 
 # A step's line and whether the step failed at its job.
 Line = Tuple[str, bool]
@@ -193,14 +196,22 @@ def _kometa_parts(counts: Dict[str, int]) -> List[str]:
     return parts
 
 
-def _assets_text(output: Dict[str, List[dict]]) -> Line:
-    """``output`` is match_and_apply_assets': one entry per apply tried, ``applied`` False when it failed."""
+def _assets_text(result: Tuple[Dict[str, List[dict]], Optional[str]]) -> Line:
+    """``result`` is match_and_apply_assets' entries by type, and why no Plex server could take them."""
+    output, no_server = result
     if not output:
         return "no asset types run", False
     done = [plural(sum(1 for e in entries if e.get("applied")), kind) for kind, entries in output.items()]
-    failed = sum(1 for entries in output.values() for e in entries if not e.get("applied"))
+    missed = [e for entries in output.values() for e in entries if not e.get("applied")]
+    failed = sum(bool(e.get("failed")) for e in missed)
     text = f"{', '.join(done)} applied"
-    line = (f"{text}, {failed} failed", True) if failed else (text, False)
+    if no_server:
+        text += f" ({no_server})"
+    elif absent := len(missed) - failed:
+        text += f", {absent} not found in a Plex library"
+    if failed:
+        text += f", {failed} failed"
+    line = text, bool(failed or no_server)
     return _dry(line, any(e.get("dry_run") for entries in output.values() for e in entries))
 
 
@@ -209,9 +220,13 @@ class RunSummary:
 
     def __init__(self) -> None:
         self.lines: List[Tuple[str, Callable[[Any], Line], Any]] = []
+        self._untold: Set[str] = set()
 
-    def _add(self, label: str, text: Callable[[Any], Line], result: Any) -> None:
+    def _add(self, label: str, text: Callable[[Any], Line], result: Any, untold: Any = False) -> None:
+        """``untold`` marks work of the step that the notification's list of posters leaves out."""
         self.lines.append((label, text, result))
+        if untold:
+            self._untold.add(label)
 
     def gdrive_not_run(self, reason: str, failed: bool) -> None:
         self._add("GDrive sync", _as_is, (reason, failed))
@@ -226,12 +241,12 @@ class RunSummary:
         self._add("Matching", _matching_text, counts)
 
     def renames(self, counts: Dict[str, int], failed: int) -> None:
-        self._add("Posters renamed", _renames_text, (counts, failed))
+        self._add(_RENAMES, _renames_text, (counts, failed))
 
     def cards(self, counts: Dict[str, Any]) -> None:
         """Only in a run that found episode cards left staged."""
         if any(v for k, v in counts.items() if k != "dry_run"):
-            self._add("Episode cards", _cards_text, counts)
+            self._add("Episode cards", _cards_text, counts, untold=not counts.get("dry_run"))
 
     def cards_skipped(self, error: Exception) -> None:
         self._add("Episode cards", _as_is, (f"skipped ({error}), see the log", True))
@@ -239,22 +254,41 @@ class RunSummary:
     def cards_placed(self, cards: Any, wanted: bool, dry_run: bool) -> None:
         """Only where a run places cards (``wanted``), or takes the placed ones out."""
         if wanted or cards.error or any(cards.counts.values()):
-            self._add(f"Cards for {cards.goes_to}", _placed_cards_text, (cards, dry_run))
+            untold = cards.counts["cleared"] and not dry_run
+            self._add(f"Cards for {cards.goes_to}", _placed_cards_text, (cards, dry_run), untold)
 
     def music_art(self, music: Any, dry_run: bool) -> None:
         self._add("Online music art", _music_text, (music, dry_run))
 
     def orphans(self, result: Dict[str, Any]) -> None:
-        self._add("Orphan cleanup", _orphans_text, result)
+        # Orphans only listed (report) are the same ones run after run: no news.
+        self._add("Orphan cleanup", _orphans_text, result, result.get("mode") != "report" and result.get("count"))
 
     def border(self, counts: Optional[Dict[str, int]]) -> None:
-        self._add("Border replacerr", _border_text, counts)
+        self._add(_BORDER, _border_text, counts)
 
     def upload(self, result: Dict[str, Any]) -> None:
-        self._add("Plex upload", _upload_text, result)
+        self._add(_UPLOAD, _upload_text, result)
 
-    def assets(self, output: Dict[str, List[dict]]) -> None:
-        self._add("Asset renamerr", _assets_text, output)
+    def assets(self, output: Dict[str, List[dict]], no_server: Optional[str] = None) -> None:
+        self._add("Asset renamerr", _assets_text, (output, no_server))
+
+    def _told(self) -> Iterator[Tuple[str, str, bool]]:
+        """Each step's label, its line and whether it failed; a result it cannot read costs only that step's line."""
+        for label, text, step_result in self.lines:
+            try:
+                line, failed = text(step_result)
+            except Exception as e:
+                line, failed = f"could not summarise this step ({type(e).__name__}: {e})", True
+            yield label, line, failed
+
+    def failed_steps(self) -> List[str]:
+        """The steps so far that failed at their job, but for those whose failed posters the notification counts."""
+        return [label for label, _, failed in self._told() if failed and label not in _COUNTED]
+
+    def untold_work(self) -> List[str]:
+        """What the steps so far did that the notification's list of posters leaves out, but for the failed ones."""
+        return [f"{label}: {line}" for label, line, failed in self._told() if label in self._untold and not failed]
 
     def log(
         self,
@@ -264,16 +298,12 @@ class RunSummary:
         cancelled: bool,
         dry_run: bool,
     ) -> None:
-        """Log the block; a step result it cannot read costs only that step's line."""
+        """Log the block."""
         logger.info(create_table([["Run Summary"]]))
         if dry_run:
             logger.info("Poster renamerr ran as a dry run.")
         any_failed = False
-        for label, text, step_result in self.lines:
-            try:
-                line, failed = text(step_result)
-            except Exception as e:
-                line, failed = f"could not summarise this step ({type(e).__name__}: {e})", True
+        for label, line, failed in self._told():
             any_failed = any_failed or failed
             logger.info(f"{label:<17}: {'❌ ' if failed else ''}{line}")
         result = result_text(failure, phase_failure, cancelled, any_failed)

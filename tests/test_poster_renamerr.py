@@ -3478,16 +3478,30 @@ def _orphan_run(tmp_path, monkeypatch, mode):
     return m, posters
 
 
-def test_orphans_in_the_destination_are_summed_up(tmp_path, monkeypatch):
-    m, _posters = _orphan_run(tmp_path, monkeypatch, "report")
+@pytest.mark.parametrize(
+    ("mode", "text", "work"),
+    [
+        ("report", "1 orphan found (report only)", []),
+        ("move", "1 orphan moved", ["Orphan cleanup: 1 orphan moved"]),
+        ("remove", "1 orphan removed", ["Orphan cleanup: 1 orphan removed"]),
+    ],
+)
+def test_orphans_in_the_destination_are_summed_up(tmp_path, monkeypatch, mode, text, work):
+    m, posters = _orphan_run(tmp_path, monkeypatch, mode)
+    told = _notified(monkeypatch)
     m.run()
-    assert "Orphan cleanup   : 1 orphan found (report only)" in _run_summary(m)
+    assert f"Orphan cleanup   : {text}" in _run_summary(m)
+    assert (told[0]["other_work"], (posters / "Gone Movie (1999).jpg").exists()) == (work, not work)
+    m.run()
+    assert told[2]["other_work"] == []  # nothing left to move or remove
 
 
 def test_an_orphan_it_could_not_move_fails_the_line(tmp_path, monkeypatch):
     m, posters = _orphan_run(tmp_path, monkeypatch, "move")
     (posters / ".chub_orphan_restore").write_text("a file where the restore folder goes")
+    told = _notified(monkeypatch)
     m.run()
+    assert (told[0]["other_work"], told[0]["failed_steps"]) == ([], ["Orphan cleanup"])
     assert _run_summary(m)[-3:] == [
         "Orphan cleanup   : ❌ 0 orphans moved, 1 not moved, see the cleanarr log",
         "Asset renamerr   : 1 logo applied",
@@ -3593,6 +3607,44 @@ def test_a_chained_module_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("add_posters", "found", "line", "result"),
+    [
+        (True, [], "0 logos applied, 1 not found in a Plex library", "✅ finished"),
+        (True, [{"title": "Dune", "year": 2021, "library_name": "Movies", "plex_id": "501"}], "❌ 0 logos applied, 1 failed", "⚠ finished, with failures above"),
+        (
+            False,
+            [],
+            "❌ 0 logos applied (No Plex instances enabled for poster upload)",
+            "⚠ finished, with failures above",
+        ),
+    ],
+    ids=["title-not-in-plex", "upload-refused", "no-server-to-upload-to"],
+)
+def test_chained_artwork_plex_lacks_the_title_for_is_no_failure(
+    tmp_path, monkeypatch, add_posters, found, line, result
+):
+    from backend.modules import asset_direct_apply
+    from backend.util.config import PlexScope
+
+    plex = SimpleNamespace(
+        is_connected=lambda: True,
+        section_type=lambda _library: "movie",
+        find_live=lambda *_media: (found, []),
+        upload_logo=lambda *_a, **_k: False,
+    )
+    monkeypatch.setattr(asset_direct_apply, "PlexClient", lambda *_address: plex)
+    monkeypatch.setattr("backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *_a, **_k: None)
+    m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    m.full_config.instances.plex["plex1"] = InstanceDetail(url="http://plex1", api="x")
+    m.full_config.asset_renamerr.apply_method = "plex"
+    m.full_config.asset_renamerr.plex_scope = [
+        PlexScope(instance="plex1", library_names=["Movies"], add_posters=add_posters)
+    ]
+    m.run()
+    assert _run_summary(m)[-2:] == [f"Asset renamerr   : {line}", f"Result           : {result}"]
+
+
 def test_a_drive_sync_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     m = _syncing(tmp_path, monkeypatch, "drive1")
     m.full_config.sync_gdrive.dry_run = True
@@ -3600,10 +3652,21 @@ def test_a_drive_sync_in_its_own_dry_run_is_marked(tmp_path, monkeypatch):
     assert _run_summary(m)[0] == "GDrive sync      : [DRY RUN] 1/1 folders, already in sync, no changes"
 
 
+def _notified(monkeypatch):
+    """What the run hands the notification, in the order sent."""
+    outputs = []
+    monkeypatch.setattr(
+        "backend.modules.poster_renamerr.NotificationManager",
+        lambda *_a, **_k: SimpleNamespace(send_notification=outputs.append),
+    )
+    return outputs
+
+
 def test_an_arr_instance_it_could_not_reach_fails_the_line(tmp_path, monkeypatch):
     from backend.util.connector import Connector
 
     m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
+    told = _notified(monkeypatch)
     m.full_config.instances.radarr = {"radarr1": InstanceDetail(url="http://127.0.0.1:9", api="0" * 32)}
     monkeypatch.setattr("backend.util.connector.load_config", lambda *a, **k: m.full_config)
     monkeypatch.setattr("backend.modules.poster_renamerr.Connector", Connector)
@@ -3616,6 +3679,7 @@ def test_an_arr_instance_it_could_not_reach_fails_the_line(tmp_path, monkeypatch
         f"Arr sync         : ❌ 0/1 instances synced, radarr1: {error}",
         "Result           : ⚠ finished, with failures above",
     )
+    assert told[0]["failed_steps"] == ["Arr sync"]
 
 
 def test_a_cancelled_run_is_summed_up_as_cancelled(tmp_path, monkeypatch):
@@ -3637,7 +3701,9 @@ def test_a_show_counts_once_however_many_season_posters_it_got(tmp_path, monkeyp
 def test_a_plex_upload_that_did_not_run_says_why(tmp_path, monkeypatch):
     m, _sent, _posters, _logos = _poster_run_with_chained_assets(tmp_path, monkeypatch)
     m.config.apply_method = "plex"
+    told = _notified(monkeypatch)
     m.run()
+    assert (told[0]["skipped"], told[0]["failed_steps"]) == (True, [])  # its own text says why
     [upload] = [line for line in _run_summary(m) if line.startswith("Plex upload")]
     assert upload == (
         "Plex upload      : ❌ 0 uploaded, 0 failed (No Plex instances enabled for poster upload)"

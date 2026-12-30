@@ -8,9 +8,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from backend.util.base_module import ChubModule
 from backend.modules.asset_direct_apply import (
     IMAGE_TYPE_TO_PLEX_METHOD,
-    SEARCH_FAILED,
-    UPLOAD_FAILED,
     DirectApply,
+    absent_from_plex,
 )
 from backend.modules.asset_moves import AssetMoves
 from backend.modules.poster_staging import (
@@ -982,10 +981,9 @@ class AssetRenamerr(DirectApply, ChubModule):
                         )
 
                 landed = applied and not nothing_new
-                # A title Plex lacks is no failure; a file that could not be written is.
                 failed = not applied
                 if apply_method == "plex":
-                    failed = any(why in nothing_new for why in (SEARCH_FAILED, UPLOAD_FAILED))
+                    failed = bool(nothing_new) and not absent_from_plex(nothing_new)
                 output[image_type].append(
                     {
                         "title": media.get("title"),

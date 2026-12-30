@@ -33,7 +33,7 @@ def _posted(module, output, method="discord", config=DISCORD, **module_config):
         notifications={
             "destinations": [
                 {"id": "d", "method": method, "enabled": True, "modules": [module],
-                 "events": {"success": True}, "config": config}
+                 "events": {"success": True, "nothing_to_report": True}, "config": config}
             ]
         },
         **{module: SimpleNamespace(**module_config)},
@@ -154,6 +154,10 @@ def test_a_name_that_opens_a_row_is_no_heading_quote_or_list(first):
          "No new posters this run; Border Replacerr updated 3.", GREEN),
         ({"empty_text": "No posters were uploaded.", "failed": 1},
          "No posters were uploaded.\n1 poster could not be placed: see the server log", RED),
+        ({"failed_steps": ["Arr sync", "Online music art"]},
+         "No new posters this run.\nNot completed: Arr sync, Online music art (see the server log)", RED),
+        ({"other_work": ["Orphan cleanup: 1 orphan moved", "Episode cards: 2 cleared"]},
+         "No new posters this run.\nOrphan cleanup: 1 orphan moved\nEpisode cards: 2 cleared", GREEN),
         ({"movie": [_row("Dune", 2021)], "failed": 2},
          "2 posters could not be placed: see the server log", RED),
         ({"movie": [_row("Dune", 2021)]}, None, GREEN),

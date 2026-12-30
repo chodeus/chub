@@ -105,8 +105,9 @@ def embeds(
     description: Optional[str],
     fields: List[Dict[str, str]],
     color: Optional[int] = None,
+    quiet: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Fields split across embeds by Discord's limits; no title means the module's name, no colour the destination's."""
+    """Fields split across embeds by Discord's limits; ``quiet`` marks a message that only says nothing happened."""
     description = clip(description, DESCRIPTION_LIMIT) if description else None
     parts = [{"title": title, "description": description, "fields": []}]
     size = len(title or "") + len(description or "")
@@ -125,4 +126,6 @@ def embeds(
             part["part"] = f" (part {index} of {len(parts)})"
         if color is not None:
             part["color"] = color
+        if quiet:
+            part["quiet"] = True
     return parts

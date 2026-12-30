@@ -1,22 +1,4 @@
-"""
-Notification configuration API endpoints for CHUB.
-
-Notifications are stored as a list of **destinations** (per-channel), each
-fanning out to the modules it should report on. A destination is:
-
-    {
-        "id": "d1a2b3c4",
-        "method": "discord" | "notifiarr",
-        "name": "My CHUB",
-        "enabled": true,
-        "events": {"success": true, "failure": false},
-        "modules": ["poster_renamerr", ...]  | ["__ALL__"],
-        "config": { ...method-specific credentials... }
-    }
-
-Endpoints: list destinations, create/update/delete a destination, and send a
-test message for one method+config.
-"""
+"""API for the notification destinations (shape: config.NotificationDestination): list, create, update, delete, test."""
 
 import uuid
 from typing import Any, List, Optional
@@ -33,6 +15,7 @@ from backend.util.config import (
     ChubConfig,
     ConfigError,
     ConfigNotifications,
+    NotificationEvents,
     load_config,
     redact_secrets,
     save_config,
@@ -53,18 +36,13 @@ router = APIRouter(
 ALLOWED_METHODS = ("discord", "notifiarr")
 
 
-class NotificationEventsPayload(BaseModel):
-    success: bool = True
-    failure: bool = False
-
-
 class DestinationPayload(BaseModel):
     """Request schema for creating/updating a destination."""
 
     method: str
     name: str = ""
     enabled: bool = True
-    events: NotificationEventsPayload = Field(default_factory=NotificationEventsPayload)
+    events: NotificationEvents = Field(default_factory=NotificationEvents)
     modules: List[str] = Field(default_factory=list)
     config: dict = Field(default_factory=dict)
 

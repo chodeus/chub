@@ -17,7 +17,7 @@ from backend.util.config import InstanceDetail
 from backend.util.database import ChubDB
 from tests.conftest import StubLogger
 from tests.test_episode_cards import SHOW, _apply_through, _show_run
-from tests.test_poster_renamerr import _run_summary, _solid_jpeg
+from tests.test_poster_renamerr import _notified, _run_summary, _solid_jpeg
 
 CARD = f"cards/{SHOW} - S02E10.jpg"
 OWN = "metadata://posters/tv.plex.agents.series_1"
@@ -186,9 +186,11 @@ def test_the_card_leaves_the_asset_folder_and_plex_shows_its_own(tmp_path, monke
     m, staged, cfg = _card_staged(tmp_path, monkeypatch)
     show = _Show(OWN, _key(b"card"))
     _plex(monkeypatch, cfg, show)
+    told = _notified(monkeypatch)
 
     m.run()
 
+    assert told[0]["other_work"] == ["Episode cards: 1 cleared, 1 Plex poster reset"]
     assert (show.selected(), show.locked) == (OWN, False)
     assert not staged.exists()
     assert (tmp_path / "Artwork" / CARD).read_bytes() == b"card"
@@ -551,9 +553,11 @@ def test_a_dry_run_changes_nothing_and_says_what_it_would(tmp_path, monkeypatch)
     show = _Show(OWN, _key(b"card"))
     _plex(monkeypatch, cfg, show)
     cfg.poster_renamerr.dry_run = True
+    told = _notified(monkeypatch)
 
     m.run()
 
+    assert told[0]["other_work"] == []
     assert (show.selected(), show.locked) == (_key(b"card"), True)
     assert staged.read_bytes() == b"card"
     assert _row(tmp_path)["renamed_file"] == str(staged)

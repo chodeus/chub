@@ -1791,6 +1791,7 @@ class PosterRenamerr(ChubModule):
                 why = " (nothing changed)."
             else:
                 why = f" — {upload_skip_reason(upload_result)}"
+                output["skipped"] = True
             output["empty_text"] = f"No posters were uploaded{why}"
         output["failed"] = failed
         output["server_errors"] = errors
@@ -2587,14 +2588,7 @@ class PosterRenamerr(ChubModule):
                     self._run_summary.upload(upload_result)
 
                 # Posters are reported before the chained asset step, so its failure can't drop them.
-                # Always notify on a successful run, even when nothing
-                # happened — gives the user a heartbeat that the module fired.
-                # kometa: the rename output IS the outcome (files written for
-                # Kometa), notify from it as before. plex: notify ONLY the
-                # posters the uploader genuinely pushed — staged-but-skipped
-                # and failed posters stay in the logs, so re-flow retries
-                # can't spam the notification every schedule. When nothing
-                # uploaded, a one-line heartbeat replaces the poster list.
+                # On the plex path only posters the uploader pushed are listed, never those merely staged.
                 if any(output.values()):
                     self.handle_output(output)
                 notify_output: Dict[str, Any] = self._kometa_notification(output, border_counts)
@@ -2602,7 +2596,12 @@ class PosterRenamerr(ChubModule):
                     # A border that failed left no staged file, so the uploader counts it.
                     notify_output = self._plex_notification(upload_result, placed)
                 failed = notify_output.get("failed", 0) + self._rename_failures
-                notify_output = {**notify_output, "failed": failed}
+                notify_output = {
+                    **notify_output,
+                    "failed": failed,
+                    "failed_steps": self._run_summary.failed_steps(),
+                    "other_work": self._run_summary.untold_work(),
+                }
                 manager = NotificationManager(
                     self.full_config, self.logger, module_name="poster_renamerr"
                 )
@@ -2626,12 +2625,13 @@ class PosterRenamerr(ChubModule):
                         # chained path emits nothing above DEBUG.
                         asset_module.handle_output(asset_output)
                         self.logger.info("Finished running asset_renamerr")
-                    self._run_summary.assets(asset_output)
+                    asset_told = asset_module.notification(asset_output)
+                    self._run_summary.assets(asset_output, asset_told.get("skipped"))
                     # Notify under asset_renamerr so its own notification config
                     # governs (mirrors how each chained module owns its policy).
                     NotificationManager(
                         asset_module.full_config, self.logger, module_name="asset_renamerr"
-                    ).send_notification(asset_module.notification(asset_output))
+                    ).send_notification(asset_told)
 
                 # Last, so a first fill of every poster never delays the apply.
                 from backend.util.poster_dimensions import refresh_poster_dimensions

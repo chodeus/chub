@@ -104,17 +104,36 @@ def test_a_plex_upload_line(result, line):
     assert lines[0] == line
 
 
-def test_failed_asset_applies_are_counted_and_fail_the_run_line():
+DENIED = {"failed": True, "reason": "permission denied"}
+ABSENT = {"failed": False, "reason": "not found in any configured Plex library"}
+FAULTS = "⚠ finished, with failures above"
+
+
+@pytest.mark.parametrize(
+    ("missed", "no_server", "line", "result"),
+    [
+        ([DENIED], None, "❌ 3 logos, 0 banners applied, 1 failed", FAULTS),
+        ([ABSENT], None, "3 logos, 0 banners applied, 1 not found in a Plex library", "✅ finished"),
+        ([ABSENT, DENIED], None, "❌ 3 logos, 0 banners applied, 1 not found in a Plex library, 1 failed", FAULTS),
+        ([ABSENT], "No Plex server", "❌ 3 logos, 0 banners applied (No Plex server)", FAULTS),
+    ],
+)
+def test_an_asset_line_tells_a_title_plex_lacks_from_a_failure(missed, no_server, line, result):
     entry = {"title": "Dune", "year": 2021, "source": "local", "dry_run": False}
     output = {
-        "logo": [{**entry, "applied": True, "reason": "/k/a.png"}] * 3,
-        "banner": [{**entry, "applied": False, "reason": "permission denied"}],
+        "logo": [{**entry, "applied": True, "failed": False, "reason": "/k/a.png"}] * 3,
+        "banner": [{**entry, "applied": False, **miss} for miss in missed],
     }
-    lines = _lines("assets", output)
-    assert lines == [
-        "Asset renamerr   : ❌ 3 logos, 0 banners applied, 1 failed",
-        "Result           : ⚠ finished, with failures above",
-    ]
+    summary, logger = RunSummary(), StubLogger()
+    summary.assets(output, no_server)
+    summary.log(logger, None, None, cancelled=False, dry_run=False)
+    assert logger.messages["info"][1:] == [f"Asset renamerr   : {line}", f"Result           : {result}"]
+
+
+def test_a_step_that_did_part_of_its_work_is_told_only_as_not_completed():
+    summary = RunSummary()
+    summary.orphans({"count": 1, "found": 2, "total_size": 9, "mode": "move", "incomplete": True})
+    assert (summary.untold_work(), summary.failed_steps()) == ([], ["Orphan cleanup"])
 
 
 def test_a_step_result_it_cannot_read_costs_only_that_line():

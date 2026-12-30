@@ -125,11 +125,26 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
             fields += _poster_fields(heading, word, output[kind])
     failed = output.get("failed") or 0
     lines = [] if fields else [md(output.get("empty_text") or "No new posters this run.")]
+    work = output.get("other_work") or []
+    lines += map(md, work)
     if failed:
         lines.append(f"{plural(failed, 'poster')} could not be placed: see the server log")
+    steps = output.get("failed_steps") or []
+    if steps:
+        lines.append(f"Not completed: {', '.join(steps)} (see the server log)")
     down = _not_uploaded(output)
-    color = outcome_color(failed or down, fields or output.get("redone"))
-    return embeds(None, "\n".join(lines) or None, fields + down, color)
+    color = outcome_color(failed or down or steps, fields or work or output.get("redone"))
+    quiet = color is None and not output.get("skipped")
+    return embeds(None, "\n".join(lines) or None, fields + down, color, quiet)
+
+
+def _applied(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The ``entries`` that landed, each with its source as the message names it."""
+    return [
+        {**entry, "source": "fanart.tv" if entry.get("source") == "fanart" else None}
+        for entry in entries
+        if entry.get("applied")
+    ]
 
 
 def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
@@ -138,14 +153,10 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
     fields: List[Dict[str, str]] = []
     left, failed = [], 0
     for image_type, entries in output.items():
-        if image_type == "server_errors":
+        if image_type in ("server_errors", "skipped"):
             continue
         failed += sum(bool(entry.get("failed")) for entry in entries)
-        applied = [
-            {**entry, "source": "fanart.tv" if entry.get("source") == "fanart" else None}
-            for entry in entries
-            if entry.get("applied")
-        ]
+        applied = _applied(entries)
         heading = _ARTWORK_HEADINGS.get(image_type, image_type)
         kind = heading.lower()
         one = kind.removesuffix("s")
@@ -154,13 +165,14 @@ def build_asset_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
             fields += line_fields(f"{heading}: {sum(counts)} applied", lines)
         if missed := len(entries) - len(applied):
             left.append(f"{missed} {one if missed == 1 else kind}")
-    lines = [] if fields else ["No new artwork this run."]
+    skipped = output.get("skipped")
+    lines = [] if fields else [f"No new artwork this run{f' — {skipped}' if skipped else '.'}"]
     if left:
         why = f" ({failed} failed, see the server log)" if failed else ""
         lines.append(f"Not applied: {', '.join(left)}{why}")
     down = _not_uploaded(output)
     color = outcome_color(failed or down, fields)
-    return embeds(None, "\n".join(lines) or None, fields + down, color)
+    return embeds(None, "\n".join(lines) or None, fields + down, color, quiet=color is None and not skipped)
 
 
 def _moved(counters: Optional[Dict[str, int]]) -> str:
@@ -187,4 +199,5 @@ def build_sync_gdrive_embeds(output: Any) -> List[Dict[str, Any]]:
     fields = []
     if active:
         fields = line_fields(f"Folders with changes: {len(active)}", listed(active, bullets=True))
-    return embeds(None, "\n".join(lines), fields, outcome_color(failed, moved))
+    color = outcome_color(failed, moved)
+    return embeds(None, "\n".join(lines), fields, color, quiet=color is None)

@@ -53,6 +53,8 @@ def _search_line(run: Dict[str, Any]) -> Optional[str]:
     if "budget" not in run:
         return None
     mode = str(run.get("search_mode") or "upgrade").capitalize()
+    if run.get("not_searched"):
+        return f"{mode} search skipped: {run['not_searched']}"
     if not run.get("searches_attempted"):
         return f"{mode} search: nothing searched this run"
     grabbed = sum(len(item.get("grabs") or []) for item in run.get("data") or [])
@@ -323,7 +325,7 @@ def _import_fields(completed: List[Dict[str, Any]]) -> List[Dict[str, str]]:
 def _outcome_color(run: Dict[str, Any]) -> Optional[int]:
     """Red when a search failed, green when something was grabbed or imported, else None."""
     # None leaves the Discord destination's own colour in charge.
-    if run.get("searches_failed"):
+    if run.get("searches_failed") or (run.get("inflight_finished") or {}).get("state") == "failed":
         return RED
     grabbed = any(item.get("grabs") for item in run.get("data") or [])
     return GREEN if grabbed or run.get("completed") else None
@@ -369,7 +371,9 @@ def _instance_parts(
     description = "\n".join(lines) or None
     if not description and not fields:
         description = "Nothing to report this run."
-    return embeds(title, description, fields, _outcome_color(run))
+    color = _outcome_color(run)
+    held = run.get("not_searched") or run.get("inflight_running") or run.get("rotation_done")
+    return embeds(title, description, fields, color, quiet=color is None and not (fields or held))
 
 
 def build_upgradinatorr_embeds(output: Any) -> List[Dict[str, Any]]:
