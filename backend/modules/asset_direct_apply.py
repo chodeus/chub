@@ -43,7 +43,7 @@ NOT_FOUND = "not found in"
 
 def absent_from_plex(why: str) -> bool:
     """Whether art did not land only because Plex lacks its title."""
-    return all(part.startswith(NOT_FOUND) for part in why.split("; "))
+    return why.startswith(NOT_FOUND)
 
 
 class DirectApply:
@@ -388,7 +388,10 @@ class DirectApply:
             # A library where a copy refused it stays off the record, so the next run tries it again.
             owed = {key for keys in missed.values() for key in keys}
             return True, ", ".join(landed), [k for k in landed if k not in owed]
-        reasons = [f"{why} {', '.join(dict.fromkeys(keys))}" for why, keys in missed.items()]
+        # Failures first: absent_from_plex reads the start, as a library's name can hold any text.
+        reasons = [
+            f"{why} {', '.join(dict.fromkeys(missed[why]))}" for why in sorted(missed, key=NOT_FOUND.__eq__)
+        ]
         return False, "; ".join(reasons) or f"{NOT_FOUND} any configured Plex library", []
 
     @staticmethod

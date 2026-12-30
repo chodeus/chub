@@ -2,6 +2,7 @@
 
 import logging
 from functools import partial
+from itertools import product
 from types import SimpleNamespace
 
 import pytest
@@ -166,10 +167,10 @@ def test_searches_the_arr_held_back_are_something_to_report(told, tmp_path, monk
 
 
 class _Plex:
-    """A Plex server that has Dune, or does not answer."""
+    """A Plex server that has Dune, or does not answer; ``lands`` is what an upload to each library returns."""
 
-    def __init__(self, answers=True, has=("Dune",), lands=True):
-        self.answers, self.has, self.lands = answers, has, lands
+    def __init__(self, answers=True, has=("Dune",), lands=None):
+        self.answers, self.has, self.lands = answers, has, lands or {"Movies": True}
 
     def __call__(self, *_address):
         return self
@@ -178,7 +179,7 @@ class _Plex:
         return self.answers
 
     def get_libraries(self):
-        return ["Movies"]
+        return list(self.lands)
 
     def section_type(self, _library):
         return "movie"
@@ -186,8 +187,8 @@ class _Plex:
     def find_live(self, *_media):
         return [], []
 
-    def upload_logo(self, *_target, **_art):
-        return self.lands
+    def upload_logo(self, library, _title, **_art):
+        return self.lands[library]
 
 
 @pytest.mark.parametrize("scope, server, plex, reached, said", [
@@ -196,8 +197,11 @@ class _Plex:
     ({}, {"enabled": False}, _Plex(), "news",
      "No new artwork this run — Every Plex server to upload to is turned off in Settings → Instances"),
     ({}, None, _Plex(), "news", "No new artwork this run.\nNot applied: 1 logo (1 failed, see the server log)"),
-    ({}, {}, _Plex(lands=False), "news",
+    ({}, {}, _Plex(lands={"Movies": False}), "news",
      "No new artwork this run.\nNot applied: 1 logo (1 failed, see the server log)"),
+    ({}, {}, _Plex(lands={"Films; 4K": None, "Movies": False}), "news",
+     "No new artwork this run.\nNot applied: 1 logo (1 failed, see the server log)"),
+    ({}, {}, _Plex(lands={"Films; 4K": None}), "quiet", "No new artwork this run.\nNot applied: 1 logo"),
     ({}, {}, _Plex(has=()), "quiet", "No new artwork this run.\nNot applied: 1 logo"),
 ])
 def test_artwork_that_could_not_go_to_plex_is_something_to_report(
@@ -214,13 +218,15 @@ def test_artwork_that_could_not_go_to_plex_is_something_to_report(
                           "style": None, "priority": 0, "image_type": "logo"})
         db.media.upsert({**dune, "alternate_titles": "[]", "tmdb_id": 438631, "folder": "Dune (2021)",
                          "status": "released", "has_content": 1}, "movie", "radarr", "radarr1")
-        for title in plex.has:
-            db.plex.upsert({**dune, "title": title, "instance_name": "plex1", "plex_id": "501",
-                            "library_name": "Movies", "asset_type": "movie", "season_number": None,
+        for plex_id, (title, library) in enumerate(product(plex.has, plex.lands), 501):
+            db.plex.upsert({**dune, "title": title, "instance_name": "plex1", "plex_id": str(plex_id),
+                            "library_name": library, "asset_type": "movie", "season_number": None,
                             "labels": [], "guids": {"tmdb": "438631"}})
         module = make_module(
             apply_method="plex", asset_types=["logo"], sources=["local"], instances=["radarr1"],
-            plex_scope=[PlexScope(**{"instance": "plex1", "library_names": ["Movies"], "add_posters": True, **scope})],
+            plex_scope=[
+                PlexScope(**{"instance": "plex1", "library_names": list(plex.lands), "add_posters": True, **scope})
+            ],
         )
         module.full_config = ChubConfig()
         if server is not None:
