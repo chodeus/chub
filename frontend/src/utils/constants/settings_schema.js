@@ -2303,7 +2303,7 @@ const CORE_SETTINGS_SCHEMA = [
                 // Backend: UnmatchedAssetsConfig.instances is List[str].
                 valueFormat: 'string',
                 description:
-                    'Instances to scan for unmatched assets. A Lidarr adds its artists and albums when it is selected in Poster Renamerr too.',
+                    'Instances to scan for unmatched assets. A Lidarr adds its artists and albums when it is selected in Poster Renamerr too. Those with an online picture source there count by a file of yours that it uses, else by the picture CHUB last saw in Plex; any it has not seen there count by your files alone.',
             },
             {
                 key: 'plex_scope',

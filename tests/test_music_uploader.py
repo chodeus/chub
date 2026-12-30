@@ -1090,7 +1090,7 @@ def test_a_failed_upload_is_tried_again(lib):
 
     line = lib.run()
     assert "1 failed, see the log" in line
-    assert lib.plex.shown()["11"] == AGENT and "11" not in lib.states()
+    assert lib.plex.shown()["11"] == AGENT and lib.states()["11"] == ("poor", None)
     told = "1 online music picture failed, see the warnings above"
     assert told in lib.logger.messages["error"]
 
