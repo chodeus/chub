@@ -98,7 +98,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: false,
                 placeholder: 'TheAudioDB API key',
                 description:
-                    'Your TheAudioDB API key. Their API guide says which key to use: theaudiodb.com/free_music_api. Needed only for artist and album pictures from TheAudioDB in Poster Renamerr. CHUB asks it for at most 30 items a minute, the limit of a free key.',
+                    'Your TheAudioDB API key. Their API guide says which key to use: theaudiodb.com/free_music_api. Needed only for artist and album pictures from TheAudioDB. CHUB asks it for at most 30 items a minute, the limit of a free key.',
             },
         ],
     },
