@@ -6,12 +6,12 @@ import pytest
 
 from backend.util.config import ChubConfig, InstanceDetail, PlexScope
 from backend.util.database import ChubDB
-from backend.util.notification_formatting import format_for_discord
 from backend.util.poster_jobs import _process_poster_rename_job, _process_webhook_job
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_poster_renamerr import _apply_dune_pick, _poster_run_with_chained_assets
 
 SILENT = "Instance plex2 failed: could not connect to Plex — see the server log"
+NEW_POSTER = "Movies: 1 got a new poster in Plex"
 
 
 @pytest.fixture
@@ -64,9 +64,7 @@ def two_servers(tmp_path, monkeypatch):
 
     def manager(_cfg, _log, module_name):
         def send(output):
-            fields, ok = format_for_discord(SimpleNamespace(module_name=module_name), output)
-            assert ok
-            sent.append({f["name"]: f["value"].strip("`") for f in fields[1]})
+            sent.append(discord_text(module_name, output))
 
         return SimpleNamespace(send_notification=send)
 
@@ -85,8 +83,7 @@ def test_a_run_names_the_silent_server_beside_what_the_other_one_got(two_servers
     two_servers.run()
 
     [note] = two_servers.sent
-    assert list(note) == ["Movies", "Not uploaded"]
-    assert ("Uploaded to Movies" in note["Movies"], note["Not uploaded"]) == (True, SILENT)
+    assert note == {NEW_POSTER: "• Dune (2021)", "Not uploaded": SILENT}
 
 
 def test_a_run_with_nothing_new_does_not_say_nothing_changed_for_a_silent_server(two_servers):
@@ -95,7 +92,7 @@ def test_a_run_with_nothing_new_does_not_say_nothing_changed_for_a_silent_server
 
     two_servers.run()
 
-    assert two_servers.sent == [{"No posters were uploaded.": "", "Not uploaded": SILENT}]
+    assert two_servers.sent == [{"": "No posters were uploaded.", "Not uploaded": SILENT}]
 
 
 def test_a_run_that_reached_every_server_says_nothing_changed(two_servers):
@@ -105,7 +102,7 @@ def test_a_run_that_reached_every_server_says_nothing_changed(two_servers):
 
     two_servers.run()
 
-    assert two_servers.sent == [{"No posters were uploaded (nothing changed).": ""}]
+    assert two_servers.sent == [{"": "No posters were uploaded (nothing changed)."}]
 
 
 def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
@@ -114,7 +111,9 @@ def test_a_run_whose_uploads_failed_counts_them(two_servers, monkeypatch):
 
     two_servers.run()
 
-    assert two_servers.sent == [{"No posters were uploaded (2 failed — check the logs).": ""}]
+    assert two_servers.sent == [
+        {"": "No posters were uploaded.\n2 uploads failed: see the server log"}
+    ]
 
 
 def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_servers):
@@ -125,7 +124,7 @@ def test_the_silent_server_gets_the_poster_on_the_run_after_it_is_back(two_serve
     two_servers.run()
 
     [note] = two_servers.sent
-    assert list(note) == ["Movies"]
+    assert list(note) == [NEW_POSTER]
 
 
 def test_a_webhook_job_and_its_notification_name_the_silent_server(two_servers):

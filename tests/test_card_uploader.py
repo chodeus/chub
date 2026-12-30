@@ -13,7 +13,7 @@ from backend.modules.poster_renamerr import PosterRenamerr
 from backend.modules.unmatched_assets import UnmatchedAssets
 from backend.util.config import InstanceDetail, PlexScope
 from backend.util.poster_jobs import _has_images
-from tests.conftest import StubLogger, rename_instance
+from tests.conftest import StubLogger, discord_text, rename_instance
 from tests.test_card_placer import (  # noqa: F401
     BOTH,
     FOLDER,
@@ -277,9 +277,8 @@ class PlexRig:
         return lines[0].split("Cards for Plex")[1].strip(" :") if lines else None
 
     def told(self):
-        """What the last run's notification says of each show."""
-        shows = self.rig.sent[0]["show"]
-        return [message for show in shows for message in show["messages"]]
+        """What the last run's notification says, as ``{heading: text}``."""
+        return discord_text("poster_renamerr", self.rig.sent[0])
 
     def scanned(self):
         """The cards a run finds on the drives, as the scan hands them on."""
@@ -319,7 +318,7 @@ def test_each_episode_in_plex_gets_its_card(lib):
     pair = dict.fromkeys(("204", "205"), _key(b"both"))
     assert lib.plex.cards() == {**UPLOADED, **pair, "206": _key(b"special")}
     assert line == "5 uploaded, 0 already in Plex"
-    assert "5 episode cards uploaded to TV" in lib.told()
+    assert "• The Agency (2024): main poster, 5 episode cards" in lib.told().values()
     assert lib.recorded() == lib.plex.cards()
     assert lib.rig.placed() == {}
 
@@ -336,7 +335,7 @@ def test_a_second_run_uploads_nothing(lib):
     lib.run()
     line = lib.run()
     assert (line, lib.plex.writes()) == ("0 uploaded, 2 already in Plex", [])
-    assert not any("episode card" in message for message in lib.told())
+    assert not any("episode card" in text for text in lib.told().values())
 
 
 def test_a_card_seen_before_is_neither_read_nor_asked_about(lib):
@@ -804,12 +803,7 @@ def test_every_server_and_library_with_the_show_gets_the_cards(lib):
     assert lib.plex.cards() == {**UPLOADED, "211": UPLOADED["201"]}
     assert other.cards() == UPLOADED
     assert line == "5 uploaded, 0 already in Plex"
-    messages = [m for m in lib.told() if "episode card" in m]
-    assert sorted(messages) == [
-        "1 episode card uploaded to TV 4K",
-        "2 episode cards uploaded to TV",
-        "2 episode cards uploaded to TV",
-    ]
+    assert "• The Agency (2024): main poster, 5 episode cards" in lib.told().values()
     again = lib.run()
     assert again == "0 uploaded, 5 already in Plex"
 
@@ -947,7 +941,7 @@ def test_a_webhook_uploads_the_cards_of_its_show_only(lib):
     assert UPLOADED.items() <= lib.plex.cards().items()
     assert not [path for _, path in lib.plex.asked if f"/{ANDOR}" in path]
     assert result["notes"] == []
-    assert "2 episode cards uploaded to TV" in lib.told()
+    assert any("2 episode cards" in text for text in lib.told().values())
 
 
 def test_a_webhook_finds_a_show_plex_added_since_the_last_walk(lib):
@@ -1006,7 +1000,9 @@ def test_a_full_run_walks_a_library_that_was_never_read(lib):
 def test_a_webhook_that_only_placed_cards_still_tells(lib):
     lib.plex.broken["POST", f"/library/metadata/{AGENCY}/posters"] = 500
     lib.rig.webhook()
-    assert lib.told() == ["2 episode cards uploaded to TV"]
+    assert lib.told() == {
+        "Shows: 1 got new episode cards in Plex": "• The Agency (2024): 2 episode cards"
+    }
 
 
 @pytest.mark.parametrize(

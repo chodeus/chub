@@ -16,7 +16,7 @@ from backend.util.database import ChubDB
 from backend.util.database.episode_cards import EpisodeCards
 from backend.util.poster_jobs import _adhoc_rename_and_post
 from backend.util.run_summary import RunSummary
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_episode_cards import FOLDER, SHOW, _apply_through, _show_run
 from tests.test_poster_renamerr import _centre, _solid_jpeg
 
@@ -159,8 +159,10 @@ def test_each_episode_sonarr_has_gets_its_card(tmp_path, monkeypatch, folders):
 
 def test_the_notification_counts_the_cards(rig):
     rig.run()
-    messages = [m for show in rig.sent[0]["show"] for m in show["messages"]]
-    assert messages[-1] == "2 episode cards placed"
+    [(heading, text)] = discord_text("poster_renamerr", rig.sent[0]).items()
+    assert (heading, text) == (
+        "Shows: 1 got new images", "• The Agency (2024): main poster, 2 episode cards"
+    )
 
 
 def test_a_second_run_leaves_the_placed_cards_alone(rig):
@@ -750,8 +752,8 @@ def test_a_webhook_places_the_cards_of_its_show_only(rig):
 
     assert rig.placed() == BOTH
     assert (result["notes"], result["stats"]["renamed_items"]) == ([], 1)
-    messages = [m for show in rig.sent[0]["show"] for m in show["messages"]]
-    assert messages[-1] == "2 episode cards placed"
+    [text] = discord_text("poster_renamerr", rig.sent[0]).values()
+    assert text.endswith("2 episode cards")
 
 
 def test_a_webhook_says_when_the_cards_had_to_wait(rig):

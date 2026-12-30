@@ -474,9 +474,9 @@ class MusicUploader(PlexPass):
             return
         # It is in Plex: counted before a step below can fail.
         self.counts["placed"] += 1
-        self._note(
-            item.rows[0], f"{SOURCE_NAMES[source]} picture uploaded to {library}"
-        )
+        name = SOURCE_NAMES[source]
+        told = f"{name} picture uploaded to {library}"
+        self._note(item.rows[0], told, source=name, in_plex=True)
         self._claim(item)
         # Plex's name for the picture shows at the next run.
         self._store(

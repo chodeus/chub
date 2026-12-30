@@ -266,7 +266,8 @@ class CardPlacer(CardPass):
                 " a file CHUB did not place is there"
             )
         if tried["placed"]:
-            self._note(show, f"{plural(tried['placed'], 'episode card')} placed")
+            cards = tried["placed"]
+            self._note(show, f"{plural(cards, 'episode card')} placed", cards=cards)
 
     def _path(self, show: dict, episode: Episode, file: str) -> str:
         """Where Kometa reads the card of ``episode``."""

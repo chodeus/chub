@@ -43,9 +43,11 @@ class RunPass:
         self.cancelled = self.cancelled or self._is_cancelled()
         return self.cancelled
 
-    def _note(self, row: dict, message: str) -> None:
+    def _note(self, row: dict, message: str, **got: Any) -> None:
+        """Keep what ``row`` got: ``message`` for the log, ``got`` for the notification."""
         shown = {key: row[key] for key in ("title", "year", "folder", "asset_type")}
-        self.output.append({**shown, "messages": [message]})
+        shown["artist"] = row.get("parent_title")
+        self.output.append({**shown, "messages": [message], **got})
 
 
 class PlexPass(RunPass, PosterUploader):

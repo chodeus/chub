@@ -1,37 +1,25 @@
 # backend/util/poster_self_heal/notify.py
-"""Discord formatter for poster_self_heal run summaries.
-
-Registered via the extension manifest's notification_formatters() hook and merged
-into notification_formatting.format_for_discord's registry under the
-"poster_self_heal" module key.
-"""
+"""Poster Self Heal's Discord/Notifiarr embed, registered through the extension manifest."""
 
 from typing import Any, Dict, List
 
+from backend.util.constants import plural
+from backend.util.notification_embeds import GREEN, RED, embeds
 
-def format_poster_self_heal(output: Any) -> List[Dict[str, Any]]:
-    """Return Discord embed fields summarising a healer run."""
+_OUTCOMES = (
+    ("applied", "applied"),
+    ("proposed", "proposed for review"),
+    ("pending", "to pick by hand"),
+    ("failed", "could not be applied"),
+)
+
+
+def build_poster_self_heal_embeds(output: Any) -> List[Dict[str, Any]]:
+    """One embed that says what a healer run did and what waits for the user."""
     o = output if isinstance(output, dict) else {}
-    fields: List[Dict[str, Any]] = [
-        {"name": "Posters scanned", "value": str(o.get("scanned", 0)), "inline": True},
-    ]
-    if o.get("applied"):
-        fields.append(
-            {"name": "Auto-applied", "value": str(o["applied"]), "inline": True}
-        )
-    if o.get("proposed"):
-        fields.append(
-            {"name": "Proposed (review)", "value": str(o["proposed"]), "inline": True}
-        )
-    if o.get("pending"):
-        fields.append(
-            {"name": "Needs a pick", "value": str(o["pending"]), "inline": True}
-        )
-    if o.get("failed"):
-        fields.append(
-            {"name": "Auto-apply failed", "value": str(o["failed"]), "inline": True}
-        )
-    fields.append(
-        {"name": "Open for review", "value": str(o.get("open", 0)), "inline": True}
-    )
-    return fields
+    did = ", ".join(f"{o[key]} {text}" for key, text in _OUTCOMES if o.get(key))
+    lines = [f"{plural(o.get('scanned') or 0, 'poster')} scanned: {did or 'nothing to fix'}"]
+    if o.get("open"):
+        lines.append(f"{o['open']} open for review")
+    color = RED if o.get("failed") else GREEN if o.get("applied") else None
+    return embeds(None, "\n".join(lines), [], color)

@@ -7,6 +7,12 @@ from backend.util.constants import (
     SUMMARY_PART_THRESHOLD,
     plural,
 )
+from backend.util.notification_embeds import more_line
+from backend.util.poster_notifications import (
+    build_asset_renamerr_embeds,
+    build_poster_renamerr_embeds,
+    build_sync_gdrive_embeds,
+)
 from backend.util.rename_checks import HELD_FILES_HINT, shown_path
 from backend.util.upgradinatorr_notification import build_upgradinatorr_embeds
 
@@ -19,14 +25,8 @@ def capped_lines(entries: list, tally: str) -> list:
         lines.extend(block)
     remainder = len(entries) - NOTIFICATION_ITEM_CAP
     if remainder > 0:
-        lines.append(f"…and {remainder} more — see the server log")
+        lines.append(more_line(remainder))
     return lines
-
-
-def not_uploaded(output: Any) -> List[Dict[str, Any]]:
-    """The field that names each Plex server that failed as a whole, if any did."""
-    errors = (output or {}).get("server_errors")
-    return [{"name": "Not uploaded", "value": "\n".join(errors)}] if errors else []
 
 
 def _local_time(iso: Any) -> str:
@@ -237,57 +237,6 @@ def format_for_discord(
         if buffer_lines:
             flush_chunk(buffer_lines, is_last=True)
         return results
-
-    def fmt_poster_renamerr(o: Any) -> List[Dict[str, Any]]:
-        """Format poster_renamerr output for Discord embeds.
-
-        One grouped, capped block per category — a field per title fanned a bulk
-        rename out into hundreds of embed fields.
-        """
-        from collections import defaultdict
-
-        def blocks_for(assets: Any) -> List[List[str]]:
-            grouped: Dict[Tuple[Any, Any], List[str]] = defaultdict(list)
-            order: List[Tuple[Any, Any]] = []
-            for asset in assets or []:
-                key = (asset.get("title"), asset.get("year"))
-                if key not in grouped:
-                    order.append(key)
-                grouped[key].extend(
-                    asset.get("discord_messages") or asset.get("messages") or []
-                )
-            blocks: List[List[str]] = []
-            for title, year in order:
-                msgs = grouped[(title, year)]
-                if not msgs:
-                    continue
-                head = f"{title} ({year})" if year else str(title or "")
-                blocks.append([head] + [f"    {m}" for m in msgs])
-            return blocks
-
-        fields: List[Dict[str, Any]] = []
-        for label, key, noun in (
-            ("Collections", "collection", "collections renamed"),
-            ("Movies", "movie", "movies renamed"),
-            ("Shows", "show", "shows renamed"),
-            ("Artists", "artist", "artists renamed"),
-            ("Albums", "album", "albums renamed"),
-        ):
-            blocks = blocks_for(o.get(key, []))
-            if blocks:
-                fields.extend(
-                    chunk_code_fields(
-                        label, "\n".join(capped_lines(blocks, f"{len(blocks)} {noun}"))
-                    )
-                )
-
-        if not fields:
-            # empty_text lets the caller override the heartbeat line (the plex
-            # upload path sends "No posters were uploaded..." instead).
-            fields = [
-                {"name": o.get("empty_text") or "No files were renamed.", "value": ""}
-            ]
-        return fields + not_uploaded(o)
 
     def renameinatorr_summary(o: Any) -> List[str]:
         """Each instance's stop reason, then the held and blocked renames, counted."""
@@ -699,123 +648,6 @@ def format_for_discord(
             )
         return fields
 
-    def fmt_sync_gdrive(o: Any) -> List[Dict[str, Any]]:
-        """Format sync_gdrive output for Discord embeds.
-
-        Shape expected on `o`:
-            - total, succeeded, failed, elapsed
-            - items: list of {owner, counters: {copied, deleted, updated,
-              renamed}, success, file_count, ...}
-            - agg_counters: aggregate {copied, deleted, updated, renamed}
-
-        The notification surfaces what actually moved on disk this run.
-        Per-folder file_count totals (the disk-wide size of each folder)
-        are intentionally hidden — they're not delta information and
-        used to mislead users into thinking a clean re-sync had
-        transferred tens of thousands of files.
-        """
-        fields: List[Dict[str, Any]] = []
-        fields.append(
-            {
-                "name": "Folders",
-                "value": f"{o.get('succeeded', 0)} / {o.get('total', 0)}",
-                "inline": True,
-            }
-        )
-        if o.get("failed"):
-            fields.append(
-                {
-                    "name": "Failed",
-                    "value": str(o["failed"]),
-                    "inline": True,
-                }
-            )
-        if o.get("elapsed"):
-            fields.append(
-                {
-                    "name": "Elapsed",
-                    "value": str(o["elapsed"]),
-                    "inline": True,
-                }
-            )
-
-        agg = o.get("agg_counters") or {}
-        for label, key in (
-            ("Copied", "copied"),
-            ("Deleted", "deleted"),
-            ("Updated", "updated"),
-            ("Renamed", "renamed"),
-        ):
-            if agg.get(key):
-                fields.append({"name": label, "value": str(agg[key]), "inline": True})
-
-        items = o.get("items") or []
-        # Only surface folders that actually had activity. Folders that
-        # were already in sync would otherwise crowd out the meaningful
-        # rows and inflate the truncation count.
-        active = [it for it in items if any((it.get("counters") or {}).values())]
-        if active:
-            blocks: List[List[str]] = []
-            for it in active:
-                c = it.get("counters") or {}
-                parts = []
-                for label, key in (
-                    ("copied", "copied"),
-                    ("deleted", "deleted"),
-                    ("updated", "updated"),
-                    ("renamed", "renamed"),
-                ):
-                    if c.get(key):
-                        parts.append(f"{c[key]} {label}")
-                blocks.append([f"• **{it.get('owner', '?')}** — {', '.join(parts)}"])
-            fields.append(
-                {
-                    "name": "Activity by folder",
-                    "value": "\n".join(
-                        capped_lines(blocks, f"{len(active)} folders with activity")
-                    ),
-                    "inline": False,
-                }
-            )
-        else:
-            fields.append(
-                {
-                    "name": "Activity",
-                    "value": "All folders in sync — no files transferred.",
-                    "inline": False,
-                }
-            )
-        return fields
-
-    def fmt_asset_renamerr(o: Any) -> List[Dict[str, Any]]:
-        """Format asset_renamerr output for Discord embeds.
-
-        Input is ``{image_type: [{title, year, source, applied, reason}, ...]}``.
-        Applied assets are listed — that is what changed; skipped ones collapse
-        to a count, since their per-entry reasons are log detail.
-        """
-        fields: List[Dict[str, Any]] = []
-        for image_type, entries in (o or {}).items():
-            if not entries or image_type == "server_errors":
-                continue
-            applied = [e for e in entries if e.get("applied")]
-            blocks: List[List[str]] = []
-            for entry in applied:
-                title = entry.get("title") or ""
-                year = entry.get("year")
-                disp = f"{title} ({year})" if year else title
-                src = entry.get("source")
-                blocks.append([f"✓ {disp}{f' [{src}]' if src else ''}"])
-            lines = capped_lines(blocks, f"{len(applied)}/{len(entries)} applied")
-            skipped = len(entries) - len(applied)
-            if skipped:
-                lines.append(f"{skipped} skipped")
-            fields.extend(chunk_code_fields(image_type.capitalize(), "\n".join(lines)))
-
-        if not fields:
-            fields = [{"name": "No assets were applied.", "value": ""}]
-        return fields + not_uploaded(o)
-
     def fmt_unmatched_assets(o: Any) -> List[Dict[str, Any]]:
         """Discord fields for unmatched_assets: counts only, it changes nothing."""
         rows = (o.get("summary") if isinstance(o, dict) else None) or []
@@ -837,8 +669,8 @@ def format_for_discord(
         ]
 
     registry: Dict[str, Dict[str, Any]] = {
-        "poster_renamerr": {"formatter": fmt_poster_renamerr, "type": "embedded"},
-        "asset_renamerr": {"formatter": fmt_asset_renamerr, "type": "embedded"},
+        "poster_renamerr": {"formatter": build_poster_renamerr_embeds, "type": "embeds"},
+        "asset_renamerr": {"formatter": build_asset_renamerr_embeds, "type": "embeds"},
         "renameinatorr": {"formatter": fmt_renameinatorr, "type": "embedded"},
         "health_checkarr": {"formatter": fmt_health_checkarr, "type": "embedded"},
         "queue_cleanarr": {"formatter": fmt_queue_cleanarr, "type": "embedded"},
@@ -851,7 +683,7 @@ def format_for_discord(
         "poster_cleanarr": {"formatter": fmt_poster_cleanarr, "type": "embedded"},
         "plex_maintenance": {"formatter": fmt_plex_maintenance, "type": "embedded"},
         "border_replacerr": {"formatter": fmt_border_replacerr, "type": "embedded"},
-        "sync_gdrive": {"formatter": fmt_sync_gdrive, "type": "embedded"},
+        "sync_gdrive": {"formatter": build_sync_gdrive_embeds, "type": "embeds"},
         "version_check": {"formatter": fmt_version_check, "type": "embedded"},
         "error_notify": {"formatter": fmt_error_notify, "type": "embedded"},
         "unmatched_assets": {"formatter": fmt_unmatched_assets, "type": "embedded"},

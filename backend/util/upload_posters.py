@@ -164,6 +164,7 @@ class UploadResult:
     # "Season NN" for genuinely uploaded posters without re-querying the DB.
     year: Optional[Any] = None
     season_number: Optional[Any] = None
+    artist: Optional[str] = None  # an album's
     row: Optional[Tuple[str, int]] = None  # its kind and database id, the same on every server
 
 
@@ -578,6 +579,7 @@ class PosterUploader:
                     match_type=match_type,
                     year=asset.get("year"),
                     season_number=asset.get("season_number"),
+                    artist=asset.get("parent_title"),
                 )
                 return replace(updated, **miss)
             else:
@@ -1004,6 +1006,7 @@ class PosterUploader:
                         "year": r.year,
                         "asset_type": r.asset_type,
                         "season_number": r.season_number,
+                        "artist": r.artist,
                         "library_name": r.library_name,
                         "instance": instance_result.instance_name,
                     }

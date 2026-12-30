@@ -16,6 +16,7 @@ from backend.util.config import InstanceDetail, PosterRenamerrConfig
 from backend.util.connector import SyncResult
 from backend.util.database import ChubDB
 from backend.util.upload_posters import file_sha256
+from tests.conftest import discord_text
 
 
 def make_module():
@@ -2236,8 +2237,11 @@ def test_build_plex_notify_output_lists_only_genuine_uploads():
     }
     out = PosterRenamerr._build_plex_notify_output(upload_result)
     assert [a["title"] for a in out["movie"]] == ["Film"]
-    assert out["movie"][0]["messages"] == ["Uploaded to Movies, Movies 4K"]
-    assert out["show"][0]["messages"] == ["Season 02 uploaded to TV"]
+    assert discord_text("poster_renamerr", out) == {
+        "Movies: 1 got a new poster in Plex": "• Film (2026)",
+        "Shows: 1 got a new poster in Plex": "• Show (2020): Season 2",
+        "Artists: 1 got a new picture in Plex": "• Queen",
+    }
     assert out["artist"][0]["title"] == "Queen"
     assert out["collection"] == [] and out["album"] == []
 
@@ -2958,6 +2962,32 @@ def test_a_collection_poster_whose_link_failed_is_left_for_the_next_run(tmp_path
         after = db.collection.get_by_id(row["id"])
     assert (staged.read_bytes(), item["renamed_file"], after["renamed_file"]) == (b"poster", None, None)
     assert m._needs_staging(after, db)
+
+
+@pytest.mark.parametrize(
+    "kind, row, told",
+    [
+        ("show", {"title": "Lost", "year": 2004, "season_number": 2}, "• Lost (2004): Season 2"),
+        ("album", {"title": "Hits", "parent_title": "REZZ"}, "• REZZ - Hits"),
+    ],
+)
+def test_a_placed_poster_tells_its_season_or_artist(tmp_path, kind, row, told):
+    from tests.conftest import StubLogger
+
+    (tmp_path / "from").mkdir()
+    (tmp_path / "to").mkdir()
+    (tmp_path / "from" / "new.jpg").write_bytes(b"poster")
+    m = make_module()
+    m.logger = StubLogger()
+    m.config = SimpleNamespace(
+        destination_dir=str(tmp_path / "to"), asset_folders=False, dry_run=False, action_type="copy",
+        run_border_replacerr=False, print_only_renames=False,
+    )
+    with ChubDB(StubLogger(), db_path=str(tmp_path / "chub.db")) as db:
+        db.media.upsert({"normalized_title": "x", "folder": "Folder", **row}, kind, "sonarr", "arr1")
+        [stored] = [dict(r) for r in db.media.get_all()]
+        placed = m.rename_file({**stored, "original_file": str(tmp_path / "from" / "new.jpg")}, db)
+    assert list(discord_text("poster_renamerr", {kind: [placed]}).values()) == [told]
 
 
 @pytest.mark.parametrize("link", [os.link, os.symlink], ids=["hardlink", "symlink"])

@@ -13,6 +13,19 @@ from backend.util.constants import (
     report_item_label,
     import_report_sections,
 )
+from backend.util.notification_embeds import (
+    BLANK,
+    DESCRIPTION_LIMIT,
+    FIELD_NAME_LIMIT,
+    GREEN,
+    RED,
+    TITLE_CHARS,
+    clip,
+    embeds,
+    line_fields,
+    md,
+    more_line,
+)
 
 QUEUE_LINE_CAP = 10
 REASON_CHARS = 200
@@ -22,34 +35,10 @@ QUALITY_CHARS = 60
 DIFF_WIDTH = 46
 CF_LINE_CAP = 4
 
-# Discord's title cap is 256; the rest is room for the " (part i of n)" suffix.
-TITLE_CHARS = 200
-FIELD_NAME_LIMIT = 256
-FIELD_VALUE_LIMIT = 1024
-DESCRIPTION_LIMIT = 4096
-EMBED_FIELD_LIMIT = 25
-# Discord rejects an embed over 6000 characters; the rest covers footer and part suffix.
-EMBED_CHAR_BUDGET = 5500
-BLANK = "​"
-
-RED = 0xE74C3C
-GREEN = 0x2ECC71
-
-# Brackets too: an escaped [ can't open a masked link.
-_MARKDOWN = str.maketrans({char: f"\\{char}" for char in "\\*_~`|[]"})
-
-
-def _md(text: Any) -> str:
-    return str(text).translate(_MARKDOWN)
-
 
 def _code(text: Any) -> str:
     """Text safe inside a code block, where a backtick would close the fence."""
     return str(text).replace("`", "'")
-
-
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def searched_text(run: Dict[str, Any]) -> str:
@@ -230,29 +219,15 @@ def _queue_rows(
 def _queue_line(
     item: Dict[str, Any], entries: List[Dict[str, Any]], state: str
 ) -> str:
-    head = f"• {_md(report_item_label(item))}"
+    head = f"• {md(report_item_label(item))}"
     if state == "stuck":
         reasons = [m for e in entries for m in e.get("messages") or [] if m]
-        return f"{head}: {_md(_clip(str(reasons[0]), REASON_CHARS))}" if reasons else head
+        return f"{head}: {md(clip(str(reasons[0]), REASON_CHARS))}" if reasons else head
     ages = [e["age_hours"] for e in entries if e.get("age_hours") is not None]
     waiting = f"waiting {max(ages):.0f}h" if ages else "waiting"
     if len(entries) > 1:
         return f"{head}: {len(entries)} downloads, oldest {waiting}"
     return f"{head}: {waiting}"
-
-
-def _line_fields(name: str, lines: List[str]) -> List[Dict[str, str]]:
-    """Lines packed into as few fields as fit, the name on the first only."""
-    chunks: List[List[str]] = [[]]
-    for line in lines:
-        line = _clip(line, FIELD_VALUE_LIMIT)
-        if chunks[-1] and len("\n".join(chunks[-1] + [line])) > FIELD_VALUE_LIMIT:
-            chunks.append([])
-        chunks[-1].append(line)
-    return [
-        {"name": _clip(name, FIELD_NAME_LIMIT) if i == 0 else BLANK, "value": "\n".join(c)}
-        for i, c in enumerate(chunks)
-    ]
 
 
 def _queue_fields(data: List[Dict[str, Any]], kind: Any) -> List[Dict[str, str]]:
@@ -263,8 +238,8 @@ def _queue_fields(data: List[Dict[str, Any]], kind: Any) -> List[Dict[str, str]]
             continue
         lines = [_queue_line(item, entries, state) for item, entries in rows[:QUEUE_LINE_CAP]]
         if len(rows) > QUEUE_LINE_CAP:
-            lines.append(f"…and {len(rows) - QUEUE_LINE_CAP} more — see the server log")
-        fields.extend(_line_fields(f"{tag.capitalize()} ({counted(len(rows), kind)})", lines))
+            lines.append(more_line(len(rows) - QUEUE_LINE_CAP))
+        fields.extend(line_fields(f"{tag.capitalize()} ({counted(len(rows), kind)})", lines))
     return fields
 
 
@@ -272,14 +247,14 @@ def _not_imported_fields(rows: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     if not rows:
         return []
     lines = [
-        f"• {_md(report_item_label(row))}: "
-        f"{_md(_clip(str(row.get('download') or ''), RELEASE_CHARS))} — "
-        f"{_md(_clip(str(row.get('reason') or ''), REASON_CHARS))}"
+        f"• {md(report_item_label(row))}: "
+        f"{md(clip(str(row.get('download') or ''), RELEASE_CHARS))} — "
+        f"{md(clip(str(row.get('reason') or ''), REASON_CHARS))}"
         for row in rows[:QUEUE_LINE_CAP]
     ]
     if len(rows) > QUEUE_LINE_CAP:
-        lines.append(f"…and {len(rows) - QUEUE_LINE_CAP} more — see the server log")
-    return _line_fields(f"Didn't import ({plural(len(rows), 'grab')})", lines)
+        lines.append(more_line(len(rows) - QUEUE_LINE_CAP))
+    return line_fields(f"Didn't import ({plural(len(rows), 'grab')})", lines)
 
 
 def _wrap_formats(formats: List[str]) -> List[str]:
@@ -302,7 +277,7 @@ def _diff_side(
 ) -> List[str]:
     lines = []
     if quality:
-        lines.append(f"{sign} {_clip(_code(quality), QUALITY_CHARS)}")
+        lines.append(f"{sign} {clip(_code(quality), QUALITY_CHARS)}")
     if formats is not None:
         lines.extend(f"{sign} {row}" for row in _wrap_formats(formats))
     # None is unknown; 0 is a real score.
@@ -314,7 +289,7 @@ def _diff_side(
 def _import_value(entry: Dict[str, Any]) -> str:
     lines = []
     if entry.get("download"):
-        lines.append(f"Release: {_md(_clip(str(entry['download']), RELEASE_CHARS))}")
+        lines.append(f"Release: {md(clip(str(entry['download']), RELEASE_CHARS))}")
     diff: List[str] = []
     if entry.get("replaced"):
         diff += _diff_side(
@@ -335,9 +310,9 @@ def _import_fields(completed: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     fields: List[Dict[str, str]] = []
     for tag, noun, rows in import_report_sections(completed):
         for entry in rows[:NOTIFICATION_ITEM_CAP]:
-            name = f"{_md(report_item_label(entry))} — {tag.lower()}"
+            name = f"{md(report_item_label(entry))} — {tag.lower()}"
             fields.append(
-                {"name": _clip(name, FIELD_NAME_LIMIT), "value": _import_value(entry)}
+                {"name": clip(name, FIELD_NAME_LIMIT), "value": _import_value(entry)}
             )
         extra = len(rows) - NOTIFICATION_ITEM_CAP
         if extra > 0:
@@ -353,28 +328,6 @@ def _outcome_color(run: Dict[str, Any]) -> Optional[int]:
         return RED
     grabbed = any(item.get("grabs") for item in run.get("data") or [])
     return GREEN if grabbed or run.get("completed") else None
-
-
-def _embeds(
-    title: str, description: Optional[str], fields: List[Dict[str, str]]
-) -> List[Dict[str, Any]]:
-    """Fields split across embeds by Discord's field-count and size limits."""
-    parts = [{"embed": True, "title": title, "description": description, "fields": []}]
-    size = len(title) + len(description or "")
-    for field in fields:
-        cost = len(field["name"]) + len(field["value"])
-        current = parts[-1]["fields"]
-        if current and (
-            len(current) >= EMBED_FIELD_LIMIT or size + cost > EMBED_CHAR_BUDGET
-        ):
-            parts.append({"embed": True, "title": title, "description": None, "fields": []})
-            size = len(title)
-        parts[-1]["fields"].append(field)
-        size += cost
-    if len(parts) > 1:
-        for index, part in enumerate(parts, 1):
-            part["part"] = f" (part {index} of {len(parts)})"
-    return parts
 
 
 def _import_count_field(completed: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -406,23 +359,18 @@ def _instance_parts(
     name: str, run: Dict[str, Any], diffs: bool
 ) -> List[Dict[str, Any]]:
     """One instance's embeds; without ``diffs`` its imports are only counted."""
-    title = _clip(f"Upgradinatorr: {run.get('server_name') or name}", TITLE_CHARS)
-    lines = summary_lines(run, _md)
+    title = clip(f"Upgradinatorr: {run.get('server_name') or name}", TITLE_CHARS)
+    lines = summary_lines(run, md)
     completed = run.get("completed") or []
     fields = (
         _queue_fields(run.get("data") or [], run.get("instance_type"))
         + _not_imported_fields(run.get("not_imported") or [])
         + (_import_fields(completed) if diffs else _import_count_field(completed))
     )
-    description = _clip("\n".join(lines), DESCRIPTION_LIMIT) or None
+    description = clip("\n".join(lines), DESCRIPTION_LIMIT) or None
     if not description and not fields:
         description = "Nothing to report this run."
-    color = _outcome_color(run)
-    parts = _embeds(title, description, fields)
-    if color is not None:
-        for part in parts:
-            part["color"] = color
-    return parts
+    return embeds(title, description, fields, _outcome_color(run))
 
 
 def build_upgradinatorr_embeds(output: Any) -> List[Dict[str, Any]]:

@@ -9,8 +9,7 @@ from backend.modules import asset_direct_apply
 from backend.modules.asset_renamerr import AssetRenamerr
 from backend.modules.poster_renamerr import _POSTER_CACHE_REBUILD_LOCK
 from backend.util.config import InstanceDetail, PlexScope
-from backend.util.notification_formatting import format_for_discord
-from tests.conftest import StubLogger
+from tests.conftest import StubLogger, discord_text
 from tests.test_silent_plex_server import SILENT
 from tests.test_webhook_artwork import hook  # noqa: F401
 
@@ -24,12 +23,6 @@ def _snapshot(hook, server, title="Dune", tmdb="438631", guid=None):  # noqa: F8
              "asset_type": "movie", "title": title, "normalized_title": title.lower(), "year": 2021,
              "season_number": None, "labels": [], "guids": {"tmdb": tmdb}}
         )
-
-
-def _note(output):
-    """The artwork notification's fields as Discord shows them, first line only."""
-    parts, _ok = format_for_discord(SimpleNamespace(module_name="asset_renamerr"), output)
-    return {f["name"]: f["value"].strip("`\n").splitlines()[0] for f in parts[1]}
 
 
 @pytest.fixture
@@ -131,8 +124,9 @@ def test_a_silent_server_is_named_beside_the_one_that_got_the_art(hook, plex):  
 
     assert first["message"] == f"Successfully processed 1/1 items ({SILENT})"
     assert "asset_renamerr" in hook.sent
-    assert _note(hook.notes["asset_renamerr"]) == {
-        **{kind.capitalize(): "1/1 applied" for kind in (LOGO, SQUARE, BACKGROUND)}, "Not uploaded": SILENT,
+    assert discord_text("asset_renamerr", hook.notes["asset_renamerr"]) == {
+        **{f"{kind}: 1 applied": "• Dune (2021)" for kind in ("Logos", "Square art", "Backgrounds")},
+        "Not uploaded": SILENT,
     }
 
     again = hook.run()
@@ -167,7 +161,7 @@ def test_a_scheduled_run_names_the_silent_server_in_its_artwork_notification(hoo
     else:
         AssetRenamerr(logger=StubLogger()).run()
 
-    assert _note(hook.notes["asset_renamerr"])["Not uploaded"] == SILENT
+    assert discord_text("asset_renamerr", hook.notes["asset_renamerr"])["Not uploaded"] == SILENT
 
 
 @pytest.mark.parametrize(

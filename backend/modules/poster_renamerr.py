@@ -1423,16 +1423,13 @@ class PosterRenamerr(ChubModule):
             self._record_staged(item, db, new_file_path)
 
         messages = []
-        discord_message = []
         file_ops_enabled = not config.run_border_replacerr
 
         if not (held or self._in_place(file, new_file_path)):
             if file_name != new_file_name:
                 messages.append(f"{file_name} -renamed-> {new_file_name}")
-                discord_message.append(f"{new_file_name}")
             elif not config.print_only_renames:
                 messages.append(f"{file_name} -not-renamed-> {new_file_name}")
-                discord_message.append(f"{new_file_name}")
             if (
                 file_ops_enabled
                 and not config.dry_run
@@ -1460,13 +1457,14 @@ class PosterRenamerr(ChubModule):
             self._release_held(item, previous_renamed, new_file_path, db)
             self._remove_superseded(previous_renamed, new_file_path, db)
 
-        if messages or discord_message:
+        if messages:
             return {
                 "title": item.get("title"),
                 "year": item.get("year"),
                 "folder": folder,
                 "messages": messages,
-                "discord_message": discord_message,
+                "season_number": item.get("season_number"),
+                "artist": item.get("parent_title"),
                 "asset_type": asset_type,
                 "id": item.get("id"),
             }
@@ -1751,7 +1749,7 @@ class PosterRenamerr(ChubModule):
     def _build_plex_notify_output(upload_result: Optional[dict]) -> dict:
         """Notification payload for the plex apply path: ONLY the posters the
         uploader genuinely pushed this run (action == "updated"), in the same
-        {asset_type: [{title, year, messages}]} shape the formatter consumes.
+        {asset_type: [{title, year, season_number, artist}]} shape the formatter consumes.
 
         The staged/rename output must NOT feed the notification here — it
         lists what was staged, so a poster whose upload failed or was skipped
@@ -1770,18 +1768,13 @@ class PosterRenamerr(ChubModule):
         payload = (upload_result or {}).get("payload") or {}
         for up in as_list(payload.get("uploaded")):
             asset_type = up.get("asset_type") or "movie"
-            season = up.get("season_number")
-            libs = up.get("library_name") or "Plex"
-            msg = (
-                f"Season {str(season).zfill(2)} uploaded to {libs}"
-                if asset_type == "show" and season is not None
-                else f"Uploaded to {libs}"
-            )
             out.setdefault(asset_type, []).append(
                 {
                     "title": up.get("title"),
                     "year": up.get("year"),
-                    "messages": [msg],
+                    "season_number": up.get("season_number"),
+                    "artist": up.get("artist"),
+                    "in_plex": True,
                 }
             )
         return out
@@ -1792,18 +1785,17 @@ class PosterRenamerr(ChubModule):
         output = PosterRenamerr._build_plex_notify_output(upload_result)
         add_placed(output, placed)
         errors = server_errors(upload_result)
+        result = upload_result or {}
+        failed = (result.get("payload") or {}).get("failed", 0)
         if not any(output.values()):
-            result = upload_result or {}
-            failed = (result.get("payload") or {}).get("failed", 0)
-            if failed:
-                why = f" ({failed} failed — check the logs)."
-            elif errors:
+            if failed or errors:
                 why = "."
             elif result.get("success"):
                 why = " (nothing changed)."
             else:
                 why = f" — {upload_skip_reason(upload_result)}"
             output["empty_text"] = f"No posters were uploaded{why}"
+        output["failed"] = failed
         output["server_errors"] = errors
         return output
 
@@ -1856,16 +1848,12 @@ class PosterRenamerr(ChubModule):
                 grouped = {}
                 for asset in assets:
                     key = _show_key(asset)
-                    grouped.setdefault(key, {"messages": [], "discord_message": []})
-                    grouped[key]["messages"].extend(asset.get("messages", []))
-                    grouped[key]["discord_message"].extend(
-                        asset.get("discord_message", [])
-                    )
+                    grouped.setdefault(key, []).extend(asset.get("messages", []))
 
-                for (title, year, folder), data in grouped.items():
+                for (title, year, folder), messages in grouped.items():
                     display = f"{title} ({year})" if year else f"{title}"
                     self.logger.info(display)
-                    for msg in data["messages"]:
+                    for msg in messages:
                         self.logger.info(f"\t{msg}")
                     self.logger.info("")
 
