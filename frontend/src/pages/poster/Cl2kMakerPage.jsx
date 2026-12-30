@@ -1167,9 +1167,13 @@ const TitlePicker = ({ onPick, toast }) => {
 
 // ─── ID editor (attach/clear tmdb/tvdb/imdb so filenames match the library) ──
 
-const IdEditor = ({ item, onItemChange }) => {
+export const IdEditor = ({ item, onItemChange }) => {
     const numOrNull = v => (String(v).trim() === '' ? null : Number(v));
-    const strOrNull = v => (String(v).trim() === '' ? null : String(v).trim());
+    // A pasted IMDb link becomes the id it holds.
+    const imdbOrNull = v => {
+        const pasted = parsePastedId(v);
+        return pasted?.source === 'imdb_id' ? pasted.id : v.trim() || null;
+    };
     const inputCls = 'flex-1 bg-surface border border-border rounded px-2 py-1 text-sm text-fg';
     const row = (lbl, el) => (
         <label className="flex items-center gap-2 text-sm text-fg-muted">
@@ -1227,9 +1231,14 @@ const IdEditor = ({ item, onItemChange }) => {
                     type="text"
                     value={item.imdb_id || ''}
                     placeholder="tt…"
-                    onChange={e => onItemChange({ imdb_id: strOrNull(e.target.value) })}
+                    onChange={e => onItemChange({ imdb_id: imdbOrNull(e.target.value) })}
                     className={inputCls}
                 />
+            )}
+            {item.imdb_id && !/\btt\d/i.test(item.imdb_id) && (
+                <p role="status" className="text-xs text-warning">
+                    Not an IMDb id (tt and digits), so it stays out of the filename.
+                </p>
             )}
         </div>
     );

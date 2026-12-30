@@ -58,11 +58,44 @@ def test_guard_rejects_a_title_with_no_id_at_all(model):
     assert b"NO_MEDIA_ID" in resp.body
 
 
+@pytest.mark.parametrize("typed", ["   ", "?", "0133093", "https://www.imdb.com/"])
 @pytest.mark.parametrize("model", MODELS)
-def test_guard_treats_a_blank_imdb_id_as_absent(model):
-    """A whitespace-only id would tag nothing — it must not satisfy the guard."""
-    req = model(kind="movie", title="X", imdb_id="   ")
+def test_guard_treats_text_without_an_imdb_id_as_absent(model, typed):
+    """It would tag nothing, so it must not satisfy the guard."""
+    req = model(kind="movie", title="X", imdb_id=typed)
     assert _require_any_id(req) is not None
+
+
+@pytest.mark.parametrize("path", ["images", "season-images", "external-ids", "details"])
+def test_a_pasted_imdb_link_is_looked_up_by_its_id(monkeypatch, path):
+    """The pickers ask TMDB for the id, not for the text of the link."""
+    from fastapi.testclient import TestClient
+
+    from backend.api import cl2k_maker as api
+
+    asked = []
+
+    class _Asked(_ResolvingTMDB):
+        def find_tmdb_id(self, external_id, source, media_type):
+            asked.append((external_id, source))
+
+    monkeypatch.setattr(api, "TMDBClient", _Asked)
+    monkeypatch.setattr(api, "load_config", _render_config)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[api.get_cl2k_logger] = _cl2k_logger
+    app.dependency_overrides[api.get_database] = object
+
+    answer = TestClient(app).get(
+        f"/api/cl2k-maker/{path}",
+        params={
+            "imdb_id": "https://www.imdb.com/title/tt0133093/?ref_=x",
+            "season_number": 1,
+        },
+    )
+
+    assert answer.status_code == 200
+    assert asked == [("tt0133093", "imdb_id")]
 
 
 def test_filenames_are_correct_without_a_tmdb_id():

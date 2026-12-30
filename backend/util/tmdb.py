@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,6 +36,9 @@ from backend.util.rename_checks import fold
 # reported as "not found", or a real id gets mislabelled when the bulk verify
 # pass hits a blip.
 _TMDB_NOT_FOUND = object()
+
+# A TVDB or IMDb id; anything else would go into the request's path and the log as it is.
+_EXTERNAL_ID = re.compile(r"(?:tt)?[0-9]+", re.IGNORECASE)
 
 # tmdb_id_cache keys of collection-name lookups: /find never reads them, so these
 # ids stay apart from the matcher's (collection ids share the movie number space).
@@ -111,6 +115,8 @@ class TMDBClient:
             return None
 
         ext_str = str(external_id)
+        if not _EXTERNAL_ID.fullmatch(ext_str):
+            return None
         return self._cached_id(
             ext_str,
             source,

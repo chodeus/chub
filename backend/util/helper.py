@@ -353,6 +353,12 @@ def parse_search_id(query: str) -> Tuple[Optional[int], Optional[int], Optional[
     return tmdb, tvdb, imdb
 
 
+def imdb_id_in(text: Optional[str]) -> Optional[str]:
+    """The IMDb id a typed id or a pasted link holds, lower case; None when there is none."""
+    found = re.search(r"(?<![a-z0-9])tt[0-9]+", text or "", re.IGNORECASE)
+    return found.group(0).lower() if found else None
+
+
 def extract_mbid(text: str) -> Optional[str]:
     """Extract a MusicBrainz id from text (an ``{mbid-<uuid>}`` style tag).
 

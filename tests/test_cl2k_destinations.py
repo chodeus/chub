@@ -8,12 +8,15 @@ dirs, the Cl2kMakerConfig legacy-field migration (old output_dir /
 upload_to_gdrive / destinations first-match routing) on raw dicts, and the
 /test-drive + /upload-status handlers directly."""
 
+import base64
+import io
 import json
 import os
 import sys
 import tempfile
 
 import pytest
+from PIL import Image
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -780,3 +783,51 @@ def test_upload_status_blank_path_and_token_passthrough(monkeypatch):
     assert data["local_configured"] is False
     assert data["gdrive_configured"] is True
     assert data["token_ok"] is False
+
+
+@pytest.mark.parametrize(
+    "typed, filename",
+    [
+        ("https://www.imdb.com/title/tt0133093/", "The Matrix (1999) {imdb-tt0133093} - squareart.jpg"),
+        ("TT0133093\r\nCL2K saved fake.jpg", "The Matrix (1999) {imdb-tt0133093} - squareart.jpg"),
+        ("tt0133093} {tmdb-999", "The Matrix (1999) {imdb-tt0133093} - squareart.jpg"),
+        ("?", None),
+        ("tt", None),
+    ],
+)
+def test_only_an_imdb_id_reaches_the_saved_file_and_the_log(db, tmp_path, monkeypatch, typed, filename):
+    """What is typed into Edit IDs goes over HTTP, through the render, to a file on disk."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api import cl2k_maker as api
+
+    config = ChubConfig()
+    config.cl2k_maker = _cfg(local_folders=[_folder(str(tmp_path), ["squareart"])])
+    monkeypatch.setattr(api, "load_config", lambda: config)
+    logged = []
+    logger = StubLogger()
+    logger.info = logged.append
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[api.get_cl2k_logger] = lambda: logger
+    app.dependency_overrides[api.get_database] = lambda: db
+
+    art = io.BytesIO()
+    Image.new("RGB", (640, 360), (40, 70, 120)).save(art, "PNG")
+    answer = TestClient(app).post(
+        "/api/cl2k-maker/square-generate",
+        json={
+            "kind": "movie",
+            "title": "The Matrix",
+            "year": 1999,
+            "imdb_id": typed,
+            "backdrop_b64": base64.b64encode(art.getvalue()).decode(),
+        },
+    )
+
+    saved = os.listdir(tmp_path)
+    assert saved == ([filename] if filename else [])
+    assert answer.status_code == (200 if filename else 400), answer.text
+    assert not [line for line in logged if "\n" in line or "\r" in line]
+    assert any(filename in line for line in logged) if filename else "NO_MEDIA_ID" in answer.text
