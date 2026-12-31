@@ -864,7 +864,13 @@ class AssetRenamerr(DirectApply, ChubModule):
                             db, poster_conn, target_kind, target_id, image_type, locked
                         )
                     ):
-                        # A webhook may have placed this art since applied_map.
+                        # A webhook may have placed this art since applied_map: only a row
+                        # still as read then gives way, and only to Plex's own word.
+                        lost = (
+                            shown is not None
+                            and media.get("asset_type") == "artist"
+                            and unlocked_at_start
+                        )
                         db.media_asset_matches.upsert(
                             target_kind=target_kind,
                             target_id=target_id,
@@ -873,6 +879,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                             detail="no source artwork found",
                             unless_locked=unlocked_at_start,
                             unless_applied=True,
+                            but_applied_at=(locked or {}).get("matched_at") if lost else None,
                         )
                     continue
                 source, file, url = resolved

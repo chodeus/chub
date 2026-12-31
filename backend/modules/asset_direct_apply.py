@@ -222,8 +222,8 @@ class DirectApply:
                 listed = self._listed_artists(name, libraries)
             except Exception as exc:
                 self.logger.warning(
-                    f"Plex server '{name}' did not list its artists, so the next run counts those "
-                    f"without a background: {exc}"
+                    f"Plex server '{name}' did not list its artists, so this run does not check "
+                    f"which of them lack a background: {exc}"
                 )
                 return None
             has_music = has_music or bool(listed)

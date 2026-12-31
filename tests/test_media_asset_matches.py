@@ -176,6 +176,23 @@ def test_unless_applied_leaves_an_applied_row_and_writes_any_other(db):
     assert [r["match_status"] for r in rows] == ["applied", "missing", "missing", "missing"]
 
 
+def test_but_applied_at_replaces_only_the_row_applied_then(db):
+    for target_id, matched_at in ((18, "then"), (19, "since")):
+        db.media_asset_matches.upsert(
+            target_kind="media", target_id=target_id, image_type="logo", match_status="applied", matched_at=matched_at
+        )
+        db.media_asset_matches.upsert(
+            target_kind="media",
+            target_id=target_id,
+            image_type="logo",
+            match_status="missing",
+            unless_applied=True,
+            but_applied_at="then",
+        )
+    rows = [db.media_asset_matches.get_one("media", i, "logo") for i in (18, 19)]
+    assert [r["match_status"] for r in rows] == ["missing", "applied"]
+
+
 def test_get_one_reads_through_the_callers_connection(db):
     conn = db.media_asset_matches.open_read_connection()
     conn.close()

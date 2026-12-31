@@ -95,6 +95,61 @@ def test_an_artist_that_shows_no_background_is_missing_one_until_plex_has_it(art
     assert (_rows(art), _coverage(art)) == ({}, ([], 0, 0))
 
 
+def _lose_the_background(rig):
+    """CHUB's background, then neither its file nor Plex has it any more."""
+    _save(rig, "Nirvana/background.jpg")
+    _run(rig)
+    assert _coverage(rig) == ([], 1, 0)
+    (rig.art / "Nirvana/background.jpg").unlink()
+    rig.plex.items[ARTIST].art = None
+
+
+def test_a_background_plex_no_longer_has_is_missing_again(art):
+    _lose_the_background(art)
+    _run(art)
+    assert _coverage(art) == ([("Nirvana", "artist", ["background"])], 0, 1)
+
+
+def test_a_background_stays_counted_while_plex_shows_it_or_does_not_answer(art):
+    _lose_the_background(art)
+    art.plex.items[ARTIST].art = b"mine"
+    _run(art)
+    assert _coverage(art) == ([], 1, 0)
+    art.plex.items[ARTIST].art = None
+    art.plex.broken["GET", "/library/sections/5/all"] = 500
+    _run(art)
+    assert _coverage(art) == ([], 1, 0)
+
+
+def test_a_background_an_import_places_during_the_run_stays_counted(art, monkeypatch):
+    _lose_the_background(art)
+    listed = AssetRenamerr._backgrounds_shown
+
+    def then_an_import(self, artists):
+        shown = listed(self, artists)
+        with art.db() as db:
+            row = db.media_asset_matches.get_all()[0]
+            db.media_asset_matches.upsert(
+                target_kind="media", target_id=row["target_id"], image_type="background", match_status="applied"
+            )
+        return shown
+
+    monkeypatch.setattr(AssetRenamerr, "_backgrounds_shown", then_an_import)
+    _run(art)
+    assert _coverage(art) == ([], 1, 0)
+
+
+def test_a_picked_background_stays_recorded_when_plex_loses_it(art):
+    _lose_the_background(art)
+    with art.db() as db:
+        row = db.media_asset_matches.get_all()[0]
+        db.media_asset_matches.set_user_confirmed("media", row["target_id"], "background", True)
+    _run(art)
+    with art.db() as db:
+        kept = db.media_asset_matches.get_all()[0]
+    assert (kept["matched_file"], kept["match_status"]) == (row["matched_file"], "applied")
+
+
 def test_one_copy_without_a_background_is_enough_to_miss_it(art):
     art.plex.items[ARTIST].art = "agent"
     second = art.servers["127.0.0.2"] = MusicPlex()

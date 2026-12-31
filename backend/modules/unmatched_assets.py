@@ -511,10 +511,8 @@ class UnmatchedAssets(ChubModule):
             "hidden_types": list(self.config.hidden_types),
         }
 
-    # Additional (non-poster) artwork types surfaced on the Unmatched →
-    # "Additional artwork" view. Banner is intentionally absent (no Plex/Kometa
-    # apply path — see asset_renamerr.ALL_ASSET_TYPES). Artists count
-    # for background only, albums for none.
+    # No banner: neither Plex nor Kometa takes one (see asset_renamerr.ALL_ASSET_TYPES).
+    # Of music, only an artist's background can count as missing.
     ARTWORK_TYPES = ["logo", "background", "squareart"]
 
     def _active_artwork_types(self) -> List[str]:
