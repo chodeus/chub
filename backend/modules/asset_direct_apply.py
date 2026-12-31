@@ -4,6 +4,7 @@ import time
 from functools import partial
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from backend.modules.artist_backgrounds import listed_artists
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.instance_names import PLEX_TURNED_OFF
@@ -243,16 +244,7 @@ class DirectApply:
         client = self._plex_client_for(instance_name)
         if not client:
             raise PlexConnectionError("it did not answer")
-        detail = self.full_config.instances.plex.get(instance_name)
-        named = set(filter(None, libraries))
-        return [
-            row
-            for section in client.collection_sections()
-            if section.type == "artist"
-            and (not named or section.title in named)
-            and Connector.library_opted_in(detail, section.title)
-            for row in client.music_rows(section, "artist")
-        ]
+        return listed_artists(client, libraries, self.full_config.instances.plex.get(instance_name))
 
     @staticmethod
     def _every_library(client: Optional[PlexClient]) -> List[str]:

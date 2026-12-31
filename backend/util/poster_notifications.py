@@ -4,6 +4,7 @@ from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from backend.util.constants import plural
+from backend.util.music_art import SOURCE_NAMES
 from backend.util.notification_embeds import (
     embeds,
     line_fields,
@@ -141,7 +142,7 @@ def build_poster_renamerr_embeds(output: Any) -> List[Dict[str, Any]]:
 def _applied(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The ``entries`` that landed, each with its source as the message names it."""
     return [
-        {**entry, "source": "fanart.tv" if entry.get("source") == "fanart" else None}
+        {**entry, "source": SOURCE_NAMES.get(entry.get("source"))}
         for entry in entries
         if entry.get("applied")
     ]

@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.base_module import ChubModule
+from backend.modules.artist_backgrounds import ArtistBackgrounds
 from backend.modules.asset_direct_apply import (
     IMAGE_TYPE_TO_PLEX_METHOD,
     DirectApply,
@@ -578,6 +579,17 @@ class AssetRenamerr(DirectApply, ChubModule):
             return True
         return None if shown is None else shown.get(media["id"]) is False
 
+    def _online_backgrounds(self, db: ChubDB, bare: List[dict], all_media: List[dict]) -> List[dict]:
+        """Online backgrounds for the ``bare`` artists, as output entries."""
+        online = ArtistBackgrounds(
+            db, self.logger, self.is_cancelled, self.config, lambda done: self._report_progress(50 + done // 2)
+        )
+        try:
+            return online.place(bare, [m for m in all_media if m.get("asset_type") == "artist"])
+        except Exception as exc:  # as in the side passes: the run goes on
+            self.logger.warning(f"Online artist backgrounds stopped: {exc}")
+            return online.entries()
+
     def _lands_on_pick(
         self, db: ChubDB, media: dict, image_type: str, file: Optional[str]
     ) -> bool:
@@ -707,7 +719,7 @@ class AssetRenamerr(DirectApply, ChubModule):
             targets = self._with_a_server_on(db, targets)
 
         # fanart.tv is a PLEX-ONLY source: its art is streamed straight to Plex
-        # (Plex fetches the URL) and is never written to disk. Kometa needs
+        # (Plex fetches the URL; CHUB sends an artist's) and is never written to disk. Kometa needs
         # local files, so using fanart there would mean downloading/storing a
         # copy — against fanart.tv's API use — so Kometa uses local g-drive
         # assets only and the fanart client is simply never created for it.
@@ -725,8 +737,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                 if not fanart_client.enabled:
                     self.logger.info(
                         "fanart.tv source requested but no personal API key is "
-                        "configured; add your fanart.tv key in settings. Falling "
-                        "back to local sources only."
+                        "configured; add your fanart.tv key in settings. This run "
+                        "gets nothing from fanart.tv."
                     )
                     fanart_client = None
 
@@ -768,6 +780,8 @@ class AssetRenamerr(DirectApply, ChubModule):
         kept_sources: List[OSError] = []
         attempted = 0
         held_back = 0
+        bare: List[dict] = []  # artists with no file, a copy of which shows no background
+        online_next = "fanart" in self._sources() and False in (shown or {}).values()
         for idx, (media, image_types) in enumerate(work, 1):
             if self.is_cancelled():
                 break
@@ -775,7 +789,7 @@ class AssetRenamerr(DirectApply, ChubModule):
             # it hits Plex/TMDB per item). No-op when chained from poster_renamerr
             # (that instance has no job context); active on a standalone run.
             if idx % self._PROGRESS_EVERY == 0 or idx == total:
-                self._report_progress(int(idx / total * 100))
+                self._report_progress(int(idx / total * (50 if online_next else 100)))
 
             is_collection = media.get("asset_type") == "collection"
             target_kind = "collection" if is_collection else "media"
@@ -854,6 +868,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                     # (media_asset_matches drives idempotency — see below).
                     gap = self._is_gap(media, image_type, shown)
                     recorded = (locked or {}).get("match_status")
+                    if gap and media.get("asset_type") == "artist":
+                        bare.append(media)
                     if gap is False and recorded in ("missing", "failed") and not self.config.dry_run:
                         db.media_asset_matches.drop_unplaced(target_id, image_type)
                     if (
@@ -1039,6 +1055,8 @@ class AssetRenamerr(DirectApply, ChubModule):
                 f"Did not upload {held_back} artwork image(s): another row for the"
                 " same Plex item has a picked image of that type"
             )
+        if bare and online_next:
+            output["background"] += self._online_backgrounds(db, bare, all_media)
         log_kept_sources(self.logger, kept_sources, "asset")
         log_refusals(self.logger, refusals, "asset")
         if refusals and len(refusals) == attempted:
