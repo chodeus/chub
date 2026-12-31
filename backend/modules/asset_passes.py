@@ -150,7 +150,7 @@ def _id_in_library(
 def _asset_title(fname: str, folder: str = "") -> str:
     """A file's title without its "_logo" or "_S01E01" tag, told by ``folder`` too; a bare "S01E01" stays."""
     # The tag goes, so a flat "Title (Year)_logo.png" keys on the title, not "titlelogo"
-    stem, ext = os.path.splitext(fname)  # apart, or " .png" counts as a word after the tag
+    stem, ext = os.path.splitext(fname)  # stem alone, as in build_asset_record
     title = parse_asset_filename(split_type_tag(stem, folder)[1] + ext).strip(" -_")
     return before_episode(title) or title
 
