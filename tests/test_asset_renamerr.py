@@ -231,6 +231,7 @@ def test_negative_title_not_eaten():
     [
         ("Muse - Background Noise.png", "poster", "Muse - Background Noise"),
         ("Crest - Banner of the Stars (2000) {tvdb-1}.png", "poster", "Crest - Banner of the Stars"),
+        ("Crest - Banner of the Stars (0) {tvdb-1}.png", "poster", "Crest - Banner of the Stars"),
         ("Muse - Logo Land - Background.png", "background", "Muse - Logo Land"),
         ("Muse - Square One (2010) - SquareArt.png", "squareart", "Muse - Square One"),
         # A word after a real tag leaves it one.
@@ -238,10 +239,13 @@ def test_negative_title_not_eaten():
         ("Dune - Logo white {tmdb-1}.png", "logo", "Dune white"),
         ("Dune {imdb-tt1} - Logo white.png", "logo", "Dune white"),
         ("Dune tmdb-1 - Logo white (2021).png", "logo", "Dune tmdb-1 white"),
+        ("Dune (0) - Logo white.png", "logo", "Dune white"),
         ("Andor - Season 1 - Background clean.png", "background", "Andor clean"),
         # No word follows.
         ("Dune - Logo (2021) {tmdb-1} white.png", "logo", "Dune"),
         ("Dune - Logo - (2021).png", "logo", "Dune"),
+        ("Dune - Logo – white (2021).png", "logo", "Dune - white"),
+        ("Dune - Logo ... (2021).png", "logo", "Dune ..."),
         ("The Office - Background (US).png", "background", "The Office (US)"),
         ("Dune (2021) - Background - Logo.png", "background", "Dune"),
     ],

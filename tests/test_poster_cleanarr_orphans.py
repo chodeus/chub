@@ -104,14 +104,16 @@ def test_orphan_pass_reads_a_name_with_an_id_as_the_poster_scan_does(db, tmp_pat
     m = _make()
     _live(monkeypatch, tmp_path)
     _seed_media(db, "m1", "radarr1", "dunewhite")
-    kept = tmp_path / "Dune - Logo white {tmdb-1}.png"
-    for file in (kept, tmp_path / "Dune - Logo black {tmdb-1}.png"):
+    folder = tmp_path / "Misc {tmdb-1}"
+    folder.mkdir()
+    kept = {tmp_path / "Dune - Logo white {tmdb-1}.png", folder / "Dune - Logo white.png"}
+    for file in (*kept, tmp_path / "Dune - Logo black {tmdb-1}.png"):
         file.write_bytes(b"x")
 
     res = m._run_orphan_pass(db, ["radarr1"], [str(tmp_path)], "remove", False, _logger())
 
     assert res["count"] == 1
-    assert list(tmp_path.glob("*.png")) == [kept]
+    assert set(tmp_path.rglob("*.png")) == kept
 
 
 def test_orphan_pass_reads_a_name_with_a_space_before_its_extension(db, tmp_path, monkeypatch):

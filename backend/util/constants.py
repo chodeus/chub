@@ -56,7 +56,7 @@ asset_type_regex = re.compile(
 )
 
 # Another word right after an image type's, as in "Background Noise".
-_next_word_regex = re.compile(r"\s+[^\s()\[\]{}_\d-]")
+_next_word_regex = re.compile(r"\s+[^\s()\[\]{}_\d.…–—-]")
 
 # An episode title card, never a poster: "S01E01" with no letter or digit beside it, or
 # a season's "S01E01E02", "S01E01-E02", "S01E01-S01E02".
@@ -132,11 +132,12 @@ def _in_title(name: str, word: "re.Match[str]", folder: str) -> bool:
     if not _next_word_regex.match(name, word.end()):
         return False
     ids = (tmdb_id_regex, tvdb_id_regex, imdb_id_regex)
-    ends = (year_regex, id_content_regex, season_number_regex, *ids)
+    years = (year_regex, unknown_year_regex)
+    ends = (*years, id_content_regex, season_number_regex, *ids)
     if any(end.search(name, 0, word.start()) for end in ends) or any(i.search(folder) for i in ids):
         return False
     # With an id, only "Title (Year) {id}" says the word is the title's: art matches on its id alone.
-    return bool(year_regex.search(name, word.end())) or not any(i.search(name) for i in ids)
+    return any(y.search(name, word.end()) for y in years) or not any(i.search(name) for i in ids)
 
 
 def split_type_tag(name: str, folder: str = "") -> Tuple[Optional[str], str]:
