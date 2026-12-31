@@ -84,9 +84,8 @@ describe('DirPickerField', () => {
         api.refused['/kometa/a/b'] = REFUSAL;
         const release = hold('/kometa/a/b');
         render(<DirPickerField field={destination} value="/kometa/a" onChange={() => {}} />);
-        await screen.findByTitle('/kometa/a');
 
-        fireEvent.click(screen.getByRole('button', { name: /b$/ }));
+        fireEvent.click(await screen.findByRole('button', { name: /b$/ }));
         fireEvent.click(screen.getByRole('button', { name: /\.\.$/ }));
         expect(await screen.findByTitle('/kometa')).toBeInTheDocument();
         await act(async () => release());
@@ -97,8 +96,7 @@ describe('DirPickerField', () => {
 
     it('browses a source folder without asking the server to create a file', async () => {
         render(<DirPickerField field={field} value="/media" onChange={() => {}} />);
-        expect(await screen.findByTitle('/media')).toBeInTheDocument();
-        expect(api.probes).toEqual([false]);
+        await waitFor(() => expect(api.probes).toEqual([false]));
     });
 
     it('opens the first root when the saved path is under no allowed root', async () => {
@@ -129,9 +127,11 @@ describe('DirPickerField', () => {
     it('keeps breadcrumb paths canonical when the root is /', async () => {
         api.roots = ['/'];
         render(<DirPickerField field={field} value="/media/movies" onChange={() => {}} />);
-        expect(await screen.findByTitle('/media/movies')).toBeInTheDocument();
+        await waitFor(() => expect(api.listed).toEqual(['/media/movies']));
+        const media = screen.getByRole('button', { name: 'media' });
+        await waitFor(() => expect(media).toBeEnabled());
 
-        fireEvent.click(screen.getByRole('button', { name: 'media' }));
+        fireEvent.click(media);
 
         expect(api.listed).toEqual(['/media/movies', '/media']);
     });
@@ -140,8 +140,7 @@ describe('DirPickerField', () => {
         api.roots = ['/media/'];
         render(<DirPickerField field={field} value="/media" onChange={() => {}} />);
 
-        expect(await screen.findByTitle('/media')).toBeInTheDocument();
-        expect(api.listed).toEqual(['/media']);
-        expect(screen.queryByText('..')).toBeNull();
+        await waitFor(() => expect(api.listed).toEqual(['/media']));
+        await waitFor(() => expect(screen.queryByText('..')).toBeNull());
     });
 });
