@@ -2,6 +2,28 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.64.0](https://github.com/chodeus/chub/compare/v2.63.0...v2.64.0) (2026-12-31)
+
+
+### Features
+
+* **notifications:** choose which types of message a destination gets ([#975](https://github.com/chodeus/chub/issues/975)) ([@chodeus](https://github.com/chodeus)) ([81ac34f](https://github.com/chodeus/chub/commit/81ac34fa71691a23aa77d489e6e3071d01b129cb))
+* **notifications:** readable poster, artwork and Google Drive messages ([#972](https://github.com/chodeus/chub/issues/972)) ([@chodeus](https://github.com/chodeus)) ([254619e](https://github.com/chodeus/chub/commit/254619ec1e0f6ae2fbcc05f2fcdcd6d759f5b176))
+* **notifications:** the same look for every module, and short failure alerts ([#974](https://github.com/chodeus/chub/issues/974)) ([@chodeus](https://github.com/chodeus)) ([6d29eff](https://github.com/chodeus/chub/commit/6d29eff5c9ee676349dc7edabc9976d2706fd755))
+* **posters:** artists without a background get one from fanart.tv or TheAudioDB ([#979](https://github.com/chodeus/chub/issues/979)) ([@chodeus](https://github.com/chodeus)) ([208a679](https://github.com/chodeus/chub/commit/208a6797fa064957b372b795a2c4df19d4ea9d98))
+* **posters:** your own artist and album backgrounds in Asset Renamerr ([#978](https://github.com/chodeus/chub/issues/978)) ([@chodeus](https://github.com/chodeus)) ([ed88ef1](https://github.com/chodeus/chub/commit/ed88ef1220742ec7a9b1f6fa1513f97b6d718199))
+
+
+### Bug Fixes
+
+* **cl2k:** take only a real IMDb id into poster filenames, lookups and logs ([#976](https://github.com/chodeus/chub/issues/976)) ([@chodeus](https://github.com/chodeus)) ([6263166](https://github.com/chodeus/chub/commit/6263166abd100ec39218cdc0b4fa90054455a2f5))
+* **posters:** keep an image-type word that belongs to a title ([#977](https://github.com/chodeus/chub/issues/977)) ([@chodeus](https://github.com/chodeus)) ([6b81da3](https://github.com/chodeus/chub/commit/6b81da39b078e4449b278c99fd73b350e384253f))
+
+
+### Refactoring
+
+* **ui:** split the CL2K maker page into its parts ([#980](https://github.com/chodeus/chub/issues/980)) ([@chodeus](https://github.com/chodeus)) ([7b4c3fa](https://github.com/chodeus/chub/commit/7b4c3fac0520034fff18c7ccd53a34c13a758c5a))
+
 ## [2.63.0](https://github.com/chodeus/chub/compare/v2.62.1...v2.63.0) (2026-12-30)
 
 
