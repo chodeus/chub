@@ -114,6 +114,20 @@ def test_orphan_pass_reads_a_name_with_an_id_as_the_poster_scan_does(db, tmp_pat
     assert list(tmp_path.glob("*.png")) == [kept]
 
 
+def test_orphan_pass_reads_a_name_with_a_space_before_its_extension(db, tmp_path, monkeypatch):
+    m = _make()
+    _live(monkeypatch, tmp_path)
+    _seed_media(db, "m1", "radarr1", "muse")
+    kept = tmp_path / "Muse - Background .png"
+    for file in (kept, tmp_path / "Gone - Background .png"):
+        file.write_bytes(b"x")
+
+    res = m._run_orphan_pass(db, ["radarr1"], [str(tmp_path)], "remove", False, _logger())
+
+    assert res["count"] == 1
+    assert list(tmp_path.glob("*.png")) == [kept]
+
+
 def test_orphan_pass_keeps_a_title_that_holds_an_image_type_word(db, tmp_path, monkeypatch):
     m = _make()
     _live(monkeypatch, tmp_path)

@@ -237,6 +237,7 @@ def test_negative_title_not_eaten():
         ("Dune (2021) - Logo white.png", "logo", "Dune"),
         ("Dune - Logo white {tmdb-1}.png", "logo", "Dune white"),
         ("Dune {imdb-tt1} - Logo white.png", "logo", "Dune white"),
+        ("Dune tmdb-1 - Logo white (2021).png", "logo", "Dune tmdb-1 white"),
         ("Andor - Season 1 - Background clean.png", "background", "Andor clean"),
         # No word follows.
         ("Dune - Logo (2021) {tmdb-1} white.png", "logo", "Dune"),

@@ -131,8 +131,8 @@ def _in_title(name: str, word: "re.Match[str]", folder: str) -> bool:
     """True when an image type's ``word`` is part of the title, as in "Muse - Background Noise"."""
     if not _next_word_regex.match(name, word.end()):
         return False
-    ends = (year_regex, id_content_regex, season_number_regex)
     ids = (tmdb_id_regex, tvdb_id_regex, imdb_id_regex)
+    ends = (year_regex, id_content_regex, season_number_regex, *ids)
     if any(end.search(name, 0, word.start()) for end in ends) or any(i.search(folder) for i in ids):
         return False
     # With an id, only "Title (Year) {id}" says the word is the title's: art matches on its id alone.
