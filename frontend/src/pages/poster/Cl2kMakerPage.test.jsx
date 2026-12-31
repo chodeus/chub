@@ -10,13 +10,10 @@
  * awaits it, so a read that neither resolves nor rejects hangs that flow's spinner.
  */
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
-import {
-    aiUnavailableReason,
-    IdEditor,
-    lamaDetectReady,
-    readFileAsDataURL,
-} from './Cl2kMakerPage.jsx';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { aiUnavailableReason, lamaDetectReady, readFileAsDataURL } from './cl2kHelpers.js';
+import { IdEditor, TitlePicker } from './Cl2kTitlePicker.jsx';
+import { cl2kMakerAPI } from '../../utils/api/cl2k_maker.js';
 
 const LAMA = { ai_provider: 'lama_sidecar', ai_endpoint: 'http://lama-sidecar:8418' };
 const OPENAI = { ai_provider: 'openai', api_key: 'sk-proj-xxx' };
@@ -117,4 +114,50 @@ describe('IdEditor', () => {
         type('');
         expect(screen.queryByText(/Not an IMDb id/)).toBeNull();
     });
+});
+
+describe('TitlePicker, a pasted TheTVDB address', () => {
+    const paste = value => {
+        const onPick = vi.fn();
+        const toast = { error: vi.fn(), info: vi.fn() };
+        render(<TitlePicker onPick={onPick} toast={toast} />);
+        fireEvent.change(screen.getByPlaceholderText(/tvdb:413715/), { target: { value } });
+        fireEvent.click(screen.getByRole('button', { name: 'Use ID' }));
+        return { onPick, toast };
+    };
+
+    beforeEach(() => {
+        vi.spyOn(cl2kMakerAPI, 'resolve').mockResolvedValue({ data: { tmdb_id: 4607 } });
+        vi.spyOn(cl2kMakerAPI, 'externalIds').mockResolvedValue({ data: {} });
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+        'https://thetvdb.com/?tab=series&id=73739',
+        'www.TheTVDB.com/series/73739',
+        'thetvdb.com/movies/73739',
+    ])('opens the title of %s', async value => {
+        const { onPick } = paste(value);
+        await waitFor(() =>
+            expect(onPick).toHaveBeenCalledWith(
+                expect.objectContaining({ tvdb_id: 73739, tmdb_id: 4607 })
+            )
+        );
+        expect(cl2kMakerAPI.resolve).toHaveBeenCalledWith('73739', 'tvdb_id', 'movie');
+    });
+
+    it('asks for the number when the address holds only a name', () => {
+        const { onPick, toast } = paste('https://thetvdb.com/series/lost');
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Series ID'));
+        expect(onPick).not.toHaveBeenCalled();
+    });
+
+    it.each(['https://notthetvdb.com/series/73739', 'https://thetvdb.com.example/series/73739'])(
+        'does not take the look-alike %s for TheTVDB',
+        value => {
+            const { onPick, toast } = paste(value);
+            expect(toast.error).toHaveBeenCalledWith('Could not parse an ID or URL');
+            expect(onPick).not.toHaveBeenCalled();
+        }
+    );
 });

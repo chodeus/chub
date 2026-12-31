@@ -120,7 +120,7 @@ COLLECTION_LOGO_BOTTOM = 1319  # "Collection Logo Bottom" (COLLECTION label belo
 # ----- interactive control ranges --------------------------------------------
 # One source of truth for the maker's size/position/zoom sliders: the API request
 # models validate against these (pydantic Field/Form ge/le), the renderers clamp
-# to them, and the frontend mirrors them (CONTROL_RANGES in Cl2kMakerPage.jsx —
+# to them, and the frontend mirrors them (CONTROL_RANGES in cl2kGeometry.js —
 # keep both in sync). logo_scale relaxes the height clamp; logo_y_offset shifts the
 # logo off its baseline; zoom enlarges/shrinks the framed backdrop.
 LOGO_SCALE_MIN, LOGO_SCALE_MAX = 0.25, 3.0
