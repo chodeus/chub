@@ -211,20 +211,31 @@ class DirectApply:
         return entries + [{"library_name": lib, "unread": True} for lib in unread]
 
     def _backgrounds_shown(self, artists: List[dict]) -> Optional[Dict[int, bool]]:
-        """By row id, whether all of an artist's Plex copies show a background; without those Plex lacks, None when a server did not say."""
+        """By row id, whether all of an artist's Plex copies show a background; without those Plex lacks, None when not each server said."""
+        servers = self._enabled_plex_instances() if artists else []
+        if not servers:
+            return None
         shown: Dict[int, bool] = {}
-        for name, libraries in self._enabled_plex_instances() if artists else ():
+        has_music = False
+        for name, libraries in servers:
             try:
-                index = PlexMediaIndex(self._listed_artists(name, libraries))
+                listed = self._listed_artists(name, libraries)
             except Exception as exc:
                 self.logger.warning(
                     f"Plex server '{name}' did not list its artists, so the next run counts those "
                     f"without a background: {exc}"
                 )
                 return None
+            has_music = has_music or bool(listed)
+            index = PlexMediaIndex(listed)
             for artist in artists:
                 for copy in index.resolve_row(artist)[0]:
                     shown[artist["id"]] = shown.get(artist["id"], True) and bool(copy["art"])
+        if not has_music:
+            self.logger.warning(
+                "No Plex library Asset Renamerr uploads to holds an artist. For artist backgrounds, "
+                "pick your music library under Plex Libraries in its settings."
+            )
         return shown
 
     def _listed_artists(self, instance_name: str, libraries: List[str]) -> List[dict]:

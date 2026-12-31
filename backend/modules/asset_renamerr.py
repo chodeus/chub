@@ -179,6 +179,7 @@ class AssetRenamerr(DirectApply, ChubModule):
         regular = self.config.source_dirs or []
         music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
         scan_plan = [(d, False) for d in regular] + [(d, True) for d in music_dirs]
+        found = []
         for priority, (source_dir, is_music) in enumerate(scan_plan):
             folder = _shared_folder(source_dir, under) if source_dir and under else source_dir
             if under and not folder:
@@ -186,9 +187,12 @@ class AssetRenamerr(DirectApply, ChubModule):
             if not folder or not os.path.isdir(folder):
                 self.logger.warning(f"Source dir not found: '{source_dir}'")
                 continue
-            # Drop stale asset rows for this folder before re-inserting.
+            found.append((priority, source_dir, is_music, folder))
+        # Drop the stale asset rows of all of them first: a folder in both lists is read both ways.
+        for *_, folder in found:
             deleted = db.poster.delete_asset_rows_by_path_prefix(folder)
             self.logger.debug(f"Cleared {deleted} stale asset rows for '{folder}'")
+        for priority, source_dir, is_music, folder in found:
             parsed = []
             for root, dirs, files in os.walk(folder):
                 dirs.sort(key=str.lower)

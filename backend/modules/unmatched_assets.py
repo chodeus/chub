@@ -513,8 +513,8 @@ class UnmatchedAssets(ChubModule):
 
     # Additional (non-poster) artwork types surfaced on the Unmatched →
     # "Additional artwork" view. Banner is intentionally absent (no Plex/Kometa
-    # apply path — see asset_renamerr.ALL_ASSET_TYPES). squareart applies to
-    # movies + shows only.
+    # apply path — see asset_renamerr.ALL_ASSET_TYPES). Artists count
+    # for background only, albums for none.
     ARTWORK_TYPES = ["logo", "background", "squareart"]
 
     def _active_artwork_types(self) -> List[str]:

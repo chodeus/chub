@@ -115,6 +115,50 @@ def test_a_listing_that_fails_changes_no_count(art):
     assert any("did not list its artists" in str(m) for m in logger.messages["warning"])
 
 
+@pytest.mark.parametrize("picked, warned", [(["Films"], True), (["Films", "Music"], False), ([], False)])
+def test_a_run_says_when_no_music_library_is_picked(art, picked, warned):
+    scope = art.options.plex_scope[0]
+    art.cfg.asset_renamerr.plex_scope = [scope.model_copy(update={"library_names": picked})]
+    _save(art, "Nirvana/background.jpg")
+    logger = _run(art)
+    assert any("pick your music library" in str(m) for m in logger.messages["warning"]) is warned
+    assert art.plex.items[ARTIST].art == (None if warned else b"mine")
+
+
+def test_a_run_with_no_server_to_upload_to_changes_no_count(art):
+    _run(art)
+    scope = art.options.plex_scope[0]
+    art.cfg.asset_renamerr.plex_scope = [scope.model_copy(update={"add_posters": False})]
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+
+
+@pytest.mark.parametrize("column", ["ignored", "user_confirmed"])
+def test_an_entry_the_user_ignored_or_locked_stays(art, column):
+    _run(art)
+    with art.db() as db:
+        db.media_asset_matches.execute_query(f"UPDATE media_asset_matches SET {column} = 1")
+    del art.plex.items[ARTIST]
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
+
+
+@pytest.mark.parametrize("films", ["", "Films"])
+def test_a_film_folder_that_is_or_is_in_the_music_folder_still_serves_films(art, tmp_path, films):
+    options = art.cfg.asset_renamerr
+    options.apply_method, options.asset_folders = "kometa", True
+    options.instances, options.destination_dir = ["radarr1", "lidarr1"], str(tmp_path / "out")
+    options.source_dirs = [str(art.art / films)]
+    film = {"title": "Heat", "normalized_title": "heat", "alternate_titles": "[]", "year": 1995, "folder": "Heat (1995)"}
+    with art.db() as db:
+        db.media.upsert({**film, "status": "released", "has_content": 1}, "movie", "radarr", "radarr1")
+    _save(art, f"{films}/Heat (1995)/background.jpg".lstrip("/"))
+    _save(art, "Nirvana/background.jpg")
+    _run(art)
+    placed = sorted(str(f.relative_to(tmp_path / "out")) for f in (tmp_path / "out").rglob("*.jpg"))
+    assert placed == ["Heat (1995)/background.jpg", "Nirvana/background.jpg"]
+
+
 def test_an_artist_plex_does_not_have_is_not_missing_a_background(art):
     _run(art)
     assert _rows(art) == {("Nirvana", "background"): "missing"}
@@ -195,5 +239,6 @@ def test_an_import_gets_the_artists_own_background(art, lidarr):  # noqa: F811
     (art.drive / "Nirvana").mkdir()
     (art.drive / "Nirvana/background.jpg").write_bytes(b"mine")
     art.options.music_source_dirs = [str(art.drive)]
-    assert lidarr.handle()["success"]
+    handled = lidarr.handle()
+    assert handled["success"]
     assert art.plex.items[ARTIST].art == b"mine"

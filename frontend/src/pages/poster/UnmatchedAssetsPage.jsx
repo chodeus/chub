@@ -1255,7 +1255,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
     // ones whose relevant type-array includes this artwork type.
     const [typeFilter, setTypeFilter] = useState(null);
     // Media-type tab (All / Movies / Series), mirroring the poster list.
-    const [mediaTypeKey, setMediaTypeKey] = useState('all');
+    const [pickedType, setPickedType] = useState('all');
     const [query, setQuery] = useState('');
     const [page, setPage] = useState(0);
     const [busyKey, setBusyKey] = useState(null);
@@ -1285,6 +1285,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
         );
         return tabs;
     }, [baseRows]);
+    const mediaTypeKey = mediaTabs.some(t => t.key === pickedType) ? pickedType : 'all';
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
@@ -1441,7 +1442,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
                     options={mediaTabs.map(t => ({ value: t.key, label: t.label }))}
                     value={mediaTypeKey}
                     onChange={key => {
-                        setMediaTypeKey(key);
+                        setPickedType(key);
                         setPage(0);
                     }}
                 />

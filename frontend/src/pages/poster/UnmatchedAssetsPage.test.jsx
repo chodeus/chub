@@ -342,6 +342,26 @@ describe('Unmatched tab — music', () => {
         ).toBeInTheDocument();
     });
 
+    it('shows all rows once the picked media type has none left', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = withMusic();
+        const lacks = row => ({ ...row, missing: ['background'], failed: ['background'] });
+        artworkPayload = {
+            types: { background: { total: 2, missing: 2, percent_complete: 0 } },
+            media: {
+                unmatched: [lacks(AN_ARTIST), lacks(A_MOVIE)],
+                needs_review: [lacks(AN_ALBUM)],
+            },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+        await user.click(screen.getByRole('radio', { name: 'Artists' }));
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+
+        await user.click(screen.getByRole('radio', { name: /^Needs review/i }));
+        expect(rowOf('Jazz')).toBeInTheDocument();
+    });
+
     it('names the artist of an album and of each file in the artwork picker', async () => {
         const user = userEvent.setup();
         mockPostersAPI.fetchArtworkCandidates.mockResolvedValue({

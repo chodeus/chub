@@ -124,10 +124,11 @@ class InstancesConfig(BaseModel):
 class PlexScope(BaseModel):
     """A module's opt-in selection of a Plex instance + libraries.
 
-    `library_names` empty == all libraries (only meaningful when collections
-    are matched). `add_posters` and `match_collections` are honored only by
-    uploader modules (poster_renamerr / asset_renamerr); unmatched_assets
-    ignores both — it always reports collections for a selected instance.
+    `library_names` empty == all libraries; poster_renamerr reads it for
+    collections only, asset_renamerr for its uploads too. `add_posters` and
+    `match_collections` are honored only by uploader modules (poster_renamerr /
+    asset_renamerr); unmatched_assets ignores both — it always reports
+    collections for a selected instance.
     """
 
     instance: str
