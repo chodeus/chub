@@ -42,6 +42,11 @@ def _save(rig, path, data=b"mine"):
     file.write_bytes(data)
 
 
+def _add_film(db):
+    film = {"title": "Heat", "normalized_title": "heat", "alternate_titles": "[]", "year": 1995, "folder": "Heat (1995)"}
+    db.media.upsert({**film, "status": "released", "has_content": 1}, "movie", "radarr", "radarr1")
+
+
 def _run(rig):
     logger = StubLogger()
     AssetRenamerr(logger=logger).run()
@@ -119,6 +124,31 @@ def test_a_background_stays_counted_while_plex_shows_it_or_does_not_answer(art):
     art.plex.broken["GET", "/library/sections/5/all"] = 500
     _run(art)
     assert _coverage(art) == ([], 1, 0)
+
+
+def test_a_film_without_a_file_stays_counted_in_a_run_with_music(art):
+    art.cfg.asset_renamerr.instances = ["radarr1", "lidarr1"]
+    with art.db() as db:
+        _add_film(db)
+        [film] = [row["id"] for row in db.media.get_all() if row["title"] == "Heat"]
+        db.media_asset_matches.upsert(
+            target_kind="media", target_id=film, image_type="background", match_status="applied"
+        )
+    _run(art)
+    rows = _rows(art)
+    assert (rows["Heat", "background"], rows["Nirvana", "background"]) == ("applied", "missing")
+
+
+def test_a_kometa_run_keeps_the_count_of_an_artist_whose_files_went(art, tmp_path):
+    options = art.cfg.asset_renamerr
+    options.apply_method, options.destination_dir = "kometa", str(tmp_path / "out")
+    options.asset_folders = True
+    _save(art, "Nirvana/background.jpg")
+    _run(art)
+    for file in (art.art / "Nirvana/background.jpg", tmp_path / "out/Nirvana/background.jpg"):
+        file.unlink()
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "applied"}
 
 
 def test_a_background_an_import_places_during_the_run_stays_counted(art, monkeypatch):
@@ -204,9 +234,8 @@ def test_a_film_folder_that_is_or_is_in_the_music_folder_still_serves_films(art,
     options.apply_method, options.asset_folders = "kometa", True
     options.instances, options.destination_dir = ["radarr1", "lidarr1"], str(tmp_path / "out")
     options.source_dirs = [str(art.art / films)]
-    film = {"title": "Heat", "normalized_title": "heat", "alternate_titles": "[]", "year": 1995, "folder": "Heat (1995)"}
     with art.db() as db:
-        db.media.upsert({**film, "status": "released", "has_content": 1}, "movie", "radarr", "radarr1")
+        _add_film(db)
     _save(art, f"{films}/Heat (1995)/background.jpg".lstrip("/"))
     _save(art, "Nirvana/background.jpg")
     _run(art)
