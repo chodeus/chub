@@ -100,6 +100,20 @@ def test_orphan_pass_aborts_when_title_set_empty(db, tmp_path, monkeypatch):
     assert orphan.exists()  # nothing deleted
 
 
+def test_orphan_pass_reads_a_name_with_an_id_as_the_poster_scan_does(db, tmp_path, monkeypatch):
+    m = _make()
+    _live(monkeypatch, tmp_path)
+    _seed_media(db, "m1", "radarr1", "dunewhite")
+    kept = tmp_path / "Dune - Logo white {tmdb-1}.png"
+    for file in (kept, tmp_path / "Dune - Logo black {tmdb-1}.png"):
+        file.write_bytes(b"x")
+
+    res = m._run_orphan_pass(db, ["radarr1"], [str(tmp_path)], "remove", False, _logger())
+
+    assert res["count"] == 1
+    assert list(tmp_path.glob("*.png")) == [kept]
+
+
 def test_orphan_pass_keeps_a_title_that_holds_an_image_type_word(db, tmp_path, monkeypatch):
     m = _make()
     _live(monkeypatch, tmp_path)

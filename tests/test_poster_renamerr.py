@@ -1668,7 +1668,8 @@ def test_an_album_named_after_an_image_type_gets_its_cover(tmp_path):
             "VALUES ('sq','album','Square One','squareone','Grandtheft','lidarr1')"
         )
         media = dict(db.media.execute_query("SELECT * FROM media_cache", fetch_one=True))
-        assert m.match_item(media, db)["matched"] is True
+        result = m.match_item(media, db)
+        assert result["matched"] is True
         assert db.media.get_by_id(media["id"])["original_file"] == str(cover)
     finally:
         db.__exit__(None, None, None)
