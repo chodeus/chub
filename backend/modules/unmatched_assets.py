@@ -565,9 +565,8 @@ class UnmatchedAssets(ChubModule):
         self.filter_by_instance()
         self.filter_by_config()
 
-        # Eligible media universe: only released/has-content items that pass the
-        # ignore gates (same predicate the poster unmatched list uses). Banner is
-        # excluded entirely.
+        # Only released/has-content items that pass the ignore gates (same
+        # predicate the poster unmatched list uses). Banner is excluded entirely.
         eligible = [a for a in self.all_media if self.should_include(a)]
 
         # Only surface the configured artwork types — a deselected type has no
