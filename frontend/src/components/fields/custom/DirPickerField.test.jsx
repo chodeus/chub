@@ -1,5 +1,5 @@
 /** Guards the start directory, the Go up boundary, and the destination write warning. */
-import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 
 const api = vi.hoisted(() => ({
     listed: [],
@@ -34,7 +34,11 @@ describe('DirPickerField', () => {
         api.listed.length = 0;
         api.probes.length = 0;
         api.roots = ['/data', '/media'];
-        api.dirs = {};
+        api.dirs = {
+            '/data': ['in-data'],
+            '/media': ['in-media'],
+            '/media/movies': ['in-movies'],
+        };
         api.refused = {};
         api.held = {};
     });
@@ -96,30 +100,39 @@ describe('DirPickerField', () => {
 
     it('browses a source folder without asking the server to create a file', async () => {
         render(<DirPickerField field={field} value="/media" onChange={() => {}} />);
-        await waitFor(() => expect(api.probes).toEqual([false]));
+
+        expect(await screen.findByText('in-media')).toBeInTheDocument();
+        expect(api.probes).toEqual([false]);
     });
 
     it('opens the first root when the saved path is under no allowed root', async () => {
         render(<DirPickerField field={field} value="/elsewhere/posters" onChange={() => {}} />);
-        await waitFor(() => expect(api.listed).toEqual(['/data']));
+
+        expect(await screen.findByText('in-data')).toBeInTheDocument();
+        expect(api.listed).toEqual(['/data']);
     });
 
     it('opens the saved path when an allowed root contains it', async () => {
         render(<DirPickerField field={field} value="/media/movies" onChange={() => {}} />);
-        await waitFor(() => expect(api.listed).toEqual(['/media/movies']));
+
+        expect(await screen.findByText('in-movies')).toBeInTheDocument();
+        expect(api.listed).toEqual(['/media/movies']);
     });
 
     it.each(['/', '/media/'])('opens the saved path under a root of %s', async root => {
         api.roots = [root];
         render(<DirPickerField field={field} value="/media/movies" onChange={() => {}} />);
-        await waitFor(() => expect(api.listed).toEqual(['/media/movies']));
+
+        expect(await screen.findByText('in-movies')).toBeInTheDocument();
+        expect(api.listed).toEqual(['/media/movies']);
     });
 
     it('treats a saved path with a trailing slash as the root itself, so Go up stays hidden', async () => {
         api.roots = ['/media'];
         render(<DirPickerField field={field} value="/media/" onChange={() => {}} />);
 
-        expect(await screen.findByTitle('/media')).toBeInTheDocument();
+        expect(await screen.findByText('in-media')).toBeInTheDocument();
+        expect(screen.getByTitle('/media')).toBeInTheDocument();
         expect(api.listed).toEqual(['/media']);
         expect(screen.queryByText('..')).toBeNull();
     });
@@ -127,12 +140,11 @@ describe('DirPickerField', () => {
     it('keeps breadcrumb paths canonical when the root is /', async () => {
         api.roots = ['/'];
         render(<DirPickerField field={field} value="/media/movies" onChange={() => {}} />);
-        await waitFor(() => expect(api.listed).toEqual(['/media/movies']));
-        const media = screen.getByRole('button', { name: 'media' });
-        await waitFor(() => expect(media).toBeEnabled());
+        expect(await screen.findByText('in-movies')).toBeInTheDocument();
 
-        fireEvent.click(media);
+        fireEvent.click(screen.getByRole('button', { name: 'media' }));
 
+        expect(await screen.findByText('in-media')).toBeInTheDocument();
         expect(api.listed).toEqual(['/media/movies', '/media']);
     });
 
@@ -140,7 +152,8 @@ describe('DirPickerField', () => {
         api.roots = ['/media/'];
         render(<DirPickerField field={field} value="/media" onChange={() => {}} />);
 
-        await waitFor(() => expect(api.listed).toEqual(['/media']));
-        await waitFor(() => expect(screen.queryByText('..')).toBeNull());
+        expect(await screen.findByText('in-media')).toBeInTheDocument();
+        expect(api.listed).toEqual(['/media']);
+        expect(screen.queryByText('..')).toBeNull();
     });
 });

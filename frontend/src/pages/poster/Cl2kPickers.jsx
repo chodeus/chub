@@ -134,9 +134,7 @@ export const Picker = ({
                                         </span>
                                     </span>
                                 )}
-                                {/* Resolution in the TOP-LEFT corner — kept off the
-                                bottom so it can't run into the language badge, and
-                                off the top-right so it clears the selected check. */}
+                                {/* Top left: the language badge is at the bottom, the check at the top right. */}
                                 {it.width ? (
                                     <span className="absolute top-0 left-0 text-meta font-mono text-white bg-black/60 px-1">
                                         {it.width}×{it.height}

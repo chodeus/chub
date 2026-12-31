@@ -342,7 +342,6 @@ export const LogoAssetPanel = ({
 
     return (
         <section className="mt-4 grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)_300px] gap-4 items-start">
-            {/* LEFT: logo source picker */}
             <div className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-[18px]">
                 <LogoSelector
                     variant="picker"
@@ -363,7 +362,6 @@ export const LogoAssetPanel = ({
                 />
             </div>
 
-            {/* CENTER: sticky checkerboard preview + output */}
             <section className="xl:sticky xl:top-0 self-start flex flex-col items-center gap-[13px]">
                 <div
                     className="relative w-full max-w-[480px] aspect-video rounded-[10px] overflow-hidden flex items-center justify-center border border-border shadow-lg"
@@ -411,7 +409,6 @@ export const LogoAssetPanel = ({
                 </div>
             </section>
 
-            {/* RIGHT: colour controls + extract / touch-up / history accordions */}
             <section className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-3.5">
                 <div className="flex flex-col gap-3">
                     <StudioGroupLabel>Colour</StudioGroupLabel>
@@ -488,8 +485,7 @@ export const LogoAssetPanel = ({
                     )}
                 </div>
 
-                {/* ACCORDION: Extract logo from poster (controlled — onExtract
-                    collapses it on success via setExtractOpen). */}
+                {/* A successful extraction closes this one, through setExtractOpen. */}
                 <StudioAccordion
                     title="Extract logo from poster"
                     open={extractOpen}
@@ -615,7 +611,6 @@ export const LogoAssetPanel = ({
                     </div>
                 </StudioAccordion>
 
-                {/* ACCORDION: Logo touch-up (B/W brush over the processed logo) */}
                 {whiten && hasLogo && previewUrl && (
                     <StudioAccordion title="Logo touch-up">
                         <p className="text-xs text-fg-subtle mb-2">
@@ -637,7 +632,6 @@ export const LogoAssetPanel = ({
                     </StudioAccordion>
                 )}
 
-                {/* ACCORDION: Eraser (brush parts of the logo to transparent) */}
                 {hasLogo && previewUrl && (
                     <StudioAccordion title="Erase logo parts">
                         <p className="text-xs text-fg-subtle mb-2">
@@ -662,7 +656,6 @@ export const LogoAssetPanel = ({
                     </StudioAccordion>
                 )}
 
-                {/* ACCORDION: Recently generated */}
                 <StudioAccordion title="Recently generated">
                     <HistorySection toast={toast} />
                 </StudioAccordion>

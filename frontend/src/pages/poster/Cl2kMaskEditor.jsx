@@ -125,9 +125,8 @@ export const AiPanel = ({
                     </>
                 )}
             </div>
-            {/* Large pop-out mask editor (mock cl2k-09). Reuses the same BrushMask +
-            onMaskChange pipeline at a bigger size — both canvases seed from the
-            shared `mask`, so strokes carry between the inline brush and the pop-out. */}
+            {/* Both canvases seed from the shared `mask`, so strokes carry between the inline
+                brush and this pop-out. */}
             {modalOpen && backdropUrl && (
                 <div
                     onClick={() => setModalOpen(false)}

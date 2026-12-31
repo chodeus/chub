@@ -596,7 +596,6 @@ export const RenderPanel = ({
             </div>
 
             {isAsis ? (
-                /* FILE-AS-IS single-column panel (mock cl2k-12). */
                 <div className="grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] gap-6 items-start bg-surface border border-border rounded-lg p-5 max-w-[820px]">
                     <div className="flex flex-col gap-2">
                         <StudioGroupLabel>Preview</StudioGroupLabel>
@@ -766,9 +765,7 @@ export const RenderPanel = ({
                     </div>
                 </div>
             ) : (
-                /* FULL CL2K STUDIO — 3-column grid (mock cl2k-02). */
                 <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)_300px] gap-4 items-start">
-                    {/* LEFT: source pickers */}
                     <section className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-[18px]">
                         {!isAsis && seasonPosters.length > 0 && (
                             <Picker
@@ -781,10 +778,7 @@ export const RenderPanel = ({
                                 emptyText="No TMDB season posters."
                             />
                         )}
-                        {/* Source. As-is = a plain manual upload (no source selector).
-                        Otherwise source-selectable: 'Upload' swaps the grid for a
-                        custom-image dropzone; 'GDrive' for the sync-cache picker;
-                        official posters from the same source appear below. */}
+                        {/* As-is has no source selector: it is a plain upload. */}
                         {isAsis ? (
                             <UploadArtCard
                                 label="Poster image"
@@ -875,12 +869,9 @@ export const RenderPanel = ({
                         />
                     </section>
 
-                    {/* CENTER: large persistent preview + actions (never moves). The
-                        crop framer lives in the right-column Framing group. */}
                     <section className="xl:sticky xl:top-0 self-start flex flex-col items-center gap-[13px]">
-                        {/* Width-driven on phones — a viewport-height floor there
-                            just letterboxes the poster and pushes the controls
-                            off the bottom. Height leads from md up. */}
+                        {/* Width-driven on phones: a viewport-height floor letterboxes the poster and
+                            pushes the controls off the bottom. */}
                         <div className="relative aspect-[2/3] w-full max-w-full md:w-auto md:h-[clamp(640px,80vh,880px)] bg-black rounded-[10px] overflow-hidden flex items-center justify-center border border-border shadow-lg">
                             {hasBackdrop && previewUrl ? (
                                 <>
@@ -912,7 +903,6 @@ export const RenderPanel = ({
                             )}
                         </div>
 
-                        {/* Primary actions */}
                         <div className="flex gap-2 w-full max-w-[420px] flex-wrap">
                             <LoadingButton
                                 onClick={onGenerate}
@@ -959,7 +949,6 @@ export const RenderPanel = ({
                             </div>
                         )}
 
-                        {/* Save targets + Generate handoff hint */}
                         <div className="w-full max-w-[420px] flex flex-col gap-2">
                             <SaveTargets targets={saveTargets} />
                             <p className="text-xs text-fg-subtle">
@@ -970,11 +959,7 @@ export const RenderPanel = ({
                         </div>
                     </section>
 
-                    {/* RIGHT: framing + logo controls + accordions */}
                     <section className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-3.5">
-                        {/* FRAMING — always visible (Zoom / Vertical position +
-                            guides). The sliders only call setZoom/setVPos/onFocusChange
-                            — all RenderPanel props — so no CropFramer drag math moves. */}
                         <div className="flex flex-col gap-3">
                             <StudioGroupLabel>Framing</StudioGroupLabel>
                             {backdropUrl && (
@@ -1049,8 +1034,6 @@ export const RenderPanel = ({
                             </div>
                         </div>
 
-                        {/* LOGO controls — always visible (colour mode + sliders +
-                            invert). Touch-up brush lives in its own accordion below. */}
                         <div className="h-px bg-border" />
                         <div className="flex flex-col gap-3">
                             <StudioGroupLabel>Logo</StudioGroupLabel>
@@ -1082,8 +1065,6 @@ export const RenderPanel = ({
                             />
                         </div>
 
-                        {/* SEASON · BANNER — season-number always visible; bulk in an
-                            accordion below. Banner select for non-collections. */}
                         {(item.kind === 'show' || item.kind !== 'collection') && (
                             <>
                                 <div className="h-px bg-border" />
@@ -1131,7 +1112,6 @@ export const RenderPanel = ({
                             </>
                         )}
 
-                        {/* ACCORDION: AI text removal */}
                         <StudioAccordion title="AI text removal" dot={removeText}>
                             <AiPanel
                                 config={config}
@@ -1152,7 +1132,6 @@ export const RenderPanel = ({
                             />
                         </StudioAccordion>
 
-                        {/* ACCORDION: Logo touch-up (B/W brush over the processed logo) */}
                         {logoTouchUpUrl && whitenLogo && (
                             <StudioAccordion title="Logo touch-up">
                                 <LogoSelector
@@ -1185,7 +1164,6 @@ export const RenderPanel = ({
                             </StudioAccordion>
                         )}
 
-                        {/* ACCORDION: Eraser (brush parts of the logo to transparent) */}
                         {logoTouchUpUrl && (
                             <StudioAccordion title="Erase logo parts">
                                 <p className="text-xs text-fg-subtle mb-2">
@@ -1210,7 +1188,6 @@ export const RenderPanel = ({
                             </StudioAccordion>
                         )}
 
-                        {/* ACCORDION: Bulk seasons (shows only) */}
                         {item.kind === 'show' && (
                             <StudioAccordion title="Bulk seasons">
                                 <SeasonControls
@@ -1226,7 +1203,6 @@ export const RenderPanel = ({
                             </StudioAccordion>
                         )}
 
-                        {/* ACCORDION: Recently generated (moved from Builder level) */}
                         <StudioAccordion title="Recently generated">
                             <HistorySection toast={toast} />
                         </StudioAccordion>

@@ -103,11 +103,8 @@ export const GuideOverlay = () => (
 // preview, so repaint the frame above it. White over white changes nothing.
 export const FrameOverlay = () => (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-        {/* Four filled edges rather than a CSS border: border-width takes a
-            <length> only, never a percentage, so a percentage border is dropped
-            outright and the overlay renders nothing. width/height/inset DO take
-            percentages, which is what keeps the frame proportional to whatever
-            size the preview is displayed at. */}
+        {/* Four filled edges, not a CSS border: border-width takes no percentage, and the
+            frame must scale with the preview. */}
         {[
             { top: 0, left: 0, right: 0, height: `${(CL2K_BORDER_WIDTH / CL2K_CANVAS_H) * 100}%` },
             {

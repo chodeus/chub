@@ -215,15 +215,11 @@ export const CropFramer = ({
             <p className="text-xs text-fg-subtle mb-2">
                 {FRAMING_HELP[fitMode] || FRAMING_HELP.cover}
             </p>
-            {/* Zoom / Vertical position sliders moved to the right-column FRAMING
-                group so they are always visible (the canvas math below still reads
-                zoom/vPos). */}
             <div className={compact ? '' : 'flex gap-3 items-start'}>
                 <div
                     ref={wrapRef}
-                    /* touch-none: React registers touchmove passively, so the
-                       handler's preventDefault can't stop the page scrolling
-                       under a drag — CSS has to. */
+                    /* touch-none, not preventDefault: React's touchmove is passive, so only CSS
+                       stops the page scrolling under a drag. */
                     className={`relative leading-none select-none overflow-hidden rounded cursor-crosshair touch-none ${
                         compact ? 'block w-full' : 'inline-block min-w-0'
                     }`}

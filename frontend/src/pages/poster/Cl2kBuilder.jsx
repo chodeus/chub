@@ -61,7 +61,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     // Save destinations (output dir / Drive) — shared by every save flow below.
     const saveTargets = useSaveTargets(uploadStatus);
 
-    // Art (shared across the TMDB / fanart / Plex tabs)
     const [tmdbArt, setTmdbArt] = useState(null);
     const [fanartArt, setFanartArt] = useState(null);
     const [plexArt, setPlexArt] = useState(null);
@@ -184,7 +183,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     // Invert logo: white -> transparent, black -> white (plate/sticker art).
     const [invertLogo, setInvertLogo] = useState(saved.invertLogo ?? false);
 
-    // Season variant (shows only)
     const [seasonNumber, setSeasonNumber] = useState(saved.seasonNumber ?? '');
     const [bulkSeasons, setBulkSeasons] = useState(saved.bulkSeasons ?? '');
     // Optional bottom banner; overrides the COLLECTION / season label. A saved value no
@@ -193,7 +191,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         BAND_LABEL_OPTIONS.some(o => o.value === saved.bandLabel) ? saved.bandLabel : ''
     );
 
-    // AI text-removal
     const [removeText, setRemoveText] = useState(saved.removeText ?? false);
     const [maskB64, setMaskB64] = useState(null);
     const [brushSize, setBrushSize] = useState(18);
@@ -248,7 +245,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         removeText,
     ]);
 
-    // Preview
     const [previewUrl, setPreviewUrl] = useState(null);
     const [previewing, setPreviewing] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -749,7 +745,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
 
     return (
         <>
-            {/* Selected title bar */}
             <section className="mt-6 px-4 py-3 bg-surface border border-border rounded-lg">
                 <div className="flex items-center justify-between gap-3">
                     <div className="flex items-baseline gap-2.5 flex-wrap min-w-0">
@@ -795,9 +790,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
                 {editIds && <IdEditor item={item} onItemChange={onItemChange} />}
             </section>
 
-            {/* Stage 2: build-type tabs (what you're making) + a More ▾ menu for
-                the occasional finished-poster / edit workflows. Sources are picked
-                per-picker inside each page. */}
             <div className="mt-6 flex flex-wrap items-center gap-3.5">
                 <div className="flex gap-1 p-1 rounded-lg bg-surface-inset border border-border max-w-full overflow-x-auto">
                     {BUILD_TABS.map(t => {
@@ -821,7 +813,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
                 </div>
             </div>
 
-            {/* Stage 3 + 4 panels */}
             {isRenderTab && (
                 <RenderPanel
                     artBySource={artBySource}
@@ -933,9 +924,6 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
                     toast={toast}
                 />
             )}
-
-            {/* Each tab now renders its own "Recently generated" accordion in its
-                right column, so no Builder-level history section is needed. */}
         </>
     );
 };

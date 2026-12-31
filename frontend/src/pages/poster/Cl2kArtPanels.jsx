@@ -186,7 +186,6 @@ export const SquareArtPanel = ({ item, artBySource, loadingArt, saveTargets, toa
 
     return (
         <section className="mt-4 grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)_300px] gap-4 items-start">
-            {/* LEFT: source pickers */}
             <div className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-[18px]">
                 {bgSource === 'upload' ? (
                     <UploadArtCard
@@ -215,9 +214,7 @@ export const SquareArtPanel = ({ item, artBySource, loadingArt, saveTargets, toa
                         }
                     />
                 )}
-                {/* Posters as a source too: pick a 2:3 poster and the framer below
-                    crops it to fit (fill/fit + zoom/drag). Lets a larger poster
-                    become square art or a 16:9 background. */}
+                {/* Posters are a source too: the framer below crops a 2:3 poster to fit. */}
                 {bgSource !== 'upload' && posters.length > 0 && (
                     <Picker
                         label="Poster (crop to fit)"
@@ -231,7 +228,6 @@ export const SquareArtPanel = ({ item, artBySource, loadingArt, saveTargets, toa
                 )}
             </div>
 
-            {/* CENTER: sticky preview + framer + output */}
             <section className="xl:sticky xl:top-0 self-start flex flex-col items-center gap-[13px]">
                 <div className="relative w-full max-w-[420px] aspect-square bg-black rounded-[10px] overflow-hidden flex items-center justify-center border border-border shadow-lg">
                     {hasSrc && previewUrl ? (
@@ -299,7 +295,6 @@ export const SquareArtPanel = ({ item, artBySource, loadingArt, saveTargets, toa
                 </div>
             </section>
 
-            {/* RIGHT: framing + history accordion */}
             <section className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-3.5">
                 <div className="flex flex-col gap-3">
                     <StudioGroupLabel>Framing</StudioGroupLabel>
@@ -467,7 +462,6 @@ export const BackgroundArtPanel = ({ item, artBySource, loadingArt, saveTargets,
 
     return (
         <section className="mt-4 grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)_300px] gap-4 items-start">
-            {/* LEFT: source pickers */}
             <div className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-[18px]">
                 {bgSource === 'upload' ? (
                     <UploadArtCard
@@ -496,9 +490,7 @@ export const BackgroundArtPanel = ({ item, artBySource, loadingArt, saveTargets,
                         }
                     />
                 )}
-                {/* Posters as a source too: pick a 2:3 poster and the framer below
-                    crops it to fit (fill/fit + zoom/drag). Lets a larger poster
-                    become square art or a 16:9 background. */}
+                {/* Posters are a source too: the framer below crops a 2:3 poster to fit. */}
                 {bgSource !== 'upload' && posters.length > 0 && (
                     <Picker
                         label="Poster (crop to fit)"
@@ -512,7 +504,6 @@ export const BackgroundArtPanel = ({ item, artBySource, loadingArt, saveTargets,
                 )}
             </div>
 
-            {/* CENTER: sticky preview + framer + output */}
             <section className="xl:sticky xl:top-0 self-start flex flex-col items-center gap-[13px]">
                 <div className="relative w-full max-w-[560px] aspect-video bg-black rounded-[10px] overflow-hidden flex items-center justify-center border border-border shadow-lg">
                     {hasSrc && previewUrl ? (
@@ -583,7 +574,6 @@ export const BackgroundArtPanel = ({ item, artBySource, loadingArt, saveTargets,
                 </div>
             </section>
 
-            {/* RIGHT: FRAMING (resolution) + history accordion */}
             <section className="bg-surface border border-border rounded-lg p-4 flex flex-col gap-3.5">
                 <div className="flex flex-col gap-3">
                     <StudioGroupLabel>Framing</StudioGroupLabel>

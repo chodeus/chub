@@ -275,10 +275,8 @@ export const LogoSelector = ({
                     </span>
                 </label>
             )}
-            {/* Invert logo: plate/sticker art (a solid light plate with dark text)
-                whitens into a white box — the OPPOSITE of a clearlogo. Inverting
-                makes darkness the opacity: black text -> solid white, the plate ->
-                transparent. Only meaningful on the CL2K-white two-tone. */}
+            {/* CL2K white only: inverting makes darkness the opacity, for a light plate with
+                dark text that would otherwise whiten into a box. */}
             {onInvert && whiten && showControls && (
                 <div className="mt-2 flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -290,11 +288,8 @@ export const LogoSelector = ({
                     <Toggle checked={!!invert} onChange={onInvert} label="Invert logo" />
                 </div>
             )}
-            {/* B/W touch-up: a global two-tone map can't decide interior accents
-                that share saturation + luma with their surroundings — brush those
-                regions to flip black↔white. Drawn over the UN-flipped processed
-                logo so the accumulated strokes stay valid; the live overlay and
-                the render apply the flip. */}
+            {/* Brushed regions flip black↔white. Strokes are drawn over the UN-flipped logo;
+                the live overlay and the render apply the flip. */}
             {onFlipMask && touchUpUrl && whiten && showTouchUpSection && (
                 <div className="mt-2">
                     <button
