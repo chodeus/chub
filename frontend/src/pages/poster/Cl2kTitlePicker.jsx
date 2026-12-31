@@ -22,7 +22,8 @@ const parsePastedId = raw => {
     // Explicit tvdb tag: `tvdb:413715`, `tvdb-413715`, `tvdb 413715`, `tvdb_id=413715`.
     const tvdbTag = s.match(/^tvdb(?:_id)?[\s:=-]+(\d+)$/i);
     if (tvdbTag) return { source: 'tvdb_id', id: tvdbTag[1] };
-    if (/thetvdb\.com/i.test(s)) {
+    // The whole host name: a look-alike such as notthetvdb.com is not TheTVDB.
+    if (/(?:^|[^\w-])thetvdb\.com(?:$|[^\w.-])/i.test(s)) {
         // Numeric TVDB urls only: slug urls (/series/<name>) carry no number, so flag
         // them and the caller can ask for the Series ID.
         const tvdbUrl = s.match(/(?:[?&](?:id|seriesid)=|\/(?:series|movies)\/)(\d+)/i);
