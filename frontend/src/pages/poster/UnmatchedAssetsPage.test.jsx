@@ -342,6 +342,39 @@ describe('Unmatched tab — music', () => {
         ).toBeInTheDocument();
     });
 
+    it('names the artist of an album and of each file in the artwork picker', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.fetchArtworkCandidates.mockResolvedValue({
+            data: {
+                candidates: [
+                    { poster_id: 1, title: 'Jazz', parent_title: 'Queen', owner: 'music' },
+                    { poster_id: 2, title: 'Jazz', parent_title: 'ABBA', owner: 'music' },
+                ],
+            },
+        });
+        unmatchedPayload = withMusic();
+        artworkPayload = {
+            types: { background: { total: 2, missing: 2, percent_complete: 0 } },
+            media: {
+                unmatched: [
+                    { ...AN_ALBUM, missing: ['background'] },
+                    { ...A_MOVIE, missing: ['background'] },
+                ],
+            },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+        await user.type(screen.getByRole('textbox', { name: 'Search titles' }), 'queen');
+
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+        expect(rowOf('Jazz')).toHaveTextContent('Jazz by Queen');
+        await user.click(screen.getByRole('button', { name: 'Choose artwork' }));
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toHaveTextContent('Choose artwork — Jazz by Queen');
+        expect(await within(dialog).findByText('Jazz by ABBA')).toBeInTheDocument();
+        expect(within(dialog).queryByText('music')).toBeNull();
+    });
+
     it('names the artist of each cover in the picker, not the folder they share', async () => {
         const user = userEvent.setup();
         const cover = { title: 'Greatest Hits', owner: 'Greatest Hits', would_match: false };

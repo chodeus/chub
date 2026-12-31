@@ -210,8 +210,8 @@ class DirectApply:
             )
         return entries + [{"library_name": lib, "unread": True} for lib in unread]
 
-    def _backgrounds_shown(self, artists: List[dict]) -> Dict[int, bool]:
-        """By row id, whether all of an artist's Plex copies show a background; without those Plex lacks, {} when a server did not say."""
+    def _backgrounds_shown(self, artists: List[dict]) -> Optional[Dict[int, bool]]:
+        """By row id, whether all of an artist's Plex copies show a background; without those Plex lacks, None when a server did not say."""
         shown: Dict[int, bool] = {}
         for name, libraries in self._enabled_plex_instances() if artists else ():
             try:
@@ -221,7 +221,7 @@ class DirectApply:
                     f"Plex server '{name}' did not list its artists, so the next run counts those "
                     f"without a background: {exc}"
                 )
-                return {}
+                return None
             for artist in artists:
                 for copy in index.resolve_row(artist)[0]:
                     shown[artist["id"]] = shown.get(artist["id"], True) and bool(copy["art"])

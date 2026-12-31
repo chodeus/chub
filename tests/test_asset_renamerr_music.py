@@ -116,9 +116,38 @@ def test_a_listing_that_fails_changes_no_count(art):
 
 
 def test_an_artist_plex_does_not_have_is_not_missing_a_background(art):
+    _run(art)
+    assert _rows(art) == {("Nirvana", "background"): "missing"}
     del art.plex.items[ARTIST]
     _run(art)
     assert _rows(art) == {}
+
+
+def test_a_failure_goes_with_the_file_that_caused_it(art):
+    art.plex.broken["POST", f"/library/metadata/{ALBUM}/arts"] = 500
+    art.plex.items[ARTIST].art = "agent"
+    _save(art, "Nirvana - Nevermind - Background.jpg")
+    _run(art)
+    assert _rows(art) == {("Nevermind", "background"): "failed"}
+    with art.db() as db:
+        [row] = UnmatchedAssets(logger=StubLogger()).get_artwork_stats(db)["media"]["needs_review"]
+    assert (row["title"], row["parent_title"]) == ("Nevermind", "Nirvana")
+    (art.art / "Nirvana - Nevermind - Background.jpg").unlink()
+    _run(art)
+    assert _rows(art) == {}
+
+
+def test_the_picker_names_the_artist_of_each_file(art):
+    for artist in ("Nirvana", "ABBA"):
+        _save(art, f"{artist} - Nevermind - Background.jpg")
+    _run(art)
+    with art.db() as db:
+        [row] = [r for r in db.media.get_all() if r["title"] == "Nevermind"]
+        listed = get_artwork_candidates(
+            row["id"], "background", kind="media", limit=24, logger=StubLogger(), db=db
+        )
+    offered = json.loads(listed.body)["data"]["candidates"]
+    assert {(c["title"], c["parent_title"]) for c in offered} == {("Nevermind", "Nirvana"), ("Nevermind", "ABBA")}
 
 
 def test_a_kometa_run_counts_the_artist_without_a_file(art, tmp_path):

@@ -391,6 +391,12 @@ const externalIdTitle = item =>
         .filter(Boolean)
         .join('   ·   ') || undefined;
 
+/** An album by its title and artist, anything else by its title. */
+const nameOf = row => (row.parent_title ? `${row.title} by ${row.parent_title}` : row.title);
+
+const ByArtist = ({ item }) =>
+    item.parent_title ? <span className="text-fg-muted"> by {item.parent_title}</span> : null;
+
 /** True when the lower-cased `q` is in the row's title or in its artist's name. */
 const nameIncludes = (row, q) =>
     [row.title, row.parent_title].some(name => (name || '').toLowerCase().includes(q));
@@ -1053,12 +1059,7 @@ const MatchReviewList = ({ rows, mode, someHidden, onRefresh, onPick }) => {
                                         >
                                             {item.title}
                                         </Link>
-                                        {item.parent_title && (
-                                            <span className="text-fg-muted">
-                                                {' '}
-                                                by {item.parent_title}
-                                            </span>
-                                        )}
+                                        <ByArtist item={item} />
                                         {item.targets?.length > 0 && (
                                             // Any grouped series row, including a one-target one —
                                             // a show with only S01 ignored must not read as the
@@ -1291,7 +1292,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
             r =>
                 (mediaTypeKey === 'all' || r.asset_type === mediaTypeKey) &&
                 (!typeFilter || (r[cfg.typesKey] || []).includes(typeFilter)) &&
-                (!q || (r.title || '').toLowerCase().includes(q))
+                (!q || nameIncludes(r, q))
         );
     }, [baseRows, mediaTypeKey, typeFilter, cfg.typesKey, query]);
 
@@ -1553,6 +1554,7 @@ const ArtworkView = ({ data, status, isLoading, onRefresh, onPick }) => {
                                                 >
                                                     {item.title}
                                                 </Link>
+                                                <ByArtist item={item} />
                                                 {item.season_number != null && (
                                                     <span className="ml-2 text-xs text-fg-subtle">
                                                         {item.season_number === 0
@@ -1786,8 +1788,7 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
     return (
         <Modal isOpen onClose={onClose} size="large">
             <Modal.Header>
-                Choose a poster — {item.title}
-                {item.parent_title ? ` by ${item.parent_title}` : ''}
+                Choose a poster — {nameOf(item)}
                 {item.year ? ` (${item.year})` : ''}
                 {target?.season_number != null ? ` · Season ${target.season_number}` : ''}
             </Modal.Header>
@@ -1883,7 +1884,7 @@ const PosterPickerModal = ({ item, onClose, onApplied }) => {
 /** Candidate thumbnail for the artwork picker — object-contain on a
  *  transparency checkerboard so wide/transparent logos read correctly (the
  *  artwork counterpart of PickerThumb). */
-const ArtworkPickerThumb = ({ cand, busy, onApply }) => {
+const ArtworkPickerThumb = ({ cand, label, busy, onApply }) => {
     const [failed, setFailed] = useState(false);
     return (
         <button
@@ -1914,7 +1915,7 @@ const ArtworkPickerThumb = ({ cand, busy, onApply }) => {
                 )}
             </div>
             <div className="px-2 py-1">
-                <p className="text-xs text-fg-muted truncate">{cand.style || cand.owner || '—'}</p>
+                <p className="text-xs text-fg-muted truncate">{label}</p>
                 {cand.season_number != null && (
                     <p className="text-micro text-fg-subtle">Season {cand.season_number}</p>
                 )}
@@ -1982,7 +1983,7 @@ const ArtworkPickerModal = ({ item, imageTypes, onClose, onApplied }) => {
     return (
         <Modal isOpen onClose={onClose} size="large">
             <Modal.Header>
-                Choose artwork — {item.title}
+                Choose artwork — {nameOf(item)}
                 {item.year ? ` (${item.year})` : ''}
                 {item.season_number != null ? ` · Season ${item.season_number}` : ''}
             </Modal.Header>
@@ -2028,6 +2029,13 @@ const ArtworkPickerModal = ({ item, imageTypes, onClose, onApplied }) => {
                             <ArtworkPickerThumb
                                 key={c.poster_id}
                                 cand={c}
+                                // Files of several artists can sit in one folder, so its name says nothing
+                                label={
+                                    (MUSIC_TYPES.includes(item.asset_type) && nameOf(c)) ||
+                                    c.style ||
+                                    c.owner ||
+                                    '—'
+                                }
                                 busy={busy != null}
                                 onApply={apply}
                             />

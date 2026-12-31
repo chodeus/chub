@@ -665,6 +665,7 @@ class UnmatchedAssets(ChubModule):
             entry = {
                 "id": mid,
                 "title": media.get("title"),
+                "parent_title": media.get("parent_title"),
                 "year": media.get("year"),
                 "type": media.get("asset_type"),
                 "asset_type": media.get("asset_type"),
@@ -745,6 +746,7 @@ class UnmatchedAssets(ChubModule):
         return {
             "id": media.get("id"),
             "title": media.get("title"),
+            "parent_title": media.get("parent_title"),
             "year": media.get("year"),
             "type": media.get("asset_type"),
             "asset_type": media.get("asset_type"),
