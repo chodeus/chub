@@ -36,14 +36,18 @@ class MediaAssetMatches(DatabaseBase):
         matched_at: Optional[str] = None,
         unless_locked: bool = False,
         unless_applied: bool = False,
+        but_applied_at: Optional[str] = None,
     ) -> None:
-        """Insert or refresh the match row for one (target, image_type); ``unless_…`` leaves a user-locked or an applied row as it is."""
+        """Insert or refresh one (target, image_type) row; ``unless_…`` leaves a user-locked or an applied row, but not one applied at ``but_applied_at``."""
         matched_at = matched_at or datetime.now(timezone.utc).isoformat()
         only = ["1"]
         if unless_locked:
             only.append("COALESCE(media_asset_matches.user_confirmed, 0) = 0")
         if unless_applied:
-            only.append("COALESCE(media_asset_matches.match_status, '') != 'applied'")
+            only.append(
+                "(COALESCE(media_asset_matches.match_status, '') != 'applied'"
+                " OR media_asset_matches.matched_at = ?)"
+            )
         self.execute_query(
             f"""
             INSERT INTO media_asset_matches
@@ -81,6 +85,7 @@ class MediaAssetMatches(DatabaseBase):
                 match_status,
                 detail,
                 matched_at,
+                *([but_applied_at] if unless_applied else []),
             ),
         )
 
@@ -224,6 +229,16 @@ class MediaAssetMatches(DatabaseBase):
             "WHERE asset_type = 'show' AND season_number IS NOT NULL)"
         )
         return int(deleted or 0)
+
+    def drop_unplaced(self, target_id: int, image_type: str) -> None:
+        """Delete a media row's "missing" or "failed" record, but one the user ignored or locked."""
+        self.execute_query(
+            "DELETE FROM media_asset_matches "
+            "WHERE target_kind = 'media' AND target_id = ? AND image_type = ? "
+            "AND match_status IN ('missing', 'failed') "
+            "AND COALESCE(ignored, 0) = 0 AND COALESCE(user_confirmed, 0) = 0",
+            (target_id, image_type),
+        )
 
     def clear(self, keep_ignored: bool = False) -> int:
         """Delete artwork-match rows; returns rows deleted."""

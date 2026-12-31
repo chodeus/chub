@@ -54,6 +54,7 @@ describe('DirField', () => {
             'poster_renamerr.source_dirs',
             'poster_renamerr.music_source_dirs',
             'asset_renamerr.source_dirs',
+            'asset_renamerr.music_source_dirs',
         ]);
     });
 

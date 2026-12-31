@@ -8,7 +8,7 @@ from backend.util.connector import Connector
 from backend.util.database import ChubDB
 from backend.util.instance_names import PLEX_TURNED_OFF
 from backend.util.plex import PlexClient
-from backend.util.plex_index import distinct_copies, with_live_copies
+from backend.util.plex_index import PlexMediaIndex, distinct_copies, with_live_copies
 from backend.util.plex_identity import (
     after_skip,
     items_json,
@@ -109,8 +109,6 @@ class DirectApply:
             cache = {}
             self._plex_index_cache = cache
         if instance_name not in cache:
-            from backend.util.plex_index import PlexMediaIndex
-
             rows = db.plex.get_by_instance(instance_name) or []
             cache[instance_name] = PlexMediaIndex(rows) if rows else None
         return cache[instance_name]
@@ -211,6 +209,50 @@ class DirectApply:
                 [lib for lib in wanted if client.section_type(lib) in kinds], media, known
             )
         return entries + [{"library_name": lib, "unread": True} for lib in unread]
+
+    def _backgrounds_shown(self, artists: List[dict]) -> Optional[Dict[int, bool]]:
+        """By row id, whether all of an artist's Plex copies show a background; without those Plex lacks, None when not each server said."""
+        servers = self._enabled_plex_instances() if artists else []
+        if not servers:
+            return None
+        shown: Dict[int, bool] = {}
+        has_music = False
+        for name, libraries in servers:
+            try:
+                listed = self._listed_artists(name, libraries)
+            except Exception as exc:
+                self.logger.warning(
+                    f"Plex server '{name}' did not list its artists, so this run does not check "
+                    f"which of them lack a background: {exc}"
+                )
+                return None
+            has_music = has_music or bool(listed)
+            index = PlexMediaIndex(listed)
+            for artist in artists:
+                for copy in index.resolve_row(artist)[0]:
+                    shown[artist["id"]] = shown.get(artist["id"], True) and bool(copy["art"])
+        if not has_music:
+            self.logger.warning(
+                "No Plex library Asset Renamerr uploads to holds an artist. For artist backgrounds, "
+                "pick your music library under Plex Libraries in its settings."
+            )
+        return shown
+
+    def _listed_artists(self, instance_name: str, libraries: List[str]) -> List[dict]:
+        """The artists Plex has now in ``libraries``, or in all when none is named."""
+        client = self._plex_client_for(instance_name)
+        if not client:
+            raise PlexConnectionError("it did not answer")
+        detail = self.full_config.instances.plex.get(instance_name)
+        named = set(filter(None, libraries))
+        return [
+            row
+            for section in client.collection_sections()
+            if section.type == "artist"
+            and (not named or section.title in named)
+            and Connector.library_opted_in(detail, section.title)
+            for row in client.music_rows(section, "artist")
+        ]
 
     @staticmethod
     def _every_library(client: Optional[PlexClient]) -> List[str]:

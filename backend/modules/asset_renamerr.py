@@ -179,6 +179,7 @@ class AssetRenamerr(DirectApply, ChubModule):
         regular = self.config.source_dirs or []
         music_dirs = list(getattr(self.config, "music_source_dirs", []) or [])
         scan_plan = [(d, False) for d in regular] + [(d, True) for d in music_dirs]
+        found = []
         for priority, (source_dir, is_music) in enumerate(scan_plan):
             folder = _shared_folder(source_dir, under) if source_dir and under else source_dir
             if under and not folder:
@@ -186,9 +187,12 @@ class AssetRenamerr(DirectApply, ChubModule):
             if not folder or not os.path.isdir(folder):
                 self.logger.warning(f"Source dir not found: '{source_dir}'")
                 continue
-            # Drop stale asset rows for this folder before re-inserting.
+            found.append((priority, source_dir, is_music, folder))
+        # Drop the stale asset rows of all of them first: a folder in both lists is read both ways.
+        for *_, folder in found:
             deleted = db.poster.delete_asset_rows_by_path_prefix(folder)
             self.logger.debug(f"Cleared {deleted} stale asset rows for '{folder}'")
+        for priority, source_dir, is_music, folder in found:
             parsed = []
             for root, dirs, files in os.walk(folder):
                 dirs.sort(key=str.lower)
@@ -565,6 +569,15 @@ class AssetRenamerr(DirectApply, ChubModule):
             return season or media.get("asset_type") == "album"
         return image_type == "squareart" and apply_method == "kometa" and season
 
+    def _is_gap(self, media: dict, image_type: str, shown: Optional[Dict[int, bool]]) -> Optional[bool]:
+        """Whether an item with no source art counts as missing it, None when unknown; an album never does, it shows its artist's background."""
+        kind = media.get("asset_type")
+        if kind == "album" or (kind == "artist" and image_type != "background"):
+            return False
+        if kind != "artist" or self.config.apply_method != "plex":
+            return True
+        return None if shown is None else shown.get(media["id"]) is False
+
     def _lands_on_pick(
         self, db: ChubDB, media: dict, image_type: str, file: Optional[str]
     ) -> bool:
@@ -737,6 +750,11 @@ class AssetRenamerr(DirectApply, ChubModule):
             held = picked_art(db, applied_map.values())
             work = art_for_plex(targets, held, applicable, self.logger)
         total = len(work)
+        shown = None
+        if apply_method == "plex":
+            shown = self._backgrounds_shown(
+                [m for m, types in work if m.get("asset_type") == "artist" and "background" in types]
+            )
         # One reused read-only connection for the loop's poster_cache lookups
         # (find_asset_candidate fires several per item). This replaces the
         # per-query connect/PRAGMA/close churn with a single connect for the
@@ -834,14 +852,25 @@ class AssetRenamerr(DirectApply, ChubModule):
                     # that's already applied (e.g. the art lives in Plex but the
                     # local source later vanished), and never persist on a dry run
                     # (media_asset_matches drives idempotency — see below).
+                    gap = self._is_gap(media, image_type, shown)
+                    recorded = (locked or {}).get("match_status")
+                    if gap is False and recorded in ("missing", "failed") and not self.config.dry_run:
+                        db.media_asset_matches.drop_unplaced(target_id, image_type)
                     if (
                         target_id is not None
+                        and gap
                         and not self.config.dry_run
                         and not self._picked_since(
                             db, poster_conn, target_kind, target_id, image_type, locked
                         )
                     ):
-                        # A webhook may have placed this art since applied_map.
+                        # A webhook may have placed this art since applied_map: only a row
+                        # still as read then gives way, and only to Plex's own word.
+                        lost = (
+                            shown is not None
+                            and media.get("asset_type") == "artist"
+                            and unlocked_at_start
+                        )
                         db.media_asset_matches.upsert(
                             target_kind=target_kind,
                             target_id=target_id,
@@ -850,6 +879,7 @@ class AssetRenamerr(DirectApply, ChubModule):
                             detail="no source artwork found",
                             unless_locked=unlocked_at_start,
                             unless_applied=True,
+                            but_applied_at=(locked or {}).get("matched_at") if lost else None,
                         )
                     continue
                 source, file, url = resolved

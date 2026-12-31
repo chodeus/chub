@@ -73,8 +73,9 @@ def _module(asset_types=None):
     # FullConfig structure so the deselection path is exercised correctly.
     m.full_config = SimpleNamespace(
         tmdb=SimpleNamespace(apikey=""),
+        instances=SimpleNamespace(lidarr={}),
         asset_renamerr=SimpleNamespace(
-            asset_types=asset_types or ["logo", "background", "squareart"]
+            instances=[], asset_types=asset_types or ["logo", "background", "squareart"]
         ),
     )
     return m

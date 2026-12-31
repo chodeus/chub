@@ -10,7 +10,7 @@ from backend.modules.music_gaps import music_gaps
 from backend.util.base_module import ChubModule
 from backend.util.database import ChubDB
 from backend.util.database.media_cache import MediaCache
-from backend.util.lidarr_cache_scope import poster_matched_lidarr
+from backend.util.lidarr_cache_scope import art_matched_lidarr, poster_matched_lidarr
 from backend.util.logger import Logger
 from backend.util.music_art import SOURCE_NAMES
 from backend.util.normalization import title_listed
@@ -511,10 +511,8 @@ class UnmatchedAssets(ChubModule):
             "hidden_types": list(self.config.hidden_types),
         }
 
-    # Additional (non-poster) artwork types surfaced on the Unmatched →
-    # "Additional artwork" view. Banner is intentionally absent (no Plex/Kometa
-    # apply path — see asset_renamerr.ALL_ASSET_TYPES). squareart applies to
-    # movies + shows only.
+    # No banner: neither Plex nor Kometa takes one (see asset_renamerr.ALL_ASSET_TYPES).
+    # Of music, only an artist's background can count as missing.
     ARTWORK_TYPES = ["logo", "background", "squareart"]
 
     def _active_artwork_types(self) -> List[str]:
@@ -557,6 +555,7 @@ class UnmatchedAssets(ChubModule):
         """
         self.fetch_data(db)
         self.compute_instance_filters()
+        self.music_instances = art_matched_lidarr(self.full_config)
         if not self.allowed_instances:
             self.allowed_instances = {
                 a.get("instance_name") for a in self.all_media + self.all_collections
@@ -564,14 +563,9 @@ class UnmatchedAssets(ChubModule):
         self.filter_by_instance()
         self.filter_by_config()
 
-        # Eligible media universe: only released/has-content movies+shows that
-        # pass the ignore gates (same predicate the poster unmatched list uses).
-        # squareart is movie/show-capable too; banner is excluded entirely.
-        eligible = [
-            a
-            for a in self.all_media
-            if a.get("asset_type") in ("movie", "show") and self.should_include(a)
-        ]
+        # Only released/has-content items that pass the ignore gates (same
+        # predicate the poster unmatched list uses). Banner is excluded entirely.
+        eligible = [a for a in self.all_media if self.should_include(a)]
 
         # Only surface the configured artwork types — a deselected type has no
         # rows written by asset_renamerr, so it must not appear here either.
@@ -668,6 +662,7 @@ class UnmatchedAssets(ChubModule):
             entry = {
                 "id": mid,
                 "title": media.get("title"),
+                "parent_title": media.get("parent_title"),
                 "year": media.get("year"),
                 "type": media.get("asset_type"),
                 "asset_type": media.get("asset_type"),
@@ -748,6 +743,7 @@ class UnmatchedAssets(ChubModule):
         return {
             "id": media.get("id"),
             "title": media.get("title"),
+            "parent_title": media.get("parent_title"),
             "year": media.get("year"),
             "type": media.get("asset_type"),
             "asset_type": media.get("asset_type"),

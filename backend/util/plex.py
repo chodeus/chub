@@ -591,9 +591,11 @@ class PlexClient:
         return items, unread
 
     def music_rows(self, section: Any, kind: str) -> List[Dict[str, Any]]:
-        """The "artist" or "album" items of a music section as PlexMediaIndex rows, each with the ``thumb`` it shows, if any."""
+        """The "artist" or "album" items of a music section as PlexMediaIndex rows, each with the ``thumb`` and ``art`` it shows, if any."""
         items = self.fetch_all_plex_media_with_paging(self.logger, section, kind, 1000)
-        return [{**plex_row(item, section, kind), "thumb": item.thumb} for item in items]
+        return [
+            {**plex_row(item, section, kind), "thumb": item.thumb, "art": item.art} for item in items
+        ]
 
     def fetch_all_plex_media_with_paging(
         self, logger, section, libtype: Optional[str] = None, page: Optional[int] = None

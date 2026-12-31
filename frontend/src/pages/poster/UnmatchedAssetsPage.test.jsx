@@ -9,6 +9,7 @@ const render = ui => rtlRender(ui, { wrapper: UIStateProvider });
 const mockPostersAPI = {
     fetchUnmatchedDetails: vi.fn(),
     fetchUnmatchedArtwork: vi.fn(),
+    fetchArtworkCandidates: vi.fn(),
     fetchRecentlyMatched: vi.fn(),
     setMatchIgnored: vi.fn(),
     fetchMatchCandidates: vi.fn(),
@@ -308,6 +309,90 @@ describe('Unmatched tab — music', () => {
         await user.click(within(rowOf('Jazz')).getByRole('button', { name: 'Match' }));
         expect(mockPostersAPI.fetchMatchCandidates).toHaveBeenLastCalledWith(31, { kind: 'media' });
         expect(screen.getByRole('dialog')).toHaveTextContent('Choose a poster — Jazz by Queen');
+    });
+
+    it('lists an artist without a background, with a pick and Ignore but no TMDb request', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.fetchArtworkCandidates.mockResolvedValue({ data: { candidates: [] } });
+        unmatchedPayload = withMusic();
+        artworkPayload = {
+            types: { background: { total: 2, missing: 2, percent_complete: 0 } },
+            media: {
+                unmatched: [
+                    { ...A_MOVIE, missing: ['background'] },
+                    { ...AN_ARTIST, missing: ['background'] },
+                ],
+            },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+        await user.click(screen.getByRole('radio', { name: 'Artists' }));
+
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+        const artist = within(rowOf('Queen'));
+        expect(artist.getByText('Artist')).toBeInTheDocument();
+        expect(artist.queryByRole('button', { name: 'Copy request' })).toBeNull();
+        await user.click(artist.getByRole('button', { name: 'Choose artwork' }));
+        expect(mockPostersAPI.fetchArtworkCandidates).toHaveBeenLastCalledWith(30, 'background', {
+            kind: 'media',
+        });
+        await user.click(screen.getByRole('radio', { name: 'All' }));
+        expect(
+            within(rowOf('Blade Runner 2049')).getByRole('button', { name: 'Copy request' })
+        ).toBeInTheDocument();
+    });
+
+    it('shows all rows once the picked media type has none left', async () => {
+        const user = userEvent.setup();
+        unmatchedPayload = withMusic();
+        const lacks = row => ({ ...row, missing: ['background'], failed: ['background'] });
+        artworkPayload = {
+            types: { background: { total: 2, missing: 2, percent_complete: 0 } },
+            media: {
+                unmatched: [lacks(AN_ARTIST), lacks(A_MOVIE)],
+                needs_review: [lacks(AN_ALBUM)],
+            },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+        await user.click(screen.getByRole('radio', { name: 'Artists' }));
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+
+        await user.click(screen.getByRole('radio', { name: /^Needs review/i }));
+        expect(rowOf('Jazz')).toBeInTheDocument();
+    });
+
+    it('names the artist of an album and of each file in the artwork picker', async () => {
+        const user = userEvent.setup();
+        mockPostersAPI.fetchArtworkCandidates.mockResolvedValue({
+            data: {
+                candidates: [
+                    { poster_id: 1, title: 'Jazz', parent_title: 'Queen', owner: 'music' },
+                    { poster_id: 2, title: 'Jazz', parent_title: 'ABBA', owner: 'music' },
+                ],
+            },
+        });
+        unmatchedPayload = withMusic();
+        artworkPayload = {
+            types: { background: { total: 2, missing: 2, percent_complete: 0 } },
+            media: {
+                unmatched: [
+                    { ...AN_ALBUM, missing: ['background'] },
+                    { ...A_MOVIE, missing: ['background'] },
+                ],
+            },
+        };
+        render(<UnmatchedAssetsPage />);
+        await user.click(screen.getByRole('radio', { name: /^Additional artwork/ }));
+        await user.type(screen.getByRole('textbox', { name: 'Search titles' }), 'queen');
+
+        expect(screen.queryByText('Blade Runner 2049')).toBeNull();
+        expect(rowOf('Jazz')).toHaveTextContent('Jazz by Queen');
+        await user.click(screen.getByRole('button', { name: 'Choose artwork' }));
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toHaveTextContent('Choose artwork — Jazz by Queen');
+        expect(await within(dialog).findByText('Jazz by ABBA')).toBeInTheDocument();
+        expect(within(dialog).queryByText('music')).toBeNull();
     });
 
     it('names the artist of each cover in the picker, not the folder they share', async () => {
