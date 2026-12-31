@@ -703,7 +703,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: true,
                 description: 'Prefer local files or fanart.tv — the other is the fallback.',
                 helpText:
-                    'Which image source to prefer; the other is automatically used as a fallback when the preferred source has no image for an item. "local" = files scanned from Source Directories (g-drive synced). "fanart" = logos + backgrounds from fanart.tv, ranked by community likes (requires your fanart.tv personal API key below; supplies logo + background only — square art always comes from local files). Artists that show no background in Plex get one from fanart.tv or, with its key set, TheAudioDB; a file of yours in the folders the run reads goes first. Online images need Apply Method Plex.',
+                    'Which image source to prefer; the other is automatically used as a fallback when the preferred source has no image for an item. "local" = files scanned from Source Directories (g-drive synced). "fanart" = logos + backgrounds from fanart.tv, ranked by community likes (requires your fanart.tv personal API key below; supplies logo + background only — square art always comes from local files). With a Lidarr and the background type selected, an artist that shows no background in Plex gets one from fanart.tv or TheAudioDB, if they have one and their key is set; a file of yours in the folders the run reads goes first. Online images need Apply Method Plex.',
             },
             {
                 key: 'source_dirs',

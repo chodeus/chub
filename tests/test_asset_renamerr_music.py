@@ -361,7 +361,7 @@ def online(art):
 
 
 def _online_run(rig):
-    """A run, and the next day's."""
+    """A run 100 hours later on the monotonic clock; ``rig.online`` then holds its requests alone."""
     rig.now += 100 * 3600
     rig.online.clear()
     return _run(rig)
