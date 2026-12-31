@@ -98,7 +98,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: false,
                 placeholder: 'TheAudioDB API key',
                 description:
-                    'Your TheAudioDB API key. Their API guide says which key to use: theaudiodb.com/free_music_api. Needed only for artist and album pictures from TheAudioDB. CHUB asks it for at most 30 items a minute, the limit of a free key.',
+                    'Your TheAudioDB API key. Their API guide says which key to use: theaudiodb.com/free_music_api. Needed only for artist and album pictures and artist backgrounds from TheAudioDB. CHUB asks it for at most 30 items a minute, the limit of a free key.',
             },
         ],
     },
@@ -703,7 +703,7 @@ const CORE_SETTINGS_SCHEMA = [
                 required: true,
                 description: 'Prefer local files or fanart.tv — the other is the fallback.',
                 helpText:
-                    'Which image source to prefer; the other is automatically used as a fallback when the preferred source has no image for an item. "local" = files scanned from Source Directories (g-drive synced). "fanart" = logos + backgrounds from fanart.tv, ranked by community likes (requires your fanart.tv personal API key below; supplies logo + background only — square art always comes from local files).',
+                    'Which image source to prefer; the other is automatically used as a fallback when the preferred source has no image for an item. "local" = files scanned from Source Directories (g-drive synced). "fanart" = logos + backgrounds from fanart.tv, ranked by community likes (requires your fanart.tv personal API key below; supplies logo + background only — square art always comes from local files). With a Lidarr and the background type selected, an artist that shows no background in Plex gets one from fanart.tv or TheAudioDB, if they have one and their key is set; a file of yours in the folders the run reads goes first. Online images need Apply Method Plex.',
             },
             {
                 key: 'source_dirs',
@@ -836,7 +836,7 @@ const CORE_SETTINGS_SCHEMA = [
                 instance_types: ['radarr', 'sonarr', 'lidarr'],
                 valueFormat: 'string',
                 description:
-                    'Radarr, Sonarr and Lidarr instances supply the media list to match assets against. Lidarr: artists get backgrounds from your own files.',
+                    'Radarr, Sonarr and Lidarr instances supply the media list to match assets against. Lidarr: artists get backgrounds.',
             },
             {
                 key: 'plex_scope',
@@ -2393,7 +2393,7 @@ const CORE_SETTINGS_MODULES = [
         name: 'TheAudioDB',
         key: 'audiodb',
         description:
-            'Artist pictures and album covers for Poster Renamerr. Requires your own API key.',
+            'Artist pictures and album covers for Poster Renamerr, artist backgrounds for Asset Renamerr. Requires your own API key.',
     },
     {
         name: 'Sync Gdrive',

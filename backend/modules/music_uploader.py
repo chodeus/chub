@@ -30,7 +30,7 @@ _REPLACED = {
     _PLACED,
 }  # by an online picture, whatever the settings
 
-_TRIES = 3  # pictures of a source tried when the first ones can't be had
+TRIES = 3  # pictures of a source tried when the first ones can't be had
 
 Key = Tuple[str, str]  # an artist's or album's kind and MusicBrainz id
 
@@ -431,7 +431,7 @@ class MusicUploader(PlexPass):
             return None if urls is None else b""
         if self.config.dry_run:
             return b"not downloaded"
-        for url in urls[:_TRIES]:
+        for url in urls[:TRIES]:
             data = self._art.download(source, url, keyless=bool(item.picked))
             if data or data is None:
                 return data

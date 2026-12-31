@@ -17,6 +17,7 @@ SOURCE_NAMES = {
     "coverart": "Cover Art Archive",
 }
 
+_AUDIODB_BACKGROUNDS = ("strArtistFanart", *(f"strArtistFanart{n}" for n in (2, 3, 4)))
 # The hosts the sources keep their pictures on, subdomains included.
 _IMAGE_HOSTS = ("fanart.tv", "theaudiodb.com", "coverartarchive.org", "archive.org")
 _GAP = {"audiodb": 2.1}  # seconds between requests: a free key has 30 a minute
@@ -91,14 +92,19 @@ class MusicArt:
         column = "parent_musicbrainz_id" if of_artist else "musicbrainz_id"
         return str(row.get(column) or "").lower()
 
-    def pictures(self, source: str, row: Dict[str, Any]) -> Optional[List[str]]:
-        """``source``'s pictures of an artist or album row, best first; None when it could not be asked."""
+    def pictures(
+        self, source: str, row: Dict[str, Any], background: bool = False
+    ) -> Optional[List[str]]:
+        """``source``'s pictures of an artist or album row, or an artist's backgrounds, best first; None when it could not be asked."""
         wanted = str(row.get("musicbrainz_id") or "").lower()
         asked = self.asked_id(source, row)
         if not (wanted and asked) or source not in MUSIC_SOURCES[row["asset_type"]]:
             return []
+        if background:
+            wanted = _background_of(wanted)
         found = self._kept(source).get(asked)
-        if found is None:
+        # An answer an older version kept names no backgrounds.
+        if found is None or (background and wanted not in found):
             found = self._ask(source, asked, row["asset_type"])
         return None if found is None else found.get(wanted, [])
 
@@ -143,7 +149,10 @@ class MusicArt:
         raw = self._fanart.music(mbid)
         if raw is None:
             return None
-        found = {mbid: _most_liked(raw.get("artistthumb"))}
+        found = {
+            mbid: _most_liked(raw.get("artistthumb")),
+            _background_of(mbid): _most_liked(raw.get("artistbackground")),
+        }
         for album, art in (raw.get("albums") or {}).items():
             found[album.lower()] = _most_liked(art.get("albumcover"))
         return found
@@ -167,7 +176,12 @@ class MusicArt:
         body = _json(resp)
         if listed not in body:
             return None
-        return {mbid: [row[picture] for row in body[listed] or [] if row.get(picture)]}
+        rows = body[listed] or []
+        found = {mbid: [row[picture] for row in rows if row.get(picture)]}
+        if kind == "artist":
+            urls = [row.get(field) for row in rows for field in _AUDIODB_BACKGROUNDS]
+            found[_background_of(mbid)] = [url for url in urls if url]
+        return found
 
     def _read_coverart(self, mbid: str, _kind: str) -> Optional[Pictures]:
         resp = self._get(
@@ -231,6 +245,11 @@ class MusicArt:
         self._unanswered[source, "pictures"] = 0
         is_image = resp.headers.get("Content-Type", "").startswith("image/")
         return resp.content if resp.status_code == 200 and is_image else b""
+
+
+def _background_of(mbid: str) -> str:
+    """The key an artist's backgrounds have in an answer; their pictures have the id itself."""
+    return f"{mbid}/background"
 
 
 def _most_liked(images: Optional[Iterable[Dict[str, Any]]]) -> List[str]:

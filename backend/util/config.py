@@ -343,6 +343,7 @@ class AssetRenamerrConfig(BaseModel):
     log_level: str = "info"
     dry_run: bool = False
     # Ordered source preference; first source yielding an image wins.
+    # "fanart" also asks TheAudioDB for an artist's background.
     sources: List[str] = Field(default_factory=lambda: ["local", "fanart"])
     # Which non-poster asset types to process. Valid values: "logo",
     # "background", "squareart" — all three work on both apply methods.
