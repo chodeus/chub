@@ -100,6 +100,50 @@ def test_orphan_pass_aborts_when_title_set_empty(db, tmp_path, monkeypatch):
     assert orphan.exists()  # nothing deleted
 
 
+def test_orphan_pass_reads_a_name_with_an_id_as_the_poster_scan_does(db, tmp_path, monkeypatch):
+    m = _make()
+    _live(monkeypatch, tmp_path)
+    _seed_media(db, "m1", "radarr1", "dunewhite")
+    folder = tmp_path / "Misc {tmdb-1}"
+    folder.mkdir()
+    kept = {tmp_path / "Dune - Logo white {tmdb-1}.png", folder / "Dune - Logo white.png"}
+    for file in (*kept, tmp_path / "Dune - Logo black {tmdb-1}.png"):
+        file.write_bytes(b"x")
+
+    res = m._run_orphan_pass(db, ["radarr1"], [str(tmp_path)], "remove", False, _logger())
+
+    assert res["count"] == 1
+    assert set(tmp_path.rglob("*.png")) == kept
+
+
+def test_orphan_pass_reads_a_name_with_a_space_before_its_extension(db, tmp_path, monkeypatch):
+    m = _make()
+    _live(monkeypatch, tmp_path)
+    _seed_media(db, "m1", "radarr1", "muse")
+    kept = tmp_path / "Muse - Background .png"
+    for file in (kept, tmp_path / "Gone - Background .png"):
+        file.write_bytes(b"x")
+
+    res = m._run_orphan_pass(db, ["radarr1"], [str(tmp_path)], "remove", False, _logger())
+
+    assert res["count"] == 1
+    assert list(tmp_path.glob("*.png")) == [kept]
+
+
+def test_orphan_pass_keeps_a_title_that_holds_an_image_type_word(db, tmp_path, monkeypatch):
+    m = _make()
+    _live(monkeypatch, tmp_path)
+    _seed_media(db, "m1", "radarr1", "nemesisbackgroundcheck")
+    names = ("Nemesis - Background Check (2020).png", "Nemesis - Background Check (2020)_logo.png")
+    for name in (*names, "Nemesis - Background (2020).png"):
+        (tmp_path / name).write_bytes(b"x")
+
+    res = m._run_orphan_pass(db, ["radarr1"], [str(tmp_path)], "remove", False, _logger())
+
+    assert res["count"] == 1
+    assert {p.name for p in tmp_path.glob("*.png")} == set(names)
+
+
 def test_orphan_pass_skips_asset_dir_outside_allowed_roots(db, tmp_path, monkeypatch):
     """A dir outside the allowed roots is refused at execution time; its neighbour still cleans."""
     allowed = tmp_path / "allowed"

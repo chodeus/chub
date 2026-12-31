@@ -1653,6 +1653,28 @@ def test_build_asset_record_music_flat_album():
     assert r["parent_title"] == "Boards of Canada"
 
 
+def test_an_album_named_after_an_image_type_gets_its_cover(tmp_path):
+    drive = tmp_path / "music"
+    drive.mkdir()
+    cover = drive / "Grandtheft - Square One.jpg"
+    cover.write_bytes(b"x")
+    m = make_module()
+    db = _open_db(tmp_path, m.logger)
+    try:
+        for record in m._get_assets_files(str(drive), music=True):
+            db.poster.upsert(record)
+        db.media.execute_query(
+            "INSERT INTO media_cache (identity_key,asset_type,title,normalized_title,parent_title,instance_name) "
+            "VALUES ('sq','album','Square One','squareone','Grandtheft','lidarr1')"
+        )
+        media = dict(db.media.execute_query("SELECT * FROM media_cache", fetch_one=True))
+        result = m.match_item(media, db)
+        assert result["matched"] is True
+        assert db.media.get_by_id(media["id"])["original_file"] == str(cover)
+    finally:
+        db.__exit__(None, None, None)
+
+
 def test_build_asset_record_mbid_tag_in_normal_dir():
     """An {mbid-} tag marks a file as music even outside a music source dir."""
     from backend.modules.poster_renamerr import build_asset_record
