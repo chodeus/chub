@@ -57,8 +57,8 @@ export const LogoAssetPanel = ({
     const [busy, setBusy] = useState(false);
     const hasLogo = !!(logo || customLogo);
 
-    // What a processed result belongs to: strokes and brush base are both keyed to it.
-    // ONE literal: a field added to one key only would un-key the other.
+    // What a processed result belongs to: B/W strokes and brush base are both keyed to
+    // it. ONE literal: a field added to one key only would un-key the other.
     const colorKey = `${customSig(customLogo) || logo}|${whiten}|${flatWhite}|${logo3d}|${invert}`;
     const [flip, setFlip] = useState(null); // { key, b64 }
     const flipB64 = flip && flip.key === colorKey ? flip.b64 : null;
