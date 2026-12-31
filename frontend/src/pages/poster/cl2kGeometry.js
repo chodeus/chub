@@ -1,7 +1,5 @@
-// Mirrors backend/util/cl2k/renderer.py: _place_logo (logo box) and _cover_resize (crop).
-// Same maths the backend uses to size + bottom-align the clear logo, so a CSS
-// overlay drawn with /logo-processed bytes lands exactly where a render would.
-// All px are on the locked 1000×1500 CL2K canvas.
+// Mirrors _place_logo (logo box) and _cover_resize (crop) in
+// backend/util/cl2k/renderer.py. All px are on the locked 1000×1500 canvas.
 export const CL2K_CANVAS_W = 1000;
 export const CL2K_CANVAS_H = 1500;
 // Bottom baselines verified against the PSDs in refs/ (template + finished
@@ -11,9 +9,8 @@ export const CL2K_LOGO_BASELINE_COLLECTION = 1319; // geo.COLLECTION_LOGO_BOTTOM
 const CL2K_LOGO_WIDTH_MAX = 800; // geo.LOGO_WIDTH_MAX (guide line, not a clamp)
 export const CL2K_LOGO_ZONE_TOP = 1100; // geo.LOGO_ZONE_TOP ("Main Logo Height")
 export const CL2K_BORDER_WIDTH = 25; // geo.BORDER_WIDTH (PSD stroke, Style=Inside)
-// Slider/clamp ranges — mirror of geometry.py's interactive control ranges (the
-// backend pydantic Field/Form ge/le validate against the same numbers). Keep in
-// sync with backend/util/cl2k/geometry.py.
+// Slider/clamp ranges: keep in sync with backend/util/cl2k/geometry.py, which validates
+// requests against the same numbers.
 export const CONTROL_RANGES = {
     logoScale: { min: 0.25, max: 3 }, // geo.LOGO_SCALE_MIN/MAX
     logoYOffset: { min: -600, max: 200 }, // geo.LOGO_Y_OFFSET_MIN/MAX
@@ -24,16 +21,8 @@ export const CONTROL_RANGES = {
 const clampVPos = v =>
     Math.max(CONTROL_RANGES.vPos.min, Math.min(Number(v) || 0, CONTROL_RANGES.vPos.max));
 
-// v_pos (-1..1, 0 = centred) <-> the 0..1 source fraction the crop-box overlays
-// draw with. `hF` is the kept box's height as a fraction of the scaled source, so
-// travel is the real slack — (1 - hF) / 2 — not half the whole source.
-// The two directions are NOT symmetric in cover mode: _cover_resize pans down
-// through the source AND up to black_allow past its bottom edge, edge-extended
-// into the gradient. `band` mirrors that; paths that crop through _v_pos_top
-// (render_framed_art, and _cover_resize's own zoom-out branch) are symmetric and
-// leave it 0. A 16:9 backdrop at zoom 1 is the case that makes this matter: it
-// cover-fills to exactly the canvas, so hF is 1 and the ONLY travel it has is the
-// band.
+// v_pos (-1..1, 0 = centred) → the 0..1 source fraction the crop boxes use; `hF` = kept
+// height. NOT symmetric in cover mode: down also pans the extend `band`.
 const COVER_EXTEND_BAND = 0.3; // renderer._cover_resize: black_allow = 0.30 * CANVAS_H
 const vPosClampHF = hF => Math.min(1, Math.max(0, hF || 0));
 const vPosTravelUp = hF => (1 - vPosClampHF(hF)) / 2;
@@ -42,12 +31,8 @@ export const vPosToFrac = (vPos, hF, band = 0) => {
     const v = clampVPos(vPos);
     return 0.5 + v * (v < 0 ? vPosTravelUp(hF) : vPosTravelDown(hF, band));
 };
-// Inverse, for turning a drag on the crop box back into v_pos. A drag moves the
-// BOX, so it may only address travel that is ON the image: clamped to the box's
-// reachable centre range, which leaves the extend `band` to the slider. null =
-// no source travel at all (a 16:9 backdrop at zoom 1 cover-fills exactly, so the
-// band is its ONLY travel) — the caller must then keep the user's v_pos, NOT
-// drive it from a horizontal drag.
+// Inverse, for a drag: clamped to travel ON the image, so `band` is left to the slider.
+// null = no source travel: the caller must keep the user's v_pos.
 const VPOS_TRAVEL_EPS = 1e-4; // sub-pixel travel is no travel (a near-2:3 source)
 export const fracToVPos = (frac, hF, band = 0) => {
     // Unmeasured box (ratio not loaded): hF is undefined, which clamps to 0 and
@@ -60,18 +45,16 @@ export const fracToVPos = (frac, hF, band = 0) => {
     return clampVPos(d / (d < 0 ? up : vPosTravelDown(hF, band)));
 };
 
-// Kept region of the source (fractions) under the 2:3 cover fill — mirror of
-// _cover_resize's scale + crop. Shared by the crop overlay and the slider bounds
-// so they can't disagree about how much travel exists.
+// Kept source region (fractions) under the 2:3 cover fill, mirroring _cover_resize;
+// shared by crop overlay and slider bounds so they can't disagree.
 export const coverKeep = (ratio, zoom) => {
     const target = 2 / 3;
     const z = Math.max(CONTROL_RANGES.zoom.min, Math.min(zoom || 1, CONTROL_RANGES.zoom.max));
     const wide = 1 / ratio > target;
     const rawW = wide ? (target * ratio) / z : 1 / z;
     const rawH = wide ? 1 / z : 1 / target / ratio / z;
-    // Either raw fraction over 1 means the art no longer fills the canvas —
-    // _cover_resize's zoom-out branch, which crops through the symmetric
-    // _v_pos_top and so has no extend band.
+    // A raw fraction over 1 = the art no longer fills the canvas: _cover_resize's
+    // zoom-out branch, symmetric (_v_pos_top) and without an extend band.
     return {
         wF: Math.min(1, rawW),
         hF: Math.min(1, rawH),
@@ -88,9 +71,8 @@ export const framedKeep = (ratio, zoom, aspect, fitMode) => {
     return { wF: Math.min(1, 1 / s), hF: Math.min(1, aspect / (ratio * s)), band: 0 };
 };
 
-// Slider bounds for a kept region: a direction with no travel collapses to 0, so
-// the control can't offer a range the renderer will ignore. `dead` = no travel at
-// all, which is a disabled slider rather than a 0..0 one.
+// Slider bounds for a kept region: a direction with no travel collapses to 0. `dead` =
+// no travel at all, a disabled slider.
 export const vPosBounds = (hF, band = 0) => {
     const min = vPosTravelUp(hF) > VPOS_TRAVEL_EPS ? CONTROL_RANGES.vPos.min : 0;
     const max = vPosTravelDown(hF, band) > VPOS_TRAVEL_EPS ? CONTROL_RANGES.vPos.max : 0;
@@ -98,9 +80,8 @@ export const vPosBounds = (hF, band = 0) => {
 };
 export const clampToBounds = (v, { min, max }) =>
     Math.max(min, Math.min(Number.isFinite(Number(v)) ? Number(v) : 0, max));
-// A collapsed direction is state, not a broken control — say which and why.
-// `oneSided`: the poster's fit/extend renderers anchor from the TOP over 0..1, so
-// negative is meaningless there by design rather than for want of source.
+// Say which direction collapsed and why. `oneSided`: the poster's fit/extend renderers
+// anchor from the TOP over 0..1, so negative has no meaning.
 export const vPosTip = ({ min, dead }, { oneSided = false, frame = 'crop' } = {}) => {
     if (dead)
         return `No vertical travel at this zoom — the art no longer fills the ${frame}, so the renderer centres it. Raise Zoom to pan.`;
@@ -117,11 +98,8 @@ export const cl2kLogoBaseline = kind =>
         ? CL2K_LOGO_BASELINE_COLLECTION
         : CL2K_LOGO_BASELINE_MAIN;
 
-// natW/natH = trimmed logo dims (from /logo-processed); boxW/boxH = the box the
-// backend computed for them (geo.auto_logo_size — what _place_logo uses, so the
-// overlay matches the render). maxWidth = flat-guide fallback, over-sizes wide
-// logos ~15%. baseline = the kind's bottom guide (geo.logo_baseline mirror).
-// Returns the overlay box as percentages of the 2:3 preview, or null.
+// Overlay box as percentages of the 2:3 preview, or null. boxW/boxH come from the
+// backend (geo.auto_logo_size); maxWidth = fallback, ~15% over on wide logos.
 export const logoBoxPct = ({
     natW,
     natH,
@@ -156,9 +134,8 @@ export const logoBoxPct = ({
             targetW = Math.round((natW * targetH) / natH);
         }
     }
-    // Scale the guide-fit box as a whole; keep it on the canvas (aspect kept) —
-    // mirrors _place_logo so the overlay still lands pixel-exact. The width
-    // guides are guidelines only, not a clamp.
+    // Scale the box as a whole and keep it on the canvas, mirroring _place_logo; the
+    // width guides are not a clamp.
     targetW = Math.round(targetW * s);
     targetH = Math.round(targetH * s);
     if (targetW > CL2K_CANVAS_W) {

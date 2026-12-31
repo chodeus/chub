@@ -15,10 +15,8 @@ import {
 import { FramingSliders, useAssetFraming, SquareFramer } from './Cl2kFraming.jsx';
 import { UploadArtCard, Picker } from './Cl2kPickers.jsx';
 
-// Season selector for the asset makers: file the art for ONE season of a show
-// (` - Season NN` naming; Plex seasons take background/square art and Kometa
-// reads Season##_background). Blank = the show itself. Hidden for movies and
-// collections (no seasons to target).
+// Season for the asset makers (` - Season NN` naming); blank = the show itself. Hidden
+// for movies and collections: they have no seasons.
 const AssetSeasonField = ({ show, value, onChange }) => {
     if (!show) return null;
     return (

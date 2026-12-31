@@ -1,7 +1,5 @@
-// The page component unmounts on navigation, dropping all React state — so the
-// poster you were building vanishes when you leave and come back. Persist the
-// selected title + builder selections in sessionStorage (survives route changes,
-// clears on tab close) so returning restores the work.
+// The page unmounts on navigation: keep the title + builder selections in
+// sessionStorage (clears on tab close) so returning restores the work.
 export const SS_ITEM = 'cl2k:item';
 export const SS_SELKEY = 'cl2k:selKey';
 export const SS_BUILDER = 'cl2k:builder';

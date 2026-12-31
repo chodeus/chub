@@ -3,21 +3,15 @@ import { useEffect, useRef } from 'react';
 import { cl2kMakerAPI } from '../../utils/api/cl2k_maker.js';
 import { streamTokenParam } from '../../utils/api/streamAuth.js';
 
-// CL2K bottom-banner labels (from the template). Empty = no banner / auto label.
-// "Specials" is NOT here — it's a season (0), made via the Season box, which both
-// files as `- Specials` and renders the SPECIALS label.
+// Bottom-banner labels; empty = no banner / auto label. "Specials" is NOT here: it's
+// season 0, made via the Season box.
 export const BAND_LABEL_OPTIONS = [
     { value: '', label: 'None' },
     { value: 'COMPLETE LIMITED SERIES', label: 'Complete Limited Series' },
 ];
 
-// Wordmark logos first. TMDB's "logos" array is polluted with portrait
-// character art (full-body Goku/Vegeta/etc. renders) that whiten into line-art
-// garbage and render tiny in the landscape CL2K logo zone. Real title wordmarks
-// are wide (aspect ≳ 1.4); push tall/portrait images to the end. Stable within
-// each group; unknown-dimension logos (fanart/Plex clearlogos — already proper
-// wordmarks) rank with the wordmarks. Hides nothing — just orders. Shared by the
-// Builder source pickers and the merged asset-tab lists.
+// Wordmark logos first: TMDB's "logos" include portrait character art that renders
+// tiny. Only orders, stable within a group; unknown sizes rank as wordmarks.
 export const sortWordmarkFirst = logos =>
     logos
         .map((l, i) => [l, i])
@@ -27,9 +21,8 @@ export const sortWordmarkFirst = logos =>
         })
         .map(([l]) => l);
 
-// Why an AI erase can't run, or null when it can. Mirrors the backend's
-// unavailable_reason() case for case — keep them in step. api_key reads back as
-// '********' when set (redacted) and '' when unset.
+// Why an AI erase can't run, or null. Mirrors the backend's unavailable_reason(): keep
+// in step. api_key reads back as '********' when set.
 export const aiUnavailableReason = config => {
     const provider = config?.ai_provider || 'none';
     if (provider === 'none')
@@ -50,21 +43,15 @@ export const aiUnavailableReason = config => {
 export const lamaDetectReady = config =>
     config?.ai_provider === 'lama_sidecar' && !aiUnavailableReason(config);
 
-// Stable identity for an uploaded image ({ b64, name }) in change-detection
-// signatures. A b64-prefix slice can collide: the first ~24 bytes of a JPEG are
-// a format header that different files from the same exporter share.
-// Identity of an uploaded asset, for keying masks/previews to the image they were
-// made for. Name+length alone collides (same filename is normal), so sample the
-// encoded head and tail too — for real image data those carry the header fields
-// and the trailing checksum.
+// Identity of an uploaded asset, for keying masks/previews. Name + length or a head
+// slice alone can collide, so sample the encoded head and tail too.
 export const customSig = c =>
     c
         ? `${c.name}:${c.b64?.length ?? 0}:${(c.b64 ?? '').slice(0, 32)}:${(c.b64 ?? '').slice(-32)}`
         : null;
 
 /** Live-mount flag for the background season polls. */
-// Set (not just cleared) on mount: a StrictMode double-mount runs the cleanup
-// first, which would otherwise leave the flag stuck false for the real mount.
+// Set on mount too: a StrictMode double-mount runs the cleanup first.
 export const useMountedRef = () => {
     const ref = useRef(true);
     useEffect(() => {
@@ -77,9 +64,7 @@ export const useMountedRef = () => {
 };
 
 /** Poll a season batch to its terminal status; null = the caller unmounted. */
-// The batch outlives a request timeout, so it is polled rather than awaited.
-// Both callers share this so the mounted re-check AFTER each request — the one
-// that stops a post-unmount progress update — can't drift between them.
+// Shared, so the mounted re-check AFTER a request can't drift between the callers.
 export const pollSeasonsBatch = async (jobId, mountedRef, onProgress) => {
     // Transient poll errors are tolerated, but a run of them (job evicted /
     // server gone) throws, so the button never sticks in a spinner forever.
@@ -106,8 +91,7 @@ export const pollSeasonsBatch = async (jobId, mountedRef, onProgress) => {
 };
 
 /** Terminal toast for a season batch, including the partial-failure case. */
-// `outcome` / `failed` are additive backend fields — an older payload omits them
-// and falls through to the plain success line.
+// `outcome` / `failed` may be missing: an older payload gets the plain success line.
 export const seasonsBatchToast = (toast, d) => {
     if (d?.status === 'error') {
         toast.error(d?.error || 'Season generation failed');
@@ -136,11 +120,8 @@ const TMDB_CDN = 'https://image.tmdb.org/t/p/original';
 // 1x1 transparent gif shown until the stream token arrives (see useStreamToken).
 const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
-// Turn a stored art path into a browser <img>/fetch URL. Local Plex art is a
-// token-free CL2K proxy path (/api/cl2k-maker/plex-art?src=...); append the
-// short-lived stream token (BLANK_IMAGE until it's minted, then useStreamToken
-// re-renders). Absolute URLs (fanart / remote Plex) pass through; bare paths are
-// TMDB CDN keys.
+// Stored art path → browser URL. Local Plex art goes through the proxy with the stream
+// token (BLANK_IMAGE until minted); a bare path is a TMDB CDN key.
 export const urlForPath = path => {
     if (!path) return path;
     if (path.startsWith('/api/')) {
@@ -150,11 +131,8 @@ export const urlForPath = path => {
     return path.startsWith('http') ? path : `${TMDB_CDN}${path}`;
 };
 
-// Picker grids show hundreds of tiles at once, so they must never pull the
-// full-size asset: one original TMDB backdrop is ~1.2 MB (and ~33 MB decoded)
-// where the w500 rendition is ~28 KB. Enough for any tile, and the difference
-// is what keeps a phone's tab alive. Only TMDB CDN URLs can be resized this
-// way — fanart / Plex-proxy / upload URLs pass through untouched.
+// Tiles must never pull the full-size asset: a TMDB original is ~1.2 MB, its w500 ~28
+// KB. Only TMDB CDN URLs can be resized; others pass through.
 const TMDB_CDN_THUMB = 'https://image.tmdb.org/t/p/w500';
 
 export const thumbUrl = path => {
@@ -177,8 +155,7 @@ export const parseSeasonList = s =>
         .filter(n => Number.isInteger(n) && n >= 0);
 
 /** Read a File/Blob as a data URL — the ONE FileReader wrapper of the CL2K maker. */
-// Every raw `new FileReader()` in its files must route through this: a read that fails
-// with no onerror never settles, hanging whatever spinner awaits it.
+// Don't use a raw FileReader: a failed read with no onerror never settles.
 export const readFileAsDataURL = fileOrBlob =>
     new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -203,10 +180,8 @@ export const downloadBlob = (blob, filename) => {
     setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_REVOKE_DELAY_MS);
 };
 
-// Toast for a save/generate that also surfaces partial-target failures (some
-// folder/Drive copies missed while others landed) so the user isn't left
-// guessing. Backend returns data.upload_error / data.save_error on the save
-// response, and data.not_routed when no configured location claims the type.
+// Toast for a save/generate with its partial failures: data.upload_error / save_error,
+// and data.not_routed when no configured location claims the type.
 export const savedToast = (toast, data, verb = 'Saved') => {
     const file = data?.file || 'poster';
     if (data?.not_routed) {

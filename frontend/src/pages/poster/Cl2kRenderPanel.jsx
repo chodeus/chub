@@ -109,13 +109,8 @@ export const RenderPanel = ({
     effectiveKind,
     toast,
 }) => {
-    // Independent per-picker sources (Option A): the backdrop and the logo each
-    // choose their own source, so e.g. a Plex backdrop + a fanart.tv logo works.
-    // State lives in the Builder (persisted with the session); switching a picker
-    // OFF Upload clears its custom image — one consistent rule everywhere, no
-    // invisible "the upload is still what renders" state.
-    // 'upload' AND 'gdrive' both seed customBackdrop, so only clear it when
-    // switching to a picker-grid source (tmdb/fanart/plex).
+    // Backdrop and logo each choose their own source. Leaving 'upload'/'gdrive' for a
+    // grid source clears the custom image, or it would still be what renders.
     const onBdSource = s => {
         setBackdropSource(s);
         if (s !== 'upload' && s !== 'gdrive') setCustomBackdrop(null);
@@ -127,10 +122,8 @@ export const RenderPanel = ({
         if (s !== 'upload' && s !== 'gdrive') setCustomLogo(null);
     };
 
-    // Output mode: 'cl2k' = the full CL2K render (gradient + logo + framing +
-    // season + border). 'asis' = file a poster built outside CHUB unchanged (just
-    // the optional border, no logo/gradient/reframe) — the old "Finished poster"
-    // tab, folded in so the Upload/GDrive sources feed it.
+    // 'cl2k' = the full CL2K render; 'asis' = file a finished poster without logo,
+    // gradient or reframe.
     const [outputMode, setOutputMode] = useState('cl2k'); // 'cl2k' | 'asis'
     const isAsis = outputMode === 'asis';
     const bdArt = artBySource[backdropSource] || null;
@@ -141,9 +134,8 @@ export const RenderPanel = ({
     const logos = useMemo(() => sortWordmarkFirst(lgArt?.logos || []), [lgArt]);
     const seasonPosters = seasonArt?.posters || [];
     const backdropUrl = customBackdrop?.url || (backdrop ? urlForPath(backdrop) : null);
-    // A render input exists — either a picker path or a custom upload. Gates the
-    // preview/Generate actions (PSD stays path-only: the backend PSD route can't
-    // take uploaded bytes and would silently swap in an auto-picked backdrop).
+    // A picker path or an upload. PSD stays path-only: its route can't take bytes and
+    // would silently swap in an auto-picked backdrop.
     const hasBackdrop = !!(backdrop || customBackdrop);
     // Template guide lines over the rendered preview (the PSD's cyan guides).
     const [showGuides, setShowGuides] = useState(true);
@@ -160,10 +152,8 @@ export const RenderPanel = ({
         }
     };
 
-    // Synced assets that match the current title — auto-populated like the
-    // TMDB/fanart/Plex grids (no manual search), fetched lazily the first time a
-    // GDrive source is shown and again whenever the title changes. Picking imports
-    // the bytes, so the render path downstream is identical to an upload.
+    // Synced assets for the current title, fetched when a GDrive source is first shown
+    // and when the title changes. A pick imports the bytes, like an upload.
     const gdriveQuery = (item.title ?? '').trim();
     const backdropGdrive = useGdriveBrowse({
         kind: 'poster',
@@ -187,12 +177,8 @@ export const RenderPanel = ({
         backdropSource === 'plex' && bdArt?.reason && !backdrops.length && !posters.length;
     const bdLabel = isAsis ? 'Poster image' : 'Backdrop';
 
-    // ── File-as-is (finished poster) output ────────────────────────────────────
-    // File-as-is: take a finished poster (Upload or GDrive grab) and file it with
-    // minimal changes — optionally erase the old title (the Send to AI button bakes
-    // the cleaned art into the backdrop) and draw a new title — via /retext. At save
-    // apply_ai=false, so drawing the label costs no AI. No logo, gradient, or
-    // reframe; just the new label + optional CL2K border.
+    // File-as-is, via /retext: a finished poster with an optional new label + CL2K
+    // border. apply_ai=false at save, so drawing the label costs no AI.
     const [asisBorder, setAsisBorder] = useState(true);
     const [asisLabel, setAsisLabel] = useState(''); // new title drawn on the poster
     const [asisTextY, setAsisTextY] = useState(0.96); // vertical position (CL2K band = 96%)
@@ -232,25 +218,20 @@ export const RenderPanel = ({
         [backdrop, customBackdrop]
     );
 
-    // Send to AI — erase the masked text from the backdrop via the configured
-    // inpainter, then adopt the cleaned image as the (custom) backdrop so the
-    // preview re-renders with the text gone. The brush mask is dropped (the text
-    // is erased, and swapping the image clears the canvas), so a later Generate
-    // does NOT re-run AI. This is the only paid step in the Full CL2K flow.
+    // Send to AI: the full CL2K flow's only paid step. The result becomes the custom
+    // backdrop and the mask is dropped, so Generate does NOT run AI again.
     const aiProvider = config?.ai_provider || 'none';
     const [aiErasing, setAiErasing] = useState(false);
-    // Prompt defaults to the module-settings ai_prompt, editable per-erase.
-    // Derived (not seeded via an effect) so it tracks config until the user types
-    // — null means "untouched, show the default"; '' means they cleared it.
+    // Defaults to the module's ai_prompt; derived, so it tracks config until the user
+    // types: null = untouched, '' = cleared.
     const [aiPromptEdit, setAiPrompt] = useState(null);
     const aiPrompt = aiPromptEdit ?? (config?.ai_prompt || '');
     const runBackdropErase = useCallback(async () => {
         if (!backdropUrl || !maskB64 || aiProvider === 'none') return;
         setAiErasing(true);
         try {
-            // Custom uploads are sent as bytes (we already hold the b64); a remote
-            // CDN backdrop is sent as a path for the backend to fetch — the browser
-            // can't fetch image.tmdb.org directly (no CORS header).
+            // Uploads go as bytes; a remote backdrop goes as a path for the backend to
+            // fetch: the browser can't fetch image.tmdb.org (no CORS header).
             const source = customBackdrop?.b64
                 ? { image_b64: customBackdrop.b64 }
                 : { image_path: backdrop };
@@ -305,12 +286,8 @@ export const RenderPanel = ({
         toast,
     ]);
 
-    // Detect text — OCR the current backdrop into a prefill mask for the brush
-    // canvas. Source bytes go the same way /retext gets them: the upload's b64
-    // when we hold it, else the stored art path for the backend to fetch — the
-    // browser can't fetch image.tmdb.org directly (no CORS header).
-    // Returns the white-on-black mask PNG (b64) for BrushMask to composite in, or
-    // null after toasting — it never runs the removal itself.
+    // Detect text: OCR the backdrop into a prefill mask (b64 PNG, or null after
+    // toasting). Never runs the removal itself.
     const runDetectText = useCallback(async () => {
         if (!backdropUrl) return null;
         try {
@@ -329,11 +306,8 @@ export const RenderPanel = ({
         }
     }, [backdropUrl, backdrop, customBackdrop, toast]);
 
-    // Tighten to letters — colour-key the CURRENT brushed block down to just the
-    // title glyph strokes, so the AI erase fills thin gaps (sharp) instead of one
-    // big block (blurry). `maskDataUrl` is BrushMask's live canvas; the backend
-    // returns the tightened white-on-black mask for it to repaint, or a "kept"
-    // flag when no solid-coloured title could be isolated.
+    // Tighten: colour-key the CURRENT brushed block down to the glyph strokes, so the
+    // erase fills thin gaps. "kept" = no solid-coloured title found.
     const runTightenText = useCallback(
         async maskDataUrl => {
             if (!backdropUrl || !maskDataUrl) return null;
@@ -346,10 +320,8 @@ export const RenderPanel = ({
                     toast.info(resp?.data?.reason || 'Couldn’t isolate letters — kept your mask');
                     return null;
                 }
-                // Tighten REPLACES the brushed block, so signal it: the user
-                // should eyeball the new mask before erasing (multi-coloured,
-                // white and outlined titles all key; tone-on-tone badges keep
-                // the block).
+                // Tighten REPLACES the brushed block, so tell the user to check the new
+                // mask before erasing.
                 toast.success('Tightened to the letters — check the mask before erasing');
                 return resp?.data?.mask || null;
             } catch (err) {
@@ -375,19 +347,15 @@ export const RenderPanel = ({
         [isSeasonPoster, seasonNumber, effectiveKind, item]
     );
 
-    // The EXPLICIT label override sent to /retext — a banner (e.g. COMPLETE LIMITED
-    // SERIES) wins, else the free-text "New title" (only for non-season posters).
-    // The SEASON N / Specials band is NOT spelled out here: the backend derives it
-    // from season_number (season_band_text is the single source of truth), so an
-    // empty label on a season poster tells it to draw the season band.
+    // The EXPLICIT /retext label: a banner, else "New title" (non-season only). Empty
+    // on a season poster = the backend draws the band (season_band_text).
     const asisExplicitLabel = useMemo(
         () => bandLabel || (isSeasonPoster ? '' : asisLabel),
         [bandLabel, isSeasonPoster, asisLabel]
     );
 
-    // Signature of the inputs that affect the as-is render. season_number is in here
-    // because the backend derives the band from it, so changing the season must drop
-    // the stale preview. A rendered preview is shown only while the sig still matches.
+    // Inputs of the as-is render. season_number is one: the backend derives the band
+    // from it. A preview shows only while the sig still matches.
     const asisSig = useMemo(
         () =>
             JSON.stringify([
@@ -400,9 +368,8 @@ export const RenderPanel = ({
         [backdropUrl, asisExplicitLabel, isSeasonPoster, seasonNumber, asisTextY, asisBorder]
     );
 
-    // apply_ai=false: draws the (optional) new label + border on whatever the
-    // backdrop currently is (the Send to AI button has already baked any erase in),
-    // so this never spends AI credits.
+    // apply_ai=false: draws the label + border on the current backdrop, so it never
+    // spends AI credits.
     const runAsisPreview = useCallback(async () => {
         try {
             // Inside the try: the source read fetches + encodes, so it can reject.
@@ -473,9 +440,8 @@ export const RenderPanel = ({
         toast,
     ]);
 
-    // File-as-is "Generate seasons": re-file the one source poster once per season,
-    // each with its own SEASON-N band (the backend derives the label). Runs in the
-    // background and polls progress, mirroring the full-CL2K season batch.
+    // Re-file the one source poster once per season, each with its own SEASON-N band.
+    // Runs in the background and polls progress.
     const runAsisBulkSeasons = useCallback(async () => {
         const nums = parseSeasonList(bulkSeasons);
         if (!nums.length) {
@@ -530,9 +496,8 @@ export const RenderPanel = ({
     const asisFresh = !!(asisPreview?.b64 && asisPreview.sig === asisSig);
     const asisShownSrc = asisFresh ? `data:image/jpeg;base64,${asisPreview.b64}` : backdropUrl;
 
-    // Latest as-is render inputs, read inside the debounced effect without making
-    // its identity a trigger (the effect fires off asisSig). Mirrors baseRequestRef
-    // for the full render.
+    // Read by the debounced effect so its identity isn't a trigger (asisSig is).
+    // Mirrors baseRequestRef.
     const asisPreviewInputsRef = useRef(null);
     useEffect(() => {
         asisPreviewInputsRef.current = {
@@ -545,11 +510,8 @@ export const RenderPanel = ({
         };
     }, [asisDataUrlFromSource, asisExplicitLabel, asisTextY, asisBorder, asisIds, asisSig]);
 
-    // Auto-render the as-is preview shortly after a label/position/border change
-    // settles, so typing a New title (or setting a season/banner) shows on the
-    // preview without a manual click — matching the full render's auto-preview.
-    // apply_ai stays false (the Send to AI erase is a separate, paid step), so
-    // this never spends AI credits.
+    // Auto-render the as-is preview once a change settles. apply_ai stays false, so it
+    // never spends AI credits.
     useEffect(() => {
         if (!isAsis || !hasBackdrop) return undefined;
         let cancelled = false;

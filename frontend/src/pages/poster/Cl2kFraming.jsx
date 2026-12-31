@@ -14,20 +14,8 @@ import {
 
 const clamp01 = v => Math.max(0, Math.min(1, v));
 
-/**
- * Drag a 2:3 crop box over the wide backdrop to choose what stays in frame.
- * The box mirrors exactly what the backend keeps: the largest 2:3 rectangle that
- * fits the backdrop, positioned by the focal point. Everything outside is dimmed.
- * Reports focus_x (0..1) and v_pos (-1..1, 0 = centred) so /preview + /generate
- * crop the same way. Drag anywhere on the image to move the focal point.
- */
-// Two framing modes:
-//  - "cover" (Fill): drag a focal point; a fixed 2:3 box scales up + crops to fill
-//    the canvas. Best when the subject already fills a ~2:3 region.
-//  - "fit" (Fit): drag a free-form rectangle around the subjects; that region is
-//    scaled DOWN to the canvas width and black-padded at the bottom, so subjects
-//    spread across a wide backdrop all stay in frame (the artist technique). The
-//    black band is the CL2K gradient/logo zone.
+/** Drag a crop over the wide backdrop, reported as /preview and /generate use it. */
+// "cover" pans a fixed 2:3 box; "fit" scales a free-form region to the width.
 const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
 
 const FRAMING_HELP = {
@@ -48,10 +36,8 @@ export const CropFramer = ({
     mirror,
     setMirror,
     onChange,
-    // Natural aspect ratio (h/w) of the backdrop, owned by the parent: the
-    // Vertical position slider's real travel depends on it, and it must not be
-    // measured twice. Display-size independent, so the overlay/drag math stays
-    // correct when layout resizes the displayed image without a reload.
+    // Natural aspect ratio (h/w), owned by the parent: the Vertical position slider's
+    // travel depends on it too, so don't measure it twice.
     ratio,
     onRatio,
     // Compact = the right-rail placement: no nested card chrome, image fills
@@ -71,9 +57,8 @@ export const CropFramer = ({
         if (!ratio) return null;
         const { wF, hF, band } = coverKeep(ratio, zoom);
         const leftF = Math.max(0, Math.min(focusX - wF / 2, 1 - wF));
-        // Positive v_pos can pan past the source into the edge-extended band that
-        // lands in the gradient; that band isn't on this image, so the box stops
-        // at the real bottom edge rather than drawing a region that doesn't exist.
+        // Positive v_pos can pan into the edge-extended band below the photo. That band
+        // isn't on this image, so the box stops at the real bottom edge.
         const topF = Math.max(0, Math.min(vPosToFrac(vPos, hF, band) - hF / 2, 1 - hF));
         return { left: leftF, top: topF, w: wF, h: hF, band };
     }, [ratio, focusX, vPos, zoom]);
@@ -157,9 +142,8 @@ export const CropFramer = ({
 
     const activeRect = isBox ? boxRect : coverRect;
 
-    // The reset button ("Whole image" / "Center") is a no-op when the framing is
-    // already at its default — disable it then and explain what to do instead via
-    // a tooltip, so it reads as state rather than a dead control.
+    // At its default framing the reset button is disabled, with a tooltip saying what
+    // to do, so it reads as state rather than a dead control.
     const cropIsWhole = !crop || (crop.x === 0 && crop.y === 0 && crop.w === 1 && crop.h === 1);
     const focusIsCentered = focusX === 0.5 && (vPos ?? 0) === 0;
     const resetAtDefault = isBox ? cropIsWhole : focusIsCentered;
@@ -283,10 +267,8 @@ export const CropFramer = ({
     );
 };
 
-// Zoom + Vertical-position sliders for the asset framers (Background / Square),
-// surfaced in the right-column FRAMING group to mirror the Poster tab. The frame
-// itself (fit tabs + drag-to-pan) stays in the center SquareFramer; these drive
-// the same zoom / vPos state, so they stay in sync with a drag.
+// Zoom + Vertical-position sliders for Background / Square; they drive the same state
+// as the center SquareFramer, so sliders and drag stay in sync.
 export const FramingSliders = ({
     zoom,
     setZoom,
@@ -339,10 +321,8 @@ export const FramingSliders = ({
     );
 };
 
-// Vertical/zoom framing state for the asset framers, with v_pos kept inside the
-// travel the frame really has at this source ratio (see vPosBounds). Raising a
-// range input's `min` past its value moves the thumb WITHOUT firing onChange, so
-// every setter that can shrink the range re-clamps here rather than in an effect.
+// Zoom/vertical state, v_pos kept inside the frame's real travel (see vPosBounds).
+// Re-clamp in the setters: raising an input's `min` fires no onChange.
 export const useAssetFraming = aspect => {
     const [vPos, setVPos] = useState(0);
     // Flips the rendered art only — the framer below keeps showing the source.

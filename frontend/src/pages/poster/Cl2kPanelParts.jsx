@@ -15,21 +15,15 @@ export const ART_SOURCES = [
     { key: 'upload', label: 'Upload', icon: 'upload' },
 ];
 
-// The Poster tab's backdrop picker and the Logo Asset extract-from-poster picker
-// add a 'gdrive' source (browse the GDrive sync cache) on top of ART_SOURCES —
-// both grab a FINISHED poster, which is meaningless for the logo / background /
-// square pickers, so those stay on ART_SOURCES.
+// Adds 'gdrive' for the two pickers that take a FINISHED poster: the Poster tab's
+// backdrop and the Logo Asset extract.
 export const BACKDROP_SOURCES = [
     ...ART_SOURCES,
     { key: 'gdrive', label: 'GDrive', icon: 'cloud_sync' },
 ];
 
-// The logo picker gets 'gdrive' too, browsing the sync cache for `- logo` assets
-// (image_type=logo) rather than finished posters. A gdrive_list folder that sits
-// outside every renamer source_dir — an "Extras"/assets drive — is indexed
-// search_only=1, so it is pickable here without becoming a poster-match
-// candidate. Nothing hits Drive at browse time: sync_gdrive rclones the folder
-// to disk and poster_cache indexes it, so this reads local files.
+// 'gdrive' here browses synced `- logo` assets. A drive outside every source_dir is
+// indexed search_only=1: pickable, never a poster-match candidate.
 export const LOGO_SOURCES = [
     ...ART_SOURCES,
     { key: 'gdrive', label: 'GDrive', icon: 'cloud_sync' },
@@ -56,10 +50,8 @@ export const SourceSelector = ({ value, onChange, sources = ART_SOURCES }) => (
     </div>
 );
 
-// Live logo drawn over the logo-less preview base. Moves instantly with the
-// size/position sliders — no server render per drag. `logo` = { dataUrl, width,
-// height, boxW, boxH, maxWidth } from /logo-processed; `kind` picks the bottom
-// baseline (collection logos sit on the higher 1319 guide).
+// Live logo over the logo-less base, moved without a server render. `logo` = { dataUrl,
+// width, height, boxW, boxH, maxWidth }; `kind` picks the baseline.
 export const LogoOverlay = ({ logo, scale, yOffset, kind }) => {
     if (!logo?.dataUrl) return null;
     const box = logoBoxPct({
@@ -91,10 +83,8 @@ export const LogoOverlay = ({ logo, scale, yOffset, kind }) => {
     );
 };
 
-// Dim + spinner over a stale preview while its replacement renders server-side.
-// Without this the old image just sits there until the new one pops in, which
-// reads as "the slider did nothing". Inline styles — must not depend on utility
-// classes existing.
+// Dim + spinner over a stale preview while its replacement renders. Inline styles: must
+// not depend on utility classes.
 export const PreviewRefreshing = ({ active }) => {
     if (!active) return null;
     return (
@@ -115,12 +105,8 @@ export const PreviewRefreshing = ({ active }) => {
     );
 };
 
-// Hook owning the two independent save-medium toggles. Each medium defaults ON
-// only when the module config actually routes something through it (an entry
-// with a claimed type; Drive additionally needs a usable OAuth token). The
-// defaults are applied once `uploadStatus` arrives so they never clobber a
-// user toggle. Both off (or nothing routed) is valid — the art stays
-// downloadable from this page.
+// The two save-medium toggles, ON by default only when the config routes something
+// there. Defaults wait for `uploadStatus` and never clobber a user toggle.
 export const useSaveTargets = uploadStatus => {
     const [saveLocal, setSaveLocal] = useState(true);
     const [uploadGdrive, setUploadGdrive] = useState(false);
@@ -144,10 +130,8 @@ export const useSaveTargets = uploadStatus => {
     };
 };
 
-// The two tick boxes — which save MEDIUMS this generation uses; the module
-// config routes each artwork type to its claiming folders/Drives within them.
-// A medium with nothing routed is disabled (with a hint); both off is valid
-// (download only).
+// Which save MEDIUMS this generation uses; one with nothing routed is disabled. Both
+// off is valid (download only).
 export const SaveTargets = ({ targets }) => {
     const { saveLocal, setSaveLocal, uploadGdrive, setUploadGdrive, uploadStatus, noTarget } =
         targets;
@@ -219,13 +203,8 @@ export const SaveTargets = ({ targets }) => {
     );
 };
 
-// Collapsible accordion for the studio's right-column secondary panels (AI text
-// removal, touch-up, extraction, bulk seasons, history). Pure UI open/closed
-// state — content (and all its handlers) is passed as children. `dot` shows a
-// small accent indicator on the header when a flag is active.
-// Optionally controlled: pass `open` + `onToggle` to drive the open state from
-// the parent (e.g. so a success handler can collapse it); otherwise it manages
-// its own UI-only state.
+// Accordion for the right-column panels; `dot` marks an active flag. Pass `open` +
+// `onToggle` to control it, otherwise it keeps its own state.
 export const StudioAccordion = ({
     title,
     count,
@@ -268,10 +247,8 @@ export const StudioAccordion = ({
 // A labelled section header for the always-visible studio control groups.
 export const StudioGroupLabel = ({ children }) => <span className="eyebrow">{children}</span>;
 
-// Presentational split for the studio right column: 'season' = the single
-// Season-number input (always visible under SEASON·BANNER); 'bulk' = the
-// "1,2,3 → Generate seasons" row + help (a collapsed accordion); undefined =
-// the whole card. No handler logic differs by variant — props still flow.
+// 'season' = the Season-number input; 'bulk' = the Generate seasons row; undefined =
+// the whole card.
 export const SeasonControls = ({
     seasonNumber,
     setSeasonNumber,
@@ -339,9 +316,8 @@ export const SeasonControls = ({
     );
 };
 
-// One-line workflow reminder shared by the asset-maker Output cards: a generated
-// file only reaches Plex/Kometa once Asset Renamerr runs over it, and it can only
-// see the file if the maker's output_dir is one of Poster Renamerr's source_dirs.
+// A generated file reaches Plex/Kometa only once Asset Renamerr runs, and only if the
+// maker's output_dir is one of Poster Renamerr's source_dirs.
 export const AssetWorkflowHint = () => (
     <p className="text-xs text-fg-subtle">
         Applies on the next Asset Renamerr run — the CL2K output directory must be one of Poster

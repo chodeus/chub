@@ -10,15 +10,8 @@ import {
     CL2K_BORDER_WIDTH,
 } from './cl2kGeometry.js';
 
-// The template's own guides, drawn over a 2:3 poster preview as Photoshop-style
-// cyan lines. Verified 2026-06-13 against the embedded guide resources of the
-// PSDs in refs/ (template + finished creator posters — all carry the identical
-// set: x 100/200/500/800/900, y 1100/1319/1352/1375; the 150/850 pair is the
-// creator's own 700px addition). Positions are fractions of the 1000×1500
-// canvas, so the overlay lines up with any rendered preview. Each line explains
-// itself on hover (what the guide means) — that's the point of the overlay,
-// since the lines alone are cryptic. Inline styles only — this must not depend
-// on utility classes existing.
+// The template's own guides (150/850 is the creator's addition) as fractions of the
+// 1000×1500 canvas. Inline styles: must not depend on utility classes.
 const CL2K_GUIDES = [
     { label: 'Max logo width', o: 'x', p: 100 },
     { label: 'Recommended logo width (700px box) — the creator’s usual width', o: 'x', p: 150 },
@@ -46,10 +39,8 @@ const CL2K_GUIDES = [
 const GUIDE_CYAN = 'rgba(0, 255, 255, 0.6)';
 const GUIDE_CYAN_HOVER = 'rgba(0, 255, 255, 0.95)';
 
-// One guide line + its hover label. A wide transparent strip is the hover target
-// (a 1px line is near-impossible to hover); the visible line sits centred inside
-// it. The label chip is anchored to grow toward the canvas centre so it never
-// clips at the preview edge.
+// A guide line + hover label: the wide transparent strip is the hover target, and the
+// label grows toward the canvas centre so it never clips at the edge.
 const GuideLine = ({ label, o, p }) => {
     const [hover, setHover] = useState(false);
     const vertical = o === 'x';
@@ -108,13 +99,8 @@ export const GuideOverlay = () => (
     </div>
 );
 
-// The template's BORDER LAYER is the TOPMOST layer, so the frame paints OVER the
-// logo. The preview stacks the other way round — the server render underneath
-// already carries the frame, then the live logo is drawn on top of it — so a logo
-// the slider pushes past x=975 looked like it cleared the border here and then
-// came back clipped once saved. Repainting the frame above the logo restores the
-// template's order; white over white is idempotent, so the frame already baked
-// into the preview image is unaffected.
+// The template's border is its TOPMOST layer, but the live logo is drawn over the
+// preview, so repaint the frame above it. White over white changes nothing.
 export const FrameOverlay = () => (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
         {/* Four filled edges rather than a CSS border: border-width takes a

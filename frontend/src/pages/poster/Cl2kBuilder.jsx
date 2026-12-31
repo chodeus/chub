@@ -32,11 +32,7 @@ const BUILD_TABS = [
     { key: 'square', label: 'Square art', icon: 'crop_square', ar: '1:1' },
     { key: 'logo', label: 'Logo', icon: 'sell', ar: 'logo' },
 ];
-// Retired tab keys (source-as-tab, the Finished-poster tab, and the removed
-// Edit-poster / upload-backdrop tabs) → the unified 'poster' build tab, so a
-// saved session migrates instead of landing on a tab that no longer exists.
-// Editing a finished poster — G-Drive pick or manual upload — all lives in the
-// Poster tab now, so there's no separate Edit-poster tab.
+// Retired tab keys → 'poster', so a saved session can't land on a removed tab.
 const TAB_MIGRATE = {
     tmdb: 'poster',
     fanart: 'poster',
@@ -47,16 +43,13 @@ const TAB_MIGRATE = {
 };
 
 export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toast }) => {
-    // Restore the builder's selections from the session snapshot (written by the
-    // effect below, cleared when a new title is picked) so they survive
-    // navigation. Read once on mount.
+    // Restore the session snapshot once on mount; the effect below writes it and
+    // picking a new title clears it.
     const saved = useMemo(() => ssRead(SS_BUILDER, {}), []);
     const [searchParams] = useSearchParams();
 
-    // Migrate retired tab keys to the unified 'poster' build tab (see TAB_MIGRATE)
-    // so a saved session never lands on a tab that no longer exists. A deep link
-    // from Unmatched → Additional artwork carries ?asset=<tab> so the maker opens
-    // on the right asset tab (background / square / logo) ready to build it.
+    // Migrate retired tab keys (see TAB_MIGRATE). A deep link from Unmatched carries
+    // ?asset=<tab> (background / square / logo) and opens on that tab.
     const [tab, setTab] = useState(() => {
         const assetParam = searchParams.get('asset');
         if (assetParam && BUILD_TABS.some(t => t.key === assetParam)) return assetParam;
@@ -92,23 +85,19 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     // Mutually exclusive with a picker-chosen `backdrop` path.
     const [customBackdrop, setCustomBackdrop] = useState(null);
 
-    // Crop framing. "cover" scales up + crops to fill (focal point below); "fit"
-    // scales the backdrop down to the canvas width and black-pads the bottom so
-    // subjects spread across a wide backdrop all stay in frame (the artist
-    // technique). `crop` (0..1 {x,y,w,h}) isolates the subject region for fit mode.
+    // "cover" crops to fill; "fit" scales to the canvas width and black-pads the
+    // bottom. `crop` (0..1 {x,y,w,h}) is the subject region for fit mode.
     const [fitMode, setFitMode] = useState(saved.fitMode ?? 'cover');
     const [crop, setCrop] = useState(saved.crop ?? null);
-    // Vertical position (-1..1, 0 = centred) — the ONE vertical control. In
-    // fit/extend it positions the fitted photo; in Fill it pans the framing at the
-    // same size (down flows real artwork into the gradient, up is source-bounded).
+    // The ONE vertical control (-1..1, 0 = centred): places the photo in fit/extend,
+    // pans the framing at the same size in Fill.
     const [vPos, setVPos] = useState(saved.vPos ?? 0);
     // Zoom (>=1) for fit/extend: enlarge the subject above the full-width fit so a
     // wide backdrop isn't shrunk to a tiny strip.
     const [zoom, setZoom] = useState(saved.zoom ?? 1);
     const [focusX, setFocusX] = useState(saved.focusX ?? 0.5);
-    // Mirror flips the ARTWORK only, at the end of the backend's framing — the
-    // crop box, focal point and AI mask all stay in unmirrored source space, so
-    // nothing here re-maps and the framer keeps showing the source as it is.
+    // Mirror flips the ARTWORK only, after framing: crop box, focal point and AI mask
+    // stay in unmirrored source space, so nothing here re-maps.
     const [mirror, setMirror] = useState(saved.mirror ?? false);
     // Measured by CropFramer's <img onLoad>; owned here because the Vertical
     // position slider's real range depends on it. null until measured.
@@ -126,9 +115,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         () => vPosBoundsFor(fitMode, backdropRatio, zoom),
         [vPosBoundsFor, fitMode, backdropRatio, zoom]
     );
-    // Raising a range input's `min` above its current `value` moves the thumb
-    // WITHOUT firing onChange, so the shown position would lie about the state.
-    // Every setter that can shrink the range re-clamps v_pos itself.
+    // Raising a range input's `min` past its `value` moves the thumb WITHOUT onChange,
+    // so a setter that can shrink the range must re-clamp v_pos itself.
     const setZoomClamped = useCallback(
         z => {
             setZoom(z);
@@ -144,13 +132,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         [vPosBoundsFor, fitMode, zoom]
     );
 
-    // Framing is tuned for ONE image: a crop box, zoom, focal point and vertical
-    // pan chosen for backdrop A are meaningless on backdrop B, and silently
-    // carrying them over produced posters framed by the previous picture. Picking
-    // a new TITLE already resets everything (Builder remounts on selectionKey),
-    // so this covers switching the backdrop WITHIN a title. Done in the setters
-    // rather than an effect — the repo's react-hooks/set-state-in-effect rule
-    // forbids resetting state from a useEffect.
+    // Framing belongs to ONE image, so a new backdrop resets it. Done in the setters:
+    // react-hooks/set-state-in-effect forbids a reset in an effect.
     const resetFraming = useCallback(() => {
         setCrop(null);
         setVPos(0);
@@ -159,11 +142,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         setMirror(false); // which way a subject faces is a property of THAT image
         setBackdropRatio(null); // re-measured by the new image's onLoad
     }, []);
-    // fitMode is deliberately NOT reset — it's a per-user way of working
-    // (Fill vs Fit), not a property of the chosen image.
-    // v_pos is only two-sided in Fill: the fit/extend renderers anchor the photo
-    // from the TOP over 0..1, so negative has no meaning there. Clamp on the way
-    // in rather than let the backend silently floor it.
+    // fitMode is NOT reset: it's the user's way of working. v_pos is clamped because
+    // fit/extend only take 0..1 (they anchor the photo from the TOP).
     const setFitModeClamped = useCallback(
         mode => {
             setFitMode(mode);
@@ -207,12 +187,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     // Season variant (shows only)
     const [seasonNumber, setSeasonNumber] = useState(saved.seasonNumber ?? '');
     const [bulkSeasons, setBulkSeasons] = useState(saved.bulkSeasons ?? '');
-    // Optional bottom banner (e.g. COMPLETE LIMITED SERIES). Overrides the auto
-    // COLLECTION / season label — including on a season poster, so a limited
-    // series can show COMPLETE LIMITED SERIES in place of SEASON N (the file is
-    // still saved as `- Season NN`). Drop a stale saved value no longer in the
-    // options (e.g. the retired "SPECIALS", now made via Season 0) so it can't
-    // silently re-apply.
+    // Optional bottom banner; overrides the COLLECTION / season label. A saved value no
+    // longer in the options is dropped so it can't silently re-apply.
     const [bandLabel, setBandLabel] = useState(() =>
         BAND_LABEL_OPTIONS.some(o => o.value === saved.bandLabel) ? saved.bandLabel : ''
     );
@@ -281,14 +257,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     // Cleared on unmount so the season poll loop below stops (no setState leak).
     const bulkMountedRef = useMountedRef();
 
-    // A real (chosen/custom) logo is drawn as a live overlay on the logo-less base
-    // so the size/position sliders move it without a server render. No logo = a
-    // text wordmark, which is baked into the base instead (can't overlay it).
-    //
-    // Two processed variants: `processedBase` (no touch-up) is the STABLE image
-    // the B/W touch-up brush draws over — it must not change as strokes land, or
-    // the accumulated mask would be lost; `processedLogo` (touch-up applied) is
-    // what the live overlay shows and the render bakes in.
+    // A real logo is a live overlay on the logo-less base; a text wordmark is baked in.
+    // `processedBase` must not change as strokes land, or the mask is lost.
     const hasLogo = !!(logo || customLogo);
     // Strokes are keyed to the (logo, whiten, invert) they were drawn over: a
     // stale key makes the mask a derived no-op instead of needing a reset-in-effect.
@@ -367,9 +337,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
             cancelled = true;
         };
     }, [editKey, hasEdit, logoFlipB64, logoEraseB64, logoReq]);
-    // Only show the overlay while a logo is selected (the fetched bytes may lag a
-    // deselect by a tick). Derived, so no reset-setState in the effects above; the
-    // edited variant is used only while it matches the current masks.
+    // Shown only while a logo is selected (fetched bytes can lag a deselect); the
+    // edited variant only while it matches the current masks.
     const processedLogo =
         hasEdit && processedEdited?.forKey === editKey ? processedEdited.data : processedBase;
     const overlayLogo = hasLogo ? processedLogo : null;
@@ -377,12 +346,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     const isSeasonPoster = item.kind === 'show' && String(seasonNumber).trim() !== '';
     const effectiveKind = isSeasonPoster ? 'season' : item.kind;
 
-    // Picking a banner (e.g. COMPLETE LIMITED SERIES) on a show with no season
-    // number defaults it to Season 1: that banner belongs on the limited series'
-    // season poster, so this saves it to the season slot rather than the main
-    // show poster. An explicit season number is never overridden, and clearing
-    // the season afterwards keeps the banner — a main-poster banner stays
-    // possible.
+    // A banner on a show with no season number defaults it to Season 1 (a limited
+    // series' season poster). Clearing the season afterwards keeps the banner.
     const onBandLabel = useCallback(
         value => {
             setBandLabel(value);
@@ -410,10 +375,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
                         tvdbId: item.tvdb_id,
                         imdbId: item.imdb_id,
                     }),
-                    // Read-only: resolves via the synced plex cache, returns empty
-                    // (with a reason) when Plex isn't configured or the item isn't
-                    // in a library. Fetched eagerly so it's also in the merged
-                    // asset-tab lists, not just the Plex source tab.
+                    // From the synced plex cache; empty (with a reason) when Plex has
+                    // none. Eager: the merged asset-tab lists need it too.
                     cl2kMakerAPI.plexImages({
                         tmdbId: item.tmdb_id,
                         type: item.kind,
@@ -485,10 +448,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
             invert: invertLogo,
             logo_flip_b64: logoFlipB64,
             logo_erase_b64: logoEraseB64,
-            // AI text-removal is an explicit step now — the "Send to AI" button
-            // erases the masked text and bakes the cleaned art into the backdrop.
-            // Render/generate must NEVER run AI themselves, or a checked box with
-            // no mask triggers a destructive maskless whole-poster regeneration.
+            // Render/generate must NEVER run AI: a checked box with no mask would
+            // regenerate the whole poster. Only the "Send to AI" button erases.
             remove_text: false,
             mask_b64: null,
             fit_mode: fitMode,
@@ -545,17 +506,15 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         });
     }, []);
 
-    // Read the latest request inside the debounced effect without making its
-    // identity a trigger (the effect fires off baseSig, below). The debounce
-    // means the ref is always current by the time the timeout reads it.
+    // Read by the debounced effect so its identity isn't a trigger (baseSig is);
+    // current by the time the timeout reads it.
     const baseRequestRef = useRef(baseRequest);
     useEffect(() => {
         baseRequestRef.current = baseRequest;
     }, [baseRequest]);
 
-    // Signature of the fields that change the logo-less base. Logo size/position
-    // (and title) are excluded when a real logo is chosen — the overlay handles
-    // those live — and included only for the baked text-wordmark fallback.
+    // Fields that change the logo-less base. Logo size/position and title count only
+    // for the baked text wordmark: a real logo is a live overlay.
     const baseSig = useMemo(
         () =>
             JSON.stringify({
@@ -599,10 +558,7 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         ]
     );
 
-    // Auto-render the cheap logo-less base shortly after a base-affecting change
-    // settles — no more manual "Render preview" click for framing/backdrop/label.
-    // AI text-removal is skipped here (slow); the Refresh button runs the full
-    // render with AI when the user wants to see it.
+    // Auto-render the logo-less base once a change settles. No AI here: it is slow.
     useEffect(() => {
         if (tab !== 'poster') return undefined;
         // No art chosen yet (picker path or custom upload) — nothing to render.
@@ -636,11 +592,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [baseSig]);
 
-    // Manual full refresh from current inputs (no AI). Bake the logo only for the
-    // text-wordmark fallback — a chosen logo stays a live overlay for the sliders.
-    // Abort + sequence guard, matching the auto-render effect above: a second click
-    // supersedes the first, so a slow stale render can't overwrite a newer preview
-    // (or clear the spinner the newer one owns).
+    // Manual refresh (no AI); bakes the logo only for the text wordmark. Abort +
+    // sequence guard: a stale render can't overwrite a newer one or its spinner.
     const previewSeq = useRef(0);
     const previewAbort = useRef(null);
     // Bump the sequence BEFORE aborting: the aborted call still reaches its
@@ -674,10 +627,8 @@ export const Builder = ({ item, config, uploadStatus, onReset, onItemChange, toa
     const runGenerate = useCallback(async () => {
         setBusy(true);
         try {
-            // Building a poster here is a deliberate, one-off action, so always
-            // overwrite — "already generated" (a stale provenance row, even after
-            // the file was deleted) shouldn't block a manual Generate. The skip is
-            // only meant for the unattended scheduled batch run.
+            // Always overwrite: a stale "already generated" row must not block a manual
+            // Generate. The skip is only for the scheduled batch run.
             const resp = await cl2kMakerAPI.generate({ ...baseRequest, force: true });
             savedToast(toast, resp?.data, 'Generated');
         } catch (err) {

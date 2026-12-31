@@ -10,10 +10,8 @@ const KIND_OPTIONS = [
     { value: 'collection', label: 'Collection' },
 ];
 
-// Accepts a bare id, an explicit `tvdb:<id>` tag, or a TMDB / TVDB / IMDB url.
-// Returns {source, id} where source is 'tmdb' (resolve not needed) or
-// 'tvdb_id' / 'imdb_id' (needs resolve), or {error} for a recognised-but-
-// unusable input (a slug-only thetvdb.com URL carries no numeric id).
+// Accepts a bare id, `tvdb:<id>`, or a TMDB / TVDB / IMDB url. Returns {source, id}
+// ('tvdb_id' / 'imdb_id' need a resolve), or {error} for a url without an id.
 const parsePastedId = raw => {
     const s = (raw || '').trim();
     if (!s) return null;
@@ -25,9 +23,8 @@ const parsePastedId = raw => {
     const tvdbTag = s.match(/^tvdb(?:_id)?[\s:=-]+(\d+)$/i);
     if (tvdbTag) return { source: 'tvdb_id', id: tvdbTag[1] };
     if (/thetvdb\.com/i.test(s)) {
-        // Numeric TVDB url forms only: ?id=/&seriesid=, or /series|/movies/<digits>.
-        // Modern slug urls (/series/<name>) carry no number — flag those so the
-        // caller can tell the user to paste the numeric Series ID instead.
+        // Numeric TVDB urls only: slug urls (/series/<name>) carry no number, so flag
+        // them and the caller can ask for the Series ID.
         const tvdbUrl = s.match(/(?:[?&](?:id|seriesid)=|\/(?:series|movies)\/)(\d+)/i);
         if (tvdbUrl) return { source: 'tvdb_id', id: tvdbUrl[1] };
         return { error: 'tvdb_slug' };
@@ -36,9 +33,8 @@ const parsePastedId = raw => {
     return null;
 };
 
-// Fetch TMDB external ids for a picked title and merge tvdb_id/imdb_id in where
-// they're not already set, so filenames/matching are right without manual entry.
-// Collections have no external ids; a lookup failure leaves the item untouched.
+// Merge TMDB's tvdb_id/imdb_id into a picked title where not already set. Collections
+// have none; a failed lookup leaves the item untouched.
 const withExternalIds = async base => {
     // Any id will do — the endpoint resolves tvdb/imdb to a tmdb id itself.
     if (base?.kind === 'collection') return base;
@@ -132,9 +128,8 @@ export const TitlePicker = ({ onPick, toast }) => {
             }
             const tvdbId = parsed.source === 'tvdb_id' ? Number(parsed.id) : null;
             const imdbId = parsed.source === 'imdb_id' ? parsed.id : null;
-            // No TMDB entry is cross-linked to this external id (common for smaller
-            // TVDB-keyed shows)? Open the builder anyway with the id set — Plex /
-            // fanart art and the Edit IDs panel still work — instead of dead-ending.
+            // No TMDB entry for this external id? Open the builder anyway with the id
+            // set: Plex / fanart art and Edit IDs still work.
             if (!tmdbId) {
                 toast.info(
                     'No TMDB entry is linked to that id — opened with the ID set. Search by title above, or add a title in Edit IDs.'
@@ -148,9 +143,8 @@ export const TitlePicker = ({ onPick, toast }) => {
                 tvdb_id: tvdbId,
                 imdb_id: imdbId,
             };
-            // Fill in whichever of tvdb/imdb the paste didn't already supply; the
-            // blank title is resolved by the title-backfill effect once the item is
-            // set (covers paste, Edit IDs and deep links uniformly).
+            // Fill in whichever of tvdb/imdb the paste didn't supply; the
+            // title-backfill effect resolves the blank title.
             onPick(await withExternalIds(base));
         } catch (err) {
             toast.error(err.message || 'Resolve failed');

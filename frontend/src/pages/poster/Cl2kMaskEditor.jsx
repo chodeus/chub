@@ -21,11 +21,8 @@ export const AiPanel = ({
     onDetectText,
     onTightenText,
 }) => {
-    // UI-only: the large pop-out mask editor (mock cl2k-09). Reuses the same
-    // BrushMask + onMaskChange pipeline — no new mask handlers. Both the inline
-    // and pop-out canvases seed from the current `mask`, and the inline one is
-    // keyed on modalOpen so it remounts (and re-seeds from the updated mask) when
-    // the pop-out closes — strokes carry both ways.
+    // Large pop-out editor. The inline canvas is keyed on modalOpen, so it re-seeds
+    // from the updated `mask` when the pop-out closes: strokes carry both ways.
     const [modalOpen, setModalOpen] = useState(false);
     const provider = config?.ai_provider || 'none';
     // Gates the Send to AI button so it doesn't silently no-op.
@@ -219,20 +216,15 @@ export const AiPanel = ({
     );
 };
 
-// Long-edge cap for the brush canvas backing store — full 4K backing would cost
-// ~33MB RGBA per mounted canvas (inline + pop-out), and the backend resizes the
-// mask to the image anyway.
+// Long-edge cap for the brush canvas: full 4K is ~33MB RGBA per mounted canvas, and the
+// backend resizes the mask to the image anyway.
 const MASK_BACKING_MAX = 2048;
 // Half-opaque pixels needed before a mask counts as live — below this it is
 // anti-aliasing left by an erase, not a stroke.
 const MASK_MIN_SOLID_PX = 4;
 
-/**
- * Brush a white-on-black mask over the backdrop. White = remove. The canvas
- * backing store holds opaque white strokes on a transparent background; CSS
- * opacity only dims the display, so toDataURL still yields a clean mask that the
- * backend resizes to the backdrop and feeds to the AI inpainter.
- */
+/** Brush a mask over the backdrop: opaque white strokes (= remove) on transparency. */
+// CSS opacity only dims the display, so toDataURL still yields a clean mask.
 export const BrushMask = ({
     imageUrl,
     brushSize,
@@ -245,16 +237,11 @@ export const BrushMask = ({
     const canvasRef = useRef(null);
     const imgRef = useRef(null);
     const drawing = useRef(false);
-    // Backing px per CSS px (refreshed from the live rect on every pointer
-    // mapping) — pointer coords and the brush radius both scale by it, so the
-    // on-screen brush feels identical at any backing resolution.
+    // Backing px per CSS px, refreshed on pointer mapping. Coords and brush radius both
+    // scale by it, so the brush feels the same at any resolution.
     const displayScale = useRef(1);
-    // Rendered img box in CSS px. The inline-block wrapper's shrink-to-fit
-    // width comes from the image's INTRINSIC width clamped by the pane, and a
-    // max-height on the img (the pop-out editors) narrows the rendered image
-    // WITHOUT re-shrinking the wrapper — so an inset-0 canvas ends up wider
-    // than the poster and every mask lands shifted on the real image. Size the
-    // canvas to the img's measured box instead of the wrapper.
+    // Rendered img box in CSS px. Size the canvas to it, NOT to the wrapper: a
+    // max-height on the img leaves the wrapper wider and shifts the mask.
     const [overlaySize, setOverlaySize] = useState(null);
     const [detecting, setDetecting] = useState(false);
     const [tightening, setTightening] = useState(false);
@@ -269,22 +256,14 @@ export const BrushMask = ({
         ro.observe(img);
         return () => ro.disconnect();
     }, []);
-    // Brush footprint: round (soft, default) or square (sharp corners — handy for
-    // erasing straight logo edges). Purely a drawing concern, kept local here so
-    // every BrushMask instance gets the toggle for free.
+    // Brush footprint: round (default) or square, for straight logo edges.
     const [brushShape, setBrushShape] = useState('round');
     // Paint adds to the mask; erase subtracts from it (destination-out) — for
     // unmasking part of a Detect-text result instead of clearing the whole thing.
     const [brushMode, setBrushMode] = useState('paint');
 
-    // Back the canvas with the image's NATIVE resolution (long edge capped) rather
-    // than its CSS size, so the exported mask can hug edges the display grid can't
-    // resolve — the element itself stays stretched over the image (w-full h-full),
-    // so the UI is unchanged. Then re-paint any existing mask onto it so a
-    // freshly-mounted instance (e.g. the pop-out editor, or the inline one after
-    // the pop-out closes) shows the strokes already made. drawImage scales the
-    // prior mask to this canvas, so backing-size differences are handled — and
-    // emit() captures the union when painting continues.
+    // Back the canvas with the image's NATIVE resolution (capped) so the mask can hug
+    // edges. Then re-paint the existing mask, so a fresh mount shows it.
     const sizeToImage = useCallback(
         img => {
             const c = canvasRef.current;
@@ -367,10 +346,8 @@ export const BrushMask = ({
         // Erasing the last stroke away must report "no mask", not a blank PNG —
         // a blank mask still reads as a live mask (Send to AI erases nothing).
         if (brushMode === 'erase') {
-            // Strokes stamp at full opacity, so a surviving one has a solid core.
-            // Erasing over one leaves an anti-aliased rim instead — counting ANY
-            // non-zero alpha called that a live mask, so erasing everything away
-            // still armed Send to AI on a mask that erases nothing.
+            // Erasing leaves an anti-aliased rim: counting ANY non-zero alpha would arm
+            // Send to AI on a mask that erases nothing. A real stroke has a solid core.
             const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
             let solid = 0;
             for (let i = 3; i < px.length && solid < MASK_MIN_SOLID_PX; i += 4) {
@@ -413,10 +390,8 @@ export const BrushMask = ({
         onMaskChange(null);
     }, [onMaskChange]);
 
-    // Detect-text prefill: the endpoint returns a white-on-BLACK mask PNG, but the
-    // canvas convention is opaque white on TRANSPARENT — pixel-convert through a
-    // temp canvas (luminance → alpha) so the black background doesn't paint over
-    // strokes already made, then composite it in ADDITIVELY and emit like a stroke.
+    // Detect returns white-on-BLACK, the canvas is white on TRANSPARENT: convert
+    // luminance to alpha, then composite ADDITIVELY so earlier strokes survive.
     const runDetect = useCallback(async () => {
         if (!onDetectText || detecting) return;
         setDetecting(true);
@@ -455,11 +430,8 @@ export const BrushMask = ({
         }
     }, [onDetectText, detecting, emit]);
 
-    // Tighten-to-letters: hand the CURRENT canvas (the brushed block) to the
-    // backend, which colour-keys it down to the title strokes. Unlike detect
-    // (additive), this REPLACES the mask — clear the canvas before painting the
-    // returned white-on-BLACK PNG (same luminance → alpha convert as runDetect).
-    // A null result means "kept your mask" (the parent already toasted).
+    // Tighten REPLACES the mask (detect adds): clear the canvas, then paint the result.
+    // null = "kept your mask", and the parent already toasted.
     const runTighten = useCallback(async () => {
         if (!onTightenText || tightening) return;
         const c = canvasRef.current;
@@ -604,12 +576,8 @@ export const BrushMask = ({
     );
 };
 
-// Brush mask + adjustable size + a large pop-out editor (same pattern as the AI
-// text-removal panel). Inline and pop-out canvases share the one `mask` via
-// initialMask/onMaskChange; the inline one is keyed on modalOpen so it remounts
-// and re-seeds from the updated mask when the pop-out closes — strokes carry both
-// ways. ``bgStyle`` is the swatch behind the canvas (checkerboard for an eraser so
-// transparency reads; black for a colour flip).
+// Brush + size + pop-out editor over one `mask`; the inline canvas re-seeds when the
+// pop-out closes. ``bgStyle`` is the swatch behind the canvas.
 export const MaskBrushEditor = ({
     imageUrl,
     mask,

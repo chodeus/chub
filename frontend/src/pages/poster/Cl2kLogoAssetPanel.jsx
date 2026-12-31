@@ -57,10 +57,8 @@ export const LogoAssetPanel = ({
     const [busy, setBusy] = useState(false);
     const hasLogo = !!(logo || customLogo);
 
-    // The logo + colour mode a processed result belongs to. Strokes and the brush
-    // base are both keyed to it, so a stale mask becomes a derived no-op instead
-    // of needing a reset (same as the Builder). ONE literal: a new colour field
-    // added to only one of the two keys would silently un-key the other.
+    // What a processed result belongs to: strokes and brush base are both keyed to it.
+    // ONE literal: a field added to one key only would un-key the other.
     const colorKey = `${customSig(customLogo) || logo}|${whiten}|${flatWhite}|${logo3d}|${invert}`;
     const [flip, setFlip] = useState(null); // { key, b64 }
     const flipB64 = flip && flip.key === colorKey ? flip.b64 : null;
@@ -74,9 +72,8 @@ export const LogoAssetPanel = ({
         b64 => setErase(b64 ? { key: eraseKey, b64 } : null),
         [eraseKey]
     );
-    // The B/W touch-up brush now lives in a StudioAccordion (its own open state),
-    // so no separate showTouchUp toggle is needed. `edited` is the preview with the
-    // flip + erase masks applied (what the box shows and Export files).
+    // `edited` = the preview with the flip + erase masks applied (what the box shows
+    // and Export files).
     const [edited, setEdited] = useState(null); // { forKey, url }
 
     const setCustomExclusive = useCallback(c => {
@@ -84,14 +81,8 @@ export const LogoAssetPanel = ({
         if (c) setLogo(null);
     }, []);
 
-    // ─── Extract a logo from a poster (no AI) ──────────────────────────────────
-    // Brush over a title on a poster; the key lifts it into a transparent logo,
-    // which becomes the custom logo and flows through the same whiten/save. White
-    // mode keys a white title by brightness; coloured mode keys by colour and
-    // also carries the white words of a mixed title. Erase mode keys nothing by
-    // appearance — it inpaints the title away and takes whatever changed — so it
-    // needs an AI provider, and it is the only one that survives a title sitting
-    // on busy art the other two can't separate it from.
+    // Extract a logo from a poster: keyed by brightness (white) or colour, without AI.
+    // Erase inpaints the title and takes what changed, so it needs a provider.
     const [extractOpen, setExtractOpen] = useState(false);
     const [posterSource, setPosterSource] = useState('tmdb');
     const [posterPath, setPosterPath] = useState(null);
@@ -128,10 +119,8 @@ export const LogoAssetPanel = ({
             toast.error(err.message || 'Could not read that image');
         }
     };
-    // Synced GDrive posters matching the title (mirrors the Poster tab's backdrop
-    // grab; grabbing a finished community poster here is the point: extract ITS
-    // logo). A grab lands as the custom poster, so the brush/extract flow
-    // downstream is identical to an upload.
+    // Synced GDrive posters for the title. A grab lands as the custom poster, so the
+    // brush/extract flow is the same as for an upload.
     const gdriveQuery = (item.title ?? '').trim();
     const onGdriveGrab = useCallback(grabbed => {
         setCustomPoster(grabbed);
@@ -144,11 +133,8 @@ export const LogoAssetPanel = ({
         query: gdriveQuery,
         onImport: onGdriveGrab,
     });
-    // Detect/Tighten for the extract brush — the same endpoints as the AI
-    // text-removal panel, sourced from the picked/uploaded poster. Detect
-    // prefills EVERY text region (brush off credits/taglines before
-    // extracting); tighten shrinks the brush to the glyph strokes, which also
-    // confines the extraction keys to the title.
+    // Detect/Tighten: the same endpoints as the AI text-removal panel. Detect prefills
+    // EVERY text region; tighten shrinks the brush to the glyph strokes.
     const runPosterDetect = useCallback(async () => {
         if (!posterUrl) return null;
         try {
@@ -245,9 +231,8 @@ export const LogoAssetPanel = ({
         reqRef.current = req;
     }, [req]);
 
-    // Brush base: the processed logo WITHOUT any mask — it must stay stable as
-    // strokes land, or the accumulated mask would be drawn over a moving target.
-    // Both the touch-up and eraser brushes draw over this.
+    // Base for the touch-up and eraser brushes: the processed logo WITHOUT any mask. It
+    // must stay stable as strokes land.
     useEffect(() => {
         if (!hasLogo) return undefined;
         let cancelled = false;

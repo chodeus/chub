@@ -8,16 +8,8 @@ import { ART_SOURCES, LOGO_SOURCES, SourceSelector } from './Cl2kPanelParts.jsx'
 import { BrushMask } from './Cl2kMaskEditor.jsx';
 import { AspectSpacer, GDrivePicker } from './Cl2kPickers.jsx';
 
-// A logo source picker shared by the render + uploaded-canvas flows. Pick a
-// TMDB/fanart logo, or upload a custom PNG. A custom logo takes priority and
-// hides the grid until removed; the chosen logo is whitened + placed on the CL2K
-// guides by the backend (renderer._place_logo), so any source is CL2K-correct.
-// `scale`/`onScale` (optional) expose the logo-size override: 1.0 = the strict
-// CL2K guide box; raising it relaxes the height clamp so tall/boxy logos
-// (sticker-style, < ~3:1 aspect) render readable instead of stamp-sized.
-// `yOffset`/`onYOffset` (optional) shift the logo vertically (px from the locked
-// baseline; positive = down) — the template treats the vertical as judgement,
-// and hand-made posters hang oversized logos below the bottom guide.
+// Logo source picker; a custom PNG wins and hides the grid until removed. Optional
+// `scale` (1.0 = the strict guide box) and `yOffset` (px, positive = down).
 export const LogoSelector = ({
     label = 'Logo',
     logos = [],
@@ -47,19 +39,14 @@ export const LogoSelector = ({
     // upload. null = call site not wired for GDrive (also withholds the source tab).
     gdrive = null,
     emptyText = 'No logos from this source — a text wordmark is used as fallback.',
-    // Pure-presentational split for the 3-column studio: 'picker' renders only the
-    // source tabs + grid (left column), 'controls' renders only the colour-mode
-    // tabs + sliders + touch-up (right column). Undefined = the whole card (the
-    // LogoAssetPanel call site, unchanged). No handler/state logic differs by
-    // variant — props still flow identically.
+    // Which part of the card to draw, see showPicker below; undefined = all of it.
     variant,
 }) => {
     // Read from context rather than threaded: four call sites, only this one error.
     const toast = useToast();
     const [showTouchUp, setShowTouchUp] = useState(false);
-    // Presentational split: 'picker' = grid only; 'controls' = colour mode +
-    // sliders + invert (no touch-up); 'touchup' = the B/W touch-up brush only;
-    // undefined = the whole card (LogoAssetPanel call site, unchanged).
+    // 'picker' = grid; 'controls' = colour mode + sliders + invert; 'touchup' = the B/W
+    // touch-up brush; undefined = the whole card.
     const showPicker = variant !== 'controls' && variant !== 'touchup';
     const showControls = variant !== 'picker' && variant !== 'touchup';
     const showTouchUpSection = variant !== 'picker' && variant !== 'controls';
@@ -156,9 +143,8 @@ export const LogoSelector = ({
                                 <SourceSelector
                                     value={source}
                                     onChange={onSource}
-                                    // Only offer the GDrive tab where a picker
-                                    // handler was actually wired — LogoAssetPanel
-                                    // reuses this component without one.
+                                    // Only offer the GDrive tab where a picker handler
+                                    // is wired.
                                     sources={gdrive?.onPick ? LOGO_SOURCES : ART_SOURCES}
                                 />
                             ) : (

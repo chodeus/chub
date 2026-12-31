@@ -7,10 +7,8 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { StyleStamp } from '../../components/ui/StyleStamp.jsx';
 import { thumbUrl, readFileAsDataURL } from './cl2kHelpers.js';
 
-// WebKit (iOS Safari and iOS Chrome) ignores aspect-ratio on form controls, so
-// a <button> tile whose children are all absolutely positioned collapses to
-// zero height there — which in turn makes every tile "near the viewport" and
-// defeats loading="lazy". Percentage padding sizes the tile on every engine.
+// WebKit ignores aspect-ratio on form controls: a <button> tile collapses to zero
+// height and defeats loading="lazy". Percentage padding sizes it everywhere.
 const ASPECT_PAD = {
     'aspect-video': '56.25%',
     'aspect-square': '100%',
@@ -82,9 +80,8 @@ export const Picker = ({
     emptyText,
     headerRight,
 }) => {
-    // Wide 16:9 backdrops are too small to judge at 3 columns, so give them 2
-    // (and a taller scroll area to keep a comfortable number in view). Portrait
-    // posters/season art stay at 3 — they're tall enough to read already.
+    // Wide 16:9 backdrops are too small to judge at 3 columns, so give them 2 and a
+    // taller scroll area.
     const wide = aspect === 'aspect-video';
     const gridCls = wide
         ? 'grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-96 overflow-auto'
@@ -209,9 +206,8 @@ const GDriveLogoTile = ({ asset, disabled, onPick }) => (
     </button>
 );
 
-// The three GDrive pickers differ only in which asset kind they browse, so the
-// browse type, copy and tile all hang off this one key — split them into props
-// and the two poster sites drift apart.
+// The three GDrive pickers differ only in asset kind: browse type, copy and tile hang
+// off this key. Don't split them into props, or they drift apart.
 const GDRIVE_KINDS = {
     poster: {
         imageType: 'poster',
@@ -242,11 +238,8 @@ const GDRIVE_KINDS = {
     },
 };
 
-/** Browse the sync cache for one asset kind and import the pick — the picker's whole state. */
-// Keyed on the TRIMMED title; an empty title (an ID-only entry) skips the fetch —
-// the picker shows a "needs a title" hint instead of issuing an unfiltered browse
-// of the whole cache (no setState here: lint forbids synchronous setState inside
-// an effect). `onImport` must be stable — it feeds a useCallback.
+/** Browse the sync cache for one asset kind and import the pick. */
+// A blank title skips the fetch (no unfiltered browse). Keep `onImport` stable.
 export const useGdriveBrowse = ({ kind, active, query, onImport }) => {
     const cfg = GDRIVE_KINDS[kind];
     const toast = useToast();
@@ -289,10 +282,8 @@ export const useGdriveBrowse = ({ kind, active, query, onImport }) => {
             cancelled = true;
         };
     }, [active, query, fetchedFor, cfg]);
-    // An import belongs to the browse it was picked from, so a source/title change
-    // or an unmount has to kill it: it would otherwise land on top of whatever the
-    // user moved to, re-applying an asset the source-change handler just cleared.
-    // Its own effect — the browse one above skips its cleanup when it early-returns.
+    // A source/title change or unmount kills the import, or it lands on what the user
+    // moved to. Its own effect: the browse one skips cleanup on early return.
     const importAbortRef = useRef(null);
     const importRevisionRef = useRef(0);
     useEffect(() => {
@@ -350,8 +341,7 @@ export const useGdriveBrowse = ({ kind, active, query, onImport }) => {
 };
 
 /** The picker's states: no title / failed / searching / empty / grid. */
-// Every branch is terminal: an unhandled one leaves the picker on "Searching…"
-// forever, which is what an ID-only title (no query) used to do.
+// Every branch must be terminal, or the picker hangs on "Searching…".
 const GDrivePickerBody = ({ cfg, gdrive }) => {
     if (gdrive.needsTitle) return <div className="text-xs text-fg-subtle py-2">{cfg.noTitle}</div>;
     if (gdrive.error)
@@ -387,8 +377,7 @@ const GDrivePickerBody = ({ cfg, gdrive }) => {
 };
 
 /** Sync-cache picker for a `useGdriveBrowse` bag, in the standard art card or bare. */
-// `label` (with `headerRight`/`custom`) draws the card the two poster sites need;
-// omit it for the bare body LogoSelector slots into its own card.
+// `label` draws the card; omit it for the body LogoSelector puts in its own card.
 export const GDrivePicker = ({ kind, gdrive, label, headerRight, custom, onClear }) => {
     const cfg = GDRIVE_KINDS[kind];
     if (!label) return <GDrivePickerBody cfg={cfg} gdrive={gdrive} />;
