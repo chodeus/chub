@@ -11,12 +11,8 @@
  */
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import {
-    aiUnavailableReason,
-    IdEditor,
-    lamaDetectReady,
-    readFileAsDataURL,
-} from './Cl2kMakerPage.jsx';
+import { aiUnavailableReason, lamaDetectReady, readFileAsDataURL } from './cl2kHelpers.js';
+import { IdEditor } from './Cl2kTitlePicker.jsx';
 
 const LAMA = { ai_provider: 'lama_sidecar', ai_endpoint: 'http://lama-sidecar:8418' };
 const OPENAI = { ai_provider: 'openai', api_key: 'sk-proj-xxx' };
