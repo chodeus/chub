@@ -29,3 +29,6 @@
 - [ ] No new `DAPS` references introduced (except intentional Drazzilb08 credit lines)
 - [ ] Docs / wiki drafts updated if behavior or shape changed
 - [ ] Title follows Conventional Commits (`feat: …`, `fix: …`); release-please writes the CHANGELOG from it, so leave `CHANGELOG.md` alone
+- [ ] Each comment is one or two lines, and warns or points
+- [ ] The tests ran, and each new test fails without the change
+- [ ] The finished diff had the second review that `AGENTS.md` asks for
