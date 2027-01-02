@@ -1,8 +1,10 @@
 """Tagarr keeps a movie's fel / mel tag equal to the layer in its file, and leaves unread movies alone."""
 
+import copy
 import json
 import logging
 import os
+import socket
 import sqlite3
 import threading
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from tests.conftest import StubLogger, discord_text
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
 API = "http://r:7878/api/v3"
+API_4K = "http://r4k:7878/api/v3"  # a second instance, with its own copies of the films
 
 
 class Radarr:
@@ -26,6 +29,7 @@ class Radarr:
     def __init__(self, folder):
         self.folder = folder
         self.films = []
+        self.films_4k = []  # the second instance's copy of each film, as film() made it
         self.tags = [{"id": 1, "label": "keep"}]
         self.edits = []
         self.profiles = [
@@ -35,6 +39,8 @@ class Radarr:
         ]
         self.down = set()
         self.answers_late = False
+        self.outside = None  # answers an address that is not Radarr's
+        self.lacking = ()  # names of the profiles that the first instance does not have
 
     def film(self, title, content, tags=(), dynamic_range="DV HDR10", **fields):
         """A film whose file holds ``content``, the profile the tools will name (None: no file on disk)."""
@@ -58,6 +64,7 @@ class Radarr:
         }
         film.update(fields)
         self.films.append(film)
+        self.films_4k.append(copy.deepcopy(film))
         return film
 
     def tag(self, label):
@@ -72,24 +79,29 @@ class Radarr:
         return sorted(labels[t] for t in film["tags"])
 
     def request(self, method, url, json=None, **_kw):
-        path = url.removeprefix(f"{API}/").split("?")[0]
+        base = next((b for b in (API, API_4K) if url.startswith(b)), None)
+        if base is None:
+            return self.outside(url)
+        films = self.films if base == API else self.films_4k
+        path = url.removeprefix(f"{base}/").split("?")[0]
         if (method, path) in self.down:
             return _response(500, {})
         if path == "system/status":
             return _response(200, {"appName": "Radarr", "instanceName": "Radarr", "version": "6"})
         if path == "movie":
-            return _response(200, self.films)
+            return _response(200, films)
         if path == "qualityprofile":
-            return _response(200, self.profiles)
+            hidden = self.lacking if base == API else ()
+            return _response(200, [p for p in self.profiles if p["name"] not in hidden])
         if path == "tag" and method == "GET":
             return _response(200, self.tags)
         if path == "tag":
             return _response(201, {"id": self.tag(json["label"]), "label": json["label"]})
         assert (method, path) == ("PUT", "movie/editor")
-        if not {film["id"] for film in self.films} >= set(json["movieIds"]):
+        if not {film["id"] for film in films} >= set(json["movieIds"]):
             return _response(500, {"message": "Expected query to return more rows"})  # as Radarr does
         self.edits.append(json)
-        for film in self.films:
+        for film in films:
             if film["id"] in json["movieIds"] and "qualityProfileId" in json:
                 film["qualityProfileId"] = json["qualityProfileId"]
             elif film["id"] in json["movieIds"]:
@@ -97,7 +109,7 @@ class Radarr:
                 film["tags"] = sorted(tags | set(json["tags"]) if json["applyTags"] == "add" else tags - set(json["tags"]))
         if self.answers_late:
             return _response(500, {})
-        return _response(202, [f for f in self.films if f["id"] in json["movieIds"]])
+        return _response(202, [f for f in films if f["id"] in json["movieIds"]])
 
 
 def _response(status, body):
@@ -162,8 +174,9 @@ def run(tmp_path, monkeypatch):
     )
 
     def _run(dry_run=False, instances=("Films",), error=None, enabled=True, cancel=None, **config):
+        radarr = InstanceDetail(url="http://r:7878", api="key", enabled=enabled)
         full = ChubConfig(
-            instances=InstancesConfig(radarr={"Films": InstanceDetail(url="http://r:7878", api="key", enabled=enabled)}),
+            instances=InstancesConfig(radarr={"Films": radarr, "Films4k": radarr.model_copy(update={"url": "http://r4k:7878"})}),
             tagarr=TagarrConfig(dry_run=dry_run, instances=list(instances), **config),
         )
         monkeypatch.setattr("backend.util.base_module.load_config", lambda *_a, **_k: full)
@@ -811,3 +824,251 @@ def test_the_profile_list_is_not_read_when_no_movie_needs_it(radarr, reads, run)
     radarr.down = {("GET", "qualityprofile")}
 
     run(fel_profile="FEL")
+
+
+LIST = "https://lists.example/films.json"
+UPGRADE = {"upgrade_listed": True, "upgrade_list_url": LIST, "upgrade_profile": "Other"}
+
+
+def _page(text):
+    response = _response(200, None)
+    response._content = text.encode()
+    return response
+
+
+def _moved(address):
+    response = _response(301, None)
+    response.headers["location"] = address
+    return response
+
+
+@pytest.fixture
+def listed(radarr, monkeypatch):
+    """The list's server: it sends ``answer`` (or raises it), and counts in ``asked`` how often it was asked."""
+    public = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    def resolve(host, *_a, **_k):
+        if host.startswith("down."):
+            raise socket.gaierror("no such host")
+        return public
+
+    monkeypatch.setattr("backend.util.ssrf_guard.socket.getaddrinfo", resolve)
+    state = SimpleNamespace(answer=_response(200, [{"id": 11}]), asked=0)
+
+    def outside(url):
+        assert url == LIST
+        state.asked += 1
+        if isinstance(state.answer, Exception):
+            raise state.answer
+        return state.answer
+
+    radarr.outside = outside
+    return state
+
+
+def test_a_listed_movie_with_no_disc_layer_in_its_file_goes_to_the_upgrade_profile(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    hdr = radarr.film("Hdr", "bad", dynamic_range="HDR10", tmdbId=12)
+    fel = radarr.film("Fel", "7.6 (FEL)", tmdbId=13)
+    mel = radarr.film("Mel", "7.6 (MEL)", tmdbId=14)
+    unlisted = radarr.film("Unlisted", "8.1", tmdbId=15)
+    no_file = radarr.film("No File", None, tmdbId=16, hasFile=False, movieFile=None)
+    passed_over = [{"title": "No id"}, {"id": 0}, {"id": -15}, {"id": "15.0"}, {"id": "1" * 5000}, {"id": True}]
+    listed.answer = _response(200, [{"id": i, "title": "ignored"} for i in (11, 11, "12", 13, 14, 16)] + passed_over)
+
+    out = run(**UPGRADE, fel_profile="FEL")
+
+    assert _profiles(web, hdr, fel, mel, unlisted, no_file) == [3, 3, 2, 1, 1, 1]
+    assert out.sent[0][1]["Films (Radarr)"]["changes"][-1] == {
+        "tally": "2 movies moved to quality profile Other", "titles": ["Web (2001)", "Hdr (2002)"],
+    }
+    assert out.warning == ""
+    again = run(**UPGRADE, fel_profile="FEL")
+    assert (again.sent, listed.asked) == ([], 2)
+
+
+def test_the_list_alone_makes_chub_open_the_files_and_an_unread_one_stays(radarr, reads, run, listed):
+    unread = radarr.film("Unread", "bad", tmdbId=11)
+    web = radarr.film("Web", "8.1", tmdbId=12)
+    listed.answer = _response(200, [{"id": 11}, {"id": 12}])
+
+    run(**UPGRADE, dolby_vision=False)
+
+    assert _profiles(unread, web) == [1, 3]
+
+
+def test_a_movie_that_lost_its_full_layer_goes_on_to_the_upgrade_profile(radarr, reads, run, listed):
+    film = radarr.film("Film", "7.6 (FEL)", tmdbId=11)
+    run(**UPGRADE, fel_profile="FEL")
+    assert _profiles(film) == [2]
+
+    _replace_file(film, "8.1")
+    run(**UPGRADE, fel_profile="FEL")
+
+    assert _profiles(film) == [3]
+
+
+@pytest.mark.parametrize(
+    "address, answer, said",
+    [
+        (LIST, _response(404, {}), "the server answered 404"),
+        (LIST, _response(301, [{"id": 11}]), "the server answered 301"),
+        (LIST, _moved("https://lists.example/new.json"), "its address redirects to https://lists.example/new.json: set that one"),
+        (LIST, _page("<html>"), "it is not JSON"),
+        (LIST, _page("[" * 200_000), "it is not JSON"),
+        (LIST, _response(200, {"id": 11}), "it is not a list of movies"),
+        (LIST, _response(200, [{"id": 11}, 12]), "it is not a list of movies"),
+        (LIST, requests.ConnectionError(f"{LIST}?key=secret"), "could not connect"),
+        (LIST, requests.exceptions.InvalidURL(f"{LIST}?key=secret"), "request failed"),
+        ("http://192.168.1.5/films.json", None, "its address cannot be used (private/loopback address: 192.168.1.5)"),
+        ("https://down.example/films.json", None, "its address cannot be used (could not resolve host: down.example)"),
+        (" ", None, "no address is set"),
+    ],
+)
+def test_a_list_that_cannot_be_read_moves_no_movie_and_fails_the_run(radarr, reads, run, listed, address, answer, said):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    listed.answer = answer
+
+    out = run(**{**UPGRADE, "upgrade_list_url": address}, error=TagarrIncomplete)
+
+    assert _profiles(web) == [1]
+    assert f"The list of movies to upgrade could not be read: {said}. No movie is moved for it." in out.error
+    assert "secret" not in out.error
+
+
+def test_no_picked_profile_and_a_profile_that_no_instance_has_each_fail_the_run(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+
+    unpicked = run(**{**UPGRADE, "upgrade_profile": " "}, error=TagarrIncomplete)
+    assert "No quality profile is picked for Films, so no listed movie is moved." in unpicked.error
+
+    out = run(**{**UPGRADE, "upgrade_profile": "Gone"}, error=TagarrIncomplete)
+
+    assert "No listed movie is moved: no quality profile named Gone in Films." in out.error
+    assert (_profiles(web), listed.asked) == ([1], 0)
+
+
+def test_an_instance_without_the_upgrade_profile_is_left_alone_when_another_has_it(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    radarr.lacking = ("Other",)
+
+    out = run(**UPGRADE, instances=("Films", "Films4k"))
+
+    assert "Films has no quality profile named Other: its listed movies stay where they are." in out.info
+    assert (_profiles(web, *radarr.films_4k), out.warning, out.error) == ([1, 3], "", "")
+
+
+def test_one_profile_for_keeping_and_for_upgrading_fails_the_run_and_moves_no_movie(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+
+    out = run(**{**UPGRADE, "upgrade_profile": "fel"}, protect_fel=True, fel_profile="FEL", error=TagarrIncomplete)
+
+    assert "Films: Keep Full Layers and Upgrade Listed Movies both use quality profile fel, so no listed movie" in out.error
+    assert (_profiles(web), listed.asked) == ([1], 0)
+
+    run(**UPGRADE, protect_fel=False, fel_profile="other")  # a profile that is picked, but not in use
+    assert _profiles(web) == [3]
+
+
+def test_the_upgrade_profiles_cannot_be_read_so_the_run_fails(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    radarr.down = {("GET", "qualityprofile")}
+
+    run(**UPGRADE, error=TagarrIncomplete)
+
+    assert _profiles(web) == [1]
+
+
+def test_no_movie_goes_to_an_upgrade_profile_with_upgrades_off(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+
+    out = run(**{**UPGRADE, "upgrade_profile": "fel"})
+
+    assert "Films: quality profile fel does not allow upgrades, so no listed movie is moved to it." in out.warning
+    assert (_profiles(web), listed.asked) == ([1], 0)
+
+
+def test_a_dry_run_names_the_move_to_the_upgrade_profile_and_makes_none(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+
+    out = run(**UPGRADE, dry_run=True)
+
+    assert out.sent[0][1]["Films (Radarr)"]["changes"] == [
+        {"tally": "1 movie would be moved to quality profile Other", "titles": ["Web (2001)"]},
+    ]
+    assert _profiles(web) == [1]
+
+
+def test_a_move_to_the_upgrade_profile_that_radarr_refuses_fails_the_run(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    radarr.down = {("PUT", "movie/editor")}
+
+    out = run(**UPGRADE, dolby_vision=False, error=TagarrIncomplete)
+
+    assert out.sent[0][1]["Films (Radarr)"]["changes"][0]["tally"] == (
+        "1 movie may not be in quality profile Other: Radarr didn't confirm it"
+    )
+    assert _profiles(web) == [1]
+
+
+@pytest.mark.parametrize("entries", [[], [{"id": 0}, {"id": "eleven"}, {"tmdbId": 11}, {"id": True}]])
+def test_a_list_with_no_tmdb_id_is_named_in_a_warning(radarr, reads, run, listed, entries):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    listed.answer = _response(200, entries)
+
+    out = run(**UPGRADE)
+
+    assert "The list of movies to upgrade holds no TMDB id." in out.warning
+    assert _profiles(web) == [1]
+
+
+def test_the_list_is_read_once_for_all_the_instances(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    both = ("Films", "Films4k")
+
+    run(**UPGRADE, instances=both)
+    assert (_profiles(web, *radarr.films_4k), listed.asked) == ([3, 3], 1)
+
+    listed.answer = _response(500, {})
+    out = run(**UPGRADE, instances=both, error=TagarrIncomplete)
+
+    assert (listed.asked, out.error.count("could not be read")) == (2, 1)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_movie_that_protection_moves_to_the_upgrade_profile_is_moved_and_named_once(
+    radarr, reads, run, listed, dry_run
+):
+    film = radarr.film("Film", "7.6 (FEL)", tmdbId=11)
+    config = {**UPGRADE, "upgrade_profile": "Main", "fel_profile": "FEL", "dolby_vision": False}
+    run(**config)
+    assert _profiles(film) == [2]
+    _replace_file(film, "8.1")
+    radarr.edits.clear()
+
+    out = run(**config, dry_run=dry_run)
+
+    moved = "would be moved" if dry_run else "moved"
+    assert [change["tally"] for change in out.sent[0][1]["Films (Radarr)"]["changes"]] == [
+        f"1 movie {moved} to quality profile Main"
+    ]
+    assert len(radarr.edits) == (0 if dry_run else 1)
+
+
+def test_a_key_in_the_list_address_stays_out_of_the_debug_log(radarr, reads, run, listed):
+    radarr.film("Web", "8.1", tmdbId=11)
+    radarr.outside = lambda _url: _response(200, [{"id": 11}])
+
+    out = run(**{**UPGRADE, "upgrade_list_url": f"{LIST}?key=s3cretvalue"}, log_level="debug")
+
+    assert "upgrade_list_url" in out.debug
+    assert "s3cretvalue" not in out.debug
+
+
+def test_with_the_setting_off_no_list_is_read_and_no_movie_moves(radarr, reads, run, listed):
+    assert TagarrConfig().upgrade_listed is False
+    web = radarr.film("Web", "8.1", tmdbId=11)
+
+    run(upgrade_list_url=LIST, upgrade_profile="Other")
+
+    assert (listed.asked, _profiles(web)) == (0, [1])

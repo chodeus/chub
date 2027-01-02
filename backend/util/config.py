@@ -673,6 +673,9 @@ class TagarrConfig(BaseModel):
     tag_prefix: str = ""
     protect_fel: bool = False
     fel_profile: str = ""
+    upgrade_listed: bool = False
+    upgrade_list_url: str = "https://chodeus.github.io/fel-disc-list/radarr.json"
+    upgrade_profile: str = ""
     path_mapping: Optional[List[Dict[str, str]]] = None
 
     @model_validator(mode="after")

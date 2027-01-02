@@ -25,8 +25,14 @@ const useQualityProfiles = (field, instances, keyOf) => {
         const found = new Map();
         for (const [instance, profiles] of readable) {
             for (const { name, upgrades_allowed: upgrades } of profiles) {
-                const profile = found.get(keyOf(name)) || { name, upgrades: false, has: [] };
+                const profile = found.get(keyOf(name)) || {
+                    name,
+                    upgrades: false,
+                    locked: false,
+                    has: [],
+                };
                 profile.upgrades ||= upgrades;
+                profile.locked ||= !upgrades;
                 profile.has.push(instance);
                 found.set(keyOf(name), profile);
             }
@@ -70,12 +76,14 @@ export const QualityProfileField = ({ field, value, instances, errorMessage, ...
             return {
                 value: profile === saved ? value : profile.name,
                 label: labelOf(profile.name, [
-                    profile.upgrades && 'allows upgrades',
+                    field.wants_upgrades
+                        ? profile.locked && 'upgrades are off'
+                        : profile.upgrades && 'allows upgrades',
                     lacking.length > 0 && `not in ${lacking.join(', ')}`,
                 ]),
             };
         });
-    }, [profiles, readable, value]);
+    }, [profiles, readable, value, field.wants_upgrades]);
 
     return (
         <DropdownField
