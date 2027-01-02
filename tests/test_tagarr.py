@@ -1,5 +1,6 @@
 """Tagarr keeps a movie's fel / mel tag equal to the layer in its file, and leaves unread movies alone."""
 
+import copy
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ from tests.conftest import StubLogger, discord_text
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
 API = "http://r:7878/api/v3"
-API_4K = "http://r4k:7878/api/v3"  # the same films, as a second instance
+API_4K = "http://r4k:7878/api/v3"  # a second instance, with its own copies of the films
 
 
 class Radarr:
@@ -28,6 +29,7 @@ class Radarr:
     def __init__(self, folder):
         self.folder = folder
         self.films = []
+        self.films_4k = []  # the second instance's copy of each film, as film() made it
         self.tags = [{"id": 1, "label": "keep"}]
         self.edits = []
         self.profiles = [
@@ -62,6 +64,7 @@ class Radarr:
         }
         film.update(fields)
         self.films.append(film)
+        self.films_4k.append(copy.deepcopy(film))
         return film
 
     def tag(self, label):
@@ -79,13 +82,14 @@ class Radarr:
         base = next((b for b in (API, API_4K) if url.startswith(b)), None)
         if base is None:
             return self.outside(url)
+        films = self.films if base == API else self.films_4k
         path = url.removeprefix(f"{base}/").split("?")[0]
         if (method, path) in self.down:
             return _response(500, {})
         if path == "system/status":
             return _response(200, {"appName": "Radarr", "instanceName": "Radarr", "version": "6"})
         if path == "movie":
-            return _response(200, self.films)
+            return _response(200, films)
         if path == "qualityprofile":
             hidden = self.lacking if base == API else ()
             return _response(200, [p for p in self.profiles if p["name"] not in hidden])
@@ -94,10 +98,10 @@ class Radarr:
         if path == "tag":
             return _response(201, {"id": self.tag(json["label"]), "label": json["label"]})
         assert (method, path) == ("PUT", "movie/editor")
-        if not {film["id"] for film in self.films} >= set(json["movieIds"]):
+        if not {film["id"] for film in films} >= set(json["movieIds"]):
             return _response(500, {"message": "Expected query to return more rows"})  # as Radarr does
         self.edits.append(json)
-        for film in self.films:
+        for film in films:
             if film["id"] in json["movieIds"] and "qualityProfileId" in json:
                 film["qualityProfileId"] = json["qualityProfileId"]
             elif film["id"] in json["movieIds"]:
@@ -105,7 +109,7 @@ class Radarr:
                 film["tags"] = sorted(tags | set(json["tags"]) if json["applyTags"] == "add" else tags - set(json["tags"]))
         if self.answers_late:
             return _response(500, {})
-        return _response(202, [f for f in self.films if f["id"] in json["movieIds"]])
+        return _response(202, [f for f in films if f["id"] in json["movieIds"]])
 
 
 def _response(status, body):
@@ -951,7 +955,7 @@ def test_an_instance_without_the_upgrade_profile_is_left_alone_when_another_has_
     out = run(**UPGRADE, instances=("Films", "Films4k"))
 
     assert "Films has no quality profile named Other: its listed movies stay where they are." in out.info
-    assert (_profiles(web), out.warning, out.error) == ([3], "", "")
+    assert (_profiles(web, *radarr.films_4k), out.warning, out.error) == ([1, 3], "", "")
 
 
 def test_one_profile_for_keeping_and_for_upgrading_fails_the_run_and_moves_no_movie(radarr, reads, run, listed):
@@ -1023,7 +1027,7 @@ def test_the_list_is_read_once_for_all_the_instances(radarr, reads, run, listed)
     both = ("Films", "Films4k")
 
     run(**UPGRADE, instances=both)
-    assert (_profiles(web), listed.asked) == ([3], 1)
+    assert (_profiles(web, *radarr.films_4k), listed.asked) == ([3, 3], 1)
 
     listed.answer = _response(500, {})
     out = run(**UPGRADE, instances=both, error=TagarrIncomplete)
