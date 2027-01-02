@@ -77,7 +77,7 @@ class QueueCleanarr(ChubModule):
         """Every stuck download of one instance with its outcome; None when its queue can't be read."""
         app = create_arr_client(info.url, info.api, self.logger)
         if not app or not app.is_connected():
-            self.logger.warning(f"{name}: connection failed.")
+            self.warn(f"{name}: connection failed.")
             return None
         app.instance_name = name  # CHUB's name for it, not the one it gives itself
         try:
@@ -105,7 +105,7 @@ class QueueCleanarr(ChubModule):
                 if name not in selected or self.is_cancelled():
                     continue
                 if not info.enabled:
-                    self.logger.info(f"{name}: disabled; skipping.")
+                    self.note(f"{name}: disabled; skipping.")
                     continue
                 label = f"{name} ({kind.capitalize()})"  # two kinds can share a name
                 found = self._clean_instance(name, info, dry_run)
@@ -133,15 +133,19 @@ class QueueCleanarr(ChubModule):
             if self.config.dry_run:
                 self.logger.info(create_table([["Dry Run"], ["NO CHANGES WILL BE MADE"]]))
             if not self.config.instances:
-                self.logger.warning("No Queue Cleanarr instances configured. Skipping run.")
+                self.warn("No Queue Cleanarr instances configured. Skipping run.")
                 return
 
+            self._warn_of_unknown_picks("radarr", "sonarr", "lidarr")
             results, unread = self.clean(self.config.dry_run)
+            told = {**results, **dict.fromkeys(unread)}
+            nothing = "No stuck downloads to move." if told else ""
+            self.report("queue_cleanarr", told, nothing=nothing)
             acted = {MOVED, WOULD_MOVE, FAILED}
             if any(r["status"] in acted for found in results.values() for r in found):
                 NotificationManager(
                     self.full_config, self.logger, module_name="queue_cleanarr"
-                ).send_notification({**results, **dict.fromkeys(unread)})
+                ).send_notification(told)
             if unread:
                 raise QueueUnread(f"Queue not read: {', '.join(unread)}")
         except KeyboardInterrupt:

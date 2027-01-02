@@ -17,6 +17,7 @@ from backend.modules.tagarr import Tagarr, TagarrIncomplete
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, LabelarrConfig, TagarrConfig
 from backend.util.database import ChubDB
 from backend.util.file_values import DOLBY_VISION_VALUES
+from backend.util.run_report import told
 from tests.conftest import StubLogger, discord_text
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
@@ -192,7 +193,7 @@ def run(tmp_path, monkeypatch):
         else:
             module.run()
         return SimpleNamespace(
-            sent=list(sent), **{level: "\n".join(map(str, lines)) for level, lines in module.logger.messages.items()}
+            told=told(module), sent=list(sent), **{level: "\n".join(map(str, lines)) for level, lines in module.logger.messages.items()}
         )
 
     return _run
@@ -212,6 +213,17 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
         {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"]},
         {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"]},
     ], "unread": 0, "incomplete": False}})]
+    assert out.told == {"report": [
+        {"heading": "Films (Radarr): 1 movie tagged fel", "lines": ["Fel (2001)"]},
+        {"heading": "Films (Radarr): 1 movie tagged mel", "lines": ["Mel (2002)"]},
+    ]}
+
+
+def test_the_jobs_page_is_told_when_no_tag_changed_or_an_instance_was_left_out(radarr, reads, run):
+    radarr.film("Web", "8.1")
+
+    assert run(dry_run=True).told == {"dry_run": True, "notes": ["No tags were changed."]}
+    assert run(enabled=False).told == {"warnings": ["Films is not an enabled instance; skipping."]}
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,7 @@ from backend.modules import queue_cleanarr as module_file
 from backend.modules.queue_cleanarr import QueueCleanarr, QueueUnread
 from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, QueueCleanarrConfig
 from backend.util.notification_embeds import RED
+from backend.util.run_report import told
 from tests.conftest import StubLogger, discord_text, message_parts
 from tests.test_poster_cleanarr_run_fails import _run_job_once
 
@@ -219,7 +220,7 @@ def run(monkeypatch):
                 module.run()
         else:
             module.run()
-        return SimpleNamespace(log="\n".join(str(m) for m in module.logger.messages["info"]), sent=sent)
+        return SimpleNamespace(log="\n".join(str(m) for m in module.logger.messages["info"]), sent=sent, told=told(module))
 
     return _run
 
@@ -237,6 +238,16 @@ def test_a_redundant_movie_torrent_is_moved_and_stays_in_the_client(arr, run):
     assert arr.writes == _moved(arr, "radarr", 850431386)
     assert "[MOVED] Some Movie 1990: the library already has as good a file for all of it" in out.log
     assert "My radarr says: Not an upgrade for existing file(s)" in out.log
+    assert out.told == {"report": [
+        {"heading": "My radarr (Radarr): 1 stuck torrent moved to the post-import category", "lines": ["Some Movie 1990"]},
+    ]}
+
+
+def test_the_jobs_page_is_told_when_no_download_is_stuck_or_an_instance_was_left_out(arr, run):
+    arr.answer("radarr", "queue", {"records": []})
+
+    assert run("radarr", dry_run=True).told == {"dry_run": True, "notes": ["No stuck downloads to move."]}
+    assert run("radarr", enabled=False).told == {"notes": ["My radarr: disabled; skipping."]}
 
 
 def test_dry_run_is_the_default_and_changes_nothing(arr, run):

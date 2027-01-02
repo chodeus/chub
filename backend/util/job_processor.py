@@ -12,6 +12,7 @@ from backend.util.poster_jobs import (
     _process_webhook_job,
 )
 from backend.util.public_error import failure_text, log_failure
+from backend.util.run_report import told
 
 
 # Module-level cancel registry: maps job_id -> threading.Event
@@ -436,6 +437,7 @@ def _process_module_run_job(
                             "duration": duration,
                             "origin": origin,
                             "cancelled": True,
+                            **told(module_instance),
                         },
                     }
 
@@ -472,6 +474,7 @@ def _process_module_run_job(
                         "module": module_name,
                         "duration": duration,
                         "origin": origin,
+                        **told(module_instance),
                         # The run's own counts, for the page that started it
                         **({"result": outcome} if isinstance(outcome, dict) else {}),
                     },
@@ -508,6 +511,7 @@ def _process_module_run_job(
                         "duration": duration,
                         "origin": origin,
                         "error": public,
+                        **told(module_instance),
                     },
                 }
 

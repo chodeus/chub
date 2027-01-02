@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 from backend.util.config import load_config
 from backend.util.logger import Logger
 from backend.util.public_error import failure_text
+from backend.util.run_report import RunReport
 
 
 def _job_call(module: Any, method: str, *args: Any, **kwargs: Any) -> None:
@@ -22,7 +23,7 @@ def _job_call(module: Any, method: str, *args: Any, **kwargs: Any) -> None:
         pass
 
 
-class ChubModule(ABC):
+class ChubModule(RunReport, ABC):
     # (name, exception) of the last _phase whose work raised, job or not.
     phase_failure: Optional[Tuple[str, BaseException]] = None
     # What asked for this run: the job processor copies the job's origin here.
@@ -60,6 +61,13 @@ class ChubModule(ABC):
                 module_name=module_name,
                 max_logs=self.full_config.general.max_logs,
             )
+
+    def _warn_of_unknown_picks(self, *kinds: str) -> None:
+        """Warn of each picked instance that is none of the configured ``kinds``."""
+        known = {name for kind in kinds for name in getattr(self.full_config.instances, kind) or {}}
+        for name in self.config.instances or []:
+            if name not in known:
+                self.warn(f"Instance '{name}' not found in config. Skipping.")
 
     def _get_module_name(self) -> str:
         """
