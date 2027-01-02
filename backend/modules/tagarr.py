@@ -473,7 +473,7 @@ class Tagarr(ChubModule):
     def _upgrade_listed(
         self, target: _Target, movies: List[Dict[str, Any]], layers: Dict[int, str]
     ) -> Tuple[List[Dict[str, Any]], bool]:
-        """Move each listed movie the profile has not held, whose file is known to hold no fel or mel layer: changes, and success."""
+        """Move each listed movie that _seen_in() leaves out, whose file is known to hold no fel or mel layer: changes, and success."""
         if not self.config.upgrade_listed:
             return [], True
         profile, looked = self._upgrade_profile(target)
