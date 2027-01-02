@@ -27,11 +27,7 @@ def _config():
 
 @pytest.fixture
 def labelarr(tmp_path, monkeypatch):
-    """run(kind, library) runs one mapping, and one more per name in ``also``; written: (title, type, added, removed).
-
-    ``paused`` names the mappings that are not enabled, ``off`` the Radarr instances that are not.
-    module(names) is the Labelarr with one mapping per name that run() runs.
-    """
+    """run(kind, library) runs one mapping and one more per name in ``also``; written: (title, type, added, removed)."""
     state = SimpleNamespace(written=[], sent=[], logger=StubLogger())
 
     class _Plex:
