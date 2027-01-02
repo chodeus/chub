@@ -114,6 +114,7 @@ def test_deleting_a_radarr_drops_what_the_modules_recorded_for_it_only(db, clien
         db.tagarr_files.record("radarr", name, 42, 7, 100, DolbyVision("7", "fel"))
         db.tagarr_tags.own("radarr", name, "atmos", [42])
         db.tagarr_profiles.record("radarr", name, {42: (1, 1)}, 2)
+        db.tagarr_upgrades.record("radarr", name, 2, [42])
         db.nohl_profiles.replace("radarr", name, {"Main": 1})
         db.upgradinatorr_progress.record_processed_child(name, 42, "1")
         db.upgradinatorr_grabs.record(name, [{"download_id": name}])
@@ -121,7 +122,7 @@ def test_deleting_a_radarr_drops_what_the_modules_recorded_for_it_only(db, clien
 
     client.delete("/api/instances/Films?service=radarr")
 
-    for table in (db.tagarr_files, db.tagarr_tags, db.tagarr_profiles, db.nohl_profiles):
+    for table in (db.tagarr_files, db.tagarr_tags, db.tagarr_profiles, db.tagarr_upgrades, db.nohl_profiles):
         assert [n for n in names if table.for_instance("radarr", n)] == ["Other"]
     assert [n for n in names if db.upgradinatorr_progress.get_processed_children(n, 42)] == ["Other"]
     assert [n for n in names if db.upgradinatorr_grabs.pending(n)] == ["Other"]

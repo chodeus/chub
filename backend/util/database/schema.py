@@ -910,6 +910,22 @@ class SchemaManager:
         )
         self._add_table(tagarr_profiles)
 
+        # The upgrade profile Tagarr last saw each movie in: its upgrade step moves no movie to that profile again.
+        tagarr_upgrades = TableDefinition(
+            name="tagarr_upgrades",
+            columns=[
+                ColumnDefinition("id", "INTEGER", primary_key=True, nullable=False),
+                ColumnDefinition("arr_type", "TEXT", nullable=False),
+                ColumnDefinition("instance_name", "TEXT", nullable=False),
+                ColumnDefinition("media_id", "INTEGER", nullable=False),
+                ColumnDefinition("profile_id", "INTEGER", nullable=False),
+            ],
+            constraints=[
+                "UNIQUE (arr_type, instance_name, media_id)",
+            ],
+        )
+        self._add_table(tagarr_upgrades)
+
         # The profiles Nohl leaves out, by the id a rename keeps.
         nohl_profiles = TableDefinition(
             name="nohl_profiles",

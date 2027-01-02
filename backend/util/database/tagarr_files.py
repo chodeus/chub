@@ -105,3 +105,16 @@ class TagarrProfiles(_RowPerItem):
     def forget(self, arr_type: str, instance_name: str, media_ids: Iterable[int]) -> None:
         sql = "DELETE FROM tagarr_profiles WHERE arr_type=? AND instance_name=? AND media_id=?"
         self.execute_transaction([(sql, (arr_type, instance_name, m)) for m in media_ids])
+
+
+class TagarrUpgrades(_RowPerItem):
+    """The upgrade profile Tagarr last saw each movie in: its upgrade step moves no movie to that profile again."""
+
+    TABLE = "tagarr_upgrades"
+
+    def record(self, arr_type: str, instance_name: str, profile_id: int, media_ids: Iterable[int]) -> None:
+        sql = """
+            INSERT INTO tagarr_upgrades (arr_type, instance_name, media_id, profile_id) VALUES (?, ?, ?, ?)
+            ON CONFLICT(arr_type, instance_name, media_id) DO UPDATE SET profile_id = excluded.profile_id
+        """
+        self.execute_transaction([(sql, (arr_type, instance_name, m, profile_id)) for m in media_ids])

@@ -220,7 +220,7 @@ class Labelarr(ChubModule):
     def _label_sources(self) -> Dict[Tuple[str, str, str], Set[str]]:
         """Per Plex instance, library and lowercase label: the instances whose mappings name them."""
         sources: Dict[Tuple[str, str, str], Set[str]] = {}
-        # A mapping that is paused counts too: pausing it must not take its labels off the films of another
+        # A paused mapping and a turned-off instance count too: neither may take a label off a film another holds
         for mapping in self.config.mappings:
             for plex in mapping.plex_instances:
                 for library in plex.library_names:

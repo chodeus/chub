@@ -460,19 +460,30 @@ class Tagarr(ChubModule):
             return None, True
         return profile, True
 
+    def _seen_in(self, target: _Target, profile_id: int, movies: List[Dict[str, Any]]) -> Set[int]:
+        """The movies that are in the profile now, or that Tagarr last saw in it."""
+        table = target.db.tagarr_upgrades
+        rows = table.for_instance(target.kind, target.name)
+        before = {movie_id for movie_id, row in rows.items() if row["profile_id"] == profile_id}
+        there = {movie["id"] for movie in movies if movie["qualityProfileId"] == profile_id}
+        if there - before and not self.config.dry_run:
+            table.record(target.kind, target.name, profile_id, there - before)
+        return there | before
+
     def _upgrade_listed(
         self, target: _Target, movies: List[Dict[str, Any]], layers: Dict[int, str]
     ) -> Tuple[List[Dict[str, Any]], bool]:
-        """Move each listed movie whose file is known to hold no fel or mel layer: changes, and success."""
+        """Move each listed movie the profile has not held, whose file is known to hold no fel or mel layer: changes, and success."""
         if not self.config.upgrade_listed:
             return [], True
         profile, looked = self._upgrade_profile(target)
         if not profile:
             return [], looked
+        seen = self._seen_in(target, profile["id"], movies)
         listed = self._listed
         if listed is None:
             return [], False
-        wanted = [
+        outside = [
             movie
             for movie in movies
             if movie.get("hasFile")
@@ -481,6 +492,12 @@ class Tagarr(ChubModule):
             and layers.get(movie["id"], FEL) not in (FEL, MEL)
             and movie["qualityProfileId"] != profile["id"]
         ]
+        wanted = [movie for movie in outside if movie["id"] not in seen]
+        if len(outside) > len(wanted):
+            self.logger.info(
+                f"{target.name}: {counted(len(outside) - len(wanted), target.kind)} not moved to quality profile "
+                f"{profile['name']} again: moved out of it after an earlier run"
+            )
         if not wanted:
             return [], True
         change, went_well = self._edit(
@@ -490,6 +507,9 @@ class Tagarr(ChubModule):
             profile["name"],
             _MOVED,
         )
+        if went_well and not self.config.dry_run:
+            # Recorded now: the next run can't tell a movie moved out by hand from one CHUB never moved
+            target.db.tagarr_upgrades.record(target.kind, target.name, profile["id"], [m["id"] for m in wanted])
         return [change], went_well
 
     def _needs_films(self) -> bool:
