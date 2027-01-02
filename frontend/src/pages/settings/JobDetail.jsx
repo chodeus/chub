@@ -1,4 +1,11 @@
+import { useMemo } from 'react';
 import Spinner from '../../components/ui/Spinner.jsx';
+import { LoadingButton } from '../../components/ui';
+import { useToast } from '../../contexts/ToastContext.jsx';
+import { copyText } from '../../utils/clipboard.js';
+import { formatDateTime } from '../../utils/datetime.js';
+import { humanize } from '../../utils/tools.js';
+import { parseColumn, summarizeJob, triggerOf } from './jobSummary.js';
 import { formatSeconds } from './jobTime.js';
 
 // Icon + colour per phase status for the per-job phase timeline.
@@ -21,8 +28,8 @@ const phaseTime = (phase, now) => {
 const PhaseTimeline = ({ phases, now }) => {
     if (!Array.isArray(phases) || phases.length === 0) return null;
     return (
-        <div className="col-span-full">
-            <span className="text-fg-subtle capitalize block mb-1">Phases</span>
+        <div>
+            <span className="text-xs text-fg-subtle block mb-1">Phases</span>
             <div className="flex flex-col gap-1">
                 {phases.map(phase => {
                     const meta = PHASE_META[phase.status] || PHASE_META.pending;
@@ -51,33 +58,82 @@ const PhaseTimeline = ({ phases, now }) => {
     );
 };
 
-const isShown = value => value != null && value !== '' && typeof value !== 'object';
+/** When a job ran and what started it: "Scheduled · Received 02/01/2027 10:00:00 · Attempt 2 of 3". */
+const factsOf = job =>
+    [
+        humanize(triggerOf(job)),
+        job.received_at && `Received ${formatDateTime(job.received_at)}`,
+        job.status === 'pending' &&
+            job.scheduled_at &&
+            `Starts after ${formatDateTime(job.scheduled_at)}`,
+        job.completed_at && `Finished ${formatDateTime(job.completed_at)}`,
+        (job.attempts > 1 || job.error) &&
+            job.max_attempts &&
+            `Attempt ${job.attempts} of ${job.max_attempts}`,
+    ].filter(Boolean);
 
-/** An opened job: its plain fields, phase timeline and error. */
-export const JobDetail = ({ detail, loading, now, wide = false }) => {
+/** The stored job as indented JSON, folded, with a copy button. */
+const RawData = ({ job }) => {
+    const toast = useToast();
+    const text = useMemo(() => {
+        const columns = { payload: parseColumn(job.payload), result: parseColumn(job.result) };
+        return JSON.stringify({ ...job, ...columns }, null, 2);
+    }, [job]);
+    const handleCopy = async () => {
+        try {
+            await copyText(text);
+            toast.success('Raw data copied');
+        } catch {
+            toast.error('The raw data could not be copied');
+        }
+    };
+    return (
+        <details>
+            <summary className="cursor-pointer text-xs text-fg-subtle hover:text-fg">
+                Raw data
+            </summary>
+            <div className="mt-2 flex flex-col items-start gap-2">
+                <LoadingButton
+                    variant="ghost"
+                    size="small"
+                    icon="content_copy"
+                    onClick={handleCopy}
+                >
+                    Copy
+                </LoadingButton>
+                <pre className="w-full max-h-80 overflow-auto p-3 rounded-lg bg-surface-alt text-fg text-xs font-mono whitespace-pre-wrap break-words">
+                    {text}
+                </pre>
+            </div>
+        </details>
+    );
+};
+
+/** An opened job in words: what it was for, what it did, its error, phases and raw data. */
+export const JobDetail = ({ detail, loading, now }) => {
+    const summary = useMemo(() => (detail ? summarizeJob(detail) : null), [detail]);
     if (loading) return <Spinner size="small" text="Loading..." className="text-xs" />;
     if (!detail) return <span className="text-xs text-fg-subtle">No detail available</span>;
     return (
-        <div className={`grid grid-cols-2 ${wide ? 'md:grid-cols-4 ' : ''}gap-2 text-xs`}>
-            {Object.entries(detail)
-                .filter(([, value]) => isShown(value))
-                .map(([key, value]) => (
-                    <div
-                        key={key}
-                        className="flex flex-col justify-center gap-1 px-3 py-2 rounded-lg bg-surface-alt"
-                    >
-                        <span className="text-fg-subtle capitalize block">
-                            {key.replace(/_/g, ' ')}
-                        </span>
-                        <span className="text-fg break-words">{String(value)}</span>
-                    </div>
-                ))}
-            <PhaseTimeline phases={detail.phases} now={now} />
+        <div className="flex flex-col gap-3 text-sm">
+            <div>
+                <span className="block font-semibold text-fg break-words">{summary.title}</span>
+                <span className="block text-xs text-fg-subtle">{factsOf(detail).join(' · ')}</span>
+            </div>
             {detail.error && (
-                <div className="col-span-full p-2 rounded bg-error/10 text-error text-xs">
-                    {detail.error}
+                <div className="p-2 rounded bg-error/10 text-error break-words">{detail.error}</div>
+            )}
+            {summary.lines.length > 0 && (
+                <div>
+                    {summary.lines.map(line => (
+                        <span key={line} className="block break-words text-fg">
+                            {line}
+                        </span>
+                    ))}
                 </div>
             )}
+            <PhaseTimeline phases={detail.phases} now={now} />
+            <RawData job={detail} />
         </div>
     );
 };

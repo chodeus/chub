@@ -9,6 +9,7 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { formatDateTime } from '../../utils/datetime.js';
 import { useUIState } from '../../contexts/UIStateContext.jsx';
 import { JobDetail } from './JobDetail.jsx';
+import { jobName, jobSubject, triggerOf } from './jobSummary.js';
 import { formatSeconds } from './jobTime.js';
 
 const STATUS_FILTERS = [
@@ -30,23 +31,6 @@ const TRIGGER_STYLE = {
     scheduled: 'bg-primary/15 text-source-cl2k',
     manual: 'bg-surface-inset text-fg-data',
     webhook: 'bg-accent/12 text-accent',
-};
-const triggerOf = job => {
-    const raw =
-        job.trigger ||
-        (job.type === 'webhook' || job.job_type === 'webhook' ? 'webhook' : 'manual');
-    // A composite trigger ("scheduled:upgradinatorr_profiles") styles + reads as
-    // its base ("scheduled"); the module column already carries the detail.
-    return String(raw).split(':')[0];
-};
-
-// A job type can carry a trigger prefix (e.g. "scheduled:upgradinatorr_profiles").
-// The trigger is already shown as its own pill, so drop the prefix and humanize.
-const prettyType = raw => {
-    if (!raw) return '-';
-    const s = String(raw);
-    const name = s.includes(':') ? s.split(':').pop() : s;
-    return name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 };
 
 // Status-dot colour for the table's STATUS cell.
@@ -250,6 +234,10 @@ export const JobsPage = () => {
 
     // Null until this tab's list was read: a failed read keeps the last tab's data.
     const jobs = jobsData?.filter === activeFilter ? jobsData.jobs : null;
+    const subjects = useMemo(
+        () => new Map((jobsData?.jobs || []).map(job => [job.id, jobSubject(job)])),
+        [jobsData]
+    );
 
     // Tick every second so running-job durations update live. Keeps Date.now()
     // out of render (react-hooks/impure-function-during-render).
@@ -415,7 +403,6 @@ export const JobsPage = () => {
                 <div className="flex flex-col gap-2">
                     {jobs.map(job => {
                         const isOpen = expandedJobId === job.id;
-                        const typeLabel = prettyType(job.module_name || job.job_type || job.type);
                         return (
                             <div
                                 key={job.id}
@@ -423,7 +410,7 @@ export const JobsPage = () => {
                             >
                                 <div className="flex items-start justify-between gap-2">
                                     <span className="inline-block px-2 py-0.5 rounded bg-surface-alt text-fg text-xs font-medium break-words min-w-0">
-                                        {typeLabel}
+                                        {jobName(job)}
                                     </span>
                                     <span
                                         className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-medium capitalize ${STATUS_COLORS[job.status] || 'bg-surface text-fg-muted'}`}
@@ -431,6 +418,11 @@ export const JobsPage = () => {
                                         {job.status}
                                     </span>
                                 </div>
+                                {subjects.get(job.id) && (
+                                    <span className="text-sm text-fg break-words">
+                                        {subjects.get(job.id)}
+                                    </span>
+                                )}
                                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-muted">
                                     <span>
                                         <span className="text-fg-subtle">#</span>
@@ -503,9 +495,12 @@ export const JobsPage = () => {
                                         <td className="hidden sm:table-cell px-4 py-3 font-mono text-xs text-fg-subtle">
                                             #{job.id}
                                         </td>
-                                        <td className="px-2 sm:px-4 py-3 text-fg text-sm font-semibold break-all">
-                                            {prettyType(
-                                                job.module_name || job.job_type || job.type
+                                        <td className="px-2 sm:px-4 py-3 text-fg text-sm font-semibold break-words">
+                                            {jobName(job)}
+                                            {subjects.get(job.id) && (
+                                                <span className="block text-xs font-normal text-fg-muted">
+                                                    {subjects.get(job.id)}
+                                                </span>
                                             )}
                                         </td>
                                         <td className="hidden sm:table-cell px-4 py-3">
@@ -552,7 +547,6 @@ export const JobsPage = () => {
                                                     detail={jobDetail}
                                                     loading={detailLoading}
                                                     now={now}
-                                                    wide
                                                 />
                                             </td>
                                         </tr>
@@ -586,13 +580,7 @@ export const JobsPage = () => {
                                                   : 'bg-surface-alt'
                                         }`}
                                     />
-                                    <span className="text-fg font-medium">
-                                        {entry.module_name ||
-                                            entry.module ||
-                                            entry.name ||
-                                            entry.type ||
-                                            '-'}
-                                    </span>
+                                    <span className="text-fg font-medium">{jobName(entry)}</span>
                                 </div>
                                 <div className="flex items-center gap-3 text-xs text-fg-muted">
                                     <span className="capitalize">{entry.status}</span>
