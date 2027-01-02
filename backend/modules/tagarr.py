@@ -81,6 +81,11 @@ def _profile_named(profiles: List[Dict[str, Any]], name: str) -> Optional[Dict[s
     return next((p for p in profiles if p["name"].lower() == name.lower()), None)
 
 
+def _label(kind: str, name: str) -> str:
+    """How a run names an instance: two kinds can share a name."""
+    return f"{name} ({kind.capitalize()})"
+
+
 def _title(item: Dict[str, Any]) -> str:
     if "artistName" in item:
         return item["artistName"]
@@ -409,19 +414,43 @@ class Tagarr(ChubModule):
             self.logger.warning("The list of movies to upgrade holds no TMDB id.")
         return listed
 
+    @cached_property
+    def _has_upgrade_profile(self) -> Dict[str, bool]:
+        """Per Radarr instance that was asked: whether it has the picked upgrade profile."""
+        return {}
+
+    def _fail_where_no_instance_has_the_upgrade_profile(self, results: Dict[str, Dict[str, Any]]) -> None:
+        """When none of the instances read has the picked profile, they count as not done."""
+        asked = self._has_upgrade_profile
+        if not asked or any(asked.values()):
+            return
+        self.logger.error(
+            f"No listed movie is moved: no quality profile named {self.config.upgrade_profile.strip()} "
+            f"in {', '.join(asked)}."
+        )
+        for name in asked:
+            results[_label("radarr", name)]["incomplete"] = True
+
     def _upgrade_profile(self, target: _Target) -> Tuple[Optional[Dict[str, Any]], bool]:
         """The instance's profile that listed movies can go to, or None; and False when it could not be looked for."""
         chosen = self.config.upgrade_profile.strip()
         if not chosen:
             self.logger.error(f"No quality profile is picked for {target.name}, so no listed movie is moved.")
             return None, False
+        if self.config.protect_fel and chosen.lower() == self.config.fel_profile.strip().lower():
+            self.logger.error(
+                f"{target.name}: Keep Full Layers and Upgrade Listed Movies both use quality profile {chosen}, "
+                "so no listed movie is moved. Pick another profile for one of them."
+            )
+            return None, False
         profiles = target.app.get_quality_profiles()
         if profiles is None:
             return None, False
         profile = _profile_named(profiles, chosen)
+        self._has_upgrade_profile[target.name] = bool(profile)
         if not profile:
-            self.logger.warning(
-                f"{target.name} has no quality profile named {chosen}, so its listed movies stay where they are."
+            self.logger.info(
+                f"{target.name} has no quality profile named {chosen}: its listed movies stay where they are."
             )
         elif not profile["upgradeAllowed"]:
             self.logger.warning(
@@ -564,7 +593,7 @@ class Tagarr(ChubModule):
                 for index, (kind, name, info) in enumerate(selected):
                     if self.is_cancelled():
                         break
-                    label = f"{name} ({kind.capitalize()})"  # two kinds can share a name
+                    label = _label(kind, name)
                     self.set_progress_window(
                         100 * index // len(selected), 100 * (index + 1) // len(selected)
                     )
@@ -575,6 +604,7 @@ class Tagarr(ChubModule):
                         result, complete = {"changes": [], "unread": 0}, False
                     results[label] = {**result, "incomplete": not complete}
 
+            self._fail_where_no_instance_has_the_upgrade_profile(results)
             incomplete = [label for label, result in results.items() if result["incomplete"]]
             if any(r["changes"] for r in results.values()):
                 NotificationManager(

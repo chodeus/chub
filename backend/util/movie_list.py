@@ -1,6 +1,6 @@
 """A list of movies in Radarr's custom list format: a JSON array of ``{"id": <TMDB id>}``."""
 
-from typing import Set
+from typing import Any, Set
 
 import requests
 
@@ -14,6 +14,15 @@ class ListUnreadable(PublicError):
     public = "the list could not be read"
 
 
+def _tmdb_id(value: Any) -> int:
+    """The id that an entry gives: a whole number, also one written as a string of digits; else 0."""
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) < 10:
+        return int(value)
+    return 0
+
+
 def read_tmdb_ids(url: str) -> Set[int]:
     """The TMDB ids above 0 that the list at ``url`` names."""
     if not url.strip():
@@ -25,6 +34,8 @@ def read_tmdb_ids(url: str) -> Set[int]:
         raise ListUnreadable(public_reason(e)) from e
     except ValueError as e:
         raise ListUnreadable(f"its address cannot be used ({e})") from e
+    if response.is_redirect:
+        raise ListUnreadable(f"its address redirects to {response.headers['location']}: set that one")
     if response.status_code != 200:
         raise ListUnreadable(f"the server answered {response.status_code}")
     try:
@@ -35,4 +46,4 @@ def read_tmdb_ids(url: str) -> Set[int]:
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise ListUnreadable("it is not a list of movies")
     # Radarr too passes over an entry with no id above 0
-    return {entry["id"] for entry in entries if type(entry.get("id")) is int and entry["id"] > 0}
+    return {i for i in (_tmdb_id(entry.get("id")) for entry in entries) if i > 0}
