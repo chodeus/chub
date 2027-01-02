@@ -26,5 +26,12 @@ class ModuleDue(DatabaseBase):
         )
         return [(row["module_name"], row["origin"]) for row in rows or []]
 
+    def postpone(self, module_name: str, delay_seconds: int) -> None:
+        """Move a run that is asked for to ``delay_seconds`` from now."""
+        self.execute_query(
+            "UPDATE module_due SET due_at = CAST(strftime('%s','now') AS INTEGER) + ? WHERE module_name=?",
+            (delay_seconds, module_name),
+        )
+
     def clear(self, module_name: str) -> None:
         self.execute_query("DELETE FROM module_due WHERE module_name=?", (module_name,))

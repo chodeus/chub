@@ -353,6 +353,7 @@ def _process_module_run_job(
             module_logger = logger
 
         module_instance = module_class(logger=module_logger)
+        module_instance.origin = origin
 
         # Apply payload overrides to the module's config. This is how the API
         # (e.g. the Poster Cleanarr UI) steers a module run without mutating

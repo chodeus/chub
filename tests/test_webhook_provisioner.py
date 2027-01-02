@@ -402,6 +402,19 @@ def test_a_lidarr_whose_webhooks_are_ignored_says_so(monkeypatch):
     assert not [row for row in rows if row["note"]]
 
 
+def test_a_lidarr_whose_webhooks_only_start_tagarr_says_so(monkeypatch):
+    monkeypatch.setattr(wp, "create_arr_client", lambda *_args: StubClient(notifications=[]))
+    config = _fake_config()
+    config.poster_renamerr.instances = ["Radarr"]
+    config.tagarr = TagarrConfig(instances=["Lidarr"], run_after_import=True)
+
+    rows = provision_all(config, "http://chub:8060", None, dry_run=True)
+
+    assert [row["note"] for row in rows if row["note"]] == [
+        "Not selected under Instances in Poster Renamerr, so its webhooks only start Tagarr"
+    ]
+
+
 def test_lidarrs_import_trigger_is_on_release_import():
     client = StubClient(notifications=[])
     provision_instance(client, "lidarr", "Lidarr", "http://chub:8060", None)

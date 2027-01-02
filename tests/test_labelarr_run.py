@@ -8,9 +8,11 @@ import pytest
 import requests
 
 import backend.modules.labelarr as labelarr_mod
+import backend.util.job_processor as jp
 from backend.util.config import ChubConfig, InstanceDetail
 from backend.util.connector import Connector
 from backend.util.database import ChubDB
+from backend.util.plex_refresh import refresh_plex_cache_if_stale as _walk_plex_unless_fresh
 from tests.conftest import StubLogger, discord_text
 
 
@@ -313,5 +315,23 @@ def test_a_tag_changed_on_one_copy_of_a_film_that_two_instances_hold(
         tag_actions={"add": [], "remove": [], change: ["kids"]},
         plex_instance="plex_main",
     )
+
+    assert (result["success"], labelarr.written) == (True, written)
+
+
+@pytest.mark.parametrize(
+    "origin, written",
+    [("tagarr", [("Heat", "movie", ["kids"], [])]), ("scheduled", [])],
+    ids=["asked for by Tagarr", "control: a scheduled run reuses the snapshot"],
+)
+def test_a_run_that_tagarr_asked_for_labels_a_film_that_plex_got_after_the_last_walk(labelarr, monkeypatch, origin, written):
+    db = labelarr.db
+    _plex(db, "Ronin", "movie", "Films")
+    _arr(db, "Heat", "movie", "radarr", tags=["kids"])
+    monkeypatch.setattr(Connector, "update_plex_database", lambda self: _plex(db, "Heat", "movie", "Films") or [])
+    monkeypatch.setattr("backend.util.plex_refresh.refresh_plex_cache_if_stale", _walk_plex_unless_fresh)
+    monkeypatch.setattr("backend.modules.MODULES", {"labelarr": lambda logger: labelarr.module(["radarr_main"])})
+
+    result = jp._process_module_run_job({"module_name": "labelarr", "origin": origin}, labelarr.logger, 0, db)
 
     assert (result["success"], labelarr.written) == (True, written)

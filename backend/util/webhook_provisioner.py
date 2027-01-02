@@ -224,6 +224,9 @@ def _failed_on(
 _LIDARR_IGNORED = (
     "Not selected under Instances in Poster Renamerr, so CHUB ignores its webhooks"
 )
+_LIDARR_TAGARR_ONLY = (
+    "Not selected under Instances in Poster Renamerr, so its webhooks only start Tagarr"
+)
 
 
 def _base_result(instance_type: str, name: str) -> Dict[str, Any]:
@@ -478,7 +481,8 @@ def provision_all(
     heard = poster_matched_lidarr(config)
     for row in rows:
         if row["type"] == "lidarr" and row["name"] not in heard:
-            row["note"] = _LIDARR_IGNORED
+            tagarr_only = follows_replaced_files(config, "lidarr", row["name"])
+            row["note"] = _LIDARR_TAGARR_ONLY if tagarr_only else _LIDARR_IGNORED
     return rows + skipped
 
 

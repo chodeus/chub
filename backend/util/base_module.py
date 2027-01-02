@@ -25,6 +25,8 @@ def _job_call(module: Any, method: str, *args: Any, **kwargs: Any) -> None:
 class ChubModule(ABC):
     # (name, exception) of the last _phase whose work raised, job or not.
     phase_failure: Optional[Tuple[str, BaseException]] = None
+    # What asked for this run: the job processor copies the job's origin here.
+    origin: str = "job"
 
     def __init__(
         self, config: Optional[Dict[str, Any]] = None, logger: Optional[Logger] = None

@@ -26,6 +26,8 @@ def follows_replaced_files(config: ChubConfig, kind: str, name: str) -> bool:
 
 
 def sent_by_one_of(tagged: Set[str], logger: Any, data: Dict[str, Any], client_info: Optional[dict]) -> bool:
-    """Whether one of ``tagged`` sent the import; True too when the sender is unclear."""
+    """Whether one of ``tagged`` sent the import; True too when the sender is unclear, not when it is turned off."""
     sender = WebhookProcessor(logger).sender(data, client_info)
-    return not sender["found"] or sender["name"] in tagged
+    if sender["found"]:
+        return sender["name"] in tagged
+    return not sender.get("disabled")

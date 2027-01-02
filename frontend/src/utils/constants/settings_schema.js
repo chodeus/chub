@@ -1738,7 +1738,7 @@ const CORE_SETTINGS_SCHEMA = [
                 label: 'Run After an Import',
                 type: 'check_box',
                 description:
-                    'Tagarr also runs about two minutes after an import in an instance it tags, when that instance sends CHUB its webhook. For a replaced file the webhook must also fire on a file upgrade: with this on, Settings → Webhooks shows those instances as Out of date, and Fix all updates them.',
+                    'Tagarr also runs about two minutes after an import in an instance it tags, when that instance sends CHUB its webhook. For a replaced file the webhook must also fire on a file upgrade: with this on, Settings → Webhooks shows a webhook that CHUB set up as Out of date, and Fix all updates it.',
             },
             {
                 key: 'dolby_vision',

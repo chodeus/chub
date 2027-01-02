@@ -461,6 +461,8 @@ class Labelarr(ChubModule):
                         self.full_config,
                         self.logger,
                         instance_map.get("plex", {}),
+                        # A run Tagarr asked for reads Plex afresh: the tagged item may be newer than the snapshot
+                        ttl_seconds=0 if self.origin == "tagarr" else None,
                     )
                     # Update media-plex mappings using connector approach
                     connector.update_media_plex_mappings()

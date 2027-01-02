@@ -174,8 +174,9 @@ const SetupDetails = ({ wiring }) => {
                         <li>
                             <strong>Lidarr:</strong> Settings → Connect → + → Webhook. Triggers:{' '}
                             <em>On Release Import</em>, <em>On Upgrade</em>, <em>On Artist Add</em>.
-                            Select the Lidarr under Instances in Poster Renamerr first; CHUB ignores
-                            its webhooks until then.
+                            Select the Lidarr under Instances in Poster Renamerr first; until then
+                            CHUB ignores its webhooks, except to run Tagarr after an import where
+                            that is turned on.
                         </li>
                         <li>
                             <strong>Tautulli:</strong> Settings → Notification Agents → Webhook.

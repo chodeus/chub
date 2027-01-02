@@ -291,7 +291,7 @@ async def _tagarr_after_import(
     """Ask for a Tagarr run after an import in an instance it tags; a failure is logged and the webhook goes on."""
     try:
         tagged = import_runs.tagged_instances(config, data)
-        # In a thread: finding the sender can mean DNS lookups
+        # In a thread: finding the sender can mean DNS lookups and calls to the *arrs
         if tagged and await run_in_threadpool(import_runs.sent_by_one_of, tagged, logger, data, client_info):
             db.module_due.mark("tagarr", "webhook", import_runs.TAGARR_DELAY_SECONDS)
     except Exception as e:
