@@ -111,6 +111,11 @@ def _rules() -> Tuple[_Rule, ...]:
             ),
             _mask_match,
         ),
+        # (b2) A bare `key` is a credential only as a query parameter; in prose it is an id.
+        (
+            re.compile(rf"(?P<keep>[?&]key=)(?P<secret>{_VALUE})", re.IGNORECASE),
+            _mask_match,
+        ),
         # (d) Self-identifying tokens — a signature, not a blanket hex/base64
         # match, so hashes and ids operators need stay readable.
         (

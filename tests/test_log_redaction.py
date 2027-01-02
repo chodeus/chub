@@ -64,7 +64,7 @@ def test_fanart_client_key_in_url_query_redacted():
 
 
 @pytest.mark.parametrize(
-    "key", ["token", "apikey", "api_key", "client_secret", "password"]
+    "key", ["token", "apikey", "api_key", "client_secret", "password", "key"]
 )
 def test_query_string_secret_keys_redacted(key):
     """Every documented query-string secret key masks its value only."""
@@ -207,6 +207,8 @@ def test_redaction_is_idempotent():
         "tmdb id 550e8400-e29b-41d4-a716-446655440000 matched",
         "Fetched http://radarr:7878/api/v3/movie?page=2&sort=title fine",
         "run finished in 12.4s, 42 items, 3 skipped",
+        "cl2k: Plex artwork fetch failed (key=12345): timed out",
+        "UI set-active: rating_key=12345 path=/posters/x.jpg",
     ],
 )
 def test_non_secret_lines_untouched(line):

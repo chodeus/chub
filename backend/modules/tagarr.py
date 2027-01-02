@@ -389,6 +389,10 @@ class Tagarr(ChubModule):
             )
             changes.append(change)
             complete = complete and went_well
+            if went_well:
+                # The upgrade step decides from these; in a dry run, from the planned profile
+                for movie in group:
+                    movie["qualityProfileId"] = profile_id
             if went_well and not self.config.dry_run:
                 table.forget(*where, [m["id"] for m in group if m["id"] not in plan.old_profiles])
         return changes, complete
@@ -402,7 +406,7 @@ class Tagarr(ChubModule):
             self.logger.error(f"The list of movies to upgrade could not be read: {e}. No movie is moved for it.")
             return None
         if not listed:
-            self.logger.warning("The list of movies to upgrade is empty.")
+            self.logger.warning("The list of movies to upgrade holds no TMDB id.")
         return listed
 
     def _upgrade_profile(self, target: _Target) -> Tuple[Optional[Dict[str, Any]], bool]:
@@ -430,7 +434,7 @@ class Tagarr(ChubModule):
     def _upgrade_listed(
         self, target: _Target, movies: List[Dict[str, Any]], layers: Dict[int, str]
     ) -> Tuple[List[Dict[str, Any]], bool]:
-        """Move each listed movie whose file has no fel or mel layer to the upgrade profile: changes, and success."""
+        """Move each listed movie whose file is known to hold no fel or mel layer: changes, and success."""
         if not self.config.upgrade_listed:
             return [], True
         profile, looked = self._upgrade_profile(target)
