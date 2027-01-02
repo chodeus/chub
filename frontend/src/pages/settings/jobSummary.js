@@ -1,4 +1,5 @@
 import { countOf, formatBytes, humanize } from '../../utils/tools.js';
+import { formatSeconds } from './jobTime.js';
 
 const isObject = value => value != null && typeof value === 'object' && !Array.isArray(value);
 const objectOf = value => (isObject(value) ? value : {});
@@ -92,31 +93,126 @@ const fileLine = webhook => {
     return parts.filter(Boolean).join(' · ');
 };
 
-const webhookSummary = payload => {
+const webhookSummary = ({ payload }) => {
     const webhook = objectOf(payload.webhook_data);
     const { title } = webhookItem(webhook);
-    return title ? { title, lines: [webhookAction(webhook), fileLine(webhook)] } : {};
+    return title ? { title, about: [webhookAction(webhook), fileLine(webhook)] } : {};
 };
 
-const posterRenameSummary = payload => ({
+const posterRenameSummary = ({ payload }) => ({
     title: uploadTitle(payload),
-    lines: ['Another try for the images of an earlier webhook'],
+    about: ['Another try for the images of an earlier webhook'],
+});
+
+const mediaSyncSummary = ({ data: { synced, attempted } }) => {
+    if (attempted == null) return {};
+    const text = `Synced ${synced} of ${countOf(attempted, '*arr instance')}`;
+    return synced < attempted ? { warnings: [text] } : { lines: [text] };
+};
+
+const SYNCED = { arr: '*arr instances', plex: 'Plex libraries', collections: 'Plex collections' };
+
+const cacheRefreshSummary = ({ result, data }) => {
+    const results = objectOf(data.results);
+    const kinds = Object.entries(SYNCED);
+    const failed = ({ success }) => success === false;
+    const groups = kinds.map(([key, heading]) => ({
+        heading,
+        lines: listOf(results[key])
+            .filter(sync => !failed(sync))
+            .map(
+                ({ instance_name: name, items_processed: items, duration }) =>
+                    `${name}: ${countOf(items ?? 0, 'item')} in ${formatSeconds(duration)}`
+            ),
+    }));
+    const warnings = kinds.flatMap(([key, heading]) =>
+        listOf(results[key])
+            .filter(sync => failed(sync) || sync.error_message)
+            .map(sync => `${sync.instance_name} (${heading}): ${sync.error_message || 'failed'}`)
+    );
+    return { lines: [result.message], groups, warnings };
+};
+
+const metadataScanSummary = ({ data }) => {
+    const stats = objectOf(data.stats);
+    const cache = objectOf(data.transcoder);
+    const read = stats.bundle_count
+        ? [
+              `Read ${countOf(stats.variant_count, 'image')} of ${countOf(stats.bundle_count, 'item')}`,
+              `Found ${countOf(stats.bloat_count, 'bloat image')} (${formatBytes(stats.bloat_size)})`,
+          ]
+        : [stats.bundle_count === 0 && 'Read no Plex images'];
+    const cached =
+        cache.count != null &&
+        `Plex's photo cache: ${countOf(cache.count, 'file')} (${formatBytes(cache.size_bytes)})`;
+    return { lines: [...read, cached] };
+};
+
+const assetsScanSummary = ({ data }) => {
+    const { stale_count: stale, orphan_count: orphans } = objectOf(data.stats);
+    if (stale == null) return {};
+    return {
+        lines: [
+            `Found ${countOf(stale, 'stale duplicate')}`,
+            orphans == null
+                ? 'Orphaned assets were not checked'
+                : `Found ${countOf(orphans, 'orphaned asset')}`,
+        ],
+    };
+};
+
+const labelSyncSummary = ({ payload, data }) => ({
+    about: [
+        `From ${payload.source_instance} to Plex server ${payload.plex_instance}`,
+        payload.dry_run && 'Dry run: no labels were changed',
+    ],
+    lines: [
+        data.total != null &&
+            `${countOf(data.total, 'item')} checked, ${data.changed} with label changes`,
+    ],
 });
 
 const SUMMARIES = {
     webhook: webhookSummary,
     poster_rename: posterRenameSummary,
+    media_sync: mediaSyncSummary,
+    cache_refresh: cacheRefreshSummary,
+    plex_metadata_scan: metadataScanSummary,
+    kometa_assets_scan: assetsScanSummary,
+    labelarr_bulk_sync: labelSyncSummary,
+};
+
+/** `columns` in words; nothing when an older version stored them in another shape. */
+const readSummary = (type, columns) => {
+    try {
+        return SUMMARIES[type]?.(columns) ?? {};
+    } catch {
+        return {};
+    }
 };
 
 /** Lines without repeats and without what a job did not have. */
 const linesOf = lines => [...new Set(textsOf(lines))].filter(Boolean);
 
-/** A job in words: a title, and lines that end with its own message. */
+/** A job in words: a title, lines, headed groups of lines, and warnings. */
 export const summarizeJob = job => {
     const payload = objectOf(parseColumn(job.payload));
-    const { message } = objectOf(parseColumn(job.result));
-    const { title, lines = [] } = SUMMARIES[typeOf(job)]?.(payload) ?? {};
-    return { title: title || jobName(job), lines: linesOf([...lines, message]) };
+    const result = objectOf(parseColumn(job.result));
+    const data = objectOf(result.data);
+    const summary = readSummary(typeOf(job), { payload, result, data });
+    const did = linesOf(summary.lines);
+    const warnings = linesOf(summary.warnings);
+    const groups = listOf(summary.groups)
+        .map(({ heading, lines }) => ({ heading, lines: linesOf(lines) }))
+        .filter(group => group.lines.length > 0);
+    // The job's own message stands in for a result that has no words of its own.
+    const told = did.length + groups.length + warnings.length > 0;
+    return {
+        title: summary.title || jobName(job),
+        lines: linesOf([...textsOf(summary.about), ...did, !told && result.message]),
+        groups,
+        warnings: linesOf([...warnings, ...textsOf(data.warnings)]),
+    };
 };
 
 /** The item a job was for, for its row: "Long Winter (2016) S05E01"; '' for a job about no single item. */

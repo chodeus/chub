@@ -171,6 +171,7 @@ def test_a_sync_prunes_cached_rows_only_when_no_item_failed(db, items, titles, e
     rows = db.plex.get_by_instance_and_library("plex1", "Movies") or []
     assert result.success
     assert sorted(r["title"] for r in rows) == titles
+    assert result.error_message == ("could not read all of Movies" if errors else None)
     assert log.messages["error"] == errors  # one ERROR (one alert) per library
     assert log.messages["warning"] == []
 

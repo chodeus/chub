@@ -72,6 +72,19 @@ def test_scan_with_posters_but_no_db_is_unavailable_and_not_cached(tmp_path):
     assert pm.get_cached_scan(plex_path) is None
 
 
+def test_plex_metadata_scan_job_says_it_could_not_read_plex(tmp_path):
+    from backend.util.job_processor import _process_plex_metadata_scan_job
+
+    uploads = tmp_path / "Metadata" / "Movies" / "a" / "x.bundle" / "Uploads" / "posters"
+    uploads.mkdir(parents=True)
+    (uploads / "abc123").write_bytes(b"posterdata")
+
+    data = _process_plex_metadata_scan_job({"plex_path": str(tmp_path)}, _logger(), 1)["data"]
+
+    assert data["stats"]["bundle_count"] == 0
+    assert any("Could not read Plex's database" in text for text in data["warnings"])
+
+
 def test_plex_metadata_scan_job_requires_plex_path():
     from backend.util.job_processor import _process_plex_metadata_scan_job
 

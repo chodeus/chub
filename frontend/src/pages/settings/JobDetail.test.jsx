@@ -141,6 +141,99 @@ describe('a job that is no webhook', () => {
         expect(screen.getByText('45% done')).toBeInTheDocument();
     });
 
+    const sync = (instance_name, items_processed) => ({
+        instance_name,
+        items_processed,
+        duration: 4,
+    });
+
+    it.each([
+        ['media_sync', {}, { data: { synced: 3, attempted: 4 } }, ['Synced 3 of 4 *arr instances']],
+        ['media_sync', {}, { message: 'Media sync finished', data: {} }, ['Media sync finished']],
+        [
+            'cache_refresh',
+            {},
+            {
+                message: 'Cache refresh completed: 2/2 instances successful',
+                data: {
+                    results: {
+                        arr: [sync('Radarr', 1484)],
+                        plex: [sync('Plex Main', 1)],
+                        mappings: {},
+                    },
+                },
+            },
+            [
+                'Cache refresh completed: 2/2 instances successful',
+                'Radarr: 1,484 items in 4s',
+                'Plex Main: 1 item in 4s',
+            ],
+        ],
+        [
+            'plex_metadata_scan',
+            {},
+            {
+                data: {
+                    stats: {
+                        bundle_count: 1698,
+                        variant_count: 44145,
+                        bloat_count: 2,
+                        bloat_size: 2048,
+                    },
+                    transcoder: { count: 10868, size_bytes: 1024 ** 2 },
+                    warnings: ['1 folder could not be read'],
+                },
+            },
+            [
+                'Read 44,145 images of 1,698 items',
+                'Found 2 bloat images (2.0 KB)',
+                "Plex's photo cache: 10,868 files (1.0 MB)",
+                '1 folder could not be read',
+            ],
+        ],
+        [
+            'plex_metadata_scan',
+            {},
+            { data: { stats: { bundle_count: 0 }, warnings: ["Could not read Plex's database"] } },
+            ['Read no Plex images', "Could not read Plex's database"],
+        ],
+        [
+            'kometa_assets_scan',
+            {},
+            { data: { stats: { stale_count: 1, orphan_count: null } } },
+            ['Found 1 stale duplicate', 'Orphaned assets were not checked'],
+        ],
+        [
+            'labelarr_bulk_sync',
+            { source_instance: 'Radarr', plex_instance: 'Plex Main', dry_run: true },
+            { data: { total: 3, changed: 1 } },
+            [
+                'From Radarr to Plex server Plex Main',
+                '3 items checked, 1 with label changes',
+                'Dry run: no labels were changed',
+            ],
+        ],
+    ])('says what a %s did', (type, payload, result, texts) => {
+        open({ type, payload, result });
+
+        for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument();
+    });
+
+    it('names the server a cache refresh could not read, and counts nothing for it', () => {
+        const error_message = 'Connection failed: could not connect — see the server log';
+        const results = {
+            arr: [sync('Radarr', 1484), { ...sync('Sonarr', 0), success: false, error_message }],
+            plex: [{ ...sync('Main', 12), error_message: 'could not read all of Films' }],
+        };
+        open({ type: 'cache_refresh', result: { data: { results } } });
+
+        expect(screen.getByText('Radarr: 1,484 items in 4s')).toBeInTheDocument();
+        expect(screen.getByText(`Sonarr (*arr instances): ${error_message}`)).toBeInTheDocument();
+        expect(screen.queryByText(/^Sonarr: /)).not.toBeInTheDocument();
+        expect(screen.getByText('Main: 12 items in 4s')).toBeInTheDocument();
+        expect(screen.getByText(/^Main \(.+\): could not read all of Films$/)).toBeInTheDocument();
+    });
+
     it('names a module and shows its message', () => {
         const message = 'Module queue_cleanarr was cancelled';
         open({
@@ -153,6 +246,16 @@ describe('a job that is no webhook', () => {
         expect(screen.getByText('Queue Cleanarr')).toBeInTheDocument();
         expect(screen.getByText('Tagarr')).toBeInTheDocument();
         expect(screen.getByText(message)).toBeInTheDocument();
+    });
+
+    it('shows the message of a job whose figures are stored in another shape', () => {
+        const result = {
+            message: 'Plex metadata scan complete',
+            data: { stats: { bundle_count: 5 } },
+        };
+        open({ type: 'plex_metadata_scan', result });
+
+        expect(screen.getByText('Plex metadata scan complete')).toBeInTheDocument();
     });
 
     it('says when a queued retry starts', () => {
