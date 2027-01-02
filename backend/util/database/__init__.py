@@ -32,7 +32,7 @@ from .schema import SchemaManager
 from .stats import Stats
 from .sync_state import SyncState
 from .system_health import SystemHealth
-from .tagarr_files import TagarrFiles, TagarrProfiles, TagarrTags
+from .tagarr_files import TagarrFiles, TagarrProfiles, TagarrTags, TagarrUpgrades
 from .tmdb_id_cache import TmdbIdCache
 from .tmdb_details_cache import TmdbDetailsCache
 from .tmdb_images_cache import TmdbImagesCache
@@ -342,6 +342,11 @@ class ChubDB:
         return self._get_interface("tagarr_profiles", TagarrProfiles)
 
     @property
+    def tagarr_upgrades(self) -> TagarrUpgrades:
+        """The upgrade profile Tagarr last saw each movie in."""
+        return self._get_interface("tagarr_upgrades", TagarrUpgrades)
+
+    @property
     def tmdb_id_cache(self) -> TmdbIdCache:
         """Access to TMDB external-ID lookup cache."""
         return self._get_interface("tmdb_id_cache", TmdbIdCache)
@@ -441,6 +446,7 @@ class ChubDB:
             ("tagarr_files", "arr_type"),
             ("tagarr_tags", "arr_type"),
             ("tagarr_profiles", "arr_type"),
+            ("tagarr_upgrades", "arr_type"),
             ("nohl_profiles", "arr_type"),
             ("plex_media_cache", None),
             ("collections_cache", None),
@@ -506,6 +512,7 @@ class ChubDB:
                 "tagarr_files",
                 "tagarr_tags",
                 "tagarr_profiles",
+                "tagarr_upgrades",
                 "nohl_profiles",
                 "upgradinatorr_progress",
                 "upgradinatorr_grabs",

@@ -988,6 +988,80 @@ def test_no_movie_goes_to_an_upgrade_profile_with_upgrades_off(radarr, reads, ru
     assert (_profiles(web), listed.asked) == ([1], 0)
 
 
+def _chub_moves_it(radarr, run, film):
+    run(**UPGRADE)
+
+
+def _chub_moves_it_and_radarr_answers_late(radarr, run, film):
+    radarr.answers_late = True
+    run(**UPGRADE, error=TagarrIncomplete)
+    radarr.answers_late = False
+    run(**UPGRADE)
+
+
+def _the_user_puts_it_there(radarr, run, film):
+    film["qualityProfileId"] = 3
+    run(**UPGRADE)
+
+
+@pytest.mark.parametrize(
+    "arrives", [_chub_moves_it, _chub_moves_it_and_radarr_answers_late, _the_user_puts_it_there]
+)
+def test_a_listed_movie_that_the_user_moves_out_of_the_upgrade_profile_stays_out(radarr, reads, run, listed, arrives):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    arrives(radarr, run, web)
+    assert _profiles(web) == [3]
+    web["qualityProfileId"] = 1
+
+    out = run(**UPGRADE)
+
+    assert (_profiles(web), out.sent) == ([1], [])
+    assert "Films: 1 movie not moved to quality profile Other again: moved out of it after an earlier run" in out.info
+
+
+def test_a_movie_moved_out_of_one_upgrade_profile_still_goes_to_another_that_is_picked(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    radarr.profiles.append({"id": 4, "name": "Fourth", "upgradeAllowed": True})
+    run(**UPGRADE)
+    web["qualityProfileId"] = 1
+
+    run(**{**UPGRADE, "upgrade_profile": "Fourth"})
+
+    assert _profiles(web) == [4]
+
+
+def test_a_movie_follows_the_upgrade_profile_to_another_pick_and_back(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    radarr.profiles.append({"id": 4, "name": "Fourth", "upgradeAllowed": True})
+    run(**UPGRADE)
+    run(**{**UPGRADE, "upgrade_profile": "Fourth"})
+    assert _profiles(web) == [4]
+
+    out = run(**UPGRADE)
+
+    assert (_profiles(web), "not moved" in out.info) == ([3], False)
+
+
+def test_a_movie_moved_out_in_one_instance_is_still_moved_in_the_other(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11)
+    run(**UPGRADE)
+    web["qualityProfileId"] = 1
+
+    run(**UPGRADE, instances=("Films", "Films4k"))
+
+    assert _profiles(web, *radarr.films_4k) == [1, 3]
+
+
+def test_a_dry_run_does_not_remember_the_movies_in_the_upgrade_profile(radarr, reads, run, listed):
+    web = radarr.film("Web", "8.1", tmdbId=11, qualityProfileId=3)
+    run(**UPGRADE, dry_run=True)
+    web["qualityProfileId"] = 1
+
+    run(**UPGRADE)
+
+    assert _profiles(web) == [3]
+
+
 def test_a_dry_run_names_the_move_to_the_upgrade_profile_and_makes_none(radarr, reads, run, listed):
     web = radarr.film("Web", "8.1", tmdbId=11)
 

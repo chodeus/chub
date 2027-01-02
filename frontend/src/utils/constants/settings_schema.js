@@ -1844,7 +1844,7 @@ const CORE_SETTINGS_SCHEMA = [
                 type: 'check_box',
                 section: 'Upgrades',
                 description:
-                    'Radarr only. CHUB reads a list of movies, and opens each of your Dolby Vision movies to find its layer. A listed movie goes into the quality profile you pick once CHUB knows that its file has no fel or mel layer, so Radarr can replace the file. A movie with no file stays where it is, and CHUB moves none back.',
+                    'Radarr only. CHUB reads a list of movies, and opens each of your Dolby Vision movies to find its layer. A listed movie goes into the quality profile you pick once CHUB knows that its file has no fel or mel layer, so Radarr can replace the file. A movie with no file stays where it is, and CHUB moves none back. A movie that you move out of the profile stays out.',
             },
             {
                 key: 'upgrade_list_url',
