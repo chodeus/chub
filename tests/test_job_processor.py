@@ -12,6 +12,7 @@ import backend.util.poster_jobs as pj
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import ChubConfig, InstanceDetail
 from backend.util.connector import SyncResult
+from backend.util.run_report import RunReport
 from tests.conftest import StubLogger
 
 
@@ -921,7 +922,9 @@ def test_a_failed_job_reports_only_the_kind(
 def test_a_module_that_raises_records_only_the_kind(monkeypatch):
     finished = []
 
-    class _Module:
+    class _Module(RunReport):
+        config = None
+
         def __init__(self, logger):
             pass
 
@@ -972,7 +975,9 @@ def test_a_module_run_job_keeps_the_counts_run_returns(
     from backend.api import jobs as jobs_router
     from backend.util.database import ChubDB
 
-    class _Module:
+    class _Module(RunReport):
+        config = None
+
         def __init__(self, logger):
             pass
 

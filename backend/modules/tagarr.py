@@ -573,7 +573,7 @@ class Tagarr(ChubModule):
         """Connect to one instance and tag its items: the outcome, and whether all of it went well."""
         app: Optional[BaseARRClient] = create_arr_client(info.url, info.api, self.logger)
         if not app or not app.is_connected():
-            self.logger.warning(f"{name}: connection failed.")
+            self.warn(f"{name}: connection failed.")
             return {"changes": [], "unread": 0}, False
         mismatch = wrong_client(app, kind, name)
         if mismatch:
@@ -594,7 +594,7 @@ class Tagarr(ChubModule):
             if name in picked and info.enabled
         ]
         for name in set(picked) - {name for _kind, name, _info in found}:
-            self.logger.warning(f"{name} is not an enabled instance; skipping.")
+            self.warn(f"{name} is not an enabled instance; skipping.")
         return found
 
     def _ask_for_labelarr(self, db: ChubDB) -> None:
@@ -612,7 +612,7 @@ class Tagarr(ChubModule):
             if self.config.dry_run:
                 self.logger.info(create_table([["Dry Run"], ["NO CHANGES WILL BE MADE"]]))
             if not self.config.instances:
-                self.logger.warning("No Tagarr instances configured. Skipping run.")
+                self.warn("No Tagarr instances configured. Skipping run.")
                 return
 
             results: Dict[str, Dict[str, Any]] = {}
@@ -637,6 +637,7 @@ class Tagarr(ChubModule):
 
             self._fail_where_no_instance_has_the_upgrade_profile(results)
             incomplete = [label for label, result in results.items() if result["incomplete"]]
+            self.report("tagarr", results, nothing="No tags were changed.")
             if changed:
                 NotificationManager(
                     self.full_config, self.logger, module_name="tagarr"
