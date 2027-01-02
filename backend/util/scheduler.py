@@ -21,6 +21,7 @@ SCHEDULER_UPTIME_LOG_INTERVAL_SECONDS = 600
 SCHEDULER_HEALTH_CHECK_INTERVAL_SECONDS = 6 * 3600  # every 6h
 SCHEDULER_HEALTH_RECHECK_SECONDS = 5 * 60  # after a check that found an instance down
 SCHEDULER_HEALTH_RETENTION_DAYS = 30
+SCHEDULER_DUE_RETRY_SECONDS = 60  # until a run an event asked for is tried again
 
 # Last minute each module (and media_sync) was queued; check_schedule is a pure
 # per-minute match, so this stops the 5s tick queueing one twice in a minute.
@@ -554,6 +555,7 @@ class ChubScheduler:
             self._tick_upgradinatorr_profiles(queued_modules, disabled, now)
             self._tick_schedule_blocks(queued_modules, disabled, now)
             self._tick_media_sync(inst_sync_schedule, now)
+            self._tick_due_modules()
 
         except Exception as e:
             if self.logger:
@@ -595,6 +597,24 @@ class ChubScheduler:
         except Exception as e:
             if log_adapter:
                 log_adapter.error(f"media_sync tick failed: {e}", exc_info=True)
+
+    def _tick_due_modules(self) -> None:
+        """Queue each module run an event asked for, once its time has come; it waits for a job of its own."""
+        db = getattr(self.module_orchestrator, "db", None)
+        if db is None:
+            return
+        log_adapter = self.logger.get_adapter("SCHEDULER") if self.logger else None
+        try:
+            for name, origin in db.module_due.due():
+                result = self.module_orchestrator.run_module_async(name, origin)
+                # A job already there may have other settings, or have read its data before the event
+                if result.get("disabled") or (result["success"] and not result.get("deduped")):
+                    db.module_due.clear(name)
+                else:
+                    db.module_due.postpone(name, SCHEDULER_DUE_RETRY_SECONDS)
+        except Exception as e:
+            if log_adapter:
+                log_adapter.error(f"due-module tick failed: {e}", exc_info=True)
 
     def _tick_upgradinatorr_profiles(
         self,

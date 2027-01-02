@@ -174,8 +174,9 @@ const SetupDetails = ({ wiring }) => {
                         <li>
                             <strong>Lidarr:</strong> Settings → Connect → + → Webhook. Triggers:{' '}
                             <em>On Release Import</em>, <em>On Upgrade</em>, <em>On Artist Add</em>.
-                            Select the Lidarr under Instances in Poster Renamerr first; CHUB ignores
-                            its webhooks until then.
+                            Select the Lidarr under Instances in Poster Renamerr first; until then
+                            CHUB ignores its webhooks, except to run Tagarr after an import where
+                            that is turned on.
                         </li>
                         <li>
                             <strong>Tautulli:</strong> Settings → Notification Agents → Webhook.
@@ -403,7 +404,7 @@ const AutoSetupBoard = () => {
             <p className="px-5 text-sm text-fg-muted">
                 Let CHUB add its poster webhook to each Radarr/Sonarr/Lidarr for you — with the
                 right instance routing (and secret) baked in. On File Import only (Lidarr: On
-                Release Import).
+                Release Import); On File Upgrade too where Tagarr runs after an import.
             </p>
 
             {/* Base URL — must be reachable FROM the *arr containers */}
@@ -435,7 +436,7 @@ const AutoSetupBoard = () => {
                         onChange={e => setIncludeUpgrade(e.target.checked)}
                         className="accent-accent"
                     />
-                    Also trigger on file upgrade (usually unnecessary)
+                    Also trigger on file upgrade in every instance (usually unnecessary)
                 </label>
             </div>
 

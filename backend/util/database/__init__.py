@@ -22,6 +22,7 @@ from .media_metadata import (
     NEVER_POPULATED_FIELDS,
     is_missing_value,
 )
+from .module_due import ModuleDue
 from .music_art import MusicArtRecords
 from .music_images_cache import MusicImagesCache
 from .nohl_profiles import NohlProfiles
@@ -260,6 +261,11 @@ class ChubDB:
     def stats(self) -> Stats:
         """Access to statistics operations."""
         return self._get_interface("stats", Stats)
+
+    @property
+    def module_due(self) -> ModuleDue:
+        """The module runs an event asked for."""
+        return self._get_interface("module_due", ModuleDue)
 
     @property
     def sync_state(self) -> SyncState:

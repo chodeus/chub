@@ -1565,6 +1565,13 @@ const CORE_SETTINGS_SCHEMA = [
                 description: 'Simulate label management actions without making changes.',
             },
             {
+                key: 'run_after_tagarr',
+                label: 'Run After Tagarr',
+                type: 'check_box',
+                description:
+                    'Labelarr also runs after each Tagarr run that made a change, so a new tag reaches Plex without waiting for the schedule.',
+            },
+            {
                 key: 'mappings',
                 label: 'Mappings',
                 type: 'object_array',
@@ -1725,6 +1732,13 @@ const CORE_SETTINGS_SCHEMA = [
                 label: 'Dry Run',
                 type: 'check_box',
                 description: 'List the changes without making them.',
+            },
+            {
+                key: 'run_after_import',
+                label: 'Run After an Import',
+                type: 'check_box',
+                description:
+                    'Tagarr also runs about two minutes after an import in an instance it tags, when that instance sends CHUB its webhook. For a replaced file the webhook must also fire on a file upgrade: with this on, Settings → Webhooks shows a webhook that CHUB set up as Out of date, and Fix all updates it.',
             },
             {
                 key: 'dolby_vision',

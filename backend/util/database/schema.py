@@ -1084,6 +1084,17 @@ class SchemaManager:
         )
         self._add_table(sync_state)
 
+        # A module run an import or another run asked for, until the scheduler queues it.
+        module_due = TableDefinition(
+            name="module_due",
+            columns=[
+                ColumnDefinition("module_name", "TEXT", primary_key=True, nullable=False),
+                ColumnDefinition("origin", "TEXT", nullable=False),
+                ColumnDefinition("due_at", "INTEGER", nullable=False),
+            ],
+        )
+        self._add_table(module_due)
+
         # Preset ids the new-GDrive-preset notice no longer shows (baseline + dismissals).
         gdrive_preset_notice = TableDefinition(
             name="gdrive_preset_notice",

@@ -16,6 +16,7 @@ from backend.util.base_module import ChubModule
 from backend.util.connector import Connector, resync_media
 from backend.util.database import ChubDB
 from backend.util.helper import create_table, print_settings
+from backend.util.import_runs import AFTER_TAGARR
 from backend.util.instance_names import arr_kind, arr_turned_off
 from backend.util.logger import Logger
 from backend.util.notification import NotificationManager
@@ -461,6 +462,8 @@ class Labelarr(ChubModule):
                         self.full_config,
                         self.logger,
                         instance_map.get("plex", {}),
+                        # A run Tagarr asked for reads Plex afresh: the tagged item may be newer than the snapshot
+                        ttl_seconds=0 if self.origin == AFTER_TAGARR else None,
                     )
                     # Update media-plex mappings using connector approach
                     connector.update_media_plex_mappings()

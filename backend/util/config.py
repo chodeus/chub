@@ -619,6 +619,7 @@ class LabelarrMapping(BaseModel):
 class LabelarrConfig(BaseModel):
     log_level: str = "info"
     dry_run: bool = False
+    run_after_tagarr: bool = False
     mappings: List[LabelarrMapping] = Field(default_factory=list)
 
 
@@ -676,6 +677,7 @@ class TagarrConfig(BaseModel):
     upgrade_listed: bool = False
     upgrade_list_url: str = "https://chodeus.github.io/fel-disc-list/radarr.json"
     upgrade_profile: str = ""
+    run_after_import: bool = False
     path_mapping: Optional[List[Dict[str, str]]] = None
 
     @model_validator(mode="after")

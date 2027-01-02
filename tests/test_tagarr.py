@@ -14,7 +14,8 @@ import requests
 
 from backend.modules import tagarr as module_file
 from backend.modules.tagarr import Tagarr, TagarrIncomplete
-from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, TagarrConfig
+from backend.util.config import ChubConfig, InstanceDetail, InstancesConfig, LabelarrConfig, TagarrConfig
+from backend.util.database import ChubDB
 from backend.util.file_values import DOLBY_VISION_VALUES
 from tests.conftest import StubLogger, discord_text
 from tests.test_poster_cleanarr_run_fails import _run_job_once
@@ -173,11 +174,12 @@ def run(tmp_path, monkeypatch):
         lambda *_a, module_name: SimpleNamespace(send_notification=lambda out: sent.append((module_name, out))),
     )
 
-    def _run(dry_run=False, instances=("Films",), error=None, enabled=True, cancel=None, **config):
+    def _run(dry_run=False, instances=("Films",), error=None, enabled=True, cancel=None, labelarr=None, **config):
         radarr = InstanceDetail(url="http://r:7878", api="key", enabled=enabled)
         full = ChubConfig(
             instances=InstancesConfig(radarr={"Films": radarr, "Films4k": radarr.model_copy(update={"url": "http://r4k:7878"})}),
             tagarr=TagarrConfig(dry_run=dry_run, instances=list(instances), **config),
+            labelarr=labelarr or LabelarrConfig(),
         )
         monkeypatch.setattr("backend.util.base_module.load_config", lambda *_a, **_k: full)
         sent.clear()
@@ -210,6 +212,40 @@ def test_each_film_gets_the_tag_of_its_layer_and_keeps_its_others(radarr, reads,
         {"tally": "1 movie tagged fel", "titles": ["Fel (2001)"]},
         {"tally": "1 movie tagged mel", "titles": ["Mel (2002)"]},
     ], "unread": 0, "incomplete": False}})]
+
+
+@pytest.mark.parametrize(
+    "layer, settings, asked",
+    [
+        ("7.6 (FEL)", {"labelarr": LabelarrConfig(run_after_tagarr=True)}, [("labelarr", "tagarr")]),
+        ("7.6 (FEL)", {}, []),
+        ("7.6 (FEL)", {"labelarr": LabelarrConfig(run_after_tagarr=True), "dry_run": True}, []),
+        ("8.1", {"labelarr": LabelarrConfig(run_after_tagarr=True)}, []),
+    ],
+    ids=["set to follow", "not set to follow", "a dry run", "a run that changed nothing"],
+)
+def test_a_labelarr_run_is_asked_for_after_a_run_that_made_a_change(radarr, reads, run, layer, settings, asked):
+    radarr.film("Film", layer)
+
+    run(**settings)
+
+    with ChubDB(logger=StubLogger(), quiet=True) as db:
+        due = db.module_due.due()
+
+    assert due == asked
+
+
+def test_the_run_still_reports_its_changes_when_labelarr_cannot_be_asked_for(radarr, reads, run, monkeypatch):
+    def broken(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("backend.util.database.module_due.ModuleDue.mark", broken)
+    radarr.film("Film", "7.6 (FEL)")
+
+    out = run(labelarr=LabelarrConfig(run_after_tagarr=True))
+
+    assert [c["tally"] for c in out.sent[0][1]["Films (Radarr)"]["changes"]] == ["1 movie tagged fel"]
+    assert out.warning == "Labelarr was not queued after this run: disk full"
 
 
 def test_dry_run_is_the_default_and_changes_no_tag(radarr, reads, run):

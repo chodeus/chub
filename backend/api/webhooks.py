@@ -26,6 +26,7 @@ from backend.api.utils import (
     read_request_json,
     worker_error,
 )
+from backend.util import import_runs
 from backend.util.config import ConfigError, load_config
 from backend.util.database import ChubDB
 from backend.util.rate_limiter import webhook_limiter
@@ -154,7 +155,8 @@ async def process_poster_webhook(
         peer_host = request.client.host if request.client else None
         # Unguarded on purpose: this decides whether XFF is honoured, so an
         # indeterminate trust model must reject the webhook, not guess at it.
-        trusted_proxies = load_config().general.trusted_proxies
+        config = load_config()
+        trusted_proxies = config.general.trusted_proxies
         client_info = {
             "client_host": resolve_client_host(
                 peer_host,
@@ -209,6 +211,10 @@ async def process_poster_webhook(
                 "Event type not supported — webhook ignored",
                 {"event_type": event_type, "status": "skipped"},
             )
+
+        # Before the debounce: a second import of one item within its window counts too
+        if event_type in _IMPORT_EVENTS:
+            await _tagarr_after_import(config, db, logger, data, client_info)
 
         # Deduplicate at API layer before enqueuing — persistent rolling
         # window so Sonarr/Radarr retries are coalesced even across restarts.
@@ -277,6 +283,19 @@ async def process_poster_webhook(
             code="WEBHOOK_PROCESSING_ERROR",
             status_code=500,
         )
+
+
+async def _tagarr_after_import(
+    config: Any, db: ChubDB, logger: Any, data: Dict[str, Any], client_info: Dict[str, Any]
+) -> None:
+    """Ask for a Tagarr run after an import in an instance it tags; a failure is logged and the webhook goes on."""
+    try:
+        tagged = import_runs.tagged_instances(config, data)
+        # In a thread: finding the sender can mean DNS lookups and calls to the *arrs
+        if tagged and await run_in_threadpool(import_runs.sent_by_one_of, tagged, logger, data, client_info):
+            db.module_due.mark("tagarr", "webhook", import_runs.TAGARR_DELAY_SECONDS)
+    except Exception as e:
+        logger.warning(f"Tagarr was not queued for this import: {e}")
 
 
 def _webhook_dedup_identity(data: Dict[str, Any], client_info: Dict[str, Any] = None):

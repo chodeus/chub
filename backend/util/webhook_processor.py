@@ -41,6 +41,11 @@ def media_block_of(webhook_data: Dict[str, Any]) -> Optional[str]:
     return next((block for block in _MEDIA_BLOCKS if block in webhook_data), None)
 
 
+def arr_kind_of(webhook_data: Dict[str, Any]) -> Optional[str]:
+    """Which app a payload is from: "sonarr", "radarr" or "lidarr"; None with no media block."""
+    return _MEDIA_BLOCKS.get(media_block_of(webhook_data))
+
+
 def _same_title(theirs: str, ours: str) -> bool:
     """Compared as the uploader's index does, so the two agree on what Plex has."""
     key = stored_title_key(ours)
@@ -245,14 +250,7 @@ class WebhookProcessor:
                 "error_code": "INVALID_WEBHOOK_DATA",
             }
 
-        # Find matching ARR instance (scoped to the payload's media type;
-        # instanceName / applicationUrl break a same-IP, different-port tie).
-        instance_info = self._find_arr_instance(
-            client_info,
-            media_type,
-            webhook_data.get("instanceName"),
-            webhook_data.get("applicationUrl"),
-        )
+        instance_info = self.sender(webhook_data, client_info)
         if not instance_info["found"]:
             if instance_info.get("disabled"):
                 message = (
@@ -283,6 +281,15 @@ class WebhookProcessor:
             "instance_info": instance_info,
             "season_number": season_number,
         }
+
+    def sender(self, webhook_data: dict, client_info: Optional[dict]) -> dict:
+        """_find_arr_instance for a payload: its media type; instanceName and applicationUrl break a same-IP tie."""
+        return self._find_arr_instance(
+            client_info,
+            media_block_of(webhook_data),
+            webhook_data.get("instanceName"),
+            webhook_data.get("applicationUrl"),
+        )
 
     def _extract_media_block(
         self, webhook_data: dict
