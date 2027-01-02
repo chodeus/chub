@@ -125,6 +125,29 @@ describe('a webhook job', () => {
     });
 });
 
+it.each(['webhook', 'poster_rename'])('says what a %s job did and what it left for later', type => {
+    const data = {
+        media: { title: 'Harbor: Dawn' },
+        module: 'poster_renamerr',
+        dry_run: true,
+        notes: ['Import not seen on Plex Main, uploading again in 10 min'],
+        warnings: ['New copy not found in Plex yet; trying again in 10 min'],
+        report: [{ heading: 'Movies: 1 got a new poster', lines: ['Harbor: Dawn (2025)'] }],
+    };
+    const message = 'Webhook processed successfully: Harbor: Dawn';
+    open({ type, result: { message, data } });
+
+    const texts = [
+        'Dry run: Poster Renamerr made no changes, this is what it would do',
+        ...data.notes,
+        ...data.warnings,
+        data.report[0].heading,
+        'Harbor: Dawn (2025)',
+    ];
+    for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+});
+
 describe('a job that is no webhook', () => {
     it.each([
         ['Harbor: Dawn (2025)', movie],
@@ -283,6 +306,81 @@ describe('a job that is no webhook', () => {
 
         expect(screen.getByText('db busy')).toBeInTheDocument();
         expect(screen.getByText(/Attempt 3 of 3/)).toBeInTheDocument();
+    });
+});
+
+describe('a module run', () => {
+    const DONE = 'Module tagarr completed successfully';
+    const run = (data, job) =>
+        open({
+            type: 'module_run',
+            module_name: 'tagarr',
+            result: { message: DONE, data },
+            ...job,
+        });
+
+    it('says what it did, what it left out and what went wrong', () => {
+        run({
+            module: 'tagarr',
+            dry_run: true,
+            notes: ['radarr-uhd: disabled; skipping.'],
+            warnings: ['Radarr: connection failed.'],
+            report: [{ heading: '1 movie tagged fel', lines: ['Harbor: Dawn (2025)'] }],
+        });
+
+        const texts = [
+            'Dry run: Tagarr made no changes, this is what it would do',
+            'radarr-uhd: disabled; skipping.',
+            'Radarr: connection failed.',
+            '1 movie tagged fel',
+            'Harbor: Dawn (2025)',
+        ];
+        for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument();
+        expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+    });
+
+    it('lists an item twice when the run did it on two servers', () => {
+        const show = 'Long Winter (2016): 1 file';
+        run({ report: [{ heading: 'Renamed: 2', lines: [show, show] }] });
+
+        const text = screen.getByText('Renamed: 2').nextSibling;
+        expect(text.textContent).toBe(`${show}\n${show}`);
+    });
+
+    it('shows a text without a heading, and the same one of two servers twice', () => {
+        const report = { heading: '', lines: ['3 borders replaced'] };
+        run({ report: [report, report] });
+
+        expect(screen.getAllByText('3 borders replaced')).toHaveLength(2);
+    });
+
+    it('shows what a failed run did before its error', () => {
+        const report = [{ heading: '', lines: ['Bloat images: 1 file moved'] }];
+        run(undefined, { status: 'error', error: 'Job failed', result: { data: { report } } });
+
+        expect(screen.getByText('Job failed')).toBeInTheDocument();
+        expect(screen.getByText('Bloat images: 1 file moved')).toBeInTheDocument();
+    });
+
+    it('says that it was cancelled, also when it told what it did', () => {
+        const message = 'Module tagarr was cancelled';
+        const data = { cancelled: true, report: [{ heading: 'Renamed: 1', lines: ['Low Tide'] }] };
+        run(data, { result: { message, data } });
+
+        expect(screen.getByText(message)).toBeInTheDocument();
+        expect(screen.getByText('Low Tide')).toBeInTheDocument();
+    });
+
+    it('does not say that a run completed when all it has is a warning', () => {
+        run({ warnings: ['Radarr: connection failed.'] });
+
+        expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+    });
+
+    it('shows the message of a run that an older version stored', () => {
+        run({ module: 'tagarr', duration: 4 });
+
+        expect(screen.getByText(DONE)).toBeInTheDocument();
     });
 });
 

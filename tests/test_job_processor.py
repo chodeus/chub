@@ -11,6 +11,7 @@ import backend.util.job_processor as jp
 import backend.util.poster_jobs as pj
 from backend.modules.poster_renamerr import PosterRenamerr
 from backend.util.config import ChubConfig, InstanceDetail
+from backend.util.connector import SyncResult
 from tests.conftest import StubLogger
 
 
@@ -134,8 +135,8 @@ def _media_sync_conn(calls):
             """Return one succeeding and one failing ARR sync result."""
             calls.append("arr")
             return [
-                SimpleNamespace(success=True),
-                SimpleNamespace(success=False),
+                SyncResult("radarr_main", "radarr", success=True),
+                SyncResult("sonarr_main", "sonarr", success=False, error_message="Sync failed"),
             ]
 
         def update_plex_database(self):  # the FORCED full walk — must NOT be used
@@ -146,7 +147,7 @@ def _media_sync_conn(calls):
         def update_collections_database(self):
             """Record the collections sync step."""
             calls.append("coll")
-            return []
+            return [SyncResult("plex_main", "collections", success=True, error_message="could not read all of Movies")]
 
         def update_media_plex_mappings(self):
             """Record the media/plex mapping step."""
@@ -167,12 +168,13 @@ def _plex_detail():
 
 def test_media_sync_uses_gentle_plex_refresh_not_forced_walk(monkeypatch):
     """Media sync takes the stale-gated plex refresh, never the forced full walk."""
+    walked = SyncResult("plex_main", "plex", success=False, error_message="Connection failed")
     calls = []
     refresh_args = []
     monkeypatch.setattr("backend.util.connector.Connector", _media_sync_conn(calls))
     monkeypatch.setattr(
         "backend.util.plex_refresh.refresh_plex_cache_if_stale",
-        lambda db, cfg, logger, enabled, **k: refresh_args.append(enabled) or True,
+        lambda db, cfg, logger, enabled, **k: refresh_args.append(enabled) or [walked],
     )
     cfg = _cfg_with_plex({"plex_main": _plex_detail()})
     monkeypatch.setattr("backend.util.config.load_config", lambda *a, **k: cfg)
@@ -188,7 +190,29 @@ def test_media_sync_uses_gentle_plex_refresh_not_forced_walk(monkeypatch):
         "gentle Plex refresh called for the enabled instance"
     )
     assert calls[-1] == "close"
-    assert res["data"]["synced"] == 1 and res["data"]["attempted"] == 2
+    assert res["data"] == {
+        "synced": 1,
+        "attempted": 2,
+        "warnings": [
+            "sonarr_main: Sync failed",
+            "plex_main: Connection failed",
+            "plex_main: could not read all of Movies",
+        ],
+    }
+
+
+def test_media_sync_names_a_plex_step_that_stopped(monkeypatch):
+    conn = _media_sync_conn([])
+    conn.update_media_plex_mappings = lambda self: 1 / 0
+    monkeypatch.setattr("backend.util.connector.Connector", conn)
+    monkeypatch.setattr("backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *_a, **_k: 1 / 0)
+    cfg = _cfg_with_plex({"plex_main": _plex_detail()})
+    monkeypatch.setattr("backend.util.config.load_config", lambda *a, **k: cfg)
+
+    res = jp._process_media_sync_job({}, _logger(), 1, db=object())
+
+    why = "failed: unexpected error — see the server log"
+    assert res["data"]["warnings"][:2] == [f"Plex refresh {why}", f"Plex mapping update {why}"]
 
 
 def test_media_sync_skips_plex_refresh_when_none_configured(monkeypatch):
@@ -221,7 +245,7 @@ def test_media_sync_syncs_every_configured_instance(monkeypatch):
 
     monkeypatch.setattr("backend.util.connector.Connector", _Conn)
     monkeypatch.setattr(
-        "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *a, **k: True
+        "backend.util.plex_refresh.refresh_plex_cache_if_stale", lambda *a, **k: []
     )
     cfg = ChubConfig()
     cfg.instances.radarr["radarr_main"] = InstanceDetail(url="http://radarr:7878", api="key")

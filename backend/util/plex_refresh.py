@@ -14,7 +14,10 @@ on the per-library freshness check so a never-walked library is always refreshed
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+
+if TYPE_CHECKING:
+    from backend.util.connector import SyncResult
 
 
 def refresh_plex_cache_if_stale(
@@ -24,10 +27,10 @@ def refresh_plex_cache_if_stale(
     enabled_instances: Dict[str, List[str]],
     *,
     ttl_seconds: Optional[int] = None,
-) -> bool:
+) -> List[SyncResult]:
     """Refresh plex_media_cache for ``enabled_instances`` unless it's fresh.
 
-    Returns True if a Plex walk was performed, False if the cached snapshot was
+    Returns the walk's result per instance, or none if the cached snapshot was
     reused (fresh within ttl_seconds) or there was nothing to refresh. Never
     raises for an empty instance set; connector errors propagate to the caller.
 
@@ -35,7 +38,7 @@ def refresh_plex_cache_if_stale(
     a refresh every call.
     """
     if not enabled_instances:
-        return False
+        return []
 
     if ttl_seconds is None:
         ttl_seconds = int(
@@ -67,7 +70,7 @@ def refresh_plex_cache_if_stale(
                     f"plex_media_cache fresh ({int(oldest)}s ≤ {ttl_seconds}s TTL) "
                     "— reusing snapshot, skipping Plex re-walk"
                 )
-            return False
+            return []
 
     from backend.util.connector import Connector
 
@@ -75,10 +78,10 @@ def refresh_plex_cache_if_stale(
     # Context manager, or close_all_connections never runs and the cached
     # plexapi Sessions keep their socket pools open for the process lifetime.
     with Connector(db=db, logger=logger, instance_map=instance_map) as connector:
-        connector.update_plex_database()
+        results = connector.update_plex_database()
     if logger:
         logger.debug("plex_media_cache refreshed from Plex")
-    return True
+    return results
 
 
 def walk_plex_libraries(

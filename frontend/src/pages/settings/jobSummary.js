@@ -172,6 +172,8 @@ const labelSyncSummary = ({ payload, data }) => ({
     ],
 });
 
+const moduleRunSummary = ({ result, data }) => ({ about: [data.cancelled && result.message] });
+
 const SUMMARIES = {
     webhook: webhookSummary,
     poster_rename: posterRenameSummary,
@@ -180,6 +182,7 @@ const SUMMARIES = {
     plex_metadata_scan: metadataScanSummary,
     kometa_assets_scan: assetsScanSummary,
     labelarr_bulk_sync: labelSyncSummary,
+    module_run: moduleRunSummary,
 };
 
 /** `columns` in words; nothing when an older version stored them in another shape. */
@@ -194,24 +197,36 @@ const readSummary = (type, columns) => {
 /** Lines without repeats and without what a job did not have. */
 const linesOf = lines => [...new Set(textsOf(lines))].filter(Boolean);
 
+/** Groups with text; two instances of one name can have the same one, so each key has its place. */
+const groupsOf = groups =>
+    listOf(groups)
+        .map(({ heading, lines }, place) => ({
+            key: `${place} ${textOf(heading)}`,
+            heading: textOf(heading),
+            text: textsOf(lines).join('\n'),
+        }))
+        .filter(({ text }) => text);
+
 /** A job in words: a title, lines, headed groups of lines, and warnings. */
 export const summarizeJob = job => {
     const payload = objectOf(parseColumn(job.payload));
     const result = objectOf(parseColumn(job.result));
     const data = objectOf(result.data);
     const summary = readSummary(typeOf(job), { payload, result, data });
-    const did = linesOf(summary.lines);
-    const warnings = linesOf(summary.warnings);
-    const groups = listOf(summary.groups)
-        .map(({ heading, lines }) => ({ heading, lines: linesOf(lines) }))
-        .filter(group => group.lines.length > 0);
+    const did = linesOf([...textsOf(summary.lines), ...textsOf(data.notes)]);
+    const warnings = linesOf([...textsOf(summary.warnings), ...textsOf(data.warnings)]);
+    const groups = groupsOf([...listOf(summary.groups), ...listOf(data.report)]);
+    // A module it runs as a step has a dry run setting of its own.
+    const dry =
+        data.dry_run &&
+        `Dry run: ${humanize(data.module)} made no changes, this is what it would do`;
     // The job's own message stands in for a result that has no words of its own.
     const told = did.length + groups.length + warnings.length > 0;
     return {
         title: summary.title || jobName(job),
-        lines: linesOf([...textsOf(summary.about), ...did, !told && result.message]),
+        lines: linesOf([...textsOf(summary.about), dry, ...did, !told && result.message]),
         groups,
-        warnings: linesOf([...warnings, ...textsOf(data.warnings)]),
+        warnings,
     };
 };
 

@@ -4,7 +4,6 @@ import json
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
@@ -13,13 +12,37 @@ from backend.util.public_error import failure_text, log_failure
 from .db_base import DatabaseBase
 
 
+_EARLIER = "Earlier try"
+
+
+def _with_earlier(result: Dict[str, Any], stored: Optional[str]) -> Dict[str, Any]:
+    """``result`` and the report of the tries before it, which did work the last one found done."""
+    told = (json.loads(stored).get("data") or {}).get("report") if stored else None
+    if not told:
+        return result
+    earlier: List[Dict[str, Any]] = []
+    for section in told:
+        heading = section["heading"]
+        if not heading.startswith(_EARLIER):
+            heading = f"{_EARLIER}: {heading}" if heading else _EARLIER
+        if (marked := {**section, "heading": heading}) not in earlier:
+            earlier.append(marked)
+    data = result.get("data") or {}
+    return {**result, "data": {**data, "report": [*data.get("report", []), *earlier]}}
+
+
 class JobFailed(Exception):
     """A job that returned a failure; its message is already safe for the browser."""
 
     def __init__(
-        self, message: str, retryable: bool = True, already_logged: bool = False
+        self,
+        message: str,
+        retryable: bool = True,
+        already_logged: bool = False,
+        data: Optional[Dict] = None,
     ) -> None:
         super().__init__(message)
+        self.data = data  # kept with the job
         self.retryable = retryable
         self.already_logged = already_logged
 
@@ -30,15 +53,6 @@ class JobStatus(Enum):
     SUCCESS = "success"
     ERROR = "error"
     CANCELLED = "cancelled"
-
-
-@dataclass
-class JobResult:
-    status: int
-    success: bool
-    message: str
-    error_code: Optional[str] = None
-    data: Optional[Dict] = None
 
 
 class DBWorker(DatabaseBase):
@@ -146,16 +160,10 @@ class DBWorker(DatabaseBase):
 
                 start_time = time.time()
                 try:
-                    result = process_fn(job, self.logger)
+                    result = _with_earlier(process_fn(job, self.logger), job.get("result"))
                     duration = time.time() - start_time
 
-                    # Handle different result types
-                    if isinstance(result, JobResult):
-                        if result.success:
-                            self._finish(table_name, job_id, result.__dict__, duration, log)
-                        else:
-                            raise JobFailed(f"Job failed: {result.message}")
-                    elif isinstance(result, dict) and result.get("success"):
+                    if isinstance(result, dict) and result.get("success"):
                         self._finish(table_name, job_id, result, duration, log)
                     else:
                         failure = result if isinstance(result, dict) else {}
@@ -163,6 +171,7 @@ class DBWorker(DatabaseBase):
                             f"Job failed: {result.get('message', 'Unknown error') if isinstance(result, dict) else 'no result'}",
                             failure.get("retryable", True),
                             failure.get("already_logged", False),
+                            failure.get("data"),
                         )
 
                 except Exception as ex:
@@ -180,10 +189,18 @@ class DBWorker(DatabaseBase):
 
     def _finish(self, table_name: str, job_id: int, result, duration: float, log):
         if not self.mark_job_complete(table_name, job_id, result):
-            log.info(f"Job {job_id} was cancelled while it ran; it stays cancelled")
+            self._keep_cancelled(table_name, job_id, result, log)
             return
         self._jobs_processed += 1
         log.debug(f"Job {job_id} completed successfully in {duration:.2f}s")
+
+    def _keep_cancelled(self, table_name: str, job_id: int, result: Any, log) -> None:
+        """Store what a job told that was cancelled while it ran; its status stays."""
+        log.info(f"Job {job_id} was cancelled while it ran; it stays cancelled")
+        self.execute_query(
+            f"UPDATE {table_name} SET result=COALESCE(?, result) WHERE id=? AND status='cancelled'",  # nosec B608  # table_name passed _check_table in process_pending_jobs
+            (json.dumps(result, default=str) if result else None, job_id),
+        )
 
     def _handle_job_error(
         self, table_name: str, job_id: int, error: Exception, duration: float, log
@@ -197,6 +214,8 @@ class DBWorker(DatabaseBase):
             row = self.get_attempts(table_name, job_id)
             attempts = row["attempts"]
             max_attempts = row["max_attempts"]
+            data = getattr(error, "data", None)
+            told = {"data": data} if data else None
 
             if attempts < max_attempts and getattr(error, "retryable", True):
                 delay = self._calculate_retry_delay(attempts)
@@ -206,17 +225,17 @@ class DBWorker(DatabaseBase):
                 ).isoformat()
 
                 if not self.mark_job_pending_with_error(
-                    table_name, job_id, stored, scheduled_at
+                    table_name, job_id, stored, scheduled_at, told
                 ):
-                    log.info(f"Job {job_id} was cancelled while it ran; not retrying")
+                    self._keep_cancelled(table_name, job_id, told, log)
                     return
                 log.warning(
                     f"Job {job_id} failed (attempt {attempts}/{max_attempts}) in {duration:.2f}s: {error}. "
                     f"Will retry in {delay}s"
                 )
             else:
-                if not self.mark_job_failed(table_name, job_id, stored):
-                    log.info(f"Job {job_id} was cancelled while it ran; it stays cancelled")
+                if not self.mark_job_failed(table_name, job_id, stored, told):
+                    self._keep_cancelled(table_name, job_id, told, log)
                     return
                 self._jobs_failed += 1
                 log_failure(
@@ -262,26 +281,22 @@ class DBWorker(DatabaseBase):
         )
 
     def mark_job_pending_with_error(
-        self, table_name: str, job_id: int, error, scheduled_at: str = None
+        self, table_name: str, job_id: int, error, scheduled_at: str, result: Optional[Dict] = None
     ) -> int:
-        if scheduled_at:
-            return self.execute_query(
-                f"UPDATE {table_name} SET status='pending', error=?, scheduled_at=? "  # nosec B608  # table_name passed _check_table in process_pending_jobs
-                "WHERE id=? AND status='running'",
-                (str(error), scheduled_at, job_id),
-            ) or 0
         return self.execute_query(
-            f"UPDATE {table_name} SET status='pending', error=? "  # nosec B608  # table_name passed _check_table in process_pending_jobs
+            f"UPDATE {table_name} SET status='pending', error=?, scheduled_at=?, result=COALESCE(?, result) "  # nosec B608  # table_name passed _check_table in process_pending_jobs
             "WHERE id=? AND status='running'",
-            (str(error), job_id),
+            (str(error), scheduled_at, json.dumps(result, default=str) if result else None, job_id),
         ) or 0
 
-    def mark_job_failed(self, table_name: str, job_id: int, error) -> int:
+    def mark_job_failed(
+        self, table_name: str, job_id: int, error, result: Optional[Dict] = None
+    ) -> int:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         return self.execute_query(
-            f"UPDATE {table_name} SET status='error', error=?, completed_at=? "  # nosec B608  # table_name passed _check_table in process_pending_jobs
+            f"UPDATE {table_name} SET status='error', error=?, result=COALESCE(?, result), completed_at=? "  # nosec B608  # table_name passed _check_table in process_pending_jobs
             "WHERE id=? AND status='running'",
-            (str(error), now, job_id),
+            (str(error), json.dumps(result, default=str) if result else None, now, job_id),
         ) or 0
 
     def reset_job_to_pending(self, table_name: str, job_id: int):
