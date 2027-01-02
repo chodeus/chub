@@ -624,6 +624,8 @@ def _process_plex_metadata_scan_job(
     scan = scan_bundles(plex_path, force=True)
     transcoder = scan_transcoder_cache(plex_path, force=True)
     stats = scan["stats"]
+    # An unreadable Plex database gives counts of 0 and a reason.
+    warnings = [*scan.get("warnings", []), *filter(None, [scan.get("reason")])]
     log.info(
         f"[JOB:{job_id}] Scan complete: {stats['bundle_count']} bundles, "
         f"{stats['variant_count']} variants, {stats['bloat_count']} bloat; "
@@ -633,7 +635,7 @@ def _process_plex_metadata_scan_job(
         "status": 200,
         "success": True,
         "message": "Plex metadata scan complete",
-        "data": {"stats": stats, "transcoder": transcoder},
+        "data": {"stats": stats, "transcoder": transcoder, "warnings": warnings},
     }
 
 
@@ -654,6 +656,7 @@ def _process_kometa_assets_scan_job(
         result = scan_kometa_assets(scan_db, logger, force=True)
     stats = result["stats"]
     orphans = stats["orphan_count"]
+    warnings = [*result["unlisted"], *filter(None, [result["orphan_error"]])]
     log.info(
         f"[JOB:{job_id}] Kometa scan complete: {stats['stale_count']} stale, "
         + ("orphans not scanned" if orphans is None else f"{orphans} orphan")
@@ -662,7 +665,7 @@ def _process_kometa_assets_scan_job(
         "status": 200,
         "success": True,
         "message": "Kometa assets scan complete",
-        "data": {"stats": stats},
+        "data": {"stats": stats, "warnings": warnings},
     }
 
 

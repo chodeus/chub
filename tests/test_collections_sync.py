@@ -24,7 +24,7 @@ def db(tmp_path, stub_logger):
 
 
 def _sync(db, titles):
-    """Sync plex1's Movies via a fake Plex (None: library gone): ok, titles, warns."""
+    """Sync plex1's Movies via a fake Plex (None: library gone): error, titles, warns."""
 
     def section(name):
         if titles is None:
@@ -60,19 +60,26 @@ def _sync(db, titles):
     log = StubLogger()
     result = connector._sync_single_plex_collections(instance, log, TMDBClient(cfg.tmdb, db, log))
     rows = db.collection.get_by_instance_and_library("plex1", "Movies") or []
-    return result.success, sorted(r["title"] for r in rows), log.messages["warning"]
+    return result.error_message, sorted(r["title"] for r in rows), log.messages["warning"]
 
 
 def test_a_librarys_last_deleted_collection_leaves_the_cache(db):
     _sync(db, ["Marvel", "Pixar"])
     outcome = _sync(db, [])
-    assert outcome == (True, [], [])
+    assert outcome == (None, [], [])
 
 
 def test_a_library_plex_no_longer_finds_keeps_its_cached_collections(db):
     _sync(db, ["Marvel", "Pixar"])
     outcome = _sync(db, None)
-    assert outcome == (True, ["Marvel", "Pixar"], [])
+    assert outcome == ("could not read all of Movies", ["Marvel", "Pixar"], [])
+
+
+def test_a_library_whose_collections_cannot_be_read_keeps_them_and_is_named(db, monkeypatch):
+    _sync(db, ["Marvel", "Pixar"])
+    monkeypatch.setattr(PlexClient, "get_collections", lambda *_a, **_k: 1 / 0)
+    error, kept, warnings = _sync(db, [])
+    assert (error, kept, len(warnings)) == ("could not read all of Movies", ["Marvel", "Pixar"], 1)
 
 
 @pytest.mark.parametrize(

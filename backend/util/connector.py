@@ -93,10 +93,14 @@ class SyncResult:
     instance_type: str
     success: bool
     items_processed: int = 0
-    error_message: Optional[str] = None
+    error_message: Optional[str] = None  # of a success: the Plex libraries not read in full
     duration: float = 0.0
     libraries_read: List[str] = field(default_factory=list)  # Plex: read in full
     complete: bool = True  # False: a Plex library, or every one, was not read
+
+
+def _unread_text(libraries: List[str]) -> Optional[str]:
+    return f"could not read all of {', '.join(libraries)}" if libraries else None
 
 
 class Connector(PlexMapping):
@@ -527,6 +531,7 @@ class Connector(PlexMapping):
                     items_processed=total_items,
                     duration=time.time() - start_time,
                     libraries_read=libraries_read,
+                    error_message=_unread_text([n for n in target_libraries if n not in libraries_read]),
                 )
 
         except ConnectionPoolError as e:
@@ -604,13 +609,14 @@ class Connector(PlexMapping):
 
                 # A Plex added again has no library on yet, so 0 of 0 is not a read.
                 complete = 0 < len(allowed_libraries) == len(target_libraries)
+                unread = []
                 for library_name in target_libraries:
                     try:
                         collections = client.get_collections(
                             library_name, include_smart=True
                         )
                         if collections is None:
-                            complete = False
+                            unread.append(library_name)
                             continue  # gone since listed: its rows stay
                         stored = self.db.collection.get_by_instance_and_library(
                             instance_config.name, library_name
@@ -623,7 +629,7 @@ class Connector(PlexMapping):
                         total_collections += len(collections)
 
                     except Exception as e:
-                        complete = False
+                        unread.append(library_name)
                         logger.warning(
                             f"Failed to sync collections for library '{library_name}': {e}"
                         )
@@ -634,7 +640,8 @@ class Connector(PlexMapping):
                     success=True,
                     items_processed=total_collections,
                     duration=time.time() - start_time,
-                    complete=complete,
+                    complete=complete and not unread,
+                    error_message=_unread_text(unread),
                 )
 
         except Exception as e:

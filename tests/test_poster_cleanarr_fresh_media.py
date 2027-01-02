@@ -647,12 +647,12 @@ def test_the_page_scan_with_no_titles_to_compare_lists_no_orphans_and_says_why(e
 
 
 @pytest.mark.parametrize(
-    "plex, orphans",
-    [(["plex_main"], "1 orphan"), ([], "orphans not scanned")],
+    "plex, orphans, warned",
+    [(["plex_main"], "1 orphan", []), ([], "orphans not scanned", [True])],
     ids=["scanned", "not-scanned"],
 )
-def test_the_scan_job_log_counts_the_orphans_it_could_scan(
-    env, monkeypatch, plex, orphans
+def test_the_scan_job_counts_the_orphans_it_could_scan_or_says_why_not(
+    env, monkeypatch, plex, orphans, warned
 ):
     _asset(env, "Gone Movie (2019).jpg")
     env.cfg.poster_cleanarr.instances = plex
@@ -663,9 +663,10 @@ def test_the_scan_job_log_counts_the_orphans_it_could_scan(
         "backend.util.job_processor.ChubDB", lambda **k: contextlib.nullcontext(env.db)
     )
 
-    _process_kometa_assets_scan_job({}, logger, 7)
+    warnings = _process_kometa_assets_scan_job({}, logger, 7)["data"]["warnings"]
 
     assert lines[-1] == f"[JOB:7] Kometa scan complete: 0 stale, {orphans}"
+    assert ["pick one under Plex Instance(s)" in text for text in warnings] == warned
 
 
 @pytest.mark.parametrize(

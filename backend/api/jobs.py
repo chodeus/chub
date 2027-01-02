@@ -7,9 +7,8 @@ from backend.api.utils import error, get_database, get_logger, ok, worker_error
 from backend.util.database import ChubDB
 
 
-# How a run was triggered, derived from the module_run payload's `origin`
-# (set by ModuleOrchestrator.run_module_async): the scheduler passes
-# "scheduled"; manual UI/CLI runs pass "web"/"cli".
+# The trigger for a payload's `origin`: the scheduler passes "scheduled", a run by hand
+# "web" or "cli". An origin that is not here, such as "tagarr", is shown as it is.
 _TRIGGER_BY_ORIGIN = {
     "scheduled": "scheduled",
     "web": "manual",
@@ -18,22 +17,29 @@ _TRIGGER_BY_ORIGIN = {
 }
 
 
+def _payload_of(job: Dict[str, Any]) -> Dict[str, Any]:
+    """A job row's payload; empty when it holds no JSON object."""
+    payload = job.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return {}
+    return payload if isinstance(payload, dict) else {}
+
+
 def _enrich_jobs(jobs):
     """Extract module_name + trigger from payload and parse phases JSON for the UI."""
     for job in jobs:
-        if job.get("type") == "webhook":
+        payload = _payload_of(job)
+        if job.get("type") == "module_run":
+            job["module_name"] = payload.get("module_name", "")
+        # A webhook's origin is a dict; poster_rename is the retry a webhook queues.
+        if job.get("type") in ("webhook", "poster_rename"):
             job["trigger"] = "webhook"
-        if job.get("type") == "module_run" and job.get("payload"):
-            payload = job["payload"]
-            if isinstance(payload, str):
-                try:
-                    payload = json.loads(payload)
-                except (json.JSONDecodeError, TypeError):
-                    payload = {}
-            if isinstance(payload, dict):
-                job["module_name"] = payload.get("module_name", "")
-                origin = payload.get("origin", "")
-                job["trigger"] = _TRIGGER_BY_ORIGIN.get(origin, origin or "manual")
+        else:
+            origin = payload.get("origin") or "manual"
+            job["trigger"] = _TRIGGER_BY_ORIGIN.get(origin, origin)
         # phases is stored as a JSON string; hand the UI a parsed list so it can
         # render the per-sub-step timeline without re-parsing.
         phases = job.get("phases")

@@ -73,6 +73,13 @@ const factsOf = job =>
             `Attempt ${job.attempts} of ${job.max_attempts}`,
     ].filter(Boolean);
 
+const Lines = ({ lines, className = 'text-fg' }) =>
+    lines.map(line => (
+        <span key={line} className={`block whitespace-pre-wrap wrap-anywhere ${className}`}>
+            {line}
+        </span>
+    ));
+
 /** The stored job as indented JSON, folded, with a copy button. */
 const RawData = ({ job }) => {
     const toast = useToast();
@@ -127,15 +134,22 @@ export const JobDetail = ({ detail, loading, now }) => {
                     {detail.error}
                 </div>
             )}
-            {summary.lines.length > 0 && (
+            {summary.warnings.length > 0 && (
                 <div>
-                    {summary.lines.map(line => (
-                        <span key={line} className="block wrap-anywhere text-fg">
-                            {line}
-                        </span>
-                    ))}
+                    <Lines lines={summary.warnings} className="text-warning" />
                 </div>
             )}
+            {summary.lines.length > 0 && (
+                <div>
+                    <Lines lines={summary.lines} />
+                </div>
+            )}
+            {summary.groups.map(({ heading, lines }) => (
+                <div key={heading}>
+                    <span className="text-xs text-fg-subtle block mb-1">{heading}</span>
+                    <Lines lines={lines} />
+                </div>
+            ))}
             <PhaseTimeline phases={detail.phases} now={now} />
             <RawData job={detail} />
         </div>
