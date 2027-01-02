@@ -62,11 +62,12 @@ def site(tmp_path, monkeypatch):
 
 
 def test_tagarr_is_queued_two_minutes_after_an_import_in_an_instance_it_tags(site):
-    assert site.imports() == "enqueued"
+    answer = site.imports()
+    too_soon = site.later(100)
+    queued = site.later(30)
+    still_asked = site.db.module_due.due()
 
-    assert site.later(100) == []
-    assert site.later(30) == TAGARR
-    assert site.db.module_due.due() == []
+    assert (answer, too_soon, queued, still_asked) == ("enqueued", [], TAGARR, [])
 
 
 @pytest.mark.parametrize(
@@ -87,36 +88,41 @@ def test_tagarr_is_queued_two_minutes_after_an_import_in_an_instance_it_tags(sit
     ],
 )
 def test_no_run_follows(site, body, sender):
-    assert site.imports(body, sender) == "enqueued"
+    answer = site.imports(body, sender)
+    queued = site.later(130)
 
-    assert site.later(130) == []
+    assert (answer, queued) == ("enqueued", [])
 
 
 def test_no_run_follows_an_import_while_the_switch_is_off(site):
     site.cfg.tagarr.run_after_import = False
     site.imports()
+    queued = site.later(130)
 
-    assert site.later(130) == []
+    assert queued == []
 
 
 def test_tagarr_runs_when_chub_cannot_tell_which_of_the_app_s_instances_sent_the_import(site):
     site.imports(sender="")
+    queued = site.later(130)
 
-    assert site.later(130) == TAGARR
+    assert queued == TAGARR
 
 
 def test_tagarr_runs_after_an_import_in_a_lidarr_that_poster_renamerr_does_not_select(site):
-    assert site.imports(ALBUM, "?instance=music") == "enqueued"
+    answer = site.imports(ALBUM, "?instance=music")
+    queued = site.later(130)
 
-    assert site.later(130) == TAGARR
+    assert (answer, queued) == ("enqueued", TAGARR)
 
 
 def test_the_imports_of_a_burst_share_one_run_that_follows_the_first(site):
     site.imports()
     site.later(100)
     site.imports({**FILM, "movie": {**FILM["movie"], "id": 6, "title": "Ronin", "tmdbId": 8195}})
+    queued = site.later(30)
 
-    assert site.later(30) == TAGARR
+    assert queued == TAGARR
 
 
 def test_a_second_import_of_one_film_inside_the_debounce_window_gets_its_own_run(site):
@@ -124,8 +130,10 @@ def test_a_second_import_of_one_film_inside_the_debounce_window_gets_its_own_run
     site.later(130)
     site.db.worker.mark_job_complete("jobs", site.db.worker.claim_next_job("jobs", "module_run")["id"], {})
 
-    assert site.imports() == "debounced"
-    assert site.later(130) == [("tagarr", "webhook", "success"), *TAGARR]
+    answer = site.imports()
+    queued = site.later(130)
+
+    assert (answer, queued) == ("debounced", [("tagarr", "webhook", "success"), *TAGARR])
 
 
 @pytest.mark.parametrize("state", ["running", "pending"], ids=["running", "waiting, with other settings"])
@@ -135,27 +143,32 @@ def test_an_import_with_another_tagarr_run_in_the_queue_gets_a_run_of_its_own_on
     if state == "running":
         queue.claim_next_job("jobs", "module_run")
     site.imports()
-
-    assert site.later(130) == [("tagarr", "web", state)]
+    beside_the_other = site.later(130)
     queue.claim_next_job("jobs", "module_run")
     queue.mark_job_complete("jobs", other["data"]["job_id"], {})
-    assert site.later(50) == [("tagarr", "web", "success")]
-    assert site.later(10) == [("tagarr", "web", "success"), *TAGARR]
+    too_soon = site.later(50)
+    a_minute_on = site.later(10)
+
+    assert beside_the_other == [("tagarr", "web", state)]
+    assert too_soon == [("tagarr", "web", "success")]
+    assert a_minute_on == [("tagarr", "web", "success"), *TAGARR]
 
 
 def test_a_run_asked_for_with_no_delay_is_queued_at_the_next_tick_under_its_origin(site):
     site.db.module_due.mark("labelarr", "tagarr")
+    queued = site.later(0)
 
-    assert site.later(0) == [("labelarr", "tagarr", "pending")]
+    assert queued == [("labelarr", "tagarr", "pending")]
 
 
 def test_a_module_that_is_turned_off_is_not_queued_and_not_asked_for_again(site):
     site.cfg.general.disabled_modules = ["tagarr"]
     site.imports()
-
-    assert site.later(130) == []
+    while_off = site.later(130)
     site.cfg.general.disabled_modules = []
-    assert (site.later(60), site.logger.messages["error"]) == ([], [])
+    back_on = site.later(60)
+
+    assert (while_off, back_on, site.logger.messages["error"]) == ([], [], [])
 
 
 def test_a_run_that_cannot_be_queued_is_logged_and_tried_again_a_minute_later(site, monkeypatch):
@@ -163,11 +176,13 @@ def test_a_run_that_cannot_be_queued_is_logged_and_tried_again_a_minute_later(si
     refused = {"success": False, "message": "database is locked", "error_code": "DB_ENQUEUE_ERROR"}
     with monkeypatch.context() as locked:
         locked.setattr(site.db.worker, "enqueue_job", lambda **_k: refused)
-        assert site.later(130) == []
+        while_locked = site.later(130)
+    logged = list(site.logger.messages["error"])
+    too_soon = site.later(50)
+    a_minute_on = site.later(10)
 
-    assert site.logger.messages["error"] == ["Failed to enqueue tagarr: database is locked"]
-    assert site.later(50) == []
-    assert site.later(10) == TAGARR
+    assert (while_locked, logged) == ([], ["Failed to enqueue tagarr: database is locked"])
+    assert (too_soon, a_minute_on) == ([], TAGARR)
 
 
 def test_the_webhook_is_still_queued_when_the_run_cannot_be_asked_for(site, monkeypatch):
@@ -175,6 +190,7 @@ def test_the_webhook_is_still_queued_when_the_run_cannot_be_asked_for(site, monk
         raise OSError("disk full")
 
     monkeypatch.setattr(site.db.module_due, "mark", broken)
+    answer = site.imports()
 
-    assert site.imports() == "enqueued"
+    assert answer == "enqueued"
     assert site.logger.messages["warning"] == ["Tagarr was not queued for this import: disk full"]

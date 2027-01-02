@@ -382,11 +382,14 @@ def test_a_webhook_with_no_upgrade_trigger_is_out_of_date_once_tagarr_runs_after
         row = provision_all(config, "http://chub:8060", None, dry_run=True, only=["Radarr"])[0]
         return row["status"], row["drift_fields"]
 
-    assert status() == ("connected", [])
+    untagged = status()
     config.tagarr = TagarrConfig(instances=["Radarr"])
-    assert status() == ("connected", [])
+    tagged = status()
     config.tagarr = TagarrConfig(instances=["Radarr"], run_after_import=True)
-    assert status() == ("drift", ["onUpgrade"])
+    run_after_import = status()
+
+    assert (untagged, tagged) == (("connected", []), ("connected", []))
+    assert run_after_import == ("drift", ["onUpgrade"])
 
 
 def test_a_lidarr_whose_webhooks_are_ignored_says_so(monkeypatch):

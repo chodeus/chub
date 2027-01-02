@@ -230,7 +230,9 @@ def test_a_labelarr_run_is_asked_for_after_a_run_that_made_a_change(radarr, read
     run(**settings)
 
     with ChubDB(logger=StubLogger(), quiet=True) as db:
-        assert db.module_due.due() == asked
+        due = db.module_due.due()
+
+    assert due == asked
 
 
 def test_the_run_still_reports_its_changes_when_labelarr_cannot_be_asked_for(radarr, reads, run, monkeypatch):
