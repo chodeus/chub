@@ -3,6 +3,8 @@ import { countOf, formatBytes, humanize } from '../../utils/tools.js';
 const isObject = value => value != null && typeof value === 'object' && !Array.isArray(value);
 const objectOf = value => (isObject(value) ? value : {});
 const listOf = value => (Array.isArray(value) ? value.filter(isObject) : []);
+/** A sender's value as text; '' for a list or object, which would stop the page. */
+const textOf = value => (['string', 'number'].includes(typeof value) ? String(value) : '');
 const textsOf = value => (Array.isArray(value) ? value.filter(v => typeof v === 'string') : []);
 
 /** A job column that holds JSON, parsed; the column itself when it is not JSON. */
@@ -22,9 +24,11 @@ export const jobName = job => humanize(job.module_name || typeOf(job)) || '-';
 /** What started a job, without the detail after the colon of "scheduled:upgradinatorr_profiles". */
 export const triggerOf = job => String(job.trigger || 'manual').split(':')[0];
 
-const withYear = ({ title, year }) => (title && year ? `${title} (${year})` : title || '');
+/** "Long Winter (2016)"; an *arr app sends year 0 when it knows none. */
+const withYear = ({ title, year }) =>
+    textOf(title) && textOf(year || '') ? `${title} (${year})` : textOf(title);
 
-const pad = n => String(n).padStart(2, '0');
+const pad = n => textOf(n).padStart(2, '0');
 const episodeCode = ({ seasonNumber, episodeNumber }) =>
     `S${pad(seasonNumber)}E${pad(episodeNumber)}`;
 
@@ -44,7 +48,7 @@ const webhookItem = webhook => {
     return { app: 'Lidarr', kind: album ? 'album' : 'artist', title };
 };
 
-const ofArtist = (artist, title) => [artist, title].filter(Boolean).join(' – ');
+const ofArtist = (artist, title) => [artist, title].map(textOf).filter(Boolean).join(' – ');
 
 /** The title of the item a later upload is for; an album's year is its artist's. */
 const uploadTitle = payload => {
@@ -62,7 +66,7 @@ const importedFiles = ({ movieFile, episodeFile, episodeFiles, trackFiles }) =>
 /** What the *arr did: "Radarr imported an upgrade of the movie: WEBDL-2160p → Remux-2160p". */
 const webhookAction = webhook => {
     const { app, kind } = webhookItem(webhook);
-    const sender = webhook.instanceName || app;
+    const sender = textOf(webhook.instanceName) || app;
     if (ADDED_EVENTS.includes(webhook.eventType)) return `${sender} added the ${kind}`;
     const episodes = listOf(webhook.episodes);
     const titles = episodes.length === 1 ? textsOf([episodes[0].title]) : [];
@@ -77,13 +81,13 @@ const webhookAction = webhook => {
 /** The imported file: "Remux-2160p · GROUP · 50.3 GB · SABnzbd". */
 const fileLine = webhook => {
     const files = importedFiles(webhook);
-    const size = files.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+    const size = files.reduce((sum, file) => sum + (Number(textOf(file.size)) || 0), 0);
     const parts = [
         files.length > 1 && countOf(files.length, 'file'),
         distinct(files, 'quality'),
         distinct(files, 'releaseGroup'),
         size > 0 && formatBytes(size),
-        webhook.downloadClient,
+        textOf(webhook.downloadClient),
     ];
     return parts.filter(Boolean).join(' · ');
 };

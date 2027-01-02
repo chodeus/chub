@@ -194,3 +194,46 @@ it.each([
         vi.unstubAllGlobals();
     }
 );
+
+it('JobsPage lists and opens its jobs when a webhook sent objects in place of text', async () => {
+    apiCore.cache.clear();
+    const odd = { toString: 0 };
+    const hook = (id, webhook_data) => ({
+        id,
+        type: 'webhook',
+        status: 'success',
+        payload: JSON.stringify({ webhook_data: { eventType: 'Download', ...webhook_data } }),
+    });
+    const sender = { instanceName: odd, downloadClient: odd };
+    const jobs = [
+        hook(1, { movie: { title: odd }, ...sender }),
+        hook(2, { artist: { name: odd }, album: { title: 'Low Tide' }, ...sender }),
+        hook(3, {
+            series: { title: 'Long Winter', year: odd },
+            episodes: [{ seasonNumber: odd, episodeNumber: 1 }],
+            episodeFile: { size: odd },
+            ...sender,
+        }),
+        hook(4, { movie: { title: 'Harbor: Dawn', year: 0 } }),
+    ];
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async url => {
+            const path = new URL(url, 'http://chub').pathname;
+            const job = jobs.find(({ id }) => path.endsWith(`/jobs/${id}`));
+            return json({ success: true, data: job ? { job } : { jobs } });
+        })
+    );
+    render(
+        <UIStateProvider>
+            <JobsPage />
+        </UIStateProvider>
+    );
+
+    expect(await screen.findByText('Low Tide')).toBeInTheDocument();
+    expect(screen.getByText('Harbor: Dawn')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Long Winter S00E01').closest('tr'));
+
+    expect(await screen.findByText('Sonarr imported S00E01')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+});
