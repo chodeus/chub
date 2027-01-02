@@ -58,10 +58,11 @@ const PhaseTimeline = ({ phases, now }) => {
     );
 };
 
-/** When a job ran and what started it: "Scheduled · Received 02/01/2027 10:00:00 · Attempt 2 of 3". */
+/** What started a job, how far it is and when it ran: "Scheduled · Received 02/01/2027 10:00:00". */
 const factsOf = job =>
     [
-        humanize(triggerOf(job)),
+        job.trigger && humanize(triggerOf(job)),
+        job.status === 'running' && job.progress > 0 && `${job.progress}% done`,
         job.received_at && `Received ${formatDateTime(job.received_at)}`,
         job.status === 'pending' &&
             job.scheduled_at &&
@@ -101,7 +102,7 @@ const RawData = ({ job }) => {
                 >
                     Copy
                 </LoadingButton>
-                <pre className="w-full max-h-80 overflow-auto p-3 rounded-lg bg-surface-alt text-fg text-xs font-mono whitespace-pre-wrap break-words">
+                <pre className="w-full max-h-80 overflow-auto p-3 rounded-lg bg-surface-alt text-fg text-xs font-mono whitespace-pre-wrap wrap-anywhere">
                     {text}
                 </pre>
             </div>
@@ -117,16 +118,19 @@ export const JobDetail = ({ detail, loading, now }) => {
     return (
         <div className="flex flex-col gap-3 text-sm">
             <div>
-                <span className="block font-semibold text-fg break-words">{summary.title}</span>
+                <span className="block font-semibold text-fg wrap-anywhere">{summary.title}</span>
                 <span className="block text-xs text-fg-subtle">{factsOf(detail).join(' · ')}</span>
             </div>
-            {detail.error && (
-                <div className="p-2 rounded bg-error/10 text-error break-words">{detail.error}</div>
+            {/* A job that succeeded on a retry keeps the error of the try before. */}
+            {detail.error && detail.status !== 'success' && (
+                <div className="p-2 rounded bg-error/10 text-error wrap-anywhere">
+                    {detail.error}
+                </div>
             )}
             {summary.lines.length > 0 && (
                 <div>
                     {summary.lines.map(line => (
-                        <span key={line} className="block break-words text-fg">
+                        <span key={line} className="block wrap-anywhere text-fg">
                             {line}
                         </span>
                     ))}

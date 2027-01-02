@@ -495,7 +495,7 @@ export const JobsPage = () => {
                                         <td className="hidden sm:table-cell px-4 py-3 font-mono text-xs text-fg-subtle">
                                             #{job.id}
                                         </td>
-                                        <td className="px-2 sm:px-4 py-3 text-fg text-sm font-semibold break-words">
+                                        <td className="px-2 sm:px-4 py-3 text-fg text-sm font-semibold wrap-anywhere">
                                             {jobName(job)}
                                             {subjects.get(job.id) && (
                                                 <span className="block text-xs font-normal text-fg-muted">

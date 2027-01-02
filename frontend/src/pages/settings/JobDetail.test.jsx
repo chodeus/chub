@@ -56,13 +56,14 @@ describe('a webhook job', () => {
                 deletedFiles: [file('WEBDL-2160p', 'OTHER', 1)],
                 downloadClient: 'SABnzbd',
             },
-            { success: true, message: 'Webhook processed successfully: Harbor: Dawn' }
+            { message: 'Webhook processed successfully: Harbor: Dawn (retry queued)' }
         );
 
         for (const text of [
             'Harbor: Dawn (2025)',
             'radarr-uhd imported an upgrade of the movie: WEBDL-2160p → Remux-2160p',
             'Remux-2160p · GROUP · 50.3 GB · SABnzbd',
+            'Webhook processed successfully: Harbor: Dawn (retry queued)',
         ])
             expect(screen.getByText(text)).toBeInTheDocument();
     });
@@ -117,7 +118,7 @@ describe('a webhook job', () => {
 
     it('says why it was ignored', () => {
         const message = 'Webhook ignored: Radarr is turned off';
-        webhook({ eventType: 'Download', movie }, { success: true, disabled: true, message });
+        webhook({ eventType: 'Download', movie }, { disabled: true, message });
 
         expect(screen.getByText(message)).toBeInTheDocument();
         expect(screen.getByText('Radarr imported the movie')).toBeInTheDocument();
@@ -125,10 +126,19 @@ describe('a webhook job', () => {
 });
 
 describe('a job that is no webhook', () => {
-    it('names the import that a later upload is for', () => {
-        open({ type: 'poster_rename', payload: { media_items: [movie] } });
+    it.each([
+        ['Harbor: Dawn (2025)', movie],
+        ['Paper Boats – Low Tide', { title: 'Low Tide', parent_title: 'Paper Boats', year: 1991 }],
+    ])('names the item that a later upload is for: %s', (title, item) => {
+        open({ type: 'poster_rename', payload: { media_items: [item] } });
 
-        expect(screen.getByText('Harbor: Dawn (2025)')).toBeInTheDocument();
+        expect(screen.getByText(title)).toBeInTheDocument();
+    });
+
+    it('says how far a running job is, and no trigger the API did not give', () => {
+        open({ type: 'media_sync', status: 'running', progress: 45 });
+
+        expect(screen.getByText('45% done')).toBeInTheDocument();
     });
 
     it('names a module and shows its message', () => {
@@ -150,6 +160,13 @@ describe('a job that is no webhook', () => {
         open({ type: 'poster_rename', status: 'pending', scheduled_at });
 
         expect(screen.getByText(/Starts after \d\d\/12\/2026/)).toBeInTheDocument();
+    });
+
+    it('shows no error of an earlier try once the job succeeded', () => {
+        open({ type: 'media_sync', error: 'db busy', attempts: 2, max_attempts: 3 });
+
+        expect(screen.queryByText('db busy')).not.toBeInTheDocument();
+        expect(screen.getByText(/Attempt 2 of 3/)).toBeInTheDocument();
     });
 
     it('says which attempt failed', () => {

@@ -40,12 +40,17 @@ const webhookItem = webhook => {
     const { movie, series, artist, album } = webhook;
     if (movie) return { app: 'Radarr', kind: 'movie', title: withYear(movie) };
     if (series) return { app: 'Sonarr', kind: 'show', title: withYear(series) };
-    const names = [objectOf(artist).name, objectOf(album).title].filter(Boolean);
-    return { app: 'Lidarr', kind: album ? 'album' : 'artist', title: names.join(' – ') };
+    const title = ofArtist(objectOf(artist).name, objectOf(album).title);
+    return { app: 'Lidarr', kind: album ? 'album' : 'artist', title };
 };
 
-/** The title of the item a later upload is for. */
-const uploadTitle = payload => withYear(listOf(payload.media_items)[0] || {});
+const ofArtist = (artist, title) => [artist, title].filter(Boolean).join(' – ');
+
+/** The title of the item a later upload is for; an album's year is its artist's. */
+const uploadTitle = payload => {
+    const item = listOf(payload.media_items)[0] || {};
+    return item.parent_title ? ofArtist(item.parent_title, item.title) : withYear(item);
+};
 
 const ADDED_EVENTS = ['MovieAdded', 'SeriesAdd', 'ArtistAdd'];
 
@@ -83,19 +88,15 @@ const fileLine = webhook => {
     return parts.filter(Boolean).join(' · ');
 };
 
-const webhookSummary = ({ payload }) => {
+const webhookSummary = payload => {
     const webhook = objectOf(payload.webhook_data);
     const { title } = webhookItem(webhook);
-    if (!title) return {};
-    return {
-        title,
-        lines: [webhookAction(webhook), fileLine(webhook)],
-    };
+    return title ? { title, lines: [webhookAction(webhook), fileLine(webhook)] } : {};
 };
 
-const posterRenameSummary = ({ payload }) => ({
+const posterRenameSummary = payload => ({
     title: uploadTitle(payload),
-    lines: ['Puts the images of an earlier import in Plex again'],
+    lines: ['Another try for the images of an earlier webhook'],
 });
 
 const SUMMARIES = {
@@ -103,21 +104,15 @@ const SUMMARIES = {
     poster_rename: posterRenameSummary,
 };
 
-const messageOnly = ({ result }) => ({ lines: [result.message] });
-
 /** Lines without repeats and without what a job did not have. */
 const linesOf = lines => [...new Set(textsOf(lines))].filter(Boolean);
 
-/** A job in words: a title and lines. */
+/** A job in words: a title, and lines that end with its own message. */
 export const summarizeJob = job => {
     const payload = objectOf(parseColumn(job.payload));
-    const result = objectOf(parseColumn(job.result));
-    const summary = (SUMMARIES[typeOf(job)] || messageOnly)({ payload, result });
-    const skipped = (result.disabled || result.deferred) && result.message;
-    return {
-        title: summary.title || jobName(job),
-        lines: linesOf([skipped, ...(summary.lines || [])]),
-    };
+    const { message } = objectOf(parseColumn(job.result));
+    const { title, lines = [] } = SUMMARIES[typeOf(job)]?.(payload) ?? {};
+    return { title: title || jobName(job), lines: linesOf([...lines, message]) };
 };
 
 /** The item a job was for, for its row: "Long Winter (2016) S05E01"; '' for a job about no single item. */
