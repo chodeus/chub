@@ -11,7 +11,7 @@ from urllib.parse import quote, urlparse
 
 from backend.util.arr import create_arr_client
 from backend.util.helper import as_list
-from backend.util.import_runs import follows_replaced_files
+from backend.util.import_runs import tagarr_follows
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.public_error import failure_text
 
@@ -471,7 +471,8 @@ def provision_all(
             name,
             base_url,
             secret,
-            include_upgrade=include_upgrade or follows_replaced_files(config, instance_type, name),
+            # Tagarr runs after an import there: the webhook must fire for a replaced file too
+            include_upgrade=include_upgrade or tagarr_follows(config, instance_type, name),
             dry_run=dry_run,
             force_save=force_save,
             logger=logger,
@@ -481,7 +482,7 @@ def provision_all(
     heard = poster_matched_lidarr(config)
     for row in rows:
         if row["type"] == "lidarr" and row["name"] not in heard:
-            tagarr_only = follows_replaced_files(config, "lidarr", row["name"])
+            tagarr_only = tagarr_follows(config, "lidarr", row["name"])
             row["note"] = _LIDARR_TAGARR_ONLY if tagarr_only else _LIDARR_IGNORED
     return rows + skipped
 

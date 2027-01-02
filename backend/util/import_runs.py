@@ -1,11 +1,13 @@
-"""The module run that follows an *arr import: Tagarr, two minutes later."""
+"""The module runs that follow an *arr import: Tagarr two minutes later, then Labelarr."""
 
 from typing import Any, Dict, Optional, Set
 
 from backend.util.config import ChubConfig
-from backend.util.webhook_processor import _MEDIA_BLOCKS, WebhookProcessor, media_block_of
+from backend.util.webhook_processor import WebhookProcessor, arr_kind_of
 
 TAGARR_DELAY_SECONDS = 120
+# The origin of the Labelarr run that Tagarr asks for: Labelarr reads Plex afresh in such a run.
+AFTER_TAGARR = "tagarr"
 
 
 def _tagged(config: ChubConfig, kind: Optional[str]) -> Set[str]:
@@ -17,11 +19,11 @@ def _tagged(config: ChubConfig, kind: Optional[str]) -> Set[str]:
 
 def tagged_instances(config: ChubConfig, data: Dict[str, Any]) -> Set[str]:
     """_tagged() for the app that sent the import."""
-    return _tagged(config, _MEDIA_BLOCKS.get(media_block_of(data)))
+    return _tagged(config, arr_kind_of(data))
 
 
-def follows_replaced_files(config: ChubConfig, kind: str, name: str) -> bool:
-    """Whether the instance's webhook must also tell of a replaced file: Tagarr runs after its imports."""
+def tagarr_follows(config: ChubConfig, kind: str, name: str) -> bool:
+    """Whether Tagarr runs after this instance's imports."""
     return name in _tagged(config, kind)
 
 

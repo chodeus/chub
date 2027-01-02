@@ -41,6 +41,11 @@ def media_block_of(webhook_data: Dict[str, Any]) -> Optional[str]:
     return next((block for block in _MEDIA_BLOCKS if block in webhook_data), None)
 
 
+def arr_kind_of(webhook_data: Dict[str, Any]) -> Optional[str]:
+    """Which app a payload is from: "sonarr", "radarr" or "lidarr"; None with no media block."""
+    return _MEDIA_BLOCKS.get(media_block_of(webhook_data))
+
+
 def _same_title(theirs: str, ours: str) -> bool:
     """Compared as the uploader's index does, so the two agree on what Plex has."""
     key = stored_title_key(ours)

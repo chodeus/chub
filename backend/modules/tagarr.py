@@ -28,6 +28,7 @@ from backend.util.file_values import (
     tag_label,
 )
 from backend.util.helper import create_table, print_settings
+from backend.util.import_runs import AFTER_TAGARR
 from backend.util.movie_list import ListUnreadable, read_tmdb_ids
 from backend.util.notification import NotificationManager
 from backend.util.path_map import translate_path
@@ -599,7 +600,7 @@ class Tagarr(ChubModule):
     def _ask_for_labelarr(self, db: ChubDB) -> None:
         """Ask for a Labelarr run; a failure is logged and this run goes on."""
         try:
-            db.module_due.mark("labelarr", "tagarr")
+            db.module_due.mark("labelarr", AFTER_TAGARR)
         except Exception as e:
             self.logger.warning(f"Labelarr was not queued after this run: {e}")
 

@@ -16,6 +16,7 @@ from tests.conftest import StubLogger
 
 FILM = {"eventType": "Download", "movie": {"id": 5, "title": "Heat", "year": 1995, "tmdbId": 949}}
 SHOW = {"eventType": "Download", "series": {"id": 7, "title": "Dark", "year": 2017, "tvdbId": 1}}
+ALBUM = {"eventType": "Download", "artist": {"id": 3, "name": "Low", "mbId": "m"}}
 TAGARR = [("tagarr", "webhook", "pending")]
 
 
@@ -25,13 +26,14 @@ def _instance(last: int) -> InstanceDetail:
 
 @pytest.fixture
 def site(tmp_path, monkeypatch):
-    """CHUB with two Radarr instances, a third that is off, and two Sonarr; Tagarr tags films4k and runs after an import."""
+    """CHUB with three Radarr instances (one is off), two Sonarr and a Lidarr; Tagarr tags films4k and music after an import."""
     cfg = ChubConfig(
         instances=InstancesConfig(
             radarr={"films": _instance(1), "films4k": _instance(2), "off": _instance(5).model_copy(update={"enabled": False})},
             sonarr={"shows": _instance(3), "shows4k": _instance(4)},
+            lidarr={"music": _instance(6)},
         ),
-        tagarr=TagarrConfig(instances=["films4k"], run_after_import=True),
+        tagarr=TagarrConfig(instances=["films4k", "music"], run_after_import=True),
     )
     for place in ("api.webhooks", "util.webhook_processor", "util.config"):
         monkeypatch.setattr(f"backend.{place}.load_config", lambda *_a, **_k: cfg)
@@ -99,6 +101,12 @@ def test_no_run_follows_an_import_while_the_switch_is_off(site):
 
 def test_tagarr_runs_when_chub_cannot_tell_which_of_the_app_s_instances_sent_the_import(site):
     site.imports(sender="")
+
+    assert site.later(130) == TAGARR
+
+
+def test_tagarr_runs_after_an_import_in_a_lidarr_that_poster_renamerr_does_not_select(site):
+    assert site.imports(ALBUM, "?instance=music") == "enqueued"
 
     assert site.later(130) == TAGARR
 
