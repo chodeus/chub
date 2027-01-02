@@ -25,7 +25,10 @@ const UNPICKED = 'Pick a profile: without one, no movie is protected.';
 
 const UNREAD = "CHUB couldn't read the profiles of Radarr. Check that it is enabled and running.";
 
-const show = async (profiles, { value = '', instances = ['Radarr', 'Radarr4k'] } = {}) => {
+const show = async (
+    profiles,
+    { value = '', instances = ['Radarr', 'Radarr4k'], wantsUpgrades = false } = {}
+) => {
     api.profiles = profiles && { radarr: profiles, sonarr: { Radarr: [other] } };
     const onChange = vi.fn();
     render(
@@ -34,6 +37,7 @@ const show = async (profiles, { value = '', instances = ['Radarr', 'Radarr4k'] }
                 key: 'fel_profile',
                 label: 'Quality Profile',
                 profile_types: ['radarr'],
+                wants_upgrades: wantsUpgrades,
                 unpicked_message: UNPICKED,
             }}
             value={value}
@@ -62,6 +66,15 @@ describe('QualityProfileField', () => {
         expect(screen.getByText(UNPICKED)).toBeVisible();
         fireEvent.change(select, { target: { value: 'FEL' } });
         expect(onChange).toHaveBeenCalledWith('FEL');
+    });
+
+    it('names the profiles with upgrades off where the movies are to be upgraded', async () => {
+        const { labels } = await show(
+            { Radarr: [main, { ...fel, upgrades_allowed: true }], Radarr4k: [main, fel] },
+            { wantsUpgrades: true }
+        );
+
+        expect(labels()).toEqual(['Pick a profile…', 'FEL (upgrades are off)', 'Main']);
     });
 
     it('shows a name saved in other capitals as the profile Radarr has', async () => {

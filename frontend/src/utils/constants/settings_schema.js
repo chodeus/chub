@@ -1838,6 +1838,35 @@ const CORE_SETTINGS_SCHEMA = [
                 description:
                     'Pick one with Upgrades Allowed turned off in Radarr. A PROPER or REPACK can still replace the file, unless Propers and Repacks is set to Do Not Prefer.',
             },
+            {
+                key: 'upgrade_listed',
+                label: 'Upgrade Listed Movies',
+                type: 'check_box',
+                section: 'Upgrades',
+                description:
+                    'Radarr only. CHUB reads a list of movies and opens the Dolby Vision ones. A listed movie goes into the quality profile you pick once CHUB knows that its file has no fel or mel layer, so Radarr can replace the file. A movie with no file stays where it is, and CHUB moves none back.',
+            },
+            {
+                key: 'upgrade_list_url',
+                label: 'List Address',
+                type: 'text',
+                section: 'Upgrades',
+                conditional: { field: 'upgrade_listed', condition: 'equals', value: true },
+                description:
+                    'A list in the custom list format of Radarr: a JSON array of TMDB ids, as in [{"id": 603}]. CHUB refuses an address in your own network. The default address is a list of movies that have a disc with a full layer.',
+            },
+            {
+                key: 'upgrade_profile',
+                label: 'Upgrade Profile',
+                type: 'quality_profile',
+                profile_types: ['radarr'],
+                wants_upgrades: true,
+                unpicked_message: 'Pick a profile: without one, no movie is moved.',
+                section: 'Upgrades',
+                conditional: { field: 'upgrade_listed', condition: 'equals', value: true },
+                description:
+                    'Pick a profile that has Upgrades Allowed turned on in Radarr and allows only the releases you want. CHUB starts no search: Radarr replaces the file when it finds such a release. An instance that lacks this profile, or has upgrades off in it, is left alone.',
+            },
             { ...PATH_MAPPING_FIELD, section: 'Files' },
             {
                 key: 'log_level',

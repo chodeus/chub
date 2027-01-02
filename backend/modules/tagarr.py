@@ -1,6 +1,7 @@
 # modules/tagarr.py
 
 import os
+from functools import cached_property
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from backend.util.arr import BaseARRClient, create_arr_client
@@ -30,6 +31,7 @@ from backend.util.helper import create_table, print_settings
 from backend.util.notification import NotificationManager
 from backend.util.path_map import translate_path
 from backend.util.public_error import PublicError, log_failure
+from backend.util.tmdb_list import ListUnreadable, read_tmdb_ids
 
 # Per tag change: done, planned in a dry run, or unconfirmed, as an edit that timed out may have worked
 _ADDED = ("tagged {}", "would be tagged {}", "may not be tagged {}: {} didn't confirm it")
@@ -72,6 +74,11 @@ class _Target(NamedTuple):
     db: ChubDB
     kind: str
     name: str
+
+
+def _profile_named(profiles: List[Dict[str, Any]], name: str) -> Optional[Dict[str, Any]]:
+    """The profile of that name, in any capitals."""
+    return next((p for p in profiles if p["name"].lower() == name.lower()), None)
 
 
 def _title(item: Dict[str, Any]) -> str:
@@ -296,7 +303,7 @@ class Tagarr(ChubModule):
     ) -> Optional[int]:
         """The instance's profile for movies with a full layer; None when it has none of that name."""
         chosen = self.config.fel_profile.strip()
-        profile = next((p for p in profiles if p["name"].lower() == chosen.lower()), None)
+        profile = _profile_named(profiles, chosen)
         if needed and not profile:
             why = f"{target.name} has no quality profile named {chosen}"
             if not chosen:
@@ -386,11 +393,77 @@ class Tagarr(ChubModule):
                 table.forget(*where, [m["id"] for m in group if m["id"] not in plan.old_profiles])
         return changes, complete
 
+    @cached_property
+    def _listed(self) -> Optional[Set[int]]:
+        """The TMDB ids on the list, read once a run; None when it could not be read."""
+        try:
+            listed = read_tmdb_ids(self.config.upgrade_list_url)
+        except ListUnreadable as e:
+            self.logger.error(f"The list of movies to upgrade could not be read: {e}. No movie is moved for it.")
+            return None
+        if not listed:
+            self.logger.warning("The list of movies to upgrade is empty.")
+        return listed
+
+    def _upgrade_profile(self, target: _Target) -> Tuple[Optional[Dict[str, Any]], bool]:
+        """The instance's profile that listed movies can go to, or None; and False when it could not be looked for."""
+        chosen = self.config.upgrade_profile.strip()
+        if not chosen:
+            self.logger.error(f"No quality profile is picked for {target.name}, so no listed movie is moved.")
+            return None, False
+        profiles = target.app.get_quality_profiles()
+        if profiles is None:
+            return None, False
+        profile = _profile_named(profiles, chosen)
+        if not profile:
+            self.logger.warning(
+                f"{target.name} has no quality profile named {chosen}, so its listed movies stay where they are."
+            )
+        elif not profile["upgradeAllowed"]:
+            self.logger.warning(
+                f"{target.name}: quality profile {chosen} does not allow upgrades, so no listed movie is moved "
+                "to it. Turn on Upgrades Allowed in it."
+            )
+            return None, True
+        return profile, True
+
+    def _upgrade_listed(
+        self, target: _Target, movies: List[Dict[str, Any]], layers: Dict[int, str]
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """Move each listed movie whose file has no fel or mel layer to the upgrade profile: changes, and success."""
+        if not self.config.upgrade_listed:
+            return [], True
+        profile, looked = self._upgrade_profile(target)
+        if not profile:
+            return [], looked
+        listed = self._listed
+        if listed is None:
+            return [], False
+        wanted = [
+            movie
+            for movie in movies
+            if movie.get("hasFile")
+            and movie.get("tmdbId") in listed
+            # A file that was not read may hold the layer already
+            and layers.get(movie["id"], FEL) not in (FEL, MEL)
+            and movie["qualityProfileId"] != profile["id"]
+        ]
+        if not wanted:
+            return [], True
+        change, went_well = self._edit(
+            lambda ids, _name: target.app.set_quality_profile(ids, profile["id"]),
+            target,
+            wanted,
+            profile["name"],
+            _MOVED,
+        )
+        return [change], went_well
+
     def _needs_films(self) -> bool:
         """Whether a setting needs what only the movie files themselves tell."""
         config = self.config
         picked = set(DOLBY_VISION_VALUES).intersection(config.video_tags)
-        return bool(config.dolby_vision or config.protect_fel or picked)
+        return bool(config.dolby_vision or config.protect_fel or config.upgrade_listed or picked)
 
     def _tag_items(self, target: _Target) -> Tuple[Dict[str, Any], bool]:
         """One instance's tag changes and unread count, and whether all of it went well."""
@@ -428,9 +501,11 @@ class Tagarr(ChubModule):
             complete = complete and went_well
         if target.kind == "radarr" and not self.is_cancelled():
             layers = {movie_id: film.layer for movie_id, film in (films or {}).items()}
-            changes, went_well = self._protect(target, items, layers)
-            result["changes"] += changes
-            complete = complete and went_well
+            # In this order: a movie that leaves the FEL profile can go on to the upgrade profile
+            for step in (self._protect, self._upgrade_listed):
+                changes, went_well = step(target, items, layers)
+                result["changes"] += changes
+                complete = complete and went_well
         if result["unread"]:
             self.logger.info(
                 f"{name}: {counted(result['unread'], target.kind)} could not be fully checked; "
