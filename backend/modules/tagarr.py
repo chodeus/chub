@@ -596,6 +596,13 @@ class Tagarr(ChubModule):
             self.logger.warning(f"{name} is not an enabled instance; skipping.")
         return found
 
+    def _ask_for_labelarr(self, db: ChubDB) -> None:
+        """Ask for a Labelarr run; a failure is logged and this run goes on."""
+        try:
+            db.module_due.mark("labelarr", "tagarr")
+        except Exception as e:
+            self.logger.warning(f"Labelarr was not queued after this run: {e}")
+
     def run(self) -> None:
         """Tag the items of each selected instance with what their files hold."""
         try:
@@ -623,10 +630,13 @@ class Tagarr(ChubModule):
                         log_failure(self.logger, f"{label} was not tagged: {e}", e)
                         result, complete = {"changes": [], "unread": 0}, False
                     results[label] = {**result, "incomplete": not complete}
+                changed = any(r["changes"] for r in results.values())
+                if changed and not self.config.dry_run and self.full_config.labelarr.run_after_tagarr:
+                    self._ask_for_labelarr(db)
 
             self._fail_where_no_instance_has_the_upgrade_profile(results)
             incomplete = [label for label, result in results.items() if result["incomplete"]]
-            if any(r["changes"] for r in results.values()):
+            if changed:
                 NotificationManager(
                     self.full_config, self.logger, module_name="tagarr"
                 ).send_notification(results)

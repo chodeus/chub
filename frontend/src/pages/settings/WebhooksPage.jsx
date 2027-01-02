@@ -403,7 +403,7 @@ const AutoSetupBoard = () => {
             <p className="px-5 text-sm text-fg-muted">
                 Let CHUB add its poster webhook to each Radarr/Sonarr/Lidarr for you — with the
                 right instance routing (and secret) baked in. On File Import only (Lidarr: On
-                Release Import).
+                Release Import); On File Upgrade too where Tagarr runs after an import.
             </p>
 
             {/* Base URL — must be reachable FROM the *arr containers */}
@@ -435,7 +435,7 @@ const AutoSetupBoard = () => {
                         onChange={e => setIncludeUpgrade(e.target.checked)}
                         className="accent-accent"
                     />
-                    Also trigger on file upgrade (usually unnecessary)
+                    Also trigger on file upgrade in every instance (usually unnecessary)
                 </label>
             </div>
 

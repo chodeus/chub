@@ -11,6 +11,7 @@ from urllib.parse import quote, urlparse
 
 from backend.util.arr import create_arr_client
 from backend.util.helper import as_list
+from backend.util.import_runs import follows_replaced_files
 from backend.util.lidarr_cache_scope import poster_matched_lidarr
 from backend.util.public_error import failure_text
 
@@ -467,7 +468,7 @@ def provision_all(
             name,
             base_url,
             secret,
-            include_upgrade=include_upgrade,
+            include_upgrade=include_upgrade or follows_replaced_files(config, instance_type, name),
             dry_run=dry_run,
             force_save=force_save,
             logger=logger,

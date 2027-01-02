@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 from backend.util import webhook_provisioner as wp
+from backend.util.config import TagarrConfig
 from backend.util.webhook_provisioner import (
     CHUB_NOTIFICATION_NAME,
     build_webhook_url,
@@ -323,6 +324,7 @@ def _fake_config():
     return SimpleNamespace(
         general=SimpleNamespace(public_url=""),
         poster_renamerr=SimpleNamespace(instances=["Lidarr"]),
+        tagarr=TagarrConfig(),
         instances=SimpleNamespace(
             radarr={
                 "Radarr": SimpleNamespace(url="http://r:7878", api="a", enabled=True),
@@ -354,6 +356,37 @@ def test_provision_all_sets_up_each_app_and_skips_disabled(monkeypatch):
         "Lidarr": "connected",
         "Off": "skipped",
     }
+
+
+def test_the_webhook_also_fires_on_an_upgrade_where_tagarr_runs_after_an_import(monkeypatch):
+    clients = {url: StubClient(notifications=[]) for url in ("http://r:7878", "http://s:8989", "http://l:8686")}
+    monkeypatch.setattr(wp, "create_arr_client", lambda url, api, logger: clients.get(url))
+    config = _fake_config()
+    config.tagarr = TagarrConfig(instances=["Radarr"], run_after_import=True)
+
+    provision_all(config, "http://chub:8060", None)
+
+    assert {url: client.calls[0][1]["onUpgrade"] for url, client in clients.items()} == {
+        "http://r:7878": True,
+        "http://s:8989": False,
+        "http://l:8686": False,
+    }
+
+
+def test_a_webhook_with_no_upgrade_trigger_is_out_of_date_once_tagarr_runs_after_an_import(monkeypatch):
+    client = StubClient(notifications=[_existing(build_webhook_url("http://chub:8060", "Radarr", None))])
+    monkeypatch.setattr(wp, "create_arr_client", lambda *_args: client)
+    config = _fake_config()
+
+    def status():
+        row = provision_all(config, "http://chub:8060", None, dry_run=True, only=["Radarr"])[0]
+        return row["status"], row["drift_fields"]
+
+    assert status() == ("connected", [])
+    config.tagarr = TagarrConfig(instances=["Radarr"])
+    assert status() == ("connected", [])
+    config.tagarr = TagarrConfig(instances=["Radarr"], run_after_import=True)
+    assert status() == ("drift", ["onUpgrade"])
 
 
 def test_a_lidarr_whose_webhooks_are_ignored_says_so(monkeypatch):

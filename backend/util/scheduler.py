@@ -554,6 +554,7 @@ class ChubScheduler:
             self._tick_upgradinatorr_profiles(queued_modules, disabled, now)
             self._tick_schedule_blocks(queued_modules, disabled, now)
             self._tick_media_sync(inst_sync_schedule, now)
+            self._tick_due_modules()
 
         except Exception as e:
             if self.logger:
@@ -595,6 +596,24 @@ class ChubScheduler:
         except Exception as e:
             if log_adapter:
                 log_adapter.error(f"media_sync tick failed: {e}", exc_info=True)
+
+    def _tick_due_modules(self) -> None:
+        """Queue each module run an event asked for, once its time has come and the module is not running."""
+        db = getattr(self.module_orchestrator, "db", None)
+        if db is None:
+            return
+        log_adapter = self.logger.get_adapter("SCHEDULER") if self.logger else None
+        try:
+            for name, origin in db.module_due.due():
+                # A run in progress may have read its data before the event: wait for it to end
+                if self.module_orchestrator.get_module_status(name, db)["running"]:
+                    continue
+                # Not asked for again when it can't be queued: the orchestrator logs why, each tick would repeat it
+                self.module_orchestrator.run_module_async(name, origin)
+                db.module_due.clear(name)
+        except Exception as e:
+            if log_adapter:
+                log_adapter.error(f"due-module tick failed: {e}", exc_info=True)
 
     def _tick_upgradinatorr_profiles(
         self,
