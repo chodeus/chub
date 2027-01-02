@@ -2,6 +2,27 @@
 
 All notable changes to CHUB are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.65.0](https://github.com/chodeus/chub/compare/v2.64.0...v2.65.0) (2027-01-02)
+
+
+### Features
+
+* **jobs:** a job keeps what it told through a retry or a cancel, and a media sync names what it could not read ([#990](https://github.com/chodeus/chub/issues/990)) ([@chodeus](https://github.com/chodeus)) ([eba3188](https://github.com/chodeus/chub/commit/eba3188039d92efbf9e3803ce5ece6d5b1942fbd))
+* **jobs:** an opened job says in words what it was for and what it did ([#985](https://github.com/chodeus/chub/issues/985)) ([@chodeus](https://github.com/chodeus)) ([5b1a2a1](https://github.com/chodeus/chub/commit/5b1a2a1d913821d17d5ecde1bf8cd9ad8acfe92b))
+* **jobs:** syncs and scans say what they read and found, and what started them ([#988](https://github.com/chodeus/chub/issues/988)) ([@chodeus](https://github.com/chodeus)) ([6e47fbb](https://github.com/chodeus/chub/commit/6e47fbbc8f47a56b57bd243bf7ebae23aa2dc56c))
+* **tagarr:** listed movies with no disc Dolby Vision layer go to an upgrade profile ([#982](https://github.com/chodeus/chub/issues/982)) ([@chodeus](https://github.com/chodeus)) ([08feba3](https://github.com/chodeus/chub/commit/08feba3052b1db4c24c3b7d5f75008b40ba13ee9))
+* **tagarr:** Tagarr runs after an import, and Labelarr after Tagarr ([#984](https://github.com/chodeus/chub/issues/984)) ([@chodeus](https://github.com/chodeus)) ([79f23b3](https://github.com/chodeus/chub/commit/79f23b38a8c9618f6ba31287ecc99d90c8729301))
+
+
+### Bug Fixes
+
+* Labelarr follows the instance with the mapping; a movie moved out of the upgrade profile stays out ([#983](https://github.com/chodeus/chub/issues/983)) ([@chodeus](https://github.com/chodeus)) ([42b05c5](https://github.com/chodeus/chub/commit/42b05c5b8c2bc182ea9e202c3d211a5d2c2abd8f))
+
+
+### Documentation
+
+* a contributing guide, and the rules for a change ([@chodeus](https://github.com/chodeus)) ([f645ed2](https://github.com/chodeus/chub/commit/f645ed2422d1773063a7ff86fa0faa087a266853))
+
 ## [2.64.0](https://github.com/chodeus/chub/compare/v2.63.0...v2.64.0) (2026-12-31)
 
 
