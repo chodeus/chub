@@ -974,7 +974,7 @@ def test_a_move_to_the_upgrade_profile_that_radarr_refuses_fails_the_run(radarr,
     assert _profiles(web) == [1]
 
 
-@pytest.mark.parametrize("entries", [[], [{"id": 0}, {"id": "11"}, {"tmdbId": 11}]])
+@pytest.mark.parametrize("entries", [[], [{"id": 0}, {"id": "11"}, {"tmdbId": 11}, {"id": True}]])
 def test_a_list_with_no_tmdb_id_is_named_in_a_warning(radarr, reads, run, listed, entries):
     web = radarr.film("Web", "8.1", tmdbId=11)
     listed.answer = _response(200, entries)
