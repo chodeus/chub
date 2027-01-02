@@ -42,7 +42,7 @@ def test_all_libraries_fresh_reuses_snapshot():
         {("Plex", "Movies"): 10.0, ("Plex", "TV Shows"): 20.0},
         {"Plex": ["Movies", "TV Shows"]},
     )
-    assert walked is False
+    assert walked == []
     Conn.assert_not_called()  # snapshot reused — optimization preserved
 
 
@@ -53,9 +53,10 @@ def test_one_library_never_walked_forces_refresh():
         {("Plex", "Movies"): 10.0, ("Plex", "TV Shows"): None},
         {"Plex": ["Movies", "TV Shows"]},
     )
-    assert walked is True
     # Entered as a context manager, so the work happens on __enter__'s value.
-    Conn.return_value.__enter__.return_value.update_plex_database.assert_called_once()
+    connector = Conn.return_value.__enter__.return_value
+    connector.update_plex_database.assert_called_once()
+    assert walked is connector.update_plex_database.return_value
     Conn.return_value.__exit__.assert_called_once()
 
 
@@ -65,19 +66,20 @@ def test_one_library_stale_forces_refresh():
         {"Plex": ["Movies", "TV Shows"]},
         ttl=300,
     )
-    assert walked is True
     # Entered as a context manager, so the work happens on __enter__'s value.
-    Conn.return_value.__enter__.return_value.update_plex_database.assert_called_once()
+    connector = Conn.return_value.__enter__.return_value
+    connector.update_plex_database.assert_called_once()
+    assert walked is connector.update_plex_database.return_value
     Conn.return_value.__exit__.assert_called_once()
 
 
 def test_empty_library_list_falls_back_to_instance_scope():
     # No library list → instance-wide check (library_name=None key).
     walked, _ = _run({("Plex", None): 10.0}, {"Plex": []})
-    assert walked is False
+    assert walked == []
 
 
 def test_empty_instance_set_is_noop():
     walked, Conn = _run({}, {})
-    assert walked is False
+    assert walked == []
     Conn.assert_not_called()

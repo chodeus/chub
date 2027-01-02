@@ -200,29 +200,33 @@ def _process_media_sync_job(
                 # Same config as instance_map: a Lidarr it leaves out as unread loses its rows.
                 drop_uncached_lidarr(db_ctx, cfg, log)
                 arr_results = connector.update_arr_database()
+                results, warnings = [*arr_results], []
 
                 # Plex: gentle, TTL-guarded refresh (walks only stale libraries,
                 # one instance at a time) — NOT the forced full walk, so a daily
                 # cadence can't hammer a large library.
                 if instance_map["plex"]:
                     try:
-                        refresh_plex_cache_if_stale(
+                        results += refresh_plex_cache_if_stale(
                             db_ctx, cfg, logger, instance_map["plex"]
                         )
                     except Exception as exc:
                         log.warning(f"Plex refresh failed: {exc}")
+                        warnings.append(failure_text("Plex refresh", exc))
 
-                connector.update_collections_database()
+                results += connector.update_collections_database()
                 try:
                     connector.update_media_plex_mappings()
                 except Exception as exc:
                     log.warning(f"Plex mapping update failed: {exc}")
+                    warnings.append(failure_text("Plex mapping update", exc))
             finally:
                 connector.connection_manager.close_all_connections()
         finally:
             if owns_db:
                 db_ctx.__exit__(None, None, None)
 
+        warnings += [f"{r.instance_name}: {r.error_message}" for r in results if r.error_message]
         succeeded = len([r for r in arr_results if r.success])
         elapsed = time.time() - start
         log.info(
@@ -233,7 +237,11 @@ def _process_media_sync_job(
             "status": 200,
             "success": True,
             "message": f"Synced {succeeded}/{len(arr_results)} instances",
-            "data": {"synced": succeeded, "attempted": len(arr_results)},
+            "data": {
+                "synced": succeeded,
+                "attempted": len(arr_results),
+                "warnings": warnings,
+            },
         }
     except Exception as e:
         log.error(f"[JOB:{job_id}] media_sync failed: {e}", exc_info=True)

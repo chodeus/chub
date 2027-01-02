@@ -144,10 +144,14 @@ export const JobDetail = ({ detail, loading, now }) => {
                     <Lines lines={summary.lines} />
                 </div>
             )}
-            {summary.groups.map(({ heading, lines }) => (
-                <div key={heading}>
-                    <span className="text-xs text-fg-subtle block mb-1">{heading}</span>
-                    <Lines lines={lines} />
+            {summary.groups.map(({ key, heading, text }) => (
+                <div key={key}>
+                    {heading && (
+                        <span className="text-xs text-fg-subtle block mb-1 wrap-anywhere">
+                            {heading}
+                        </span>
+                    )}
+                    <span className="block whitespace-pre-wrap wrap-anywhere text-fg">{text}</span>
                 </div>
             ))}
             <PhaseTimeline phases={detail.phases} now={now} />
