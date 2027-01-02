@@ -1,13 +1,12 @@
 import { jobsAPI } from '../../utils/api/jobs.js';
+import { countOf } from '../../utils/tools.js';
 
 // poster_cleanarr's MODE_LABELS "ed" forms, for the modes a page run can use.
 const DONE = { move: 'Moved', remove: 'Removed', restore: 'Restored', clear: 'Cleared' };
 
-const count = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
 /** One pass's sentence, or '' when it acted on nothing. */
-const passText = (verb, pass, one, many) =>
-    verb && pass?.count ? `${verb} ${count(pass.count, one, many)} (${pass.size_human}).` : '';
+const passText = (verb, pass, one) =>
+    verb && pass?.count ? `${verb} ${countOf(pass.count, one)} (${pass.size_human}).` : '';
 
 /** A pass the run was asked for but could not do; its log line says why. */
 const skipText = (pass, check) =>
@@ -18,13 +17,13 @@ export const cleanupSummary = result => {
     const { bloat, stale, orphan } = result;
     const skipped = bloat?.ignored_non_overlay;
     const parts = [
-        passText(DONE[result.mode], bloat, 'bloat image', 'bloat images'),
-        passText(DONE[stale?.mode], stale, 'stale duplicate', 'stale duplicates'),
-        passText(DONE[orphan?.mode], orphan, 'orphaned asset', 'orphaned assets'),
+        passText(DONE[result.mode], bloat, 'bloat image'),
+        passText(DONE[stale?.mode], stale, 'stale duplicate'),
+        passText(DONE[orphan?.mode], orphan, 'orphaned asset'),
         skipText(stale, 'stale-duplicate'),
         skipText(orphan, 'orphan'),
         skipped
-            ? `Skipped ${count(skipped, 'bloat image', 'bloat images')} without the Kometa overlay tag (Overlays only is on).`
+            ? `Skipped ${countOf(skipped, 'bloat image')} without the Kometa overlay tag (Overlays only is on).`
             : '',
     ].filter(Boolean);
     return parts.join(' ');

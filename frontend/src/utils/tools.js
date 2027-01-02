@@ -6,6 +6,9 @@ export function humanize(key) {
         .replace(/\b\w/g, char => char.toUpperCase()); // Capitalize first letter of each word
 }
 
+/** A count with its noun: "1 image", "1,204 images". */
+export const countOf = (n, one) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
+
 /** Bytes as `n.n UNIT` in 1024 steps; '0 B' for 0 or none. */
 export const formatBytes = bytes => {
     if (!bytes) return '0 B';
