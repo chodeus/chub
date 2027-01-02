@@ -291,6 +291,7 @@ def test_a_failed_label_write_raises_and_leaves_the_cache_alone():
             plex_item=db.plex.get_by_id(7),
             labels_lower={"kids": "kids"},
             db=db,
+            sources={},
         )
 
 

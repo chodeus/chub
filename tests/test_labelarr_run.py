@@ -1,9 +1,11 @@
 """Full Labelarr runs on a real database; the refreshes and PlexClient are faked."""
 
 import contextlib
+import json
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 import backend.modules.labelarr as labelarr_mod
 from backend.util.config import ChubConfig, InstanceDetail
@@ -25,7 +27,11 @@ def _config():
 
 @pytest.fixture
 def labelarr(tmp_path, monkeypatch):
-    """run(kind, library) runs one mapping; written: (title, type, added, removed)."""
+    """run(kind, library) runs one mapping, and one more per name in ``also``; written: (title, type, added, removed).
+
+    ``paused`` names the mappings that are not enabled, ``off`` the Radarr instances that are not.
+    module(names) is the Labelarr with one mapping per name that run() runs.
+    """
     state = SimpleNamespace(written=[], sent=[], logger=StubLogger())
 
     class _Plex:
@@ -34,6 +40,9 @@ def labelarr(tmp_path, monkeypatch):
 
         def is_connected(self):
             return True
+
+        def current_labels(self, item):
+            return json.loads(item["labels"])
 
         def batch_update_labels(self, item, add, remove, _dry_run):
             state.written.append((item["title"], item["asset_type"], add, remove))
@@ -53,25 +62,32 @@ def labelarr(tmp_path, monkeypatch):
             labelarr_mod, "ChubDB", lambda logger=None: contextlib.nullcontext(db)
         )
 
-        def run(kind, library, instance=None):
+        def module(names, library="Films", paused=(), off=(), label="kids"):
             module = object.__new__(labelarr_mod.Labelarr)
             module._cancel_event = None
             module.logger = state.logger
             target = SimpleNamespace(instance="plex_main", library_names=[library])
-            mapping = SimpleNamespace(
-                app_instance=instance or f"{kind}_main",
-                labels=["kids"],
-                plex_instances=[target],
-            )
+            mappings = [
+                SimpleNamespace(
+                    app_instance=name, labels=[label], plex_instances=[target], enabled=name not in paused
+                )
+                for name in names
+            ]
             module.config = SimpleNamespace(
-                mappings=[mapping], dry_run=False, log_level="info"
+                mappings=mappings, dry_run=False, log_level="info"
             )
             module.full_config = _config()
-            module.run()
+            for name in off:
+                radarr = module.full_config.instances.radarr
+                radarr[name] = radarr[name].model_copy(update={"enabled": False})
+            return module
+
+        def run(kind, library, instance=None, also=(), **settings):
+            module((instance or f"{kind}_main", *also), library, **settings).run()
             # run() logs what it catches.
             assert state.logger.messages["error"] == []
 
-        state.db, state.run = db, run
+        state.db, state.run, state.module = db, run, module
         yield state
 
 
@@ -196,3 +212,110 @@ def test_a_film_mapping_leaves_a_same_named_sonarrs_shows_alone(
     labelarr.run("radarr", "Mixed", instance="main")
 
     assert labelarr.written == written
+
+
+@pytest.mark.parametrize(
+    "mapped_tags, other_tags, labels, written",
+    [
+        (["kids"], [], [], [("Heat", "movie", ["kids"], [])]),
+        ([], ["kids"], ["kids"], [("Heat", "movie", [], ["kids"])]),
+        ([], ["kids"], [], []),
+    ],
+)
+def test_a_film_that_two_instances_hold_follows_the_one_with_the_mapping(
+    labelarr, mapped_tags, other_tags, labels, written
+):
+    """Plex shows a film's two copies as one item; the copy without a mapping is the older row."""
+    db = labelarr.db
+    _plex(db, "Heat", "movie", "Films", labels=labels)
+    _arr(db, "Heat", "movie", "radarr", tags=other_tags, instance="main")
+    _arr(db, "Heat", "movie", "radarr", tags=mapped_tags)
+
+    labelarr.run("radarr", "Films")
+
+    assert labelarr.written == written
+    assert labelarr.logger.messages["warning"] == []
+
+
+def test_two_instances_with_a_mapping_that_hold_one_film_do_not_undo_each_other(labelarr):
+    db = labelarr.db
+    _plex(db, "Heat", "movie", "Films")
+    _arr(db, "Heat", "movie", "radarr")
+    _arr(db, "Heat", "movie", "radarr", tags=["kids"], instance="main")
+
+    labelarr.run("radarr", "Films", also=["main"])
+    labelarr.run("radarr", "Films", also=["main"])
+
+    assert labelarr.written == [("Heat", "movie", ["kids"], [])]
+
+
+def test_a_film_that_only_an_instance_without_a_mapping_holds_follows_that_instance(labelarr):
+    db = labelarr.db
+    _plex(db, "Solo", "movie", "Films")
+    _plex(db, "Heat", "movie", "Films")
+    _arr(db, "Solo", "movie", "radarr", tags=["kids"], instance="main")
+    _arr(db, "Heat", "movie", "radarr")
+
+    labelarr.run("radarr", "Films")
+
+    assert labelarr.written == [("Solo", "movie", ["kids"], [])]
+
+
+@pytest.mark.parametrize("skipped", [{"paused": ["main"]}, {"off": ["main"]}])
+def test_a_film_keeps_the_label_of_a_copy_whose_mapping_is_paused_or_whose_instance_is_off(labelarr, skipped):
+    db = labelarr.db
+    _plex(db, "Heat", "movie", "Films", labels=["kids"])
+    _arr(db, "Heat", "movie", "radarr")
+    _arr(db, "Heat", "movie", "radarr", tags=["kids"], instance="main")
+
+    labelarr.run("radarr", "Films", also=["main"], **skipped)
+
+    assert labelarr.written == []
+
+
+def test_a_label_with_a_capital_still_follows_the_instance_with_the_mapping(labelarr):
+    db = labelarr.db
+    _plex(db, "Heat", "movie", "Films")
+    _arr(db, "Heat", "movie", "radarr", tags=["kids"], instance="main")
+    _arr(db, "Heat", "movie", "radarr")
+
+    labelarr.run("radarr", "Films", label="Kids")
+
+    assert labelarr.written == []
+
+
+@pytest.mark.parametrize(
+    "tagged, change, mapped, written",
+    [
+        ([], "add", (), [("Heat", "movie", ["kids"], [])]),
+        (["kids"], "remove", (), [("Heat", "movie", [], ["kids"])]),
+        ([], "add", ("main",), []),
+    ],
+)
+def test_a_tag_changed_on_one_copy_of_a_film_that_two_instances_hold(
+    labelarr, monkeypatch, tagged, change, mapped, written
+):
+    """The label of no mapping follows the copy that was changed; a mapping's label follows its instance."""
+    db = labelarr.db
+    _plex(db, "Heat", "movie", "Films", labels=tagged)
+    for instance in ("main", "radarr_main"):
+        _arr(db, "Heat", "movie", "radarr", tags=tagged, instance=instance, arr_id=5)
+    changed = next(row for row in db.media.get_all() if row["instance_name"] == "radarr_main")
+
+    def radarr(_session, method, url, **_kw):
+        answers = {"system/status": {"appName": "Radarr", "version": "5"}, "tag": [{"id": 1, "label": "kids"}]}
+        response = requests.Response()
+        response.status_code = 202 if method == "PUT" else 200
+        response._content = json.dumps(answers.get(url.split("/api/v3/")[1], [{"id": 5}])).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", radarr)
+
+    result = labelarr.module(mapped).labelarr_sync_adhoc(
+        source_instance="radarr_main",
+        media_cache_id=changed["id"],
+        tag_actions={"add": [], "remove": [], change: ["kids"]},
+        plex_instance="plex_main",
+    )
+
+    assert (result["success"], labelarr.written) == (True, written)

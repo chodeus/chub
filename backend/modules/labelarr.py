@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from backend.util.arr import create_arr_client
 from backend.util.arr_instances import (
@@ -212,8 +212,30 @@ class Labelarr(ChubModule):
             return set()
         return {"artist", "album"} if kind == "lidarr" else {WHOLE_ITEM_TYPES[kind]}
 
+    @staticmethod
+    def _labels_of(mapping: Any) -> List[str]:
+        """The mapping's labels, as a list."""
+        return mapping.labels if isinstance(mapping.labels, list) else [mapping.labels]
+
+    def _label_sources(self) -> Dict[Tuple[str, str, str], Set[str]]:
+        """Per Plex instance, library and lowercase label: the instances whose mappings name them."""
+        sources: Dict[Tuple[str, str, str], Set[str]] = {}
+        # A mapping that is paused counts too: pausing it must not take its labels off the films of another
+        for mapping in self.config.mappings:
+            for plex in mapping.plex_instances:
+                for library in plex.library_names:
+                    for label in self._labels_of(mapping):
+                        sources.setdefault((plex.instance, library, label.lower()), set()).add(mapping.app_instance)
+        return sources
+
+    def _tags_that_count(self, arr_items: List[Dict[str, Any]], mapped: Optional[Set[str]]) -> Set[str]:
+        """The lowercase tags of the item's copies in the ``mapped`` instances; of every copy when it has none there."""
+        counted = [a for a in arr_items if a.get("instance_name") in (mapped or ())] or arr_items
+        tags = (tag for a in counted for tag in self._parse_tags(a.get("tags", [])))
+        return {tag.lower() for tag in tags if isinstance(tag, str)}
+
     def _sync_item_or_skip(
-        self, plex_client, plex_item, labels_lower, db, plex_mapping_index
+        self, plex_client, plex_item, labels_lower, db, plex_mapping_index, sources
     ) -> Optional[Dict[str, Any]]:
         """sync_to_plex for one full-run item; a failed write is logged and returned as failed."""
         try:
@@ -223,6 +245,7 @@ class Labelarr(ChubModule):
                 labels_lower=labels_lower,
                 db=db,
                 plex_mapping_index=plex_mapping_index,
+                sources=sources,
             )
         except Exception as e:
             self.logger.error(f"Label sync failed for '{plex_item.get('title')}': {e}")
@@ -234,6 +257,7 @@ class Labelarr(ChubModule):
         plex_item: Dict[str, Any],
         labels_lower: Dict[str, str],
         db: ChubDB,
+        sources: Dict[Tuple[str, str, str], Set[str]],
         plex_mapping_index: Optional[Dict[int, List[Dict[str, Any]]]] = None,
         override_dry_run: Optional[bool] = None,
     ) -> Optional[Dict[str, Any]]:
@@ -245,6 +269,7 @@ class Labelarr(ChubModule):
             plex_item: Database row dictionary from db.plex
             labels_lower: Mapping of lowercase labels to original-cased labels
             db: ChubDB instance for database operations
+            sources: _label_sources(); for a label it does not name, every copy of the item counts
             plex_mapping_index: Pre-built index mapping plex_mapping_id to media rows
             override_dry_run: If set, overrides self.config.dry_run for this call
 
@@ -314,34 +339,13 @@ class Labelarr(ChubModule):
                 "add_remove": add_remove,
             }
 
-        # Use the first matching ARR item. In the normal case there's exactly
-        # one — each ARR copy maps to its own Plex ratingKey. If multiple ARR
-        # rows share a plex_mapping_id (e.g. user merged the 1080p and 4K
-        # items in Plex so both radarr instances point at the same Plex row),
-        # labelarr only syncs against arr_items[0] and silently ignores the
-        # rest. Log a warning so the symptom is visible; a proper fix would
-        # merge labels from every arr_item, but needs a product decision on
-        # how to resolve conflicts between copies.
-        if len(arr_items) > 1:
-            other_instances = [a.get("instance_name") for a in arr_items[1:]]
-            self.logger.warning(
-                f"labelarr: plex_id={plex_item_id} "
-                f"('{plex_item.get('title')}') has {len(arr_items)} ARR rows; "
-                f"using '{arr_items[0].get('instance_name')}', ignoring "
-                f"{other_instances}. Merge may have collapsed multi-version copies."
-            )
-        arr_item = arr_items[0]
-
-        # Compare tags between ARR and Plex items
-        arr_tags = self._parse_tags(arr_item.get("tags", []))
-        arr_label_set = {tag.lower() for tag in arr_tags if isinstance(tag, str)}
-
+        place = (plex_item.get("instance_name"), plex_item.get("library_name"))
         add_remove: Dict[str, str] = {}
         labels_to_add: List[str] = []
         labels_to_remove: List[str] = []
 
         for label_lc, label in labels_lower.items():
-            in_arr = label_lc in arr_label_set
+            in_arr = label_lc in self._tags_that_count(arr_items, sources.get((*place, label_lc)))
             in_plex = label_lc in plex_label_set
 
             if in_arr and not in_plex:
@@ -464,6 +468,7 @@ class Labelarr(ChubModule):
                 output: List[Dict] = []
 
                 plex_mapping_index = self._rows_by_plex_id(db)
+                sources = self._label_sources()
 
                 for mapping in self.config.mappings:
                     # Check cancel at every loop level, not only per item.
@@ -479,12 +484,7 @@ class Labelarr(ChubModule):
                     if arr_turned_off(self.full_config.instances, app_instance):
                         self.logger.info(f"{app_instance}: disabled; skipping.")
                         continue
-                    labels = (
-                        mapping.labels
-                        if isinstance(mapping.labels, list)
-                        else [mapping.labels]
-                    )
-                    labels_lower = {label.lower(): label for label in labels}
+                    labels_lower = {label.lower(): label for label in self._labels_of(mapping)}
 
                     allowed_types = self._mapping_types(db, app_instance)
                     if not allowed_types:
@@ -563,6 +563,7 @@ class Labelarr(ChubModule):
                                 labels_lower,
                                 db,
                                 plex_mapping_index,
+                                sources,
                             )
                             if result:
                                 output.append(result)
@@ -733,6 +734,11 @@ class Labelarr(ChubModule):
                 # same way run() only syncs the configured mapping.labels.
                 managed_tags = list(dict.fromkeys(tags_to_add + tags_to_remove))
                 labels_lower = {tag.lower(): tag for tag in managed_tags}
+                # A label that no mapping names follows the copy being edited
+                sources = self._label_sources()
+                place = (plex_item.get("instance_name"), plex_item.get("library_name"))
+                for label_lc in labels_lower:
+                    sources.setdefault((*place, label_lc), {source_instance})
 
                 # Execute sync using labelarr's existing business logic (connector-based)
                 sync_result = self.sync_to_plex(
@@ -740,6 +746,7 @@ class Labelarr(ChubModule):
                     plex_item=plex_item,
                     labels_lower=labels_lower,
                     db=db,
+                    sources=sources,
                     override_dry_run=dry_run,
                 )
 
